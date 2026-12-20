@@ -15,6 +15,7 @@
 #include <hpx/functional/detail/empty_function.hpp>
 #include <hpx/functional/detail/vtable/callable_vtable.hpp>
 #include <hpx/functional/detail/vtable/vtable.hpp>
+#include <hpx/functional/reference_wrapper.hpp>
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
 #include <hpx/modules/tag_invoke.hpp>
@@ -57,6 +58,39 @@ namespace hpx {
     class function_ref;
 
     namespace util::detail {
+
+        template <typename T>
+        struct is_reference_wrapper : std::false_type
+        {
+        };
+
+        template <typename T>
+        struct is_reference_wrapper<std::reference_wrapper<T>> : std::true_type
+        {
+        };
+
+        template <typename T>
+        struct is_reference_wrapper<hpx::reference_wrapper<T>>
+          : std::bool_constant<!traits::needs_reference_semantics_v<T>>
+        {
+        };
+
+        template <typename T>
+        inline constexpr bool is_reference_wrapper_v =
+            is_reference_wrapper<std::remove_cv_t<T>>::value;
+
+        template <typename T>
+        [[nodiscard]] void* to_void_ptr(T* p) noexcept
+        {
+            if constexpr (std::is_function_v<T>)
+            {
+                return reinterpret_cast<void*>(p);
+            }
+            else
+            {
+                return const_cast<void*>(static_cast<void const*>(p));
+            }
+        }
 
         template <typename Sig>
         struct function_ref_vtable
@@ -133,8 +167,9 @@ namespace hpx {
         }
 
         template <typename F, typename T = std::remove_reference_t<F>,
-            typename Enable = std::enable_if_t<!std::is_pointer_v<T>>>
-        void assign(F&& f)
+            typename Enable = std::enable_if_t<!std::is_pointer_v<T> &&
+                !util::detail::is_reference_wrapper_v<T>>>
+        void assign(F&& f) noexcept
         {
             HPX_ASSERT(!util::detail::is_empty_function_ptr(f));
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
@@ -142,7 +177,7 @@ namespace hpx {
 #else
             vptr = get_vtable<T>()->invoke;
 #endif
-            object = reinterpret_cast<void*>(std::addressof(f));
+            object = util::detail::to_void_ptr(std::addressof(f));
         }
 
         template <typename T>
@@ -153,7 +188,7 @@ namespace hpx {
 #else
             vptr = get_vtable<T>()->invoke;
 #endif
-            object = reinterpret_cast<void*>(std::addressof(f_ref.get()));
+            object = util::detail::to_void_ptr(std::addressof(f_ref.get()));
         }
 
         template <typename T>
@@ -165,7 +200,7 @@ namespace hpx {
 #else
             vptr = get_vtable<T>()->invoke;
 #endif
-            object = reinterpret_cast<void*>(f_ptr);
+            object = util::detail::to_void_ptr(f_ptr);
         }
 
         void swap(function_ref& f) noexcept

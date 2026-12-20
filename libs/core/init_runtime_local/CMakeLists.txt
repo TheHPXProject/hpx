@@ -1,4 +1,4 @@
-# Copyright (c) 2019-2025 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -34,6 +34,7 @@ add_hpx_module(
   MODULE_DEPENDENCIES
     hpx_algorithms
     hpx_command_line_handling_local
+    hpx_coroutines
     hpx_program_options
     hpx_runtime_local
     hpx_errors

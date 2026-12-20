@@ -357,8 +357,9 @@ namespace hpx::lockfree::detail {
         T* nodes() const noexcept
         {
             char* data_pointer = const_cast<char*>(data.data());
-            return reinterpret_cast<T*>(util::align_up(
-                data_pointer, hpx::threads::get_cache_line_size()));
+            void* const aligned = util::align_up(
+                data_pointer, hpx::threads::get_cache_line_size());
+            return static_cast<T*>(aligned);
         }
 
         static constexpr std::size_t node_count() noexcept

@@ -53,7 +53,11 @@ Supervision dispatch is brought up with a single call to
 #. Publication of ``event::started`` on the locality - *before* the
    component's symbol name is registered with AGAS, so that no peer can
    discover and join a not-yet-started locality.
-#. Registration of the symbol name.
+#. Registration of the symbol name,
+   ``/0/supervision_dispatch/registry/<locality id>`` (see
+   :hpx:func:`registry_name() <hpx::supervision::registry_name>`). All registry names are kept by locality 0,
+   which hosts the AGAS root, rather than by the locality the registry lives
+   on, so the names of lost localities stay resolvable and can be removed.
 #. A single :hpx:func:`hpx::supervision::discover_and_join` pass that joins
    every peer registry discovered and joined within ``discovery_timeout``.
    Its result is a list of :hpx:struct:`discovered_peer <hpx::supervision::discovered_peer>` (the peer's locality paired
@@ -323,6 +327,15 @@ Operational properties
   :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` pass inside :hpx:func:`init() <hpx::supervision::init>`, and both are signaled to
   stop and joined together during :hpx:func:`finalize() <hpx::supervision::finalize>`, before ``event::completed``
   is published and either symbol name is unregistered.
+- **Repairs the registry name.** Each heartbeat also looks up this
+  locality's own registry name (one AGAS lookup, answered by locality 0) and
+  binds it to the registry again if a locality that fenced this one removed
+  it (see "Ongoing synchronization" below). The lookup runs on a thread of
+  its own, so it never delays the heartbeat itself, and a heartbeat skips it
+  while the previous one is still running. A name bound to anything else is
+  left alone, and :hpx:func:`finalize() <hpx::supervision::finalize>` waits
+  for a running lookup before it unregisters the name, so the name is never
+  bound again after that.
 - **Entirely internal.** Applications do not start, stop, or configure the
   heartbeat directly, and do not need to publish any events themselves to
   keep it running -- it is a side effect of calling :hpx:func:`init() <hpx::supervision::init>`, and requires
@@ -539,6 +552,34 @@ removed observers are gone, so the registry follows the peer again only once
 the peer is joined again.
 The failure-detection loop does not wait for the eviction to unregister the
 observers on the peer's locality, since that locality may be gone.
+The eviction of a peer whose shadow latched ``event::failed`` also
+unregisters the peer's registry name, which the lost peer can't do itself
+anymore, so that later discovery passes, on any locality, don't find a dead
+registry. The fence is the judgment of one locality only, though, and the name
+is seen by all of them, so this is done only if the peer doesn't answer the
+unregistration of the observers either: a fenced peer that answers is alive
+and keeps its name. A failed unregistration doesn't prove that the peer is
+lost, though: it also fails if only the connection between the evicting
+locality and the peer broke, and the name of a live peer is removed then. The
+peer repairs that itself: with each heartbeat (see "Operational properties"
+above), a locality checks that its own registry name is still bound, and binds
+it to its registry again if it is missing. It never rebinds a name that is
+bound to something else, and a locality that is finalizing (or has finalized)
+doesn't rebind it at all. A lost peer has no heartbeat, so its name stays
+removed, while a live one is discoverable again within about one heartbeat
+interval. The same repair
+covers a removal that arrives late, after the peer finalized and initialized
+again. Every locality that evicts a lost peer tries this, all but
+one attempt fail harmlessly, and nothing waits for the outcome. Locality 0,
+which keeps the name, would be the natural single owner of this cleanup, but it
+only learns about the loss if it supervises the peer itself. A peer that completed
+removed its name itself in :hpx:func:`finalize() <hpx::supervision::finalize>`, its name is left alone.
+Discovery also skips localities whose shadow latched ``event::failed`` and
+whose registry name is not registered, so it doesn't wait for the registry
+name of a locality known to be lost. A locality whose shadow latched
+``event::failed`` but whose name is registered (it was fenced while still
+alive, or initialized again since) is looked up and joined as any other, which
+clears the latched shadow.
 
 A fenced peer can come back with a new epoch while the failure-detection loop
 evicts it. The eviction checks whether a lifecycle event of the peer was
