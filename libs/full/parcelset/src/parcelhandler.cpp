@@ -1185,8 +1185,10 @@ namespace hpx::parcelset {
             hpx::detail::try_catch_exception_ptr(
                 [&]() { put_parcel_impl(HPX_MOVE(p), HPX_MOVE(handler)); },
                 [&](std::exception_ptr const& ep) {
-                    error_code const ec =
-                        make_error_code(get_error(ep), throwmode::rethrow);
+                    // The handler takes a std::error_code: building a new
+                    // exception here would be wasted, and it may suspend the
+                    // thread, which may hold locks (see agas::decref).
+                    error_code const ec = hpx::make_error_code(ep);
                     hold_handler(ec, hold_p);
                 });
         }
@@ -1225,8 +1227,10 @@ namespace hpx::parcelset {
             hpx::detail::try_catch_exception_ptr(
                 [&]() { put_parcel_impl(HPX_MOVE(p), HPX_MOVE(handler)); },
                 [&](std::exception_ptr const& ep) {
-                    error_code const ec =
-                        make_error_code(get_error(ep), throwmode::rethrow);
+                    // The handler takes a std::error_code: building a new
+                    // exception here would be wasted, and it may suspend the
+                    // thread, which may hold locks (see agas::decref).
+                    error_code const ec = hpx::make_error_code(ep);
                     hold_handler(ec, hold_p);
                 });
         }
@@ -1270,8 +1274,7 @@ namespace hpx::parcelset {
                                 "parcelhandler::put_parcel: rescheduled send "
                                 "of {} failed: {}",
                                 hold_p.parcel_id(), hpx::get_error_what(ep));
-                            error_code const ec = make_error_code(
-                                get_error(ep), throwmode::rethrow);
+                            error_code const ec = hpx::make_error_code(ep);
                             hold_f(ec, hold_p);
                         });
                 });
@@ -1360,10 +1363,12 @@ namespace hpx::parcelset {
                     put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(handlers));
                 },
                 [&](std::exception_ptr const& ep) {
+                    // The handler takes a std::error_code: building a new
+                    // exception here would be wasted, and it may suspend the
+                    // thread, which may hold locks (see agas::decref).
+                    error_code const ec = hpx::make_error_code(ep);
                     for (std::size_t i = 0; i != hold_parcels.size(); ++i)
                     {
-                        error_code ec =
-                            make_error_code(get_error(ep), throwmode::rethrow);
                         hold_handlers[i](ec, hold_parcels[i]);
                     }
                 });
@@ -1417,10 +1422,12 @@ namespace hpx::parcelset {
                     put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(handlers));
                 },
                 [&](std::exception_ptr const& ep) {
+                    // The handler takes a std::error_code: building a new
+                    // exception here would be wasted, and it may suspend the
+                    // thread, which may hold locks (see agas::decref).
+                    error_code const ec = hpx::make_error_code(ep);
                     for (std::size_t i = 0; i != hold_parcels.size(); ++i)
                     {
-                        error_code ec =
-                            make_error_code(get_error(ep), throwmode::rethrow);
                         hold_handlers[i](ec, hold_parcels[i]);
                     }
                 });
@@ -1470,8 +1477,7 @@ namespace hpx::parcelset {
                                 "parcelhandler::put_parcels: rescheduled send "
                                 "of {} parcels failed: {}",
                                 hold_parcels.size(), hpx::get_error_what(ep));
-                            error_code const ec = make_error_code(
-                                get_error(ep), throwmode::rethrow);
+                            error_code const ec = hpx::make_error_code(ep);
                             for (std::size_t i = 0; i != hold_parcels.size();
                                 ++i)
                             {
