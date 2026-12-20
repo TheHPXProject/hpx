@@ -59,6 +59,15 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::ranges::count(launch.env, "hpx_parcel_server_port=1234"), 1);
 #endif
 
+    auto const remote = process::detail::prepare_connecting_locality_on_host(
+        "127.0.0.1", "/bin/worker", {},
+        {"hpx_parcel_server_address=unused", "FOO=upper", "foo=lower"});
+    HPX_TEST_EQ(std::ranges::count(remote.env, "FOO=upper"), 1);
+    HPX_TEST_EQ(std::ranges::count(remote.env, "foo=lower"), 1);
+    HPX_TEST(std::ranges::any_of(remote.env, [](auto const& entry) {
+        return entry.starts_with("HPX_PARCEL_SERVER_ADDRESS=");
+    }));
+
     std::size_t const before = hpx::find_all_localities().size();
 
     // An argument that would change the name under which the new locality
