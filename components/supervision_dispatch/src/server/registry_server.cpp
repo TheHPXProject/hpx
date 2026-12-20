@@ -941,7 +941,10 @@ namespace hpx::supervision::server {
         // finalized and initialized again before this request arrived. The
         // peer's heartbeat binds the name again within about one heartbeat
         // interval (see repair_registry_name() in dispatch_api.cpp), so this
-        // only hides a live peer from discovery for that long.
+        // only hides a live peer from discovery for that long. A registry
+        // whose name was registered without hpx::supervision::init() has no
+        // heartbeat, its name stays removed; removing only the binding of the
+        // lost registry needs a conditional unbind in AGAS (#8761).
         //
         // Starting the request may throw (e.g. while the runtime is shutting
         // down). That is best effort as well: it is logged, not propagated.

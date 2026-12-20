@@ -18,12 +18,13 @@ set(tests
     registry_evict_fenced
     registry_join
     registry_mirroring
-    registry_name_repair
     registry_snapshot
 )
 
+# registry_name_repair needs a second locality, which a build without networking
+# can't run
 if(HPX_WITH_NETWORKING)
-  list(APPEND tests register_fenced_action)
+  list(APPEND tests register_fenced_action registry_name_repair)
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
