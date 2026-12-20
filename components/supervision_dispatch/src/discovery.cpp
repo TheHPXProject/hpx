@@ -6,16 +6,22 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/supervision.hpp>
 
 #include <hpx/supervision_dispatch/discovery.hpp>
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
 #include <hpx/supervision_dispatch/registry.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -26,46 +32,126 @@ namespace hpx::supervision {
     std::vector<hpx::supervision::discovered_peer> discover_peers(
         hpx::chrono::steady_duration const& timeout)
     {
-        std::vector<hpx::id_type> const remote_localities =
+        // One deadline for the whole pass, the name checks below included.
+        std::chrono::steady_clock::time_point const deadline =
+            timeout.from_now();
+
+        // Skip the localities this locality already knows to be lost: their
+        // local supervision state latched event::failed, because failure
+        // detection fenced them, or because they reported the failure
+        // themselves, and their registry name is not registered. A lost
+        // locality never registers its name again, so looking it up would
+        // only hold this whole pass for its full timeout. query_state() only
+        // reads the local state, it never talks to the locality in question.
+        //
+        // The latched state alone doesn't tell, though: this locality may
+        // have fenced a peer that is still alive (it was only slow), or one
+        // that failed and was initialized again since. Such a peer has its
+        // name registered, and joining it is what clears the latched state
+        // here (see registry::join()), so it is kept. Whether the name is
+        // registered is asked once, without waiting for it to be registered,
+        // and only for the localities whose state latched event::failed. The
+        // requests (to locality 0) are sent all at once, and waited for no
+        // longer than the deadline of the whole pass: a locality whose answer
+        // didn't arrive by then is skipped, as it isn't known to be back.
+        std::vector<hpx::id_type> const candidates =
             hpx::find_remote_localities();
 
+        // The registry clients of all candidates that are looked up, see
+        // below.
         std::vector<registry> registry_clients;
-        registry_clients.reserve(remote_localities.size());
+        registry_clients.reserve(candidates.size());
 
-        // Fire off all registry lookups concurrently, up front, rather than
-        // resolving them one locality at a time.
-        for (hpx::id_type const& remote_locality : remote_localities)
+        // the pending name checks, an invalid future where none is needed
+        std::vector<hpx::future<hpx::id_type>> name_checks(candidates.size());
+        for (std::size_t i = 0; i != candidates.size(); ++i)
         {
-            std::uint32_t const locality_id =
-                hpx::naming::get_locality_id_from_id(remote_locality);
-            std::string const prefix =
-                "/" + std::to_string(locality_id) + "/supervision_dispatch/";
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const state = hpx::supervision::query_state(candidates[i], ec);
+            if (ec || state.last_event != hpx::supervision::event::failed)
+            {
+                // Not known to be lost: start the lookup of its registry
+                // right away, rather than after the name checks below. A name
+                // check may take until the deadline of the whole pass, and a
+                // lookup started only then would have no time left to
+                // complete: a registered, reachable peer would be dropped.
+                //
+                // The lookups are all sent at once, rather than resolved one
+                // locality at a time. All names are kept by locality 0 (see
+                // registry_name()), so a lookup never waits for a reply from
+                // the locality it is about.
+                registry_clients.emplace_back(registry_name(
+                    hpx::naming::get_locality_id_from_id(candidates[i])));
+                continue;
+            }
 
-            registry_clients.emplace_back(prefix + "registry");
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    name_checks[i] = hpx::agas::resolve_name(registry_name(
+                        hpx::naming::get_locality_id_from_id(candidates[i])));
+                },
+                [&](std::exception_ptr const&) {
+                    // The request couldn't even be sent: the locality isn't
+                    // known to be back, skip it.
+                    name_checks[i] = hpx::make_ready_future(hpx::invalid_id);
+                });
+        }
+
+        for (std::size_t i = 0; i != candidates.size(); ++i)
+        {
+            hpx::future<hpx::id_type>& check = name_checks[i];
+            if (!check.valid())
+            {
+                continue;    // its lookup was started above
+            }
+
+            // An unregistered name resolves to an invalid id. Skip the
+            // locality if resolving the name failed, or didn't finish in time.
+            if (check.wait_until(deadline) != hpx::future_status::ready ||
+                check.has_exception())
+            {
+                continue;
+            }
+
+            // The name check resolved the registry's id already, so the client
+            // is made from it, instead of looking the name up a second time.
+            if (hpx::id_type id = check.get())
+            {
+                registry_clients.emplace_back(
+                    hpx::make_ready_future(HPX_MOVE(id)));
+            }
         }
 
         // Bound the whole pass with a single suspend/wake across every
         // candidate, rather than a per-candidate wait_for (which would cost up
-        // to remote_localities.size() * timeout in the worst case). Inputs are
+        // to registry_clients.size() * timeout in the worst case). Inputs are
         // left untouched by wait_all_for, so they remain individually queryable
         // via is_ready() below regardless of the returned status.
-        hpx::wait_all_for_nothrow(timeout, registry_clients);
+        //
+        // The name checks above may have used up part of the timeout, only
+        // what is left of it is given to the lookups. They were started
+        // before the name checks, so they had that time as well.
+        auto const now = std::chrono::steady_clock::now();
+        hpx::wait_all_for_nothrow(
+            hpx::chrono::steady_duration(deadline > now ?
+                    deadline - now :
+                    std::chrono::steady_clock::duration::zero()),
+            registry_clients);
 
         std::vector<hpx::supervision::discovered_peer> peers;
-        peers.reserve(remote_localities.size());
+        peers.reserve(registry_clients.size());
 
-        for (std::size_t i = 0; i != remote_localities.size(); ++i)
+        for (hpx::supervision::registry& r : registry_clients)
         {
             // Only include peers whose registry name resolved within the
             // timeout; a locality that never called register_name() (e.g.
             // because it has not run init_supervision() yet) is simply not
             // participating in supervision, not an error.
-            if (hpx::supervision::registry& r = registry_clients[i];
-                r.is_ready() && !r.has_exception())
+            if (r.is_ready() && !r.has_exception())
             {
-                // remote_localities[i] was only ever the starting candidate to
-                // probe; the registry that actually answered is ground truth
-                // for locality, so derive it from the resolved registry client
+                // The candidate was only ever the starting point to probe; the
+                // registry that actually answered is ground truth for the
+                // locality, so derive it from the resolved registry client
                 peers.push_back(hpx::supervision::discovered_peer{
                     .locality = r.get_locality(),
                     .registry_client = HPX_MOVE(r)});

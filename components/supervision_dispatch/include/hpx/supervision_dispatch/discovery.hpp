@@ -65,10 +65,21 @@ namespace hpx::supervision {
     };
 
     /// Performs a one-time discovery pull for supervision_dispatch peers:
-    /// concurrently resolves the pinned registry name (see register_name()) of
-    /// every remote locality (hpx::find_remote_localities(), which already
-    /// excludes this locality), bounded by a single wait for \a timeout across
-    /// all candidates.
+    /// concurrently resolves the registry name (see registry_name() and
+    /// register_name()) of every remote locality
+    /// (hpx::find_remote_localities(), which already excludes this locality),
+    /// bounded by a single wait for \a timeout across all candidates.
+    ///
+    /// All registry names are kept by locality 0, so resolving one never
+    /// waits for a reply from the locality it belongs to. Localities whose
+    /// local supervision state (see query_state()) latched event::failed and
+    /// whose registry name is not registered, i.e. ones this locality knows
+    /// to be lost, are skipped up front: a lost locality never registers its
+    /// name again, so they would only hold this call for its whole
+    /// \a timeout. A locality whose state latched event::failed, but whose
+    /// name is registered (it was fenced here while still alive, or it was
+    /// initialized again since), is looked up as any other: joining it clears
+    /// the latched state.
     ///
     /// Because constructing a registry client from a symbolic name (see
     /// client_base's symbolic-name constructor) waits/resolves once the symbol

@@ -22,12 +22,14 @@ set(tests
     registry_snapshot
 )
 
+# registry_name_repair needs a second locality, which a build without networking
+# can't run
 if(HPX_WITH_NETWORKING)
-  list(APPEND tests register_fenced_action)
+  list(APPEND tests register_fenced_action registry_name_repair)
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-  list(APPEND tests failure_detection_lost_results)
+  list(APPEND tests failure_detection_lost_results registry_name_lost_locality)
 
   # add executable needed for the failure_detection_lost_results test
   add_hpx_executable(
@@ -50,6 +52,20 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       --hpx:ini=hpx.parcel.bootstrap=tcp
   )
   set(failure_detection_lost_results_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
+
+  # uses the worker of the failure_detection_lost_results test
+  # cmake-format: off
+  set(registry_name_lost_locality_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 300
+      --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(registry_name_lost_locality_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
 
   # A probe that never finishes does not stop the detection for other peers,
@@ -96,6 +112,9 @@ set(register_fenced_action_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
+set(registry_name_repair_PARAMETERS LOCALITIES 2)
+set(registry_name_repair_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 
@@ -138,6 +157,11 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   add_hpx_pseudo_dependencies(
     tests.unit.components.supervision_dispatch.failure_detection_lost_results
+    failure_detection_lost_results_worker
+  )
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.registry_name_lost_locality
     failure_detection_lost_results_worker
   )
 
