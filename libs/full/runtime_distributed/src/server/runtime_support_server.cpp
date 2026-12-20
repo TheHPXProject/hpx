@@ -305,6 +305,15 @@ namespace {
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {
 
+    void runtime_support::check_termination_detection_settings()
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
+        // Throws bad_parameter for an invalid value, see
+        // dijkstra_send_timeout().
+        [[maybe_unused]] auto const timeout = dijkstra_send_timeout();
+#endif
+    }
+
     // initiate system shutdown for all localities
     static void invoke_shutdown_functions(
         [[maybe_unused]] std::vector<hpx::id_type> const& localities,

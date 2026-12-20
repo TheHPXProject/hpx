@@ -304,6 +304,18 @@ namespace hpx::components::server {
             parcelset::endpoints_type const& endpoints,
             bool skip_current = false, bool forced = false);
 
+        /// \brief Check the settings of this locality's termination
+        ///        detection, i.e. hpx.termination_detection.send_timeout.
+        ///
+        /// The settings are used only when the application shuts down, after
+        /// the root locality has committed to the shutdown already: an
+        /// invalid value found then would leave the shutdown unfinished. The
+        /// runtime calls this when it starts instead (see pre_main()).
+        ///
+        /// \throws hpx::exception with hpx::error::bad_parameter if a setting
+        ///         is invalid.
+        static void check_termination_detection_settings();
+
         /// \brief Remove the given locality from the console's connection
         ///        cache.
         ///
