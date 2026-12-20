@@ -40,6 +40,10 @@ What is taken from a definition:
   - the flags and keywords of the functions of the repository to which it
     passes ${ARGN} on, as add_hpx_unit_test does to add_hpx_test.
 
+A function defined more than once, in the branches of an if, gets one entry
+for all of its definitions. The body of a function defined in another one
+belongs to that function, not to the outer one.
+
 The number of positional arguments of an existing entry is left as it is, as
 it may have been chosen by hand; only flags and keywords are added.
 """
@@ -121,6 +125,28 @@ def statements(node):
             yield from statements(child)
 
 
+def is_definition(block):
+    """Whether a block (a FlowControlNode) defines a function or macro."""
+    first = next(statements(block), None)
+    return first is not None and first.get_funname().lower() in (
+        "function",
+        "macro",
+    )
+
+
+def body_statements(node):
+    """The statements below a node, in order, those of nested blocks included,
+    but not those of the functions and macros defined in it: they run only
+    when those are called."""
+    for child in getattr(node, "children", []):
+        if type(child).__name__ == "StatementNode":
+            yield child
+        elif type(child).__name__ == "FlowControlNode" and is_definition(child):
+            continue
+        elif hasattr(child, "children"):
+            yield from body_statements(child)
+
+
 def unquote(argument):
     """The text of an argument without its quotes or brackets."""
     if len(argument) >= 2 and argument[0] == '"' and argument[-1] == '"':
@@ -143,8 +169,8 @@ class Definition:
 
 def find_definitions(root, paths):
     """All function and macro definitions in the given files, by name in lower
-    case (CMake's names don't depend on case). A name defined twice keeps its
-    last definition."""
+    case (CMake's names don't depend on case): for each name, the list of its
+    definitions, as one may be defined in each branch of an if."""
     definitions = {}
 
     def visit(node, path):
@@ -155,20 +181,17 @@ def find_definitions(root, paths):
                 continue
 
             # A block: its first statement says what it is
-            first = next(statements(child), None)
-            if first is not None and first.get_funname().lower() in (
-                "function",
-                "macro",
-            ):
+            if is_definition(child):
+                first = next(statements(child))
                 args = [unquote(a) for a in arguments(first)]
                 if args:
                     body = [
-                        s for s in statements(child)
+                        s for s in body_statements(child)
                         if s is not first and s.get_funname().lower()
                         not in ("endfunction", "endmacro")
                     ]
-                    definitions[args[0].lower()] = Definition(
-                        args[0].lower(), args[1:], body, path
+                    definitions.setdefault(args[0].lower(), []).append(
+                        Definition(args[0].lower(), args[1:], body, path)
                     )
 
             # functions may be defined in blocks, also in other functions
@@ -255,16 +278,30 @@ def own_signature(definition):
     return flags, kwargs, variadic
 
 
+def combined_signature(variants):
+    """The flags and keywords of all definitions of a name together: an entry
+    has to fit each of them."""
+    flags, kwargs, variadic = [], {}, False
+    for definition in variants:
+        more_flags, more_kwargs, more_variadic = own_signature(definition)
+        flags += [f for f in more_flags if f not in flags]
+        for k, v in more_kwargs.items():
+            kwargs.setdefault(k, v)
+        variadic = variadic or more_variadic
+    return flags, kwargs, variadic
+
+
 def signatures(definitions):
-    """The entry for additional_commands of each definition."""
-    own = {name: own_signature(d) for name, d in definitions.items()}
+    """The entry for additional_commands of each name."""
+    own = {name: combined_signature(v) for name, v in definitions.items()}
 
     def keywords(name, seen):
         """The flags and keywords of a function, with those of the functions
         that it passes ${ARGN} on to."""
         flags, kwargs, _ = own[name]
         flags, kwargs = list(flags), dict(kwargs)
-        for statement in definitions[name].body:
+        body = [s for d in definitions[name] for s in d.body]
+        for statement in body:
             callee = statement.get_funname().lower()
             if callee in definitions and callee not in seen and any(
                 "${ARGN}" in a for a in arguments(statement)
@@ -278,7 +315,7 @@ def signatures(definitions):
     result = {}
     for name in sorted(definitions):
         flags, kwargs = keywords(name, {name})
-        n = len(definitions[name].params)
+        n = max(len(d.params) for d in definitions[name])
         nargs = (f"{n}+" if n else "*") if own[name][2] else n
         entry = {"pargs": {"nargs": nargs}}
         if flags:
@@ -353,17 +390,27 @@ def update(config_path, listed, wanted, missing, lacking, stale):
     end = text.index("\n  }\n", start)
     body = text[start:end]
 
-    # the text of each entry: from its name, at an indentation of 4, to the
-    # next one
-    heads = list(re.finditer(r"^    '([A-Za-z_0-9]+)'\s*:", body, re.M))
+    # the text of each entry: from its name, in single or double quotes at an
+    # indentation of 3 or 4 (pprint's and the hand-written one), to the next one.
+    # The keys inside the entries are indented more.
+    heads = list(re.finditer(
+        r"^ {3,4}(['\"])([A-Za-z_0-9]+)\1\s*:", body, re.M))
     spans = {}
     for i, head in enumerate(heads):
         stop = heads[i + 1].start() if i + 1 != len(heads) else len(body)
-        spans[head.group(1)] = body[head.start():stop].rstrip().rstrip(",")
+        spans[head.group(2)] = body[head.start():stop].rstrip().rstrip(",")
+
+    # an entry whose text isn't found would be lost in the rewrite
+    unfound = sorted(name for name in listed if name not in spans)
+    if unfound:
+        raise SystemExit(
+            f"{config_path}: can't find the text of the entries "
+            f"{', '.join(unfound)}; nothing is changed"
+        )
 
     out = []
     for head in heads:
-        name = head.group(1)
+        name = head.group(2)
         if name in stale:
             continue
         if name not in lacking:
@@ -416,11 +463,12 @@ def main():
     # (HPXMacros.cmake.in): their functions are used by the projects that use
     # HPX
     paths = subprocess.run(
-        ["git", "-C", args.root, "ls-files", "--cached", "--others",
+        ["git", "-C", args.root, "ls-files", "-z", "--cached", "--others",
          "--exclude-standard", "--", "*.cmake", "*.cmake.in",
          "CMakeLists.txt", "*/CMakeLists.txt"],
         capture_output=True, text=True, check=True,
-    ).stdout.split()
+    ).stdout.split("\0")
+    paths = [p for p in paths if p]
 
     definitions = find_definitions(args.root, paths)
     wanted = signatures(definitions)
@@ -428,7 +476,7 @@ def main():
     missing, lacking, stale = compare(listed, wanted)
 
     for name in missing:
-        print(f"no entry for {name} ({definitions[name].path})")
+        print(f"no entry for {name} ({definitions[name][0].path})")
     for name, (flags, kwargs) in lacking.items():
         print(f"{name} lacks {', '.join(flags + sorted(kwargs))}")
     for name in stale:

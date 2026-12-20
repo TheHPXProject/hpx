@@ -213,6 +213,13 @@ with section("parse"):
   # with 'python3 tools/cmake_format_commands.py --check', and the same
   # script without --check adds what is missing.
   additional_commands = {
+    'add_hpx_compile_test': {'pargs': {'nargs': '2+',
+                                       'flags': ['FAILURE_EXPECTED', 'NOLIBS', 'OBJECT']},
+                             'kwargs': {'SOURCE_ROOT': 1,
+                                        'FOLDER': 1,
+                                        'SOURCES': '+',
+                                        'COMPONENT_DEPENDENCIES': '+',
+                                        'DEPENDENCIES': '+'}},
     'add_hpx_compile_test_target_dependencies': {
                               'kwargs': { 'COMPONENT_DEPENDENCIES': '+',
                                           'DEPENDENCIES': '+',
@@ -1198,14 +1205,7 @@ with section("parse"):
     'hpx_setup_ucx': {'pargs': {'nargs': 0}},
     'perftest_log': {'pargs': {'nargs': '*'}},
     'target_architecture': {'pargs': {'nargs': 1}},
-    'write_ctest_submission_results': {'pargs': {'nargs': 0}},
-    'add_hpx_compile_test': {'pargs': {'nargs': '2+',
-                                       'flags': ['FAILURE_EXPECTED', 'NOLIBS', 'OBJECT']},
-                             'kwargs': {'SOURCE_ROOT': 1,
-                                        'FOLDER': 1,
-                                        'SOURCES': '+',
-                                        'COMPONENT_DEPENDENCIES': '+',
-                                        'DEPENDENCIES': '+'}}
+    'write_ctest_submission_results': {'pargs': {'nargs': 0}}
   }
 
   # Specify property tags.
