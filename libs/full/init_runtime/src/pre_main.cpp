@@ -10,6 +10,7 @@
 #if defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
 
 #include <hpx/modules/agas.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/collectives.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/datastructures.hpp>
@@ -161,6 +162,33 @@ namespace hpx::detail {
         lbt_ << "(3rd stage) pre_main: registered message handlers";
     }
 #endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // A locality launched by another one (for instance by
+    // hpx::components::process::launch_connecting_locality) is given a name in
+    // HPX_ON_STARTUP_WAIT_ON_LATCH (hpx.on_startup.wait_on_latch). Once it has
+    // started, it sends its id to the promise the launching locality has
+    // registered under that name, which tells the launcher that it runs and
+    // which locality it is, in one step. (The names stem from the latch that
+    // was used before, which carried no id.)
+    static void report_startup(std::string const& name)
+    {
+        lbt_ << "(6th stage) pre_main: about to report startup to: " << name;
+
+        // The launcher registers the name once it has started this process,
+        // possibly only after this locality looks for it: wait for it.
+        hpx::id_type const startup =
+            agas::on_symbol_namespace_event(name, true).get();
+
+        // Send this locality's id and wait for it to be delivered, so that a
+        // failure is reported here. (The launcher's promise holds an
+        // hpx::id_type, sent as such.)
+        using set_value_action = lcos::base_lco_with_value<hpx::id_type,
+            hpx::id_type>::set_value_action;
+        hpx::async(set_value_action(), startup, hpx::find_here()).get();
+
+        lbt_ << "(6th stage) pre_main: reported startup to: " << name;
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     // Implements second and third stage bootstrapping.
@@ -398,23 +426,13 @@ namespace hpx::detail {
             return exit_code;
         }
 
-        // Connect back to given latch if specified
-        std::string connect_back_to(
-            get_config_entry("hpx.on_startup.wait_on_latch", ""));
-        if (!connect_back_to.empty())
+        // Report this locality's id to the locality that launched it, if
+        // asked to (see hpx::components::process::wait_on_latch)
+        if (std::string const name =
+                get_config_entry("hpx.on_startup.wait_on_latch", "");
+            !name.empty())
         {
-            lbt_ << "(6th stage) runtime::run_helper: about to "
-                    "synchronize with latch: "
-                 << connect_back_to;
-
-            // inform launching process that this locality is up and running
-            hpx::distributed::latch l;
-            l.connect_to(connect_back_to);
-            l.arrive_and_wait();
-
-            lbt_ << "(6th stage) runtime::run_helper: "
-                    "synchronized with latch: "
-                 << connect_back_to;
+            report_startup(name);
         }
 
         return 0;

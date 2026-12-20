@@ -11,6 +11,7 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -139,6 +140,9 @@ void tree_boot(std::uint64_t count, std::uint64_t grain_size,
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// set by the dummy thread once it got the terminate request
+std::atomic<bool> dummy_thread_done(false);
+
 void test_dummy_thread(std::uint64_t futures)
 {
     std::uint64_t woken = 0, signaled = 0, timed_out = 0;
@@ -165,6 +169,9 @@ void test_dummy_thread(std::uint64_t futures)
             std::cout << "woken:     " << woken << "/" << (futures * 2) << "\n"
                       << "signaled:  " << signaled << "/" << futures << "\n"
                       << "timed out: " << timed_out << "/0\n";
+
+            // relaxed: see hpx_main
+            dummy_thread_done.store(true, std::memory_order_relaxed);
             return;
         }
     }
@@ -188,9 +195,26 @@ int hpx_main(variables_map& vm)
         tree_boot(futures, grain_size, prefix,
             reinterpret_cast<std::uint64_t>(thread.get().get()));
 
-        set_thread_state(thread.noref(),
-            hpx::threads::thread_schedule_state::pending,
-            hpx::threads::thread_restart_state::terminate);
+        // A request for the state a thread is already in does nothing: the
+        // terminate request is lost if the thread is still pending from one
+        // of the requests above (it may not have run yet). A request for a
+        // thread that is running is carried out later by a helper task
+        // nothing waits for, so the requests above may also arrive after the
+        // terminate request. Repeat the terminate request whenever the thread
+        // is suspended until it has terminated.
+        //
+        // relaxed: only the flag itself is read, nothing it would publish
+        while (!dummy_thread_done.load(std::memory_order_relaxed))
+        {
+            if (hpx::threads::get_thread_state(thread.noref()).state() ==
+                hpx::threads::thread_schedule_state::suspended)
+            {
+                set_thread_state(thread.noref(),
+                    hpx::threads::thread_schedule_state::pending,
+                    hpx::threads::thread_restart_state::terminate);
+            }
+            hpx::this_thread::yield();
+        }
     }
 
     hpx::finalize();
