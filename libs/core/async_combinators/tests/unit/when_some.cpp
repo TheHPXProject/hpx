@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <forward_list>
 #include <list>
 #include <memory>
@@ -465,7 +466,7 @@ void test_when_some_concurrent_completion()
                 promises[i].set_value();
             }
 
-            hpx::latch start(count - ready + 1);
+            hpx::latch start(static_cast<std::ptrdiff_t>(count - ready + 1));
             std::vector<hpx::future<void>> producers;
             for (std::size_t i = ready; i < count; ++i)
             {
