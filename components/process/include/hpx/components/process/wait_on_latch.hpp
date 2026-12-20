@@ -116,6 +116,66 @@ namespace hpx::components::process {
 
             bool keep_ = false;
         };
+
+        // An initializer of the launcher that starts a new locality on
+        // another host (see launch_connecting_locality with on_host): once
+        // the launcher runs, the name is kept until the id arrives (see
+        // startup_name::keep). The locality may connect even if the launch
+        // fails after that, for instance because a later initializer throws
+        // from its on_fork_success: the executor ends the launcher then, but
+        // that doesn't always end the program on the other host. A launcher
+        // that couldn't be started never runs a program, so the name is
+        // released then, as usual. The executor calls on_fork_success in the
+        // order of the initializers, so this one comes after throw_on_error
+        // (which fails the launch there if the launcher couldn't be run: on
+        // POSIX on_fork_success runs also if execve has failed), and before
+        // the caller's initializers.
+        //
+        // The name isn't sent: the launcher always runs on this locality (it
+        // is started with hpx::find_here()), and the copies of this
+        // initializer share it.
+        class keep_startup_name
+#if defined(HPX_WINDOWS)
+          : public hpx::process::windows::initializers::initializer_base
+#else
+          : public hpx::process::posix::initializers::initializer_base
+#endif
+        {
+        public:
+            // for serialization only
+            keep_startup_name() = default;
+
+            explicit keep_startup_name(
+                std::shared_ptr<startup_name> startup) noexcept
+              : startup_(HPX_MOVE(startup))
+            {
+            }
+
+#if defined(HPX_WINDOWS)
+            template <typename WindowsExecutor>
+            void on_CreateProcess_success(WindowsExecutor&) const noexcept
+#else
+            template <typename PosixExecutor>
+            void on_fork_success(PosixExecutor&) const noexcept
+#endif
+            {
+                if (startup_)
+                {
+                    startup_->keep();
+                }
+            }
+
+        private:
+            friend class hpx::serialization::access;
+
+            // (nothing is sent, see above)
+            template <typename Archive>
+            void serialize(Archive&, unsigned)
+            {
+            }
+
+            std::shared_ptr<startup_name> startup_;
+        };
     }    // namespace detail
 
     /// An initializer of \a hpx::components::process::execute that waits,
@@ -171,7 +231,8 @@ namespace hpx::components::process {
             // runs whose launch couldn't get the name (it could send its id
             // to the launch that has it). The name is released again when the
             // last copy of this initializer goes away, if the process didn't
-            // start or the id didn't arrive.
+            // start or the id didn't arrive, and when the launch fails (see
+            // on_launch_error).
             //
             // A name held from an earlier launch with this initializer that
             // failed before its process was started is released first, so
@@ -179,6 +240,11 @@ namespace hpx::components::process {
             // copy of this initializer holds it as well: an initializer is
             // meant for one launch at a time.)
             startup_.reset();
+
+            // The id of an earlier launch with this initializer isn't the one
+            // of this launch: if this one fails, locality() is invalid.
+            locality_ = hpx::invalid_id;
+
             startup_ = std::make_shared<detail::startup_name>(connect_to_);
         }
 
@@ -202,6 +268,22 @@ namespace hpx::components::process {
             // Wait for the newly launched HPX locality to connect back here
             // and to send its id.
             locality_ = startup_->locality().get();
+        }
+
+        /// Called by the executor if the launch has failed: releases the
+        /// name, so that another launch can use it right away, also with
+        /// another initializer, while the caller still holds this one.
+#if defined(HPX_WINDOWS)
+        template <typename WindowsExecutor>
+        void on_launch_error(WindowsExecutor&) const noexcept
+#else
+        template <typename PosixExecutor>
+        void on_launch_error(PosixExecutor&) const noexcept
+#endif
+        {
+            // (the destructor of startup_name releases the name if this was
+            // the last copy holding it; it doesn't throw)
+            startup_.reset();
         }
 
         /// The id of the locality that was started, \a hpx::invalid_id
