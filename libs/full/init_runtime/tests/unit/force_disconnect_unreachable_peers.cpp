@@ -145,6 +145,10 @@ namespace {
             process::detail::prepare_connecting_locality(
                 fs::to_string(exe), {"--hpx:threads=1"}, {}, spawn_id);
 
+        // The name the worker sends its id to is held from before the worker
+        // starts, as launch_connecting_locality does (see startup_name).
+        process::detail::startup_name startup(launch.latch);
+
         // clang-format off
         process::child worker = process::execute(hpx::find_here(),
             process::run_exe(launch.executable),
@@ -158,9 +162,9 @@ namespace {
 
         // On a thread of its own, so that the wait can be bounded. On timeout
         // the thread that waits is abandoned: the process ends right away.
-        hpx::future<process::child> connected = hpx::async([&worker, &launch] {
+        hpx::future<process::child> connected = hpx::async([&worker, &startup] {
             return process::detail::wait_for_connecting_locality(
-                worker, launch.latch);
+                worker, startup);
         });
         if (connected.wait_for(disconnect_deadline) !=
             hpx::future_status::ready)

@@ -86,15 +86,26 @@ namespace hpx::components::process {
         /// The id of the locality the child process runs, if it was started
         /// as a new locality of this application, by
         /// \a launch_connecting_locality or with the initializer
-        /// \a wait_on_latch. It is known once the child was returned by these
-        /// (which wait until the locality has connected), and it stays the
-        /// same, also after the locality has disconnected or exited.
+        /// \a wait_on_latch. Once known, it stays the same, also after the
+        /// locality has disconnected or exited.
         ///
-        /// \returns A future of the id of the locality, of
-        ///          \a hpx::invalid_id if the child process wasn't started as
-        ///          a locality (as by a plain \a execute). It becomes ready
-        ///          once the child component has answered, which doesn't
-        ///          wait for anything (the id is known already):
+        /// \returns A future of the id of the locality. What it holds
+        ///          depends on how the child was started:
+        ///          - by \a launch_connecting_locality without a launch
+        ///            policy, or with \a wait_on_latch, which wait until the
+        ///            locality has connected: the id, known already when the
+        ///            child is returned (the future becomes ready once the
+        ///            child component has answered);
+        ///          - by \a launch_connecting_locality with
+        ///            \a hpx::launch::async, which returns before the locality
+        ///            has connected: the future may still be pending, it
+        ///            becomes ready with the id once the locality has
+        ///            connected, and fails with \a hpx::error::network_error
+        ///            if the process (or the launcher that started it on
+        ///            another host) ended before;
+        ///          - by a plain \a execute (not a locality):
+        ///            \a hpx::invalid_id.
+        ///
         ///          \c locality().get() or \c locality(hpx::launch::sync) is
         ///          the id.
         hpx::future<hpx::id_type> locality() const
@@ -109,10 +120,16 @@ namespace hpx::components::process {
         }
 
         /// The id of the locality the child process runs, as
-        /// \a locality() has it, blocking until it was received.
+        /// \a locality() has it, blocking until it was received (for a child
+        /// launched with \a hpx::launch::async, until the locality has
+        /// connected).
         ///
         /// \returns The id of the locality, \a hpx::invalid_id if the child
         ///          process wasn't started as a locality.
+        ///
+        /// \throws hpx::exception with \a hpx::error::network_error if the
+        ///         child was launched with \a hpx::launch::async and the
+        ///         process ended before the locality has connected.
         hpx::id_type locality(launch::sync_policy) const
         {
             return locality().get();

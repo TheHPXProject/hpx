@@ -49,6 +49,10 @@ namespace hpx::agas::detail {
     HPX_CXX_EXPORT extern HPX_EXPORT future<hpx::id_type> (
         *unregister_name_async)(std::string const& name);
 
+    HPX_CXX_EXPORT extern HPX_EXPORT future<bool> (
+        *unregister_name_if_equals_async)(
+        std::string const& name, hpx::id_type const& expected);
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT extern HPX_EXPORT hpx::id_type (*resolve_name)(
         std::string const& name, error_code& ec);
