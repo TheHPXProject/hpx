@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -130,7 +130,17 @@ namespace hpx::agas {
         /// What this instance knows about one locality.
         struct resolved_locality
         {
-            parcelset::endpoints_type endpoints;
+            /// The endpoints of the locality, if known (null or empty
+            /// otherwise).
+            ///
+            /// They are shared with the callers of resolve_locality(), which
+            /// keep them alive on their own: the entry itself is erased once
+            /// the locality is unregistered or disconnected, which may happen
+            /// concurrently with their use (a reference into the entry would
+            /// dangle). The map they point to is never modified, an entry
+            /// that gets other endpoints gets a new one instead, so they can
+            /// be read without holding resolved_localities_mtx_.
+            std::shared_ptr<parcelset::endpoints_type const> endpoints;
             resolved_locality_state state;
         };
 
@@ -174,7 +184,9 @@ namespace hpx::agas {
         }
 
         void set_local_locality(naming::gid_type const& g);
-        void register_console(parcelset::endpoints_type const& eps);
+        /// Record the endpoints of the console (the root locality). They
+        /// are taken by value and moved into the cache.
+        void register_console(parcelset::endpoints_type eps);
 
         bool is_bootstrap() const
         {
@@ -334,14 +346,21 @@ namespace hpx::agas {
 
     public:
         /// \brief Add a locality to the runtime.
-        bool register_locality(parcelset::endpoints_type const& endpoints,
+        ///
+        /// The endpoints are taken by value and moved into the cache.
+        bool register_locality(parcelset::endpoints_type endpoints,
             naming::gid_type& prefix, std::uint32_t num_threads,
             bool is_connecting, error_code& ec = throws);
 
         /// \brief Resolve a locality to its prefix.
         ///
-        /// \returns Returns an empty vector if the locality is not registered.
-        parcelset::endpoints_type const& resolve_locality(
+        /// \returns Returns the endpoints of the locality, or nullptr if it
+        ///          can't be resolved (the error is reported through \a ec).
+        ///          They are shared with the cache entry, which may be erased
+        ///          concurrently once the locality is disconnected: the
+        ///          returned pointer keeps them alive. The endpoints are never
+        ///          modified once they are returned.
+        std::shared_ptr<parcelset::endpoints_type const> resolve_locality(
             naming::gid_type const& gid, error_code& ec = throws);
 
         bool has_resolved_locality(naming::gid_type const& gid) const;
@@ -1314,8 +1333,9 @@ namespace hpx::agas {
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 
-        // Pre-cache locality endpoints in hosted locality namespace
-        void pre_cache_endpoints(std::vector<parcelset::endpoints_type> const&);
+        // Pre-cache locality endpoints in hosted locality namespace. The
+        // endpoints are taken by value and moved into the cache.
+        void pre_cache_endpoints(std::vector<parcelset::endpoints_type>);
     };
     /// \endcond
 }    // namespace hpx::agas

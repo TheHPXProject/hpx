@@ -1053,13 +1053,20 @@ namespace hpx::components::server {
         // that is removed (not by those of this locality, which may be any
         // locality calling hpx::force_disconnect): resolve them while the
         // locality is still registered. If that fails, the caches keep its
-        // entries, but it is still recorded as disconnected.
-        parcelset::endpoints_type endpoints;
+        // entries, but it is still recorded as disconnected (the endpoints
+        // are null then, and empty ones are used below).
+        //
+        // The shared pointer keeps the endpoints alive while the locality's
+        // cache entry is erased below.
+        std::shared_ptr<parcelset::endpoints_type const> resolved_endpoints;
         {
             error_code resolve_ec(throwmode::lightweight);
-            endpoints =
+            resolved_endpoints =
                 agas_client.resolve_locality(locality.get_gid(), resolve_ec);
         }
+        static parcelset::endpoints_type const no_endpoints;
+        parcelset::endpoints_type const& endpoints =
+            resolved_endpoints ? *resolved_endpoints : no_endpoints;
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
         // try to inform the locality that it has been disconnected (ignore any

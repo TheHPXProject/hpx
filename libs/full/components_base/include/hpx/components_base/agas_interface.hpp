@@ -21,6 +21,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -123,8 +124,12 @@ namespace hpx::agas {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    HPX_CXX_EXPORT HPX_EXPORT parcelset::endpoints_type const& resolve_locality(
-        naming::gid_type const& gid, error_code& ec = throws);
+    /// Return the endpoints of the given locality, or nullptr if it can't be
+    /// resolved (the error is reported through \a ec). The endpoints are
+    /// shared with the AGAS cache, whose entry may be erased concurrently
+    /// once the locality disconnects: the returned pointer keeps them alive.
+    HPX_CXX_EXPORT HPX_EXPORT std::shared_ptr<parcelset::endpoints_type const>
+    resolve_locality(naming::gid_type const& gid, error_code& ec = throws);
 
     HPX_CXX_EXPORT HPX_EXPORT void remove_resolved_locality(
         naming::gid_type const& gid);

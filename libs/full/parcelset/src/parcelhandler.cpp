@@ -213,9 +213,11 @@ namespace hpx::parcelset {
             }
 
             hpx::error_code ec1(hpx::throwmode::lightweight);
-            endpoints_type const& dest_endpoints =
+            // null if the locality can't be resolved anymore
+            std::shared_ptr<endpoints_type const> const dest_endpoints =
                 agas::resolve_locality(dest, ec1);
-            if (hpx::tolerate_node_faults() && dest_endpoints.empty())
+            if (hpx::tolerate_node_faults() &&
+                (!dest_endpoints || dest_endpoints->empty()))
             {
                 return true;
             }
@@ -831,7 +833,16 @@ namespace hpx::parcelset {
             removed = destinations_removed_;
         }
 
-        endpoints_type const& dest_endpoints = agas::resolve_locality(dest_gid);
+        // The endpoints are held through a shared pointer: the AGAS cache
+        // entry they come from may be erased concurrently once the
+        // destination disconnects. resolve_locality throws if the locality
+        // can't be resolved, a null result is treated as no endpoints anyway
+        // (and reported below as no usable parcelport).
+        std::shared_ptr<endpoints_type const> const dest_endpoints_ptr =
+            agas::resolve_locality(dest_gid);
+        static endpoints_type const no_endpoints;
+        endpoints_type const& dest_endpoints =
+            dest_endpoints_ptr ? *dest_endpoints_ptr : no_endpoints;
 
         // what the destination's endpoints can do, for the device conduit
         detail::record_destination_capabilities(id, dest_endpoints);
