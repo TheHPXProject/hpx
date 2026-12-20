@@ -197,6 +197,12 @@ namespace {
         // not-yet-started locality.
         hpx::id_type const& here = hpx::find_here();
 
+        // Create the registry before accepting observers and joins again
+        // below: its construction may throw, before the rollback below is in
+        // place, and would leave them accepted then. Nobody can join it before
+        // its name is registered anyway.
+        auto local_registry = hpx::supervision::registry(here);
+
         // A finalize() before refused new observers and joins, accept them
         // again. Before the discovery below, which joins the peers found.
         // Remember whether they were refused: if this initialization fails,
@@ -209,8 +215,6 @@ namespace {
             hpx::supervision::get_supervision_manager().refuse_new_observers(
                 false, ec);
         }
-
-        auto local_registry = hpx::supervision::registry(here);
 
         hpx::detail::try_catch_exception_ptr(
             [&]() {
