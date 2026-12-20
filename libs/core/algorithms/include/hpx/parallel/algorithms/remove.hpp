@@ -330,8 +330,6 @@ namespace hpx::parallel {
                 using zip_iterator = hpx::util::zip_iterator<Iter, bool*>;
                 using algorithm_result =
                     util::detail::algorithm_result<ExPolicy, Result>;
-                using difference_type =
-                    typename std::iterator_traits<Iter>::difference_type;
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
