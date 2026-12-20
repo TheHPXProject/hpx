@@ -346,12 +346,13 @@ void test_unwrap_containers_without_futures(FutureProvider&& futurize)
     {
         std::vector<std::string> in{"a", "b"};
         std::vector<std::string> res = unwrap(in);
-        HPX_TEST(res == in);
+        HPX_TEST((res == std::vector<std::string>{"a", "b"}));
+        HPX_TEST((in == std::vector<std::string>{"a", "b"}));
     }
     {
         std::vector<std::string> const in{"a", "b"};
         std::vector<std::string> res = unwrap(in);
-        HPX_TEST(res == in);
+        HPX_TEST((res == std::vector<std::string>{"a", "b"}));
     }
     {
         std::vector<std::deque<int>> res =
