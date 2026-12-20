@@ -925,6 +925,12 @@ namespace hpx {
     ///         future is not ready before \a timeout elapses (unless \a ec is
     ///         supplied, in which case the error is stored in \a ec).
     ///
+    /// \note The timeout bounds the wait for a value computed elsewhere. A
+    ///       future created with \a hpx::launch::deferred computes its value
+    ///       on the calling thread, when it is waited for, and that work can't
+    ///       be interrupted: it runs to its end first, and the timeout applies
+    ///       only to what is left to wait for afterwards.
+    ///
     /// \return The value held by the future, as returned by \a f.get().
     HPX_CXX_CORE_EXPORT template <typename T>
     decltype(auto) wait_or_handle_timeout(hpx::future<T>&& f,
