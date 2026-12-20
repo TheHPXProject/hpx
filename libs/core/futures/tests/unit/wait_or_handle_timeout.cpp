@@ -103,6 +103,43 @@ void test_exceptional_error_code()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A named future passed with HPX_MOVE is consumed also if the wait times out,
+// whether the timeout is reported through an error_code or thrown
+void test_timeout_consumes_named_future()
+{
+    {
+        hpx::promise<int> p;
+        hpx::future<int> f = p.get_future();
+        hpx::error_code ec(hpx::throwmode::lightweight);
+
+        [[maybe_unused]] int const result = hpx::wait_or_handle_timeout(
+            HPX_MOVE(f), "test_timeout_consumes_named_future", 50ms, ec);
+        HPX_TEST(ec);
+        HPX_TEST(!f.valid());    // NOLINT(bugprone-use-after-move)
+
+        p.set_value(0);
+    }
+
+    {
+        hpx::promise<int> p;
+        hpx::future<int> f = p.get_future();
+        try
+        {
+            hpx::wait_or_handle_timeout(
+                HPX_MOVE(f), "test_timeout_consumes_named_future", 50ms);
+            HPX_TEST(false);
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (hpx::exception const&)
+        {
+            // expected, see test_timeout_throws()
+        }
+        HPX_TEST(!f.valid());    // NOLINT(bugprone-use-after-move)
+
+        p.set_value(0);
+    }
+}
+
 int hpx_main()
 {
     test_ready();
@@ -111,6 +148,7 @@ int hpx_main()
     test_timeout_error_code<std::string>();
     test_timeout_error_code<void>();
     test_exceptional_error_code();
+    test_timeout_consumes_named_future();
 
     return hpx::local::finalize();
 }

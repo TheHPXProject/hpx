@@ -932,7 +932,12 @@ namespace hpx {
         hpx::chrono::steady_duration const& timeout = hpx::get_future_timeout(),
         hpx::error_code& ec = hpx::throws)
     {
-        if (f.wait_for(timeout, ec) == hpx::future_status::timeout)
+        // Binding f to the rvalue reference doesn't move from it: take it
+        // over, so that the future is consumed on every path, as documented,
+        // also if the wait times out or fails.
+        hpx::future<T> local = HPX_MOVE(f);
+
+        if (local.wait_for(timeout, ec) == hpx::future_status::timeout)
         {
             HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out, function_name,
                 "future.wait_for timed out");
@@ -946,7 +951,7 @@ namespace hpx {
         {
             return lcos::detail::future_value<T>::get_default();
         }
-        return f.get(ec);
+        return local.get(ec);
     }
 
     /// \brief Overload of \a wait_or_handle_timeout that derives the reported
