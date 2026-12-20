@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -36,9 +36,11 @@ namespace hpx::agas::detail::impl {
 
     ///////////////////////////////////////////////////////////////////////////
     bool register_name(
-        std::string const& name, naming::gid_type const& gid, error_code&)
+        std::string const& name, naming::gid_type const& gid, error_code& ec)
     {
-        return naming::get_agas_client().register_name(name, gid);
+        // report errors (for instance, a timed out request to a remote
+        // symbol namespace) through ec, if given
+        return naming::get_agas_client().register_name(name, gid, ec);
     }
 
     future<bool> register_name_async(
@@ -54,7 +56,25 @@ namespace hpx::agas::detail::impl {
         {
             return naming::get_agas_client().register_name(name, id);
         }
-        return register_name_async(name, id).get(ec);
+
+        // Use the asynchronous version to report all errors through ec. As
+        // for the synchronous version, don't wait for the (possibly remote)
+        // symbol namespace for longer than the AGAS RPC timeout. The future
+        // is ready right away if the name is handled locally.
+        hpx::future<bool> f = register_name_async(name, id);
+        if (f.wait_for(hpx::agas::get_rpc_timeout(), ec) ==
+            hpx::future_status::timeout)
+        {
+            HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out,
+                "hpx::agas::register_name", "future.wait_for timed out");
+            return false;
+        }
+
+        if (ec)
+        {
+            return false;
+        }
+        return f.get(ec);
     }
 
     ///////////////////////////////////////////////////////////////////////////
