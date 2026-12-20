@@ -31,6 +31,7 @@
 #include <hpx/runtime_distributed/detail/dijkstra_termination_token.hpp>
 #include <hpx/runtime_distributed/find_here.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -202,9 +203,17 @@ namespace hpx::components::server {
         // (\a ring, see detail::dijkstra_make_ring()). A token of a probe a
         // locality has already seen (a duplicate, e.g. of a send that timed
         // out but was delivered anyway) or of an earlier probe is dropped.
+        //
+        // It also carries the time limit for handing it on in this probe
+        // (\a send_timeout_ms, in milliseconds, chosen by the initiator, see
+        // detail::dijkstra_extended_send_timeout()), and whether a locality
+        // it passed was black because one of its token sends had timed out
+        // (\a send_timed_out, see dijkstra_send_timed_out_), so that the
+        // initiator can grow that limit for its next probe.
         void dijkstra_termination(std::uint32_t initiating_locality_id,
             std::uint64_t probe, std::vector<std::uint32_t> const& ring,
-            bool dijkstra_token);
+            std::int64_t send_timeout_ms, bool dijkstra_token,
+            bool send_timed_out);
 #endif
 
         ///////////////////////////////////////////////////////////////////////
@@ -306,6 +315,16 @@ namespace hpx::components::server {
 
         /// \brief Check the settings of this locality's termination
         ///        detection, i.e. hpx.termination_detection.send_timeout.
+        ///
+        /// The setting is the time limit the termination detection starts
+        /// with for handing its token to another locality. It is optional:
+        /// if it is not set (empty), the limit starts at
+        /// hpx.agas.rpc_timeout / 16 instead. Either way, the limit doubles
+        /// after every probe in which a token send timed out, up to
+        /// hpx.agas.rpc_timeout (or the starting value, if that is larger),
+        /// and goes back to the starting value after two probes in a row
+        /// without one (see detail::dijkstra_extended_send_timeout() and
+        /// detail::dijkstra_count_send_timeouts()).
         ///
         /// The settings are used only when the application shuts down, after
         /// the root locality has committed to the shutdown already: an
@@ -413,10 +432,16 @@ namespace hpx::components::server {
         std::size_t dijkstra_termination_detection();
 
 #if defined(HPX_HAVE_NETWORKING)
+        // Hands the token to the given locality, waiting at most
+        // \a send_timeout for the send to complete. Reports a send that
+        // didn't complete in time as detail::dijkstra_send_result::timed_out.
         detail::dijkstra_send_result send_dijkstra_termination_token(
             std::uint32_t target_locality_id,
             std::uint32_t initiating_locality_id, std::uint64_t probe,
-            std::vector<std::uint32_t> const& ring, bool dijkstra_token);
+            std::vector<std::uint32_t> const& ring,
+            std::chrono::milliseconds send_timeout, bool dijkstra_token,
+            bool send_timed_out);
+
 #endif
 
     private:
@@ -457,6 +482,22 @@ namespace hpx::components::server {
         // locality has forwarded. A token whose probe number is not higher is
         // a duplicate or belongs to an earlier probe, and is dropped.
         std::atomic<std::uint64_t> dijkstra_forwarded_probe_ = 0;
+
+        // Whether this locality is black (see dijkstra_color_) because one
+        // of its token sends timed out. It goes along with the color: it is
+        // taken together with it when the token is handed on, and reported
+        // with the token then (see send_dijkstra_termination_token()). A
+        // timed-out send makes the probe it belongs to unsuccessful, and,
+        // through the color it leaves behind, the next probe that passes
+        // this locality as well, even if that probe's sends complete in
+        // time. The report keeps the initiator from taking such a probe for
+        // one without a timed-out send (see
+        // detail::dijkstra_count_send_timeouts()).
+        //
+        // On the initiator, it also records that the token of the awaited
+        // probe came back with such a report; the initiator clears it at the
+        // start of every probe, along with its color.
+        std::atomic<bool> dijkstra_send_timed_out_ = false;
 #endif
 
         plugin_map_mutex_type p_mtx_;

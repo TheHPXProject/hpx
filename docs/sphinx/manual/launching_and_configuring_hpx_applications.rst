@@ -1947,7 +1947,7 @@ The ``hpx.termination_detection`` configuration section
 .. code-block:: ini
 
    [hpx.termination_detection]
-   send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:10000}
+   send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:}
 
 .. _ini_hpx_termination_detection:
 
@@ -1956,27 +1956,33 @@ The ``hpx.termination_detection`` configuration section
    * * Property
      * Description
    * * ``hpx.termination_detection.send_timeout``
-     * This property specifies the time limit (in milliseconds) for handing
-       the token of the distributed termination detection, which runs when
-       the runtime shuts down, to another locality. A send that doesn't
-       complete in time counts as failed, and the token is handed to the next
-       locality instead. Not all parcelports report a failed send, so without
-       a limit the termination detection could wait for a locality that is
-       gone. As the locality may only be slow, such a probe is unsuccessful,
-       and termination detection asks the locality again in its next probe.
-       The same holds for a send that fails for any reason other than the
-       locality being gone (disconnected, or no longer known to :term:`AGAS`).
+     * This property specifies the time limit (in milliseconds) the
+       distributed termination detection, which runs when the runtime shuts
+       down, starts with for handing its token to another locality. A send
+       that doesn't complete in time counts as failed, and the token is
+       handed to the next locality instead. Not all parcelports report a
+       failed send, so without a limit the termination detection could wait
+       for a locality that is gone. As the locality may only be slow, such a
+       probe is unsuccessful, and termination detection asks the locality
+       again in its next probe. The same holds for a send that fails for any
+       reason other than the locality being gone (disconnected, or no longer
+       known to :term:`AGAS`). After every probe in which a send timed out,
+       the limit doubles for the next probe, up to the value of
+       ``hpx.agas.rpc_timeout`` (a starting value above that is kept as it
+       is), so that termination detection completes also over links that
+       are consistently slower than the starting value. After two probes in
+       a row without a timed-out send, the limit goes back to its starting
+       value.
        The time the locality that started termination detection waits for its
-       token to come back is derived from this limit as well. With the TCP
-       parcelport, a locality that runs a single worker thread may exceed the
-       limit by one connection attempt to a locality it hasn't talked to yet:
-       the connection is set up on that thread, which nothing else can use
-       until the attempt returns. Valid values are
-       ``1`` to ``86400000``, other values are rejected. Defaults to
-       ``10000`` ms. This property can be configured at
-       startup (e.g., ``--hpx:ini=hpx.termination_detection.send_timeout=val``)
-       or set through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT``
-       environment variable.
+       token to come back is derived from the current limit as well. Valid
+       values are ``1`` to ``86400000``, other values are rejected. By
+       default, the property is not set (empty), and the limit starts at the
+       value of ``hpx.agas.rpc_timeout`` divided by ``16`` (``3750`` ms with
+       the default of ``hpx.agas.rpc_timeout``). This property can be
+       configured at startup (e.g.,
+       ``--hpx:ini=hpx.termination_detection.send_timeout=val``) or set
+       through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT`` environment
+       variable.
 
 The ``hpx.commandline`` configuration section
 .............................................

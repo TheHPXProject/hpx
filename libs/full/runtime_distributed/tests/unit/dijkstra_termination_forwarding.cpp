@@ -26,16 +26,22 @@
 #include <utility>
 #include <vector>
 
+using hpx::components::server::detail::dijkstra_clamp_send_timeout;
 using hpx::components::server::detail::dijkstra_color_after_failed_send;
+using hpx::components::server::detail::dijkstra_count_send_timeouts;
 using hpx::components::server::detail::dijkstra_count_undeliverable_probe;
 using hpx::components::server::detail::dijkstra_destination_gone;
 using hpx::components::server::detail::dijkstra_extended_return_timeout;
+using hpx::components::server::detail::dijkstra_extended_send_timeout;
 using hpx::components::server::detail::dijkstra_forward_token;
+using hpx::components::server::detail::dijkstra_initial_send_timeout;
 using hpx::components::server::detail::dijkstra_make_ring;
 using hpx::components::server::detail::dijkstra_max_return_timeout_doublings;
 using hpx::components::server::detail::dijkstra_max_send_timeout_ms;
 using hpx::components::server::detail::dijkstra_min_send_timeout_ms;
 using hpx::components::server::detail::dijkstra_return_timeout;
+using hpx::components::server::detail::dijkstra_send_timeout_count;
+using hpx::components::server::detail::dijkstra_send_timeout_reset_probes;
 using hpx::components::server::detail::dijkstra_should_reprobe;
 using hpx::components::server::detail::dijkstra_valid_send_timeout;
 
@@ -317,7 +323,7 @@ void test_bound_reached_only_when_nothing_is_reachable()
 //     checked against these limits. A negative value (which an unsigned parse
 //     used to turn into a huge one, and that into a negative duration), zero
 //     (also what a value that doesn't parse yields) and values beyond the
-//     limit are rejected; the default is accepted.
+//     limit are rejected.
 void test_send_timeout_limits()
 {
     HPX_TEST(!dijkstra_valid_send_timeout(-1));
@@ -329,7 +335,7 @@ void test_send_timeout_limits()
     HPX_TEST(!dijkstra_valid_send_timeout(dijkstra_max_send_timeout_ms + 1));
 
     HPX_TEST(dijkstra_valid_send_timeout(dijkstra_min_send_timeout_ms));
-    HPX_TEST(dijkstra_valid_send_timeout(10000));    // the default
+    HPX_TEST(dijkstra_valid_send_timeout(10000));
     HPX_TEST(dijkstra_valid_send_timeout(dijkstra_max_send_timeout_ms));
 
     // The largest accepted value is a valid duration in nanoseconds.
@@ -463,6 +469,209 @@ void test_extended_return_timeout()
     HPX_TEST(dijkstra_extended_return_timeout(max_timeout, 1) == max_timeout);
     HPX_TEST(
         dijkstra_extended_return_timeout(max_timeout / 3, 2) == max_timeout);
+}
+
+// 13b. Without hpx.termination_detection.send_timeout, the send limit starts
+//      at hpx.agas.rpc_timeout / 16, kept within the accepted range of send
+//      limits.
+void test_initial_send_timeout()
+{
+    using std::chrono::milliseconds;
+
+    // the default RPC timeout (60 s) gives 3.75 s
+    HPX_TEST(dijkstra_initial_send_timeout(milliseconds(60000)) ==
+        milliseconds(3750));
+    HPX_TEST(
+        dijkstra_initial_send_timeout(milliseconds(1600)) == milliseconds(100));
+
+    // a very short RPC timeout doesn't lead to a limit below 1 ms, a very
+    // long one not to a limit beyond the largest accepted one
+    HPX_TEST(dijkstra_initial_send_timeout(milliseconds(0)) ==
+        milliseconds(dijkstra_min_send_timeout_ms));
+    HPX_TEST(dijkstra_initial_send_timeout(milliseconds(15)) ==
+        milliseconds(dijkstra_min_send_timeout_ms));
+    HPX_TEST(dijkstra_initial_send_timeout((milliseconds::max) ()) ==
+        milliseconds(dijkstra_max_send_timeout_ms));
+
+    // the cap (the RPC timeout itself) is kept within the same range
+    HPX_TEST(dijkstra_clamp_send_timeout(milliseconds(60000)) ==
+        milliseconds(60000));
+    HPX_TEST(dijkstra_clamp_send_timeout(milliseconds(-5)) ==
+        milliseconds(dijkstra_min_send_timeout_ms));
+    HPX_TEST(dijkstra_clamp_send_timeout((milliseconds::max) ()) ==
+        milliseconds(dijkstra_max_send_timeout_ms));
+}
+
+// 13c. The send limit doubles per probe in a row with a timed-out send, up
+//      to the cap; no such probe (a reset) gives the starting value; a
+//      starting value above the cap is kept; and the doubling doesn't
+//      overflow, however close the cap is to the largest duration.
+void test_extended_send_timeout()
+{
+    using std::chrono::milliseconds;
+    constexpr milliseconds start(3750);
+    constexpr milliseconds cap(60000);
+
+    // reset: no probe with a timed-out send
+    HPX_TEST(dijkstra_extended_send_timeout(start, cap, 0) == start);
+
+    // doubling
+    HPX_TEST(dijkstra_extended_send_timeout(start, cap, 1) == 2 * start);
+    HPX_TEST(dijkstra_extended_send_timeout(start, cap, 2) == 4 * start);
+    HPX_TEST(dijkstra_extended_send_timeout(start, cap, 4) == 16 * start);
+
+    // the cap: 3750 * 32 would exceed it
+    HPX_TEST(dijkstra_extended_send_timeout(start, cap, 5) == cap);
+    HPX_TEST(dijkstra_extended_send_timeout(start, cap, 100) == cap);
+    HPX_TEST(dijkstra_extended_send_timeout(
+                 start, cap, (std::numeric_limits<std::size_t>::max)()) == cap);
+
+    // a limit that reaches the cap exactly
+    HPX_TEST(dijkstra_extended_send_timeout(cap / 4, cap, 2) == cap);
+    HPX_TEST(dijkstra_extended_send_timeout(cap / 4, cap, 3) == cap);
+
+    // a starting value at or above the cap is kept, never shrunk
+    HPX_TEST(dijkstra_extended_send_timeout(cap, cap, 0) == cap);
+    HPX_TEST(dijkstra_extended_send_timeout(cap, cap, 3) == cap);
+    HPX_TEST(dijkstra_extended_send_timeout(2 * cap, cap, 0) == 2 * cap);
+    HPX_TEST(dijkstra_extended_send_timeout(2 * cap, cap, 7) == 2 * cap);
+
+    // no overflow near the largest representable duration
+    constexpr milliseconds huge = (milliseconds::max) ();
+    HPX_TEST(
+        dijkstra_extended_send_timeout(huge / 3, huge, 1) == 2 * (huge / 3));
+    HPX_TEST(dijkstra_extended_send_timeout(huge / 3, huge, 2) == huge);
+    HPX_TEST(dijkstra_extended_send_timeout(milliseconds(1), huge,
+                 (std::numeric_limits<std::size_t>::max)()) == huge);
+
+    // a start value that can't grow (an invalid input) doesn't loop forever
+    HPX_TEST(dijkstra_extended_send_timeout(milliseconds(0), cap, 1000) ==
+        milliseconds(0));
+}
+
+// 13d. The initiator counts the probes with a timed-out send: each one
+//      doubles the send limit once more. The limit goes back to its
+//      starting value only after dijkstra_send_timeout_reset_probes probes
+//      in a row without one, and a probe whose token didn't come back
+//      leaves the count unchanged. Neither number overflows.
+void test_count_send_timeouts()
+{
+    static_assert(dijkstra_send_timeout_reset_probes == 2);
+
+    dijkstra_send_timeout_count count;
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(0));
+
+    // two probes with a timed-out send
+    count = dijkstra_count_send_timeouts(count, true, true);
+    count = dijkstra_count_send_timeouts(count, true, false);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(2));
+
+    // the first probe without one keeps the limit
+    count = dijkstra_count_send_timeouts(count, false, true);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(2));
+    HPX_TEST_EQ(count.probes_without_timeout, static_cast<std::size_t>(1));
+
+    // a probe whose token didn't come back tells neither way
+    count = dijkstra_count_send_timeouts(count, false, false);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(2));
+    HPX_TEST_EQ(count.probes_without_timeout, static_cast<std::size_t>(1));
+
+    // the second one in a row resets it
+    count = dijkstra_count_send_timeouts(count, false, true);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(0));
+
+    // a probe with a timed-out send in between starts the row anew
+    count = dijkstra_count_send_timeouts(count, true, true);
+    count = dijkstra_count_send_timeouts(count, false, true);
+    count = dijkstra_count_send_timeouts(count, true, true);
+    count = dijkstra_count_send_timeouts(count, false, true);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(2));
+    count = dijkstra_count_send_timeouts(count, false, true);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(0));
+
+    // saturation
+    constexpr std::size_t max_count = (std::numeric_limits<std::size_t>::max)();
+    count = dijkstra_count_send_timeouts({max_count, 0}, true, true);
+    HPX_TEST_EQ(count.timed_out_probes, max_count);
+    count = dijkstra_count_send_timeouts({max_count, max_count}, false, true);
+    HPX_TEST_EQ(count.probes_without_timeout, max_count);
+    HPX_TEST_EQ(count.timed_out_probes, static_cast<std::size_t>(0));
+}
+
+// 13e. A link that is consistently slower than the starting send limit no
+//      longer keeps termination detection from ending. This replays the
+//      probes of the initiator over a ring of the initiator and one other
+//      locality, whose send back to the initiator takes 30 ms, with a
+//      starting limit of 20 ms: a timed-out send makes the other locality
+//      black (see dijkstra_color_after_failed_send()), which taints the
+//      next probe as well, with or without a report of the reason.
+void test_send_limit_grows_until_sends_complete()
+{
+    using std::chrono::milliseconds;
+    constexpr milliseconds start(20);
+    constexpr milliseconds cap(60000);
+
+    // Returns the probe that ended termination detection, 0 if none did
+    // within the given number of probes. With report_reason false, the
+    // other locality doesn't report that its color is due to a timed-out
+    // send (as for a lack of passivity caused by the threads still busy
+    // with the timed-out send), the initiator learns only of the timeouts
+    // of the probe itself.
+    auto const run = [&](milliseconds const send_duration,
+                         bool const report_reason,
+                         std::uint64_t const max_probes) -> std::uint64_t {
+        dijkstra_send_timeout_count count;
+
+        // the other locality's color, and whether it is black because of a
+        // timed-out send
+        bool black = false;
+        bool black_timed_out = false;
+
+        for (std::uint64_t probe = 1; probe <= max_probes; ++probe)
+        {
+            milliseconds const limit = dijkstra_extended_send_timeout(
+                start, cap, count.timed_out_probes);
+
+            // the other locality hands on its color (rule 2) and the reason
+            // for it, and whitens (rule 5)
+            bool token_black = black;
+            bool report = report_reason && black_timed_out;
+            black = false;
+            black_timed_out = false;
+
+            if (send_duration > limit)
+            {
+                // The send times out, and so do the retries, which leaves
+                // the locality black (a copy of the token may still be
+                // delivered late, and the initiator learns of the timeout
+                // in this probe in any case).
+                black = dijkstra_color_after_failed_send(black, false);
+                black_timed_out = true;
+                token_black = true;
+                report = true;
+            }
+
+            if (!token_black)
+            {
+                return probe;
+            }
+            count = dijkstra_count_send_timeouts(count, report, true);
+        }
+        return 0;
+    };
+
+    // 20 ms times out, 40 ms completes but carries the color of the
+    // timed-out send, which keeps the limit, and the next probe with 40 ms
+    // (or 80 ms, if the reason was reported) ends termination detection.
+    HPX_TEST_EQ(run(milliseconds(30), true, 1000), std::uint64_t(3));
+    HPX_TEST_EQ(run(milliseconds(30), false, 1000), std::uint64_t(3));
+
+    // A link slower than half the cap still lets termination detection end,
+    // after the limit has reached the cap.
+    HPX_TEST(run(milliseconds(50000), false, 1000) != 0);
+
+    // A send that takes longer than the cap times out every time.
+    HPX_TEST_EQ(run(milliseconds(70000), true, 1000), std::uint64_t(0));
 }
 
 // 14. Probes that reach no other locality count towards the bound only if
@@ -641,6 +850,10 @@ int main()
     test_timed_out_send_makes_the_probe_unsuccessful();
     test_return_timeout();
     test_extended_return_timeout();
+    test_initial_send_timeout();
+    test_extended_send_timeout();
+    test_count_send_timeouts();
+    test_send_limit_grows_until_sends_complete();
     test_skipped_live_locality_is_not_undeliverable();
     test_send_error_to_live_locality();
 

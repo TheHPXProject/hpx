@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -60,10 +61,15 @@ namespace hpx::components::server::detail {
         /// AGAS. It can't do any work anymore, and may be skipped.
         destination_gone,
 
-        /// The send failed for any other reason, or did not complete in
-        /// time. This proves nothing about the destination, which may be
-        /// alive and busy.
-        failed
+        /// The send failed for any other reason. This proves nothing about
+        /// the destination, which may be alive and busy.
+        failed,
+
+        /// The send did not complete within the time limit. Like failed,
+        /// this proves nothing about the destination. It is told apart from
+        /// failed so that the initiator can grow the time limit for the next
+        /// probe (see dijkstra_extended_send_timeout()).
+        timed_out
     };
 
     /// \brief The number of consecutive undeliverable probes after a probe of
@@ -90,7 +96,8 @@ namespace hpx::components::server::detail {
     /// \param reached_other_locality  Whether the probe was handed to a
     ///                                locality other than the initiator.
     /// \param skipped_live_locality   Whether a send of the probe failed with
-    ///                                dijkstra_send_result::failed.
+    ///                                dijkstra_send_result::failed or
+    ///                                dijkstra_send_result::timed_out.
     ///
     /// \return The count after the probe.
     HPX_CXX_EXPORT constexpr std::size_t dijkstra_count_undeliverable_probe(
@@ -116,7 +123,9 @@ namespace hpx::components::server::detail {
     /// complete at once. The upper limit (one day) is far beyond any sensible
     /// time limit for handing over a token, and keeps the derived durations
     /// (see dijkstra_return_timeout()) and the deadlines computed from them
-    /// well within the range of the clocks' nanosecond counts.
+    /// well within the range of the clocks' nanosecond counts. The limits
+    /// derived from hpx.agas.rpc_timeout are kept within the same range (see
+    /// dijkstra_clamp_send_timeout()).
     HPX_CXX_EXPORT inline constexpr std::int64_t dijkstra_min_send_timeout_ms =
         1;
     HPX_CXX_EXPORT inline constexpr std::int64_t dijkstra_max_send_timeout_ms =
@@ -129,6 +138,52 @@ namespace hpx::components::server::detail {
     {
         return timeout_ms >= dijkstra_min_send_timeout_ms &&
             timeout_ms <= dijkstra_max_send_timeout_ms;
+    }
+
+    /// \brief \p timeout, moved into the range of accepted send time limits
+    ///        (see dijkstra_min_send_timeout_ms and
+    ///        dijkstra_max_send_timeout_ms).
+    ///
+    /// Used for the limits derived from hpx.agas.rpc_timeout, which has a
+    /// range of its own: a very short RPC timeout must not lead to a send
+    /// limit below one millisecond, a very long one not to limits beyond
+    /// those dijkstra_return_timeout() is meant for.
+    HPX_CXX_EXPORT constexpr std::chrono::milliseconds
+    dijkstra_clamp_send_timeout(
+        std::chrono::milliseconds const timeout) noexcept
+    {
+        return std::chrono::milliseconds((std::clamp) (timeout.count(),
+            static_cast<std::chrono::milliseconds::rep>(
+                dijkstra_min_send_timeout_ms),
+            static_cast<std::chrono::milliseconds::rep>(
+                dijkstra_max_send_timeout_ms)));
+    }
+
+    /// \brief The share of hpx.agas.rpc_timeout the token send limit starts
+    ///        with, unless hpx.termination_detection.send_timeout is set: the
+    ///        limit starts at the RPC timeout divided by this number.
+    ///
+    /// A token is a single small parcel, it should be handed over well
+    /// within the time AGAS grants a whole request; with the default RPC
+    /// timeout (60 s), the limit starts at 3.75 s. The limit grows from
+    /// there if sends keep timing out, up to the RPC timeout itself (see
+    /// dijkstra_extended_send_timeout()).
+    HPX_CXX_EXPORT inline constexpr std::chrono::milliseconds::rep
+        dijkstra_send_timeout_rpc_divisor = 16;
+
+    /// \brief The token send limit a termination detection round starts with
+    ///        if hpx.termination_detection.send_timeout is not set.
+    ///
+    /// \param rpc_timeout  The AGAS RPC timeout (hpx.agas.rpc_timeout).
+    ///
+    /// \return \p rpc_timeout divided by dijkstra_send_timeout_rpc_divisor,
+    ///         within the accepted range (see dijkstra_clamp_send_timeout()).
+    HPX_CXX_EXPORT constexpr std::chrono::milliseconds
+    dijkstra_initial_send_timeout(
+        std::chrono::milliseconds const rpc_timeout) noexcept
+    {
+        return dijkstra_clamp_send_timeout(
+            rpc_timeout / dijkstra_send_timeout_rpc_divisor);
     }
 
     /// \brief The color a locality takes on after it failed to hand the token
@@ -234,9 +289,9 @@ namespace hpx::components::server::detail {
     ///
     /// \param ring_size        The number of localities in the ring of the
     ///                         probe, the initiator included.
-    /// \param send_timeout     The time limit for a send, see
-    ///                         hpx.termination_detection.send_timeout; at
-    ///                         least one millisecond.
+    /// \param send_timeout     The time limit for a send in this probe (see
+    ///                         dijkstra_extended_send_timeout()); at least
+    ///                         one millisecond.
     /// \param passivity_check  How long a locality waits for its threads to
     ///                         finish before it hands the token on.
     ///
@@ -308,6 +363,142 @@ namespace hpx::components::server::detail {
             timeout *= 2;
         }
         return timeout;
+    }
+
+    /// \brief The time limit for handing the token to another locality in a
+    ///        probe, after \p timed_out_probes probes in a row in which a
+    ///        token send timed out.
+    ///
+    /// A send that doesn't complete within the limit makes the probe
+    /// unsuccessful (see dijkstra_color_after_failed_send()), and it leaves
+    /// the sender black, which makes the next probe unsuccessful as well. If
+    /// the limit stayed fixed, a link that is consistently slower than the
+    /// limit (a loaded system, localities sharing a core, a connection that
+    /// is set up only when the first token is sent) would make every probe
+    /// unsuccessful, and termination detection would never end. So the
+    /// limit doubles after every probe with a timed-out send, until sends
+    /// complete in time, and goes back to \p start once the probes are
+    /// without one again (see dijkstra_count_send_timeouts() for what
+    /// counts). It doesn't grow beyond \p cap (hpx.agas.rpc_timeout): a
+    /// send that takes longer than an AGAS request may take is not just
+    /// slow.
+    ///
+    /// \param start             The limit the probes start with (see
+    ///                          dijkstra_initial_send_timeout(), or the
+    ///                          value of
+    ///                          hpx.termination_detection.send_timeout).
+    /// \param cap               The limit the doubling stops at. If \p start
+    ///                          exceeds it already, \p start is used: the
+    ///                          limit never shrinks below the start value.
+    /// \param timed_out_probes  The number of probes in a row in which a
+    ///                          token send timed out; 0 yields \p start.
+    ///
+    /// \return The time limit, from \p start to (std::max)(start, cap).
+    HPX_CXX_EXPORT constexpr std::chrono::milliseconds
+    dijkstra_extended_send_timeout(std::chrono::milliseconds const start,
+        std::chrono::milliseconds const cap,
+        std::size_t const timed_out_probes) noexcept
+    {
+        // A start value that can't grow (not a valid input) would keep the
+        // loop below from ever reaching the cap, and one at or above the cap
+        // has nothing to grow to.
+        if (start.count() <= 0 || start >= cap)
+        {
+            return start;
+        }
+
+        // Doubling stops at the cap, so the loop runs at most as many times
+        // as the cap's count has bits, however large the count of probes.
+        // The check before each doubling keeps the multiplication from
+        // overflowing, even for a cap close to the largest representable
+        // duration.
+        std::chrono::milliseconds timeout = start;
+        for (std::size_t i = 0; i != timed_out_probes; ++i)
+        {
+            if (timeout > cap / 2)
+            {
+                return cap;
+            }
+            timeout *= 2;
+        }
+        return timeout;
+    }
+
+    /// \brief The number of probes in a row without a timed-out token send
+    ///        after which the send limit goes back to its starting value
+    ///        (see dijkstra_count_send_timeouts()).
+    HPX_CXX_EXPORT inline constexpr std::size_t
+        dijkstra_send_timeout_reset_probes = 2;
+
+    /// \brief What the initiator keeps track of to choose the token send
+    ///        limit of its next probe (see dijkstra_extended_send_timeout()).
+    HPX_CXX_EXPORT struct dijkstra_send_timeout_count
+    {
+        /// The number of probes with a timed-out send since the last reset:
+        /// the number of times the limit is doubled.
+        std::size_t timed_out_probes = 0;
+
+        /// The number of probes in a row without a timed-out send.
+        std::size_t probes_without_timeout = 0;
+    };
+
+    /// \brief Updates \p count after a probe of the initiator.
+    ///
+    /// A probe with a timed-out send (one of the initiator's own sends, or
+    /// one that a locality reported along with the token) doubles the limit
+    /// once more. The limit goes back to its starting value only after
+    /// dijkstra_send_timeout_reset_probes probes in a row without one, not
+    /// after the first: a timed-out send leaves effects behind that make the
+    /// next probe unsuccessful even if all of its sends complete in time.
+    /// The sender is left black (see dijkstra_color_after_failed_send()),
+    /// and the threads that are still busy with the late send, or with
+    /// retries of it, keep their locality from being passive for a while
+    /// (which makes the token it hands on black as well). Going back to the
+    /// starting value after such a probe would let the sends of the next
+    /// probe time out again, and so on, possibly without end. A locality
+    /// reports a color that is due to a timed-out send along with the token,
+    /// but it can't tell a lack of passivity caused by those threads from
+    /// one caused by work of the application.
+    ///
+    /// A probe whose token didn't come back in time (\p token_returned is
+    /// false) and that had no timed-out send of the initiator itself tells
+    /// neither way: the token, which would report the timed-out sends of
+    /// the other localities, is missing. It leaves \p count unchanged.
+    ///
+    /// \param count           The count before the probe.
+    /// \param send_timed_out  Whether a send of the probe timed out, as far
+    ///                        as the initiator knows.
+    /// \param token_returned  Whether the token of the probe came back.
+    ///
+    /// \return The count after the probe. Neither number overflows.
+    HPX_CXX_EXPORT constexpr dijkstra_send_timeout_count
+    dijkstra_count_send_timeouts(dijkstra_send_timeout_count count,
+        bool const send_timed_out, bool const token_returned) noexcept
+    {
+        constexpr std::size_t max_count =
+            (std::numeric_limits<std::size_t>::max)();
+
+        if (send_timed_out)
+        {
+            if (count.timed_out_probes != max_count)
+            {
+                ++count.timed_out_probes;
+            }
+            count.probes_without_timeout = 0;
+        }
+        else if (token_returned)
+        {
+            if (count.probes_without_timeout != max_count)
+            {
+                ++count.probes_without_timeout;
+            }
+            if (count.probes_without_timeout >=
+                dijkstra_send_timeout_reset_probes)
+            {
+                count.timed_out_probes = 0;
+            }
+        }
+        return count;
     }
 
     /// \brief Builds the ring the termination detection token travels.
