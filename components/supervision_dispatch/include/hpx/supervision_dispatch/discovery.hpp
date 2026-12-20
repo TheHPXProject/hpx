@@ -303,7 +303,12 @@ namespace hpx::supervision {
     /// peer locality; repeated invocations simply return the (stable) join
     /// epochs already owned for peers that were previously joined. Joins that
     /// did not complete within \a timeout are retracted once they do (see
-    /// registry::leave()), the same as fan_out_join() does.
+    /// registry::leave()), the same as fan_out_join() does. Whether a lookup
+    /// or join completed within \a timeout is decided when its result is
+    /// handed on, so one that completes just before the deadline may count
+    /// as late if a thread is delayed by the scheduler in between; it is then
+    /// treated as a late one. The result never lists a peer that isn't
+    /// joined.
     ///
     /// \param local_registry The registry to join every discovered peer to.
     /// \param policy         Selects the localities to look at.

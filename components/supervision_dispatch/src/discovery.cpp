@@ -155,11 +155,23 @@ namespace hpx::supervision {
         // ready already, however late it became so. When several futures
         // share one deadline, all but the first may be looked at after it,
         // and the caller itself may resume late. The continuation runs on
-        // the thread that completes the given future, when it does (or right
-        // away if it is ready already when attached, which is before the
-        // deadline), so it records when the result arrived, not when the
-        // caller looks at it: a result that arrived in time still counts if
-        // the caller resumes late.
+        // the thread that completes the given future, right after it did (or
+        // right away if it is ready already when attached, which the callers
+        // do as soon as they have started the lookup), so it records when the
+        // result arrived, not when the caller looks at it: a result that
+        // arrived in time still counts if the caller resumes late.
+        //
+        // The clock is read by the continuation, not where the result is
+        // produced (for a lookup, in the handling of AGAS's reply), so a
+        // thread that is preempted between completing the future and running
+        // the continuation, or between starting a lookup and attaching the
+        // continuation, makes a result that arrived just before the deadline
+        // count as late. Such a result is treated as any late one: its peer
+        // isn't reported (and isn't joined, or its join is left again). That
+        // is the safe side: a peer missed by one pass is found by the next
+        // one, or joins this locality itself, while a peer reported but not
+        // joined would be wrong. So the deadline separates timely from late
+        // results only up to the scheduling delay of one thread.
         template <typename Future>
         hpx::future<hpx::id_type> completed_by(
             Future&& f, std::chrono::steady_clock::time_point const deadline)
@@ -565,7 +577,10 @@ namespace hpx::supervision {
             // A future is marked ready before its continuations run, so the
             // one that records whether the join completed in time may still
             // be about to run (on the thread that completed the join) when
-            // the join is seen ready here: wait for it, it doesn't block.
+            // the join is seen ready here: wait for it, it doesn't block. If
+            // that thread is preempted before the continuation runs, a join
+            // that completed just before the deadline counts as late and is
+            // left again (see completed_by()).
             if (f.is_ready() && !f.has_exception() && joined_in_time[i].get())
             {
                 joined_peer const& result = f.get();
