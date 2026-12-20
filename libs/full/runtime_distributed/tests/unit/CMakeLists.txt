@@ -4,7 +4,7 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests dijkstra_termination_forwarding)
+set(tests dijkstra_termination_forwarding shutdown_function_registers)
 
 # report_error_stop_distributed and thread_mapper_parcel_pools run a single
 # locality with networking enabled, which needs the TCP parcelport to bootstrap.

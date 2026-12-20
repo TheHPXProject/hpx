@@ -1451,25 +1451,32 @@ namespace hpx::components::server {
         }
 
         runtime& rt = get_runtime();
-        if (pre_shutdown)
+        rt.set_state(
+            pre_shutdown ? hpx::state::pre_shutdown : hpx::state::shutdown);
+
+        // Functions can still be registered while the list runs: a function
+        // of the list may register one, and another thread may, e.g. a
+        // supervision init() running while this locality disconnects. They
+        // are added under globals_mtx_ (see add_shutdown_function()), so the
+        // list is taken out under the same lock and run outside of it (a
+        // function may register another one, which takes the lock). Repeat
+        // until nothing was added meanwhile: a function registered while the
+        // list runs still runs in this phase, after the ones before it.
+        std::list<shutdown_function_type>& functions =
+            pre_shutdown ? pre_shutdown_functions_ : shutdown_functions_;
+        while (true)
         {
-            rt.set_state(hpx::state::pre_shutdown);
-            for (shutdown_function_type& f : pre_shutdown_functions_)
+            std::list<shutdown_function_type> to_run;
             {
-                try
+                std::lock_guard<hpx::spinlock> l(globals_mtx_);
+                if (functions.empty())
                 {
-                    f();
+                    break;
                 }
-                catch (...)
-                {
-                    rt.report_error(std::current_exception());
-                }
+                to_run.splice(to_run.end(), functions);
             }
-        }
-        else
-        {
-            rt.set_state(hpx::state::shutdown);
-            for (shutdown_function_type& f : shutdown_functions_)
+
+            for (shutdown_function_type& f : to_run)
             {
                 try
                 {
