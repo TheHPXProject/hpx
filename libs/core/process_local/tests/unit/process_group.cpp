@@ -60,7 +60,7 @@ namespace {
         return std::chrono::duration<double>(clock::now() - start).count();
     }
 
-    hpx::process::child start(std::string const& exe, char const* mode,
+    hpx::process::process_handle start(std::string const& exe, char const* mode,
         hpx::process::process_group& group)
     {
         std::vector<std::string> const args = {exe, mode};
@@ -110,7 +110,7 @@ namespace {
         remove_markers();
         hpx::process::process_group group;
         auto const start_time = clock::now();
-        hpx::process::child const child = start(exe, "--spawn", group);
+        hpx::process::process_handle const child = start(exe, "--spawn", group);
         bool expired = false;
         std::optional<clock::time_point> started;
         {
@@ -138,7 +138,7 @@ namespace {
     void test_time_limit_not_reached(std::string const& exe)
     {
         hpx::process::process_group group;
-        hpx::process::child const child = start(exe, "--exit", group);
+        hpx::process::process_handle const child = start(exe, "--exit", group);
         hpx::process::time_limit limit(group, std::chrono::seconds(60));
         HPX_TEST(hpx::process::wait_until_exited(child));
         HPX_TEST(!limit.finish());
@@ -151,7 +151,7 @@ namespace {
     {
         remove_markers();
         hpx::process::process_group group;
-        hpx::process::child const child = start(exe, "--spawn", group);
+        hpx::process::process_handle const child = start(exe, "--spawn", group);
         std::optional<clock::time_point> const started = grandchild_started();
         HPX_TEST(started.has_value());
         HPX_TEST(group.running());
@@ -165,7 +165,7 @@ namespace {
     void test_run_exe_from_path(std::string const& exe)
     {
         std::vector<std::string> const args = {exe, "--exit"};
-        hpx::process::child const child = hpx::process::execute(
+        hpx::process::process_handle const child = hpx::process::execute(
             hpx::process::run_exe_from_path(exe), hpx::process::set_args(args),
             hpx::process::inherit_env(), hpx::process::throw_on_error());
         HPX_TEST_EQ(hpx::process::wait_for_exit(child), 3);
@@ -272,7 +272,7 @@ namespace {
         try
         {
             std::vector<std::string> const args = {name};
-            hpx::process::child const child = hpx::process::execute(
+            hpx::process::process_handle const child = hpx::process::execute(
                 hpx::process::run_exe_from_path(name),
                 hpx::process::set_args(args), hpx::process::throw_on_error());
             code = hpx::process::wait_for_exit(child);

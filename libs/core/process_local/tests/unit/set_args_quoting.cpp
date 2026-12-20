@@ -62,7 +62,7 @@ int main(int argc, char* argv[])
 
     using hpx::iostream::file_descriptor;
     hpx::process::pipe out = hpx::process::create_pipe();
-    hpx::process::child child = [&] {
+    hpx::process::process_handle child = [&] {
         hpx::iostream::file_descriptor_sink child_out(
             out.sink, file_descriptor::flags::close_handle);
         return hpx::process::execute(hpx::process::run_exe(exe),
