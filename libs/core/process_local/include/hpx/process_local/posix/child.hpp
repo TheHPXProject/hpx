@@ -16,6 +16,10 @@
 #if !defined(HPX_WINDOWS)
 #include <sys/types.h>
 
+#if defined(__linux__) && defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
+#endif
+
 namespace hpx::process::posix {
 
     // The handle of a process started by execute: its process id. Its name
@@ -26,6 +30,28 @@ namespace hpx::process::posix {
     // would break if child were the alias.
     HPX_CXX_CORE_EXPORT struct child
     {
+#if defined(__linux__)
+        struct HPX_CORE_EXPORT pid_handle
+        {
+            pid_handle() = default;
+            pid_handle(pid_handle const&) = delete;
+            pid_handle& operator=(pid_handle const&) = delete;
+            ~pid_handle();
+
+            // Acquire a handle before the child enters user setup or exec.
+            pid_t fork_child() noexcept;
+            int signal(pid_t pid, int sig) const noexcept;
+            // Positive for a traditional group id, negative for an encoded
+            // pidfd on kernels with process-group signalling, zero on error.
+            int group_target(pid_t pid) const noexcept;
+
+        private:
+            int fd_ = -1;
+            int error_ = 0;
+        };
+
+        std::shared_ptr<pid_handle> handle;
+#endif
         pid_t pid;
 
         child()

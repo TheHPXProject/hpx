@@ -9,6 +9,9 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
+#if defined(__linux__)
+#include <hpx/process_local/posix/child.hpp>
+#endif
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -49,6 +52,9 @@ namespace hpx::process::posix {
             template <class PosixExecutor>
             void on_fork_success(PosixExecutor& e) const noexcept
             {
+#if defined(__linux__)
+                group_->handle_ = e.child_handle;
+#endif
                 group_->started(e.child_pid);
             }
 
@@ -76,7 +82,10 @@ namespace hpx::process::posix {
         void started(pid_t pid) noexcept;
         void abandon() noexcept;
 
-        pid_t pgid_ = -1;
+#if defined(__linux__)
+        std::shared_ptr<child::pid_handle> handle_;
+#endif
+        pid_t target_ = 0;
         // where the group is registered for the signals passed on to it
         std::atomic<pid_t>* slot_ = nullptr;
     };

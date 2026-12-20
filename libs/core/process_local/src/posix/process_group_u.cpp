@@ -14,9 +14,13 @@
 #include <csignal>
 #include <cstddef>
 #include <mutex>
+#include <thread>
 
 #include <fcntl.h>
 #include <signal.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -31,15 +35,33 @@ namespace hpx::process::posix {
         std::atomic<pid_t> running_groups[max_running_groups] = {};
         static_assert(std::atomic<pid_t>::is_always_lock_free);
 
-        // (async-signal-safe: lock-free atomics, kill)
+        std::atomic<unsigned> handlers{0};
+        static_assert(std::atomic<unsigned>::is_always_lock_free);
+
+        int signal_group(pid_t target, int sig) noexcept
+        {
+#if defined(__linux__) && defined(SYS_pidfd_send_signal)
+            if (target < 0)
+            {
+                int const fd = -(target + 1);
+                return static_cast<int>(
+                    ::syscall(SYS_pidfd_send_signal, fd, sig, nullptr, 4U));
+            }
+#endif
+            return ::kill(-target, sig);
+        }
+
+        // Only lock-free atomics and async-signal-safe syscalls.
         void pass_on_to_groups(int sig)
         {
+            ++handlers;
             for (std::atomic<pid_t>& group : running_groups)
             {
                 pid_t const pgid = group.load();
-                if (pgid > 0)
-                    ::kill(-pgid, sig);
+                if (pgid != 0)
+                    signal_group(pgid, sig);
             }
+            --handlers;
             // the signal's default action (SA_RESETHAND has restored it)
             ::kill(::getpid(), sig);
         }
@@ -76,7 +98,15 @@ namespace hpx::process::posix {
     process_group::~process_group()
     {
         if (slot_ != nullptr)
+        {
             slot_->store(0);
+#if defined(__linux__)
+            // A handler may already have loaded this fd. Keep it open until
+            // the syscall finishes, so descriptor reuse cannot retarget it.
+            while (target_ < 0 && handlers.load() != 0)
+                std::this_thread::yield();
+#endif
+        }
     }
 
     // The child leads a group of its own (set by both the child and the
@@ -105,12 +135,20 @@ namespace hpx::process::posix {
 
     void process_group::started(pid_t pid) noexcept
     {
-        pgid_ = pid;
+        if (pid <= 0)
+            return;
         ::setpgid(pid, pid);
+#if defined(__linux__)
+        target_ = handle_->group_target(pid);
+#else
+        target_ = pid;
+#endif
+        if (target_ == 0)
+            return;
         for (std::atomic<pid_t>& group : running_groups)
         {
             pid_t none = 0;
-            if (group.compare_exchange_strong(none, pid))
+            if (group.compare_exchange_strong(none, target_))
             {
                 slot_ = &group;
                 break;
@@ -136,20 +174,21 @@ namespace hpx::process::posix {
     // while the child hasn't been collected (wait_for_exit).
     void process_group::terminate() const noexcept
     {
-        if (pgid_ > 0)
-            ::kill(-pgid_, SIGTERM);
+        if (target_ != 0)
+            signal_group(target_, SIGTERM);
     }
 
     void process_group::kill() const noexcept
     {
-        if (pgid_ > 0)
-            ::kill(-pgid_, SIGKILL);
+        if (target_ != 0)
+            signal_group(target_, SIGKILL);
     }
 
     // (a child that has exited but hasn't been collected yet still counts)
     bool process_group::running() const noexcept
     {
-        return pgid_ > 0 && !(::kill(-pgid_, 0) == -1 && errno == ESRCH);
+        return target_ != 0 &&
+            !(signal_group(target_, 0) == -1 && errno == ESRCH);
     }
 }    // namespace hpx::process::posix
 

@@ -114,8 +114,8 @@ else()
       hpx/process_local/posix/wait_for_exit.hpp
   )
   set(process_local_sources
-      posix/create_pipe_u.cpp posix/process_group_u.cpp posix/read_pipe_u.cpp
-      posix/search_path_u.cpp posix/shell_path_u.cpp
+      posix/child_u.cpp posix/create_pipe_u.cpp posix/process_group_u.cpp
+      posix/read_pipe_u.cpp posix/search_path_u.cpp posix/shell_path_u.cpp
   )
 endif()
 

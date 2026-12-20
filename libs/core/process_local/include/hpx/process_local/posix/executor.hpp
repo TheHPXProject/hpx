@@ -205,9 +205,16 @@ namespace hpx::process::posix {
         template <typename... Ts>
         process_handle launch(Ts&... ts)
         {
+#if defined(__linux__)
+            child_handle = std::make_shared<process_handle::pid_handle>();
+#endif
             (call_on_fork_setup(*this)(ts), ...);
 
-            pid_t pid = ::fork();
+#if defined(__linux__)
+            pid_t const pid = child_handle->fork_child();
+#else
+            pid_t const pid = ::fork();
+#endif
             if (pid == -1)
             {
                 (call_on_fork_error(*this)(ts), ...);
@@ -263,7 +270,11 @@ namespace hpx::process::posix {
                 throw;
             }
 
-            return process_handle(pid);
+            process_handle result(pid);
+#if defined(__linux__)
+            result.handle = child_handle;
+#endif
+            return result;
         }
 
         // ends and collects the child of a launch that failed after the
@@ -273,7 +284,11 @@ namespace hpx::process::posix {
             if (child_pid <= 0)
                 return;    // collected already
 
+#if defined(__linux__)
+            child_handle->signal(child_pid, SIGKILL);
+#else
             ::kill(child_pid, SIGKILL);
+#endif
             while (::waitpid(child_pid, nullptr, 0) == -1 && errno == EINTR)
             {
             }
@@ -331,6 +346,9 @@ namespace hpx::process::posix {
         // the child once it was started; an initializer that collects it
         // (throw_on_error) resets this to -1
         pid_t child_pid = -1;
+#if defined(__linux__)
+        std::shared_ptr<process_handle::pid_handle> child_handle;
+#endif
     };
 
 }    // namespace hpx::process::posix

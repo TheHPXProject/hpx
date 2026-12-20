@@ -1,0 +1,132 @@
+//  Copyright (c) 2026 Divyanshi Talreja
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <hpx/config.hpp>
+
+#if defined(__linux__)
+#include <hpx/process_local/posix/child.hpp>
+
+#include <cerrno>
+#include <csignal>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace hpx::process::posix {
+
+    child::pid_handle::~pid_handle()
+    {
+        if (fd_ >= 0)
+            ::close(fd_);
+    }
+
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    namespace {
+        bool exchange_byte(int socket, bool send) noexcept
+        {
+            char byte = 0;
+            ssize_t n;
+            do
+            {
+                n = send ? ::send(socket, &byte, 1, MSG_NOSIGNAL) :
+                           ::recv(socket, &byte, 1, 0);
+            } while (n == -1 && errno == EINTR);
+            return n == 1;
+        }
+    }    // namespace
+#endif
+
+    pid_t child::pid_handle::fork_child() noexcept
+    {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+        int pair[2];
+        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == -1)
+            return -1;
+
+        pid_t const pid = ::fork();
+        if (pid == -1)
+        {
+            int const error = errno;
+            ::close(pair[0]);
+            ::close(pair[1]);
+            errno = error;
+            return -1;
+        }
+        if (pid == 0)
+        {
+            ::close(pair[0]);
+            if (!exchange_byte(pair[1], false) || !exchange_byte(pair[1], true))
+                ::_exit(1);
+            ::close(pair[1]);
+            return 0;
+        }
+
+        ::close(pair[1]);
+        fd_ = static_cast<int>(::syscall(SYS_pidfd_open, pid, 0U));
+        error_ = fd_ < 0 ? errno : 0;
+        if (fd_ < 0 && error_ != ENOSYS)
+        {
+            // The child has not entered any user setup yet. Refuse the
+            // launch if the kernel supports pidfds but cannot provide one.
+            ::shutdown(pair[0], SHUT_RDWR);
+            ::close(pair[0]);
+            while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR)
+            {
+            }
+            errno = error_;
+            return -1;
+        }
+        // The acknowledgement proves the original child was still alive
+        // after pidfd_open, even when another thread reaps children.
+        if (!exchange_byte(pair[0], true) || !exchange_byte(pair[0], false))
+        {
+            if (fd_ >= 0)
+                ::close(fd_);
+            fd_ = -1;
+            error_ = ESRCH;
+        }
+        ::close(pair[0]);
+        return pid;
+#else
+        return ::fork();
+#endif
+    }
+
+    int child::pid_handle::group_target(pid_t pid) const noexcept
+    {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+        if (fd_ >= 0)
+        {
+            // PIDFD_SIGNAL_PROCESS_GROUP (Linux 6.9). Probe the running
+            // kernel, including when built with older UAPI headers.
+            if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1 &&
+                errno == EINVAL)
+                return pid;
+            return -1 - fd_;
+        }
+        if (error_ != ENOSYS)
+            return 0;
+#endif
+        return pid;
+    }
+
+    int child::pid_handle::signal(pid_t pid, int sig) const noexcept
+    {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+        if (fd_ >= 0)
+            return static_cast<int>(
+                ::syscall(SYS_pidfd_send_signal, fd_, sig, nullptr, 0U));
+        if (error_ != ENOSYS)
+        {
+            errno = error_ != 0 ? error_ : ESRCH;
+            return -1;
+        }
+#endif
+        return ::kill(pid, sig);
+    }
+}    // namespace hpx::process::posix
+#endif

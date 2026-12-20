@@ -31,7 +31,10 @@ namespace hpx::process {
     /// its default action). The group's id is the child's pid: the group
     /// can be signaled until \a hpx::process::wait_for_exit has collected
     /// the child (\a hpx::process::wait_until_exited waits for the child
-    /// without collecting it).
+    /// without collecting it). Linux 6.9 and newer can send group signals
+    /// through a pidfd, preserving the group's identity even when another
+    /// part of the application collects the child. On earlier kernels avoid
+    /// collecting the child until the group has been stopped.
     ///
     /// On Windows the child runs in a job object: it starts suspended and
     /// is resumed once it is in the job, so that nothing it starts can
