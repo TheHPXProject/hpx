@@ -61,15 +61,18 @@ namespace hpx::components::process::server {
 
         // The id of the locality the child process runs, if it was started
         // as one (by launch_connecting_locality, or with wait_on_latch),
-        // hpx::invalid_id otherwise.
-        hpx::id_type locality() const;
+        // hpx::invalid_id otherwise. Becomes ready once the locality has
+        // connected, and fails if the child ended before (see
+        // set_locality()).
+        hpx::future<hpx::id_type> locality() const;
 
-        // Sets the id of the locality the child runs. A child launched on
-        // another host connects once it runs there, which is waited for after
-        // the launcher was started (see launch_connecting_locality): this is
-        // called before the child's client is handed out, so that it is never
-        // called concurrently with locality().
-        void set_locality(hpx::id_type const& locality);
+        // Sets the id of the locality the child runs, as a future: a child
+        // launched without waiting for it to connect (see
+        // launch_connecting_locality) gets the future of its id, which
+        // becomes ready once it has connected. This is called before the
+        // child's client is handed out, so that it is never called
+        // concurrently with locality().
+        void set_locality(hpx::shared_future<hpx::id_type> locality);
 
         // the child's exit code if it has exited, without waiting for it or
         // for its output (-1 if the exit code isn't known)
@@ -113,7 +116,7 @@ namespace hpx::components::process::server {
                           })
             {
                 if (hpx::id_type const& id = t.locality(); id)
-                    locality_ = id;
+                    locality_ = hpx::make_ready_future(id);
             }
         }
 
@@ -131,8 +134,10 @@ namespace hpx::components::process::server {
         // client of this component (hpx::components::process::child is).
         hpx::process::process_handle process_;
 
-        // the locality the child runs, if it is one (see locality())
-        hpx::id_type locality_;
+        // the locality the child runs, if it is one (see locality()); ready
+        // with hpx::invalid_id for a child that isn't a locality
+        hpx::shared_future<hpx::id_type> locality_ =
+            hpx::make_ready_future(hpx::id_type());
 
         // guards exit_code_: the child's exit is collected once, by the
         // first wait_for_exit or by try_get_exit_code

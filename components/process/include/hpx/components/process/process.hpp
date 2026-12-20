@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/async_base.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_components.hpp>
 
@@ -17,6 +18,7 @@
 #include <hpx/components/process/wait_on_latch.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -72,8 +74,10 @@ namespace hpx::components::process {
     ///                    name when multiple instances of the same executable
     ///                    are launched concurrently. When present, the name
     ///                    is `"<exe-stem>/<spawn_id>"`; otherwise it is
-    ///                    `"<exe-stem>/<n>"` with a number \c n that is
-    ///                    unique in this process.
+    ///                    `"<exe-stem>/<locality>/<n>"` with the id of this
+    ///                    locality and a number \c n that is unique in this
+    ///                    process, which never collides with an explicit
+    ///                    spawn_id or the name chosen by another locality.
     ///
     /// \returns A \c child object representing the launched connecting-locality
     ///          process, once it has signaled startup completion. The id of
@@ -135,11 +139,94 @@ namespace hpx::components::process {
             std::vector<std::string> const& outer_args,
             std::vector<std::string> const& outer_env);
 
+        // Hands the launcher the future of the id of the locality it
+        // started, and returns at once: the future becomes ready once the
+        // locality has connected, and fails if the launcher ended before.
+        // The startup name is held until then.
+        HPX_PROCESS_EXPORT child watch_connecting_locality(
+            child launched, std::shared_ptr<startup_name> startup);
+
         // waits until the locality has connected under the given name and
         // keeps its id in the launcher, throws if the launcher ended before
         HPX_PROCESS_EXPORT child wait_for_connecting_locality(
-            child launched, startup_name& startup);
+            child launched, std::shared_ptr<startup_name> startup);
     }    // namespace detail
+
+    /// \brief Launch an executable as a new HPX locality that connects to the
+    ///        currently running (bootstrap) locality via TCP, without waiting
+    ///        for it to connect.
+    ///
+    /// The same as the overload without a launch policy, except that it
+    /// returns as soon as the child process has been started. The id of the
+    /// new locality becomes available once it has connected:
+    ///
+    /// \code
+    ///     process::child worker = process::launch_connecting_locality(
+    ///         hpx::launch::async, "/opt/app/bin/worker");
+    ///     hpx::future<hpx::id_type> locality = worker.locality();
+    ///     if (locality.wait_for(std::chrono::seconds(30)) !=
+    ///         hpx::future_status::ready)
+    ///     {
+    ///         worker.terminate(hpx::launch::sync);    // gave up waiting
+    ///     }
+    /// \endcode
+    ///
+    /// So a caller can bound the wait, and still end the process if the
+    /// locality doesn't connect in time.
+    ///
+    /// \param policy     \a hpx::launch::async
+    /// \param to_launch  Path to the executable to launch.
+    /// \param outer_args Additional command-line arguments (see above).
+    /// \param outer_env  Additional environment entries (see above).
+    /// \param spawn_id   Optional identifier of the startup name (see above).
+    ///
+    /// \returns A \c child object representing the launched process. Its
+    ///          \a child::locality() becomes ready with the id of the new
+    ///          locality once it has connected, and fails with
+    ///          hpx::error::network_error if the process ended before.
+    ///
+    /// \throws hpx::exception (or a derived type) if the child process could
+    ///         not be started.
+    HPX_PROCESS_EXPORT child launch_connecting_locality(
+        hpx::launch::async_policy policy, std::string const& to_launch,
+        std::vector<std::string> const& outer_args = {},
+        std::vector<std::string> const& outer_env = {},
+        std::optional<std::uint64_t> spawn_id = nullopt);
+
+    /// \brief Launch an executable as a new HPX locality without waiting for
+    ///        it to connect, with further initializers of the child process.
+    ///
+    /// The same as the overload above with \a hpx::launch::async.
+    ///
+    /// \param initializer  The first of the further initializers of the child
+    ///                     process, for instance \a redirect_stdout.
+    /// \param initializers The others.
+    template <typename Initializer, typename... Initializers>
+    child launch_connecting_locality(hpx::launch::async_policy,
+        std::string const& to_launch,
+        std::vector<std::string> const& outer_args,
+        std::vector<std::string> const& outer_env,
+        std::optional<std::uint64_t> spawn_id, Initializer&& initializer,
+        Initializers&&... initializers)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality(
+                to_launch, outer_args, outer_env, spawn_id);
+
+        // Without wait_on_latch: the new locality is watched for instead.
+        // The name is held from before the process starts (see
+        // startup_name).
+        auto startup = std::make_shared<detail::startup_name>(launch.latch);
+
+        child launched = execute(hpx::find_here(), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializer, initializer),
+            HPX_FORWARD(Initializers, initializers)..., throw_on_error());
+
+        return detail::watch_connecting_locality(
+            HPX_MOVE(launched), HPX_MOVE(startup));
+    }
 
     /// \brief Launch an executable as a new HPX locality that connects to the
     ///        currently running (bootstrap) locality via TCP, with further
@@ -240,13 +327,70 @@ namespace hpx::components::process {
                 host.host(), to_launch, outer_args, outer_env);
 
         // the name is held from before the process starts (see startup_name)
-        detail::startup_name startup(launch.latch);
+        auto startup = std::make_shared<detail::startup_name>(launch.latch);
+
+        // throw_on_error comes before keep_startup_name: a launcher that
+        // couldn't be run starts no locality, its name is released. Both
+        // come before the caller's initializers (see keep_startup_name). The
+        // launch is a statement of its own, startup must not be moved before
+        // keep_startup_name has its copy.
+        child launched = execute(hpx::find_here(), host, throw_on_error(),
+            detail::keep_startup_name(startup), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializers, initializers)...);
 
         return detail::wait_for_connecting_locality(
-            execute(hpx::find_here(), host, run_exe(launch.executable),
-                set_args(launch.args), set_env(launch.env),
-                start_in_dir(launch.directory),
-                HPX_FORWARD(Initializers, initializers)..., throw_on_error()),
-            startup);
+            HPX_MOVE(launched), HPX_MOVE(startup));
+    }
+
+    /// \brief Launch an executable on another host as a new HPX locality,
+    ///        without waiting for it to connect.
+    ///
+    /// The same as the overload above without a launch policy, except that it
+    /// returns as soon as the launcher has been started. Its
+    /// \a child::locality() becomes ready with the id of the new locality
+    /// once it has connected, and fails with hpx::error::network_error if the
+    /// launcher ended before.
+    ///
+    /// \param policy       \a hpx::launch::async
+    /// \param host         The host and the launcher that starts the program
+    ///                     there (see \a hpx::process::on_host).
+    /// \param to_launch    Path to the executable on that host.
+    /// \param outer_args   Additional command-line arguments (see above).
+    /// \param outer_env    Additional environment entries (see above).
+    /// \param initializers Further initializers of the child process.
+    ///
+    /// \returns A \c child object representing the launcher.
+    template <typename... Initializers>
+    child launch_connecting_locality(hpx::launch::async_policy,
+        on_host_ const& host, std::string const& to_launch,
+        std::vector<std::string> const& outer_args = {},
+        std::vector<std::string> const& outer_env = {},
+        Initializers&&... initializers)
+    {
+        detail::connecting_locality_launch const launch =
+            detail::prepare_connecting_locality_on_host(
+                host.host(), to_launch, outer_args, outer_env);
+
+        // the name is held from before the process starts (see startup_name)
+        auto startup = std::make_shared<detail::startup_name>(launch.latch);
+
+        // throw_on_error comes before keep_startup_name: a launcher that
+        // couldn't be run starts no locality, its name is released. Both
+        // come before the caller's initializers (see keep_startup_name).
+        child launched = execute(hpx::find_here(), host, throw_on_error(),
+            detail::keep_startup_name(startup), run_exe(launch.executable),
+            set_args(launch.args), set_env(launch.env),
+            start_in_dir(launch.directory),
+            HPX_FORWARD(Initializers, initializers)...);
+
+        // The launcher runs: the locality it starts may connect also if the
+        // launcher ends before, so the name is kept until its id arrives (see
+        // startup_name::keep).
+        startup->keep();
+
+        return detail::watch_connecting_locality(
+            HPX_MOVE(launched), HPX_MOVE(startup));
     }
 }    // namespace hpx::components::process
