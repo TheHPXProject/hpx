@@ -109,7 +109,13 @@ namespace hpx { namespace performance_counters { namespace papi {
     {
         hpx::util::thread_mapper& tm = get_runtime().get_thread_mapper();
         tm.enumerate_os_threads([&](hpx::os_thread_data const& data) {
-            std::string const& label = data.label_;
+            std::string label = data.label_;
+            if (label.starts_with("locality#"))
+            {
+                auto const separator = label.find('/');
+                if (separator != std::string::npos)
+                    label.erase(0, separator + 1);
+            }
             if (mode == discover_counters_mode::minimal)
             {
                 size_t pos = label.find_last_of('#');
@@ -213,13 +219,11 @@ namespace hpx { namespace performance_counters { namespace papi {
             }
             else
             {
-                hpx::util::thread_mapper& tm =
-                    get_runtime().get_thread_mapper();
-                std::string lab =
-                    p.instancename_ + "#" + std::to_string(p.instanceindex_);
+                std::string label;
                 if (p.objectname_ == "papi" &&
                     p.parentinstancename_ == "locality" &&
-                    tm.get_thread_index(lab) != tm.invalid_index &&
+                    util::get_counter_thread(p, label) !=
+                        thread_mapper::invalid_index &&
                     !p.countername_.empty())
                 {    // validate specific PAPI event
                     int code;
