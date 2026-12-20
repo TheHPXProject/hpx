@@ -139,6 +139,9 @@ namespace hpx::plugins {
                 name_uc +
                 "_MAX_BACKGROUND_THREADS:"
                 "$[hpx.parcel.max_background_threads]}");
+            fillini.emplace_back("flush_timeout = ${HPX_PARCEL_" + name_uc +
+                "_FLUSH_TIMEOUT:"
+                "$[hpx.parcel.flush_timeout]}");
             fillini.emplace_back("async_serialization = ${HPX_PARCEL_" +
                 name_uc +
                 "_ASYNC_SERIALIZATION:"

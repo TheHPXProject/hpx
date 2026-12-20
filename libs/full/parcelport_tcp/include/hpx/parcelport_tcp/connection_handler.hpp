@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -115,6 +116,12 @@ namespace hpx::parcelset {
 
             parcelset::locality create_locality() const override;
 
+            void track_in_flight_connection(
+                std::shared_ptr<sender> const& conn);
+            void untrack_in_flight_connection(
+                std::shared_ptr<sender> const& conn);
+            void abort_in_flight_connections(std::error_code const& abort_ec);
+
         private:
             void start_accepting(::asio::io_context& io_service,
                 ::asio::ip::tcp::endpoint const& ep, bool dual_stack);
@@ -170,6 +177,14 @@ namespace hpx::parcelset {
             /// last connection was made to: it is tried first next time
             mutable hpx::spinlock preferred_endpoints_mtx_;
             std::map<locality, ::asio::ip::tcp::endpoint> preferred_endpoints_;
+
+            /// Outgoing connections that currently have a write or ack read
+            /// in flight, so teardown can close them if flushing times out.
+            mutable hpx::spinlock in_flight_mtx_;
+            std::atomic<bool> aborting_connections_{false};
+            std::error_code abort_error_;
+            using in_flight_connections_set = std::set<std::shared_ptr<sender>>;
+            in_flight_connections_set in_flight_connections_;
 
 #if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
             using write_connections_set = std::set<std::weak_ptr<sender>>;

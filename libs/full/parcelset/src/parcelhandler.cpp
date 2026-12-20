@@ -113,6 +113,21 @@ namespace hpx::parcelset {
             return l;
         }
 
+        // Check whether ec matches a specific HPX error code of any throw mode
+        bool is_hpx_error(
+            std::error_code const& ec, hpx::error const expected) noexcept
+        {
+            if (ec.value() != static_cast<int>(expected))
+            {
+                return false;
+            }
+
+            std::error_category const& category = ec.category();
+            return category == get_hpx_category() ||
+                category == get_lightweight_hpx_category() ||
+                category == get_hpx_rethrow_category() ||
+                category == get_lightweight_hpx_rethrow_category();
+        }
         // error code to pass on to a user supplied write handler
         std::error_code write_handler_error_code(
             std::error_code const& ec, bool const handled)
@@ -129,6 +144,14 @@ namespace hpx::parcelset {
                 return make_system_error_code(
                     hpx::error::locality_was_disconnected,
                     throwmode::lightweight);
+            }
+
+            // Preserve network_error (for example when teardown flush times
+            // out after the runtime enters the stopped state) so caller write
+            // handlers do not mistake an aborted send for success.
+            if (is_hpx_error(ec, hpx::error::network_error))
+            {
+                return ec;
             }
 
             if (handled)
@@ -2092,6 +2115,8 @@ namespace hpx::parcelset {
                 HPX_ZERO_COPY_SERIALIZATION_THRESHOLD) "}");
         ini_defs.emplace_back("max_background_threads = "
                               "${HPX_PARCEL_MAX_BACKGROUND_THREADS:-1}");
+        ini_defs.emplace_back(
+            "flush_timeout = ${HPX_PARCEL_FLUSH_TIMEOUT:10000}");
 
         for (plugins::parcelport_factory_base* f :
             parcelhandler::get_parcelport_factories())

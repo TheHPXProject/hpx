@@ -1423,6 +1423,7 @@ The ``hpx.parcel`` configuration section
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
     fast_path = ${HPX_PARCEL_FAST_PATH:0}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
+    flush_timeout = ${HPX_PARCEL_FLUSH_TIMEOUT:10000}
     device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
     conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
     conduit_host_threshold = ${HPX_PARCEL_CONDUIT_HOST_THRESHOLD:1048576}
@@ -1570,6 +1571,11 @@ The ``hpx.parcel`` configuration section
    * * ``hpx.parcel.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is ``-1`` (all cores).
+   * * ``hpx.parcel.flush_timeout``
+     * This property defines the maximum time (in milliseconds) that parcelport
+       teardown waits for in-flight parcels to flush before closing stuck
+       connections and completing their parcel handlers with an error. Setting
+       it to ``0`` disables the timeout. The default is ``10000``.
 
 The following settings relate to the TCP/IP parcelport.
 
@@ -1589,6 +1595,7 @@ The following settings relate to the TCP/IP parcelport.
    max_outbound_message_size =  ${HPX_PARCEL_TCP_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_TCP_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
    connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}
+   flush_timeout = ${HPX_PARCEL_TCP_FLUSH_TIMEOUT:$[hpx.parcel.flush_timeout]}
 
 .. _ini_hpx_parcel_tcp:
 
@@ -1656,6 +1663,11 @@ The following settings relate to the TCP/IP parcelport.
        when it expires count as unreachable. ``0`` leaves the time limit to the
        operating system. It does not apply to localities with a single address,
        which are connected to as before. The default is ``10000``.
+   * * ``hpx.parcel.tcp.flush_timeout``
+     * This property defines the maximum time (in milliseconds) that TCP
+       parcelport teardown waits for in-flight parcels to flush before closing
+       stuck connections and completing their parcel handlers with an error.
+       The default is taken from ``hpx.parcel.flush_timeout``.
 
 The following settings relate to the MPI parcelport. These settings take effect
 only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` is set (the

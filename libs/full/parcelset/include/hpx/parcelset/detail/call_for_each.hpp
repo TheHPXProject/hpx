@@ -37,10 +37,41 @@ namespace hpx::parcelset::detail {
         written_parcels_type& parcels, std::error_code const& e)
     {
         HPX_ASSERT(parcels.size() == handlers.size());
+        std::exception_ptr first_ep;
         for (std::size_t i = 0; i != parcels.size(); ++i)
         {
-            handlers[i](e, parcels[i]);
+            std::exception_ptr callback_ep;
+            try
+            {
+                handlers[i](e, parcels[i]);
+            }
+            catch (...)
+            {
+                callback_ep = std::current_exception();
+            }
             handlers[i].reset();
+            if (callback_ep)
+            {
+                if (!first_ep)
+                {
+                    first_ep = HPX_MOVE(callback_ep);
+                }
+                else
+                {
+                    try
+                    {
+                        hpx::report_error(HPX_MOVE(callback_ep));
+                    }
+                    catch (...)
+                    {
+                        // the error hook threw: keep calling remaining handlers
+                    }
+                }
+            }
+        }
+        if (first_ep)
+        {
+            std::rethrow_exception(HPX_MOVE(first_ep));
         }
     }
 

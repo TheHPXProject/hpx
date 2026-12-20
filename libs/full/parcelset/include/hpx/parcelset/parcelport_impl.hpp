@@ -40,6 +40,7 @@
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -180,6 +181,20 @@ namespace hpx::parcelset {
                 (std::numeric_limits<std::size_t>::max)());
         }
 
+        static std::chrono::milliseconds flush_timeout(
+            util::runtime_configuration const& ini)
+        {
+            std::string key("hpx.parcel.");
+            key += connection_handler_type();
+
+            std::int64_t const default_timeout =
+                hpx::util::get_entry_as<std::int64_t>(
+                    ini, "hpx.parcel.flush_timeout", 10000);
+            std::int64_t const timeout = hpx::util::get_entry_as<std::int64_t>(
+                ini, key + ".flush_timeout", default_timeout);
+            return std::chrono::milliseconds(timeout > 0 ? timeout : 0);
+        }
+
     public:
         // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
 
@@ -200,6 +215,7 @@ namespace hpx::parcelset {
           , max_background_thread_(max_background_threads(ini))
           , fast_path_(hpx::util::get_entry_as<int>(
                            ini, "hpx.parcel.fast_path", 0) != 0)
+          , flush_timeout_(flush_timeout(ini))
         {
             std::string const endian_out =
                 get_config_entry("hpx.parcel.endian_out",
@@ -284,6 +300,8 @@ namespace hpx::parcelset {
 
         bool run(bool blocking = true) override
         {
+            flush_timed_out_.store(false, std::memory_order_release);
+
             // start the pool and wait for all of its threads to have started
             // (and to have called the thread start callbacks)
             auto const p =
@@ -327,16 +345,14 @@ namespace hpx::parcelset {
             // empty
             hpx::util::yield_while(
                 [this, hpx_threads_run]() {
-                    return operations_in_flight_ != 0 ||
-                        (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
-                        get_pending_parcels_count(false) != 0;
+                    return has_pending_sends(hpx_threads_run);
                 },
                 "parcelport_impl::flush_parcels");
         }
 
         void stop(bool blocking = true) override
         {
-            flush_parcels();
+            flush_parcels_on_stop();
 
             if (blocking)
             {
@@ -359,6 +375,12 @@ namespace hpx::parcelset {
             locality const& dest, parcel p, write_handler_type f) override
         {
             HPX_ASSERT(dest.type() == type());
+
+            if (flush_timed_out_.load(std::memory_order_acquire))
+            {
+                f(teardown_abort_error(), p);
+                return;
+            }
 
             if (parcelset::locality_was_disconnected(
                     p.destination_locality_id()))
@@ -430,6 +452,13 @@ namespace hpx::parcelset {
             if (parcels.empty())
             {
                 return;    // nothing to do, return early
+            }
+
+            if (flush_timed_out_.load(std::memory_order_acquire))
+            {
+                std::error_code const e = teardown_abort_error();
+                detail::call_write_handlers(handlers, parcels, e);
+                return;
             }
 
             if (parcelset::locality_was_disconnected(
@@ -570,6 +599,133 @@ namespace hpx::parcelset {
                 handlers[i](std::error_code(make_system_error_code(
                                 hpx::error::locality_was_disconnected)),
                     parcels[i]);
+            }
+        }
+
+        static std::error_code teardown_abort_error()
+        {
+            return make_system_error_code(hpx::tolerate_node_faults() ?
+                    hpx::error::locality_was_disconnected :
+                    hpx::error::network_error,
+                throwmode::lightweight);
+        }
+
+        bool has_pending_sends(bool const hpx_threads_run)
+        {
+            return operations_in_flight_ != 0 ||
+                (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
+                get_pending_parcels_count(false) != 0;
+        }
+
+        void fail_all_pending_parcels(std::error_code const& ec)
+        {
+            std::vector<parcel> parcels;
+            std::vector<write_handler_type> handlers;
+
+            {
+                std::unique_lock const l(mtx_);
+
+                [[maybe_unused]] util::ignore_while_checking il(&l);
+
+                for (auto& entry : pending_parcels_)
+                {
+                    auto& entry_parcels = hpx::get<0>(entry.second);
+                    auto& entry_handlers = hpx::get<1>(entry.second);
+                    HPX_ASSERT(entry_parcels.size() == entry_handlers.size());
+
+                    parcels.insert(parcels.end(),
+                        std::make_move_iterator(entry_parcels.begin()),
+                        std::make_move_iterator(entry_parcels.end()));
+                    handlers.insert(handlers.end(),
+                        std::make_move_iterator(entry_handlers.begin()),
+                        std::make_move_iterator(entry_handlers.end()));
+                }
+                pending_parcels_.clear();
+                parcel_destinations_.clear();
+                num_parcel_destinations_.store(0, std::memory_order_relaxed);
+            }
+
+            HPX_ASSERT(handlers.size() == parcels.size());
+            for (std::size_t i = 0; i != parcels.size(); ++i)
+            {
+                try
+                {
+                    handlers[i](ec, parcels[i]);
+                }
+                catch (...)
+                {
+                    try
+                    {
+                        hpx::report_error(std::current_exception());
+                    }
+                    catch (...)
+                    {
+                        // the error hook threw: keep completing remaining
+                        // parcels
+                    }
+                }
+            }
+        }
+
+        void flush_parcels_on_stop()
+        {
+            if constexpr (requires(ConnectionHandler& ch,
+                              std::error_code const& ec) {
+                              ch.abort_in_flight_connections(ec);
+                          })
+            {
+                if (flush_timeout_.count() <= 0)
+                {
+                    flush_parcels();
+                    return;
+                }
+
+                // We suspend our thread, which will make progress on the
+                // network
+                hpx::execution_base::this_thread::yield(
+                    "parcelport_impl::flush_parcels");
+
+                bool const hpx_threads_run = threads::get_self_ptr() != nullptr;
+                using clock_type = std::chrono::steady_clock;
+                auto const now = clock_type::now();
+                auto const max_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        (clock_type::time_point::max) () - now);
+                auto const deadline = flush_timeout_ >= max_ms ?
+                    (clock_type::time_point::max) () :
+                    now + flush_timeout_;
+
+                hpx::util::yield_while(
+                    [this, hpx_threads_run, deadline]() {
+                        return has_pending_sends(hpx_threads_run) &&
+                            std::chrono::steady_clock::now() < deadline;
+                    },
+                    "parcelport_impl::flush_parcels");
+
+                if (!has_pending_sends(hpx_threads_run))
+                {
+                    return;
+                }
+
+                // Deadline expired: close connections that are still busy and
+                // fail any remaining queued parcels so teardown can return.
+                std::error_code const abort_ec = teardown_abort_error();
+                flush_timed_out_.store(true, std::memory_order_release);
+                connection_handler().abort_in_flight_connections(abort_ec);
+                fail_all_pending_parcels(abort_ec);
+
+                hpx::util::yield_while(
+                    [this, hpx_threads_run]() {
+                        return operations_in_flight_ != 0 ||
+                            (hpx_threads_run && sends_on_hpx_threads_ != 0);
+                    },
+                    "parcelport_impl::flush_parcels");
+
+                fail_all_pending_parcels(abort_ec);
+            }
+            else
+            {
+                flush_parcels();
             }
         }
 
@@ -1207,6 +1363,18 @@ namespace hpx::parcelset {
             auto finish_operation = hpx::experimental::scope_exit(
                 [&in_progress] { --in_progress; });
 
+            if (flush_timed_out_.load(std::memory_order_acquire))
+            {
+                std::vector<parcel> parcels;
+                std::vector<write_handler_type> handlers;
+                if (dequeue_parcels(locality_id, parcels, handlers, true))
+                {
+                    detail::call_for_each(HPX_MOVE(handlers),
+                        HPX_MOVE(parcels))(teardown_abort_error());
+                }
+                return;
+            }
+
             // If one of the sending threads are in suspended state, we need to
             // force a new connection to avoid deadlocks.
             constexpr bool force_connection = true;
@@ -1260,13 +1428,22 @@ namespace hpx::parcelset {
             locality const& locality_id,
             std::shared_ptr<connection> sender_connection)
         {
+            if constexpr (requires(ConnectionHandler& ch,
+                              std::shared_ptr<connection> const& c) {
+                              ch.untrack_in_flight_connection(c);
+                          })
+            {
+                connection_handler().untrack_in_flight_connection(
+                    sender_connection);
+            }
+
             HPX_ASSERT(operations_in_flight_ != 0);
             --operations_in_flight_;
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             sender_connection->set_state(connection::state_scheduled_thread);
 #endif
-            if (!ec)
+            if (!ec && !flush_timed_out_.load(std::memory_order_acquire))
             {
                 // Give this connection back to the cache as it's not
                 // needed anymore.
@@ -1276,6 +1453,11 @@ namespace hpx::parcelset {
             {
                 // remove this connection from cache
                 connection_cache_.clear(locality_id, sender_connection);
+            }
+
+            if (flush_timed_out_.load(std::memory_order_acquire))
+            {
+                return;
             }
 
             {
@@ -1334,6 +1516,14 @@ namespace hpx::parcelset {
             if (num_parcels == parcels.size())
             {
                 ++operations_in_flight_;
+                if constexpr (requires(ConnectionHandler& ch,
+                                  std::shared_ptr<connection> const& c) {
+                                  ch.track_in_flight_connection(c);
+                              })
+                {
+                    connection_handler().track_in_flight_connection(
+                        sender_connection);
+                }
 
                 // send all the parcels
                 sender_connection->async_write(
@@ -1346,6 +1536,14 @@ namespace hpx::parcelset {
             else
             {
                 ++operations_in_flight_;
+                if constexpr (requires(ConnectionHandler& ch,
+                                  std::shared_ptr<connection> const& c) {
+                                  ch.track_in_flight_connection(c);
+                              })
+                {
+                    connection_handler().track_in_flight_connection(
+                        sender_connection);
+                }
 
                 // NOLINTNEXTLINE(bugprone-use-after-move)
                 HPX_ASSERT(num_parcels < parcels.size());
@@ -1413,6 +1611,12 @@ namespace hpx::parcelset {
 
         // try to send parcels with one encode pass (hpx.parcel.fast_path)
         bool const fast_path_;
+
+        // maximum wait time during teardown before aborting stuck sends
+        std::chrono::milliseconds const flush_timeout_;
+
+        // set once teardown flush timed out and stuck sends were aborted
+        std::atomic<bool> flush_timed_out_ = false;
 
         // set once early parcel handling is finished (see initialized)
         std::atomic<bool> initialized_ = false;

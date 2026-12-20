@@ -26,10 +26,15 @@
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__)
 #include <winsock2.h>
 #endif
+#include <asio/bind_executor.hpp>
 #include <asio/buffer.hpp>
+#include <asio/dispatch.hpp>
+#include <asio/error.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
+#include <asio/post.hpp>
 #include <asio/read.hpp>
+#include <asio/strand.hpp>
 #include <asio/write.hpp>
 
 // The asio support includes termios.h.
@@ -41,6 +46,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -59,7 +65,8 @@ namespace hpx::parcelset::policies::tcp {
         sender(::asio::io_context& io_service,
             parcelset::locality const& locality_id,
             [[maybe_unused]] parcelset::parcelport* pp)
-          : socket_(io_service)
+          : strand_(io_service.get_executor())
+          , socket_(io_service)
           , ack_(false)
           , there_(locality_id)
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
@@ -92,6 +99,29 @@ namespace hpx::parcelset::policies::tcp {
         parcelset::locality const& destination() const noexcept
         {
             return there_;
+        }
+
+        // Close the socket and mark the in-flight operation as aborted with
+        // abort_ec so pending async_write or async_read completes promptly.
+        void shutdown(std::error_code const& abort_ec)
+        {
+            ::asio::dispatch(strand_, [self = shared_from_this(), abort_ec]() {
+                if (!self->aborted_)
+                {
+                    self->aborted_ = true;
+                    self->abort_error_ = abort_ec;
+                }
+
+                if (self->socket_.is_open())
+                {
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    std::error_code ec;
+                    self->socket_.shutdown(
+                        ::asio::ip::tcp::socket::shutdown_both, ec);
+                    self->socket_.close(ec);
+                    // NOLINTEND(bugprone-unused-return-value)
+                }
+            });
         }
 
         void verify_(
@@ -181,15 +211,29 @@ namespace hpx::parcelset::policies::tcp {
                 buffers.emplace_back(::asio::buffer(buffer_.data_));
             }
 
-            // this additional wrapping of the handler into a bind object is
-            // needed to keep  this parcelport_connection object alive for the
-            // whole write operation
-            void (sender::*f)(std::error_code const&, std::size_t) =
-                &sender::handle_write;
+            // Serialize initiation, all composed-operation continuations, and
+            // teardown shutdown() on strand_ so socket closure never races
+            // with active async_write / async_read operations.
+            ::asio::post(strand_,
+                [self = shared_from_this(),
+                    buffers = HPX_MOVE(buffers)]() mutable {
+                    if (self->aborted_ || !self->socket_.is_open())
+                    {
+                        std::error_code const ec = self->aborted_ ?
+                            self->abort_error_ :
+                            ::asio::error::make_error_code(
+                                ::asio::error::not_connected);
+                        self->handle_write(ec, std::size_t(0));
+                        return;
+                    }
 
-            ::asio::async_write(socket_, buffers,
-                hpx::bind(f, shared_from_this(), hpx::placeholders::_1,
-                    hpx::placeholders::_2));
+                    ::asio::async_write(self->socket_, buffers,
+                        ::asio::bind_executor(self->strand_,
+                            [self](
+                                std::error_code const& ec, std::size_t bytes) {
+                                self->handle_write(ec, bytes);
+                            }));
+                });
         }
 
     private:
@@ -228,12 +272,37 @@ namespace hpx::parcelset::policies::tcp {
             return e;
         }
 
+        static void report_callback_error(std::exception_ptr ep) noexcept
+        {
+            if (!ep)
+            {
+                return;
+            }
+            try
+            {
+                hpx::report_error(HPX_MOVE(ep));
+            }
+            catch (...)
+            {
+                // Keep cleanup and ACK waits protected even if a custom error
+                // hook throws.
+            }
+        }
+
         // Call the write handlers of the parcels of the message with the
         // given error.
-        void call_write_handlers(std::error_code const& e)
+        std::exception_ptr call_write_handlers(std::error_code const& e)
         {
-            // just call initial handler
-            handler_(e);
+            std::exception_ptr callback_ep;
+            try
+            {
+                // just call initial handler
+                handler_(e);
+            }
+            catch (...)
+            {
+                callback_ep = std::current_exception();
+            }
 
             postprocess_handler_type handler;
             std::swap(handler, handler_);
@@ -266,6 +335,7 @@ namespace hpx::parcelset::policies::tcp {
             {
                 reset_handler(HPX_MOVE(handler));
             }
+            return callback_ep;
         }
 
         /// handle completed write operation
@@ -275,32 +345,42 @@ namespace hpx::parcelset::policies::tcp {
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_handle_write;
 #endif
-            std::error_code const e = report_lost_peer(write_error);
+            std::error_code effective_ec = report_lost_peer(write_error);
+            if (aborted_ && abort_error_)
+            {
+                effective_ec = abort_error_;
+            }
 
+            std::exception_ptr callback_ep;
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
             // A successful write means only that the kernel has accepted the
             // data: if the peer was killed, the kernel finds out only later,
             // and the message is lost. Call the write handlers once the
             // acknowledgment is read (see handle_read_ack), so that they can
             // report the loss.
-            if (e)
+            if (effective_ec)
             {
-                call_write_handlers(e);
+                callback_ep = call_write_handlers(effective_ec);
             }
 #else
-            call_write_handlers(e);
+            callback_ep = call_write_handlers(effective_ec);
 #endif
 
-            if (e)
+            if (effective_ec)
             {
                 // inform post-processing handler of error as well
                 hpx::move_only_function<void(std::error_code const&,
                     parcelset::locality const&, std::shared_ptr<sender>)>
                     postprocess_handler;
                 std::swap(postprocess_handler, postprocess_handler_);
-                postprocess_handler(e, there_, shared_from_this());
+                postprocess_handler(effective_ec, there_, shared_from_this());
+                report_callback_error(HPX_MOVE(callback_ep));
                 return;
             }
+
+            // Report any callback exception without waiting for the peer's
+            // ACK, while keeping the ACK wait protected from a throwing hook.
+            report_callback_error(HPX_MOVE(callback_ep));
 
             // complete data point and push back onto gatherer
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
@@ -310,38 +390,50 @@ namespace hpx::parcelset::policies::tcp {
 #endif
 
             // now handle the acknowledgment byte which is sent by the receiver
+            if (aborted_ || !socket_.is_open())
+            {
+                std::error_code const ec = aborted_ ?
+                    abort_error_ :
+                    ::asio::error::make_error_code(
+                        ::asio::error::not_connected);
+                handle_read_ack(ec);
+                return;
+            }
+
 #if defined(__linux) || defined(linux) || defined(__linux__)
             ::asio::detail::socket_option::boolean<IPPROTO_TCP, TCP_QUICKACK>
                 quickack(true);
-            socket_.set_option(quickack);
+            std::error_code option_ec;
+            // NOLINTNEXTLINE(bugprone-unused-return-value)
+            socket_.set_option(quickack, option_ec);
 #endif
 
-            void (sender::*f)(std::error_code const&) =
-                &sender::handle_read_ack;
-
-            ::asio::async_read(socket_, asio::buffer(&ack_, sizeof(ack_)),
-                hpx::bind(f, shared_from_this(), placeholders::_1));
+            ::asio::async_read(socket_, ::asio::buffer(&ack_, sizeof(ack_)),
+                ::asio::bind_executor(strand_,
+                    [self = shared_from_this()](std::error_code const& ec,
+                        std::size_t) { self->handle_read_ack(ec); }));
         }
 
         void handle_read_ack(std::error_code const& read_error)
         {
             std::error_code const e = report_lost_peer(read_error);
+            bool const was_aborted = aborted_ && abort_error_;
+            std::error_code const effective_ec = was_aborted ? abort_error_ : e;
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_handle_read_ack;
 #endif
 
+            std::exception_ptr callback_ep;
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
             // The message was written (see handle_write). If the
-            // acknowledgment can't be read because the peer is gone, the
-            // message may be lost: report that to the write handlers, so that
-            // the calls whose parcels were part of it don't wait for a reply
-            // forever. Only the calls that have no result yet are completed
-            // (see outstanding_call::claim_completion()): a reply may have
-            // arrived over another connection already. Any other error leaves
-            // the message written, as before.
-            call_write_handlers(
-                is_lost_peer(read_error) ? e : std::error_code());
+            // acknowledgment can't be read because the peer is gone or
+            // teardown aborted the connection, report that error to the write
+            // handlers so callers don't wait for a reply forever.
+            std::error_code const handler_ec = was_aborted ?
+                abort_error_ :
+                (is_lost_peer(read_error) ? e : std::error_code());
+            callback_ep = call_write_handlers(handler_ec);
 #endif
             buffer_.clear();
 
@@ -352,8 +444,12 @@ namespace hpx::parcelset::policies::tcp {
                 parcelset::locality const&, std::shared_ptr<sender>)>
                 postprocess_handler;
             std::swap(postprocess_handler, postprocess_handler_);
-            postprocess_handler(e, there_, shared_from_this());
+            postprocess_handler(effective_ec, there_, shared_from_this());
+            report_callback_error(HPX_MOVE(callback_ep));
         }
+
+        // Strand serializing socket operations, continuations, and shutdown().
+        ::asio::strand<::asio::io_context::executor_type> strand_;
 
         // Socket for the parcelport_connection.
         ::asio::ip::tcp::socket socket_;
@@ -368,6 +464,9 @@ namespace hpx::parcelset::policies::tcp {
         hpx::chrono::high_resolution_timer timer_;
         parcelset::parcelport* pp_;
 #endif
+
+        std::error_code abort_error_;
+        bool aborted_ = false;
 
         postprocess_handler_type handler_;
         hpx::move_only_function<void(std::error_code const&,

@@ -35,7 +35,16 @@
 #include <asio/post.hpp>
 #include <asio/steady_timer.hpp>
 
+#if defined(HPX_WINDOWS)
+#include <winsock2.h>
+#else
+#include <cerrno>
+#include <poll.h>
+#include <sys/socket.h>
+#endif
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -211,6 +220,22 @@ namespace hpx::parcelset::policies::tcp {
             {
                 std::lock_guard<std::mutex> l(mtx_);
                 abandoned_ = true;
+            }
+
+            // Cancel any pending async_connect operations on the attempt's
+            // io_context so teardown does not wait for OS connect timeouts
+            // when connect_timeout is 0.
+            void cancel()
+            {
+                {
+                    std::lock_guard<std::mutex> l(mtx_);
+                    abandoned_ = true;
+                }
+                ::asio::post(io_, [self = shared_from_this()]() {
+                    std::lock_guard<std::mutex> l(self->mtx_);
+                    self->timer_.cancel();
+                    self->close_all_but(self->endpoints_.size());
+                });
             }
 
             // The index of the endpoint that was connected to, if any
@@ -421,23 +446,165 @@ namespace hpx::parcelset::policies::tcp {
         // Wait for an attempt to be over. Waits at most a little longer than
         // the time limit of the attempt: its handlers don't run if the
         // io_context was stopped (a parcelport that is stopped without
-        // waiting for the sends in progress).
+        // waiting for the sends in progress). Also exits promptly if teardown
+        // abort is triggered.
         bool wait_for_attempt(parallel_connect& attempt, hpx::future<void>& f,
-            std::chrono::milliseconds time_limit)
+            std::chrono::milliseconds time_limit,
+            std::atomic<bool> const& aborting)
         {
-            if (time_limit.count() == 0)
+            using clock_type = std::chrono::steady_clock;
+            auto const now = clock_type::now();
+            auto const deadline = time_limit.count() > 0 ?
+                now + time_limit + std::chrono::seconds(5) :
+                (clock_type::time_point::max) ();
+
+            while (true)
             {
-                f.wait();
-                return true;
+                if (aborting.load(std::memory_order_acquire))
+                {
+                    attempt.cancel();
+                    return false;
+                }
+
+                if (f.wait_for(std::chrono::milliseconds(20)) ==
+                    hpx::future_status::ready)
+                {
+                    return true;
+                }
+
+                if (time_limit.count() > 0 && clock_type::now() >= deadline)
+                {
+                    attempt.abandon();
+                    return false;
+                }
+            }
+        }
+
+        // Perform a non-blocking TCP connect that polls in short intervals so
+        // teardown abort can bound connect latency when a peer drops SYNs or
+        // its accept queue is full.
+        void connect_cancellable(::asio::ip::tcp::socket& s,
+            ::asio::ip::tcp::endpoint const& ep,
+            std::atomic<bool> const& aborting, std::error_code& error)
+        {
+            error.clear();
+            // NOLINTNEXTLINE(bugprone-unused-return-value)
+            s.non_blocking(true, error);
+            if (error)
+            {
+                return;
             }
 
-            if (f.wait_for(time_limit + std::chrono::seconds(5)) !=
-                hpx::future_status::ready)
+            // Call native ::connect directly because Asio's synchronous
+            // socket::connect() still waits internally until the connect
+            // completes even when non_blocking(true) is set.
+#if defined(HPX_WINDOWS)
+            int const connect_rc = ::connect(
+                s.native_handle(), ep.data(), static_cast<int>(ep.size()));
+            int const connect_err = (connect_rc != 0) ? ::WSAGetLastError() : 0;
+            bool const in_progress = (connect_rc != 0) &&
+                (connect_err == WSAEWOULDBLOCK ||
+                    connect_err == WSAEINPROGRESS);
+#else
+            int const connect_rc = ::connect(s.native_handle(), ep.data(),
+                static_cast<::socklen_t>(ep.size()));
+            int const connect_err = (connect_rc != 0) ? errno : 0;
+            bool const in_progress = (connect_rc != 0) &&
+                (connect_err == EINPROGRESS || connect_err == EWOULDBLOCK);
+#endif
+            if (connect_rc != 0 && !in_progress)
             {
-                attempt.abandon();
-                return false;
+                error = std::error_code(
+                    connect_err, ::asio::error::get_system_category());
             }
-            return true;
+            else if (in_progress)
+            {
+                while (true)
+                {
+                    if (aborting.load(std::memory_order_acquire))
+                    {
+                        error = ::asio::error::make_error_code(
+                            ::asio::error::operation_aborted);
+                        break;
+                    }
+
+#if defined(HPX_WINDOWS)
+                    ::fd_set wfds;
+                    ::fd_set efds;
+                    FD_ZERO(&wfds);
+                    FD_ZERO(&efds);
+                    FD_SET(s.native_handle(), &wfds);
+                    FD_SET(s.native_handle(), &efds);
+                    ::timeval tv{};
+                    tv.tv_sec = 0;
+                    tv.tv_usec = 20000;    // 20 ms
+                    int const rc = ::select(0, nullptr, &wfds, &efds, &tv);
+                    if (rc < 0)
+                    {
+                        error = std::error_code(::WSAGetLastError(),
+                            ::asio::error::get_system_category());
+                        break;
+                    }
+#else
+                    ::pollfd pfd{};
+                    pfd.fd = s.native_handle();
+                    pfd.events = POLLOUT;
+                    int const rc = ::poll(&pfd, 1, 20);
+                    if (rc < 0)
+                    {
+                        if (errno == EINTR)
+                        {
+                            continue;
+                        }
+                        error = std::error_code(
+                            errno, ::asio::error::get_system_category());
+                        break;
+                    }
+#endif
+                    if (rc == 0)
+                    {
+                        if (hpx::threads::get_self_ptr())
+                        {
+                            this_thread::suspend(
+                                hpx::threads::thread_schedule_state::pending,
+                                "connection_handler(tcp)::create_connection");
+                        }
+                        continue;
+                    }
+
+                    int sock_err = 0;
+#if defined(HPX_WINDOWS)
+                    int len = static_cast<int>(sizeof(sock_err));
+                    if (::getsockopt(s.native_handle(), SOL_SOCKET, SO_ERROR,
+                            reinterpret_cast<char*>(&sock_err), &len) != 0)
+                    {
+                        error = std::error_code(::WSAGetLastError(),
+                            ::asio::error::get_system_category());
+                    }
+#else
+                    ::socklen_t len = sizeof(sock_err);
+                    if (::getsockopt(s.native_handle(), SOL_SOCKET, SO_ERROR,
+                            &sock_err, &len) != 0)
+                    {
+                        error = std::error_code(
+                            errno, ::asio::error::get_system_category());
+                    }
+#endif
+                    else if (sock_err != 0)
+                    {
+                        error = std::error_code(
+                            sock_err, ::asio::error::get_system_category());
+                    }
+                    break;
+                }
+            }
+
+            if (s.is_open())
+            {
+                std::error_code nb_ec;
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
+                s.non_blocking(false, nb_ec);
+            }
         }
     }    // namespace
 
@@ -585,6 +752,12 @@ namespace hpx::parcelset::policies::tcp {
         {
             return listen_on_all_interfaces(io_service, here);
         }
+        {
+            std::lock_guard<hpx::spinlock> l(in_flight_mtx_);
+            aborting_connections_.store(false, std::memory_order_release);
+            abort_error_.clear();
+            in_flight_connections_.clear();
+        }
 
         // initialize network
         std::size_t tried = 0;
@@ -713,6 +886,56 @@ namespace hpx::parcelset::policies::tcp {
         {
             c->shutdown();
         }
+
+        {
+            std::lock_guard<hpx::spinlock> l(in_flight_mtx_);
+            in_flight_connections_.clear();
+        }
+    }
+
+    void connection_handler::track_in_flight_connection(
+        std::shared_ptr<sender> const& conn)
+    {
+        bool abort_now = false;
+        std::error_code abort_ec;
+        {
+            std::lock_guard<hpx::spinlock> l(in_flight_mtx_);
+            in_flight_connections_.insert(conn);
+            if (aborting_connections_.load(std::memory_order_relaxed))
+            {
+                abort_now = true;
+                abort_ec = abort_error_;
+            }
+        }
+        if (abort_now)
+        {
+            conn->shutdown(abort_ec);
+        }
+    }
+
+    void connection_handler::untrack_in_flight_connection(
+        std::shared_ptr<sender> const& conn)
+    {
+        std::lock_guard<hpx::spinlock> l(in_flight_mtx_);
+        in_flight_connections_.erase(conn);
+    }
+
+    void connection_handler::abort_in_flight_connections(
+        std::error_code const& abort_ec)
+    {
+        std::vector<std::shared_ptr<sender>> busy;
+        {
+            std::lock_guard<hpx::spinlock> l(in_flight_mtx_);
+            abort_error_ = abort_ec;
+            aborting_connections_.store(true, std::memory_order_release);
+            busy.assign(
+                in_flight_connections_.begin(), in_flight_connections_.end());
+        }
+
+        for (std::shared_ptr<sender> const& conn : busy)
+        {
+            conn->shutdown(abort_ec);
+        }
     }
 
     // Whether the calling thread is one of the I/O threads of this
@@ -746,14 +969,21 @@ namespace hpx::parcelset::policies::tcp {
                      util::connect_begin(loc, io_service);
                 it != end; ++it)
             {
+                if (aborting_connections_.load(std::memory_order_acquire))
+                {
+                    return ::asio::error::make_error_code(
+                        ::asio::error::operation_aborted);
+                }
                 s.close();
                 util::open_socket_for_connect(s, *it, error);
                 if (error)
                     continue;
-                // NOLINTNEXTLINE(bugprone-unused-return-value)
-                s.connect(*it, error);
-                if (!error)
+                connect_cancellable(s, *it, aborting_connections_, error);
+                if (!error ||
+                    aborting_connections_.load(std::memory_order_acquire))
+                {
                     break;
+                }
             }
             return error;
         }
@@ -777,15 +1007,23 @@ namespace hpx::parcelset::policies::tcp {
 
         for (::asio::ip::tcp::endpoint const& ep : endpoints)
         {
+            if (aborting_connections_.load(std::memory_order_acquire))
+            {
+                return ::asio::error::make_error_code(
+                    ::asio::error::operation_aborted);
+            }
             s.close();
             util::open_socket_for_connect(s, ep, error);
             if (error)
                 continue;
-            // NOLINTNEXTLINE(bugprone-unused-return-value)
-            s.connect(ep, error);
+            connect_cancellable(s, ep, aborting_connections_, error);
             if (!error)
             {
                 set_preferred_endpoint(loc, &ep);
+                break;
+            }
+            if (aborting_connections_.load(std::memory_order_acquire))
+            {
                 break;
             }
         }
@@ -810,9 +1048,10 @@ namespace hpx::parcelset::policies::tcp {
             io_service, endpoints, time_limit);
         hpx::future<void> f = attempt->start();
 
-        if (!wait_for_attempt(*attempt, f, time_limit))
+        if (!wait_for_attempt(*attempt, f, time_limit, aborting_connections_))
         {
-            // the I/O threads don't run the handlers (stopped)
+            // the I/O threads don't run the handlers (stopped), or teardown
+            // abort was requested
             return ::asio::error::operation_aborted;
         }
 
@@ -905,8 +1144,9 @@ namespace hpx::parcelset::policies::tcp {
         std::error_code error = ::asio::error::try_again;
         for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
         {
-            // stopped, see create_connection
-            if (acceptor_ == nullptr)
+            // stopped or aborting, see create_connection
+            if (acceptor_ == nullptr ||
+                aborting_connections_.load(std::memory_order_acquire))
                 return ::asio::error::operation_aborted;
 
             ::asio::ip::tcp::endpoint connected;
@@ -988,14 +1228,52 @@ namespace hpx::parcelset::policies::tcp {
         std::error_code error = ::asio::error::try_again;
         try
         {
+            bool const aborting =
+                aborting_connections_.load(std::memory_order_acquire);
+            if (acceptor_ == nullptr || aborting)
+            {
+                if (aborting)
+                {
+                    hpx::error const errcode = hpx::tolerate_node_faults() ?
+                        hpx::error::locality_was_disconnected :
+                        hpx::error::network_error;
+                    HPX_THROWS_IF(ec, errcode,
+                        "tcp::connection_handler::get_connection",
+                        "parcelport is stopping (while trying to connect to: "
+                        "{})",
+                        l);
+                }
+                return std::shared_ptr<sender>();
+            }
+
             if (in_parallel)
             {
                 error = connect_to_all_addresses(
                     sender_connection->socket(), loc, io_service);
 
-                // stopped, see below
-                if (acceptor_ == nullptr)
+                // stopped or aborting, see below
+                bool const stopped_aborting =
+                    aborting_connections_.load(std::memory_order_acquire);
+                if (acceptor_ == nullptr || stopped_aborting)
+                {
+                    if (stopped_aborting)
+                    {
+                        std::error_code close_ec;
+                        // NOLINTNEXTLINE(bugprone-unused-return-value)
+                        sender_connection->socket().close(close_ec);
+                        sender_connection.reset();
+
+                        hpx::error const errcode = hpx::tolerate_node_faults() ?
+                            hpx::error::locality_was_disconnected :
+                            hpx::error::network_error;
+                        HPX_THROWS_IF(ec, errcode,
+                            "tcp::connection_handler::get_connection",
+                            "parcelport is stopping (while trying to connect "
+                            "to: {})",
+                            l);
+                    }
                     return std::shared_ptr<sender>();
+                }
             }
             else
             {
@@ -1003,10 +1281,24 @@ namespace hpx::parcelset::policies::tcp {
                 for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
                 {
                     // The acceptor is only nullptr when the parcelport has been
-                    // stopped. An exit here, avoids hangs when late parcels are
+                    // stopped. An exit here avoids hangs when late parcels are
                     // in flight (those are mainly decref requests).
-                    if (acceptor_ == nullptr)
+                    bool const iter_aborting =
+                        aborting_connections_.load(std::memory_order_acquire);
+                    if (acceptor_ == nullptr || iter_aborting)
                     {
+                        if (iter_aborting)
+                        {
+                            hpx::error const errcode =
+                                hpx::tolerate_node_faults() ?
+                                hpx::error::locality_was_disconnected :
+                                hpx::error::network_error;
+                            HPX_THROWS_IF(ec, errcode,
+                                "tcp::connection_handler::get_connection",
+                                "parcelport is stopping (while trying to "
+                                "connect to: {})",
+                                l);
+                        }
                         return std::shared_ptr<sender>();
                     }
 
@@ -1014,6 +1306,24 @@ namespace hpx::parcelset::policies::tcp {
                         sender_connection->socket(), loc, io_service);
                     if (!error || retries.exhausted(error))
                         break;
+
+                    if (aborting_connections_.load(std::memory_order_acquire))
+                    {
+                        std::error_code close_ec;
+                        // NOLINTNEXTLINE(bugprone-unused-return-value)
+                        sender_connection->socket().close(close_ec);
+                        sender_connection.reset();
+
+                        hpx::error const errcode = hpx::tolerate_node_faults() ?
+                            hpx::error::locality_was_disconnected :
+                            hpx::error::network_error;
+                        HPX_THROWS_IF(ec, errcode,
+                            "tcp::connection_handler::get_connection",
+                            "parcelport is stopping (while trying to connect "
+                            "to: {})",
+                            l);
+                        return sender_connection;
+                    }
 
                     // wait for a really short amount of time
                     if (hpx::threads::get_self_ptr())
@@ -1032,6 +1342,12 @@ namespace hpx::parcelset::policies::tcp {
         }
         catch (std::system_error const& e)
         {
+            if (!sender_connection)
+            {
+                // The abort branch already closed and reset the sender and
+                // reported its error; preserve that error.
+                throw;
+            }
             sender_connection->socket().close();
             sender_connection.reset();
 
