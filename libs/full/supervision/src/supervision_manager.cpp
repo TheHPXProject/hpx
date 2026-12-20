@@ -354,6 +354,22 @@ namespace hpx::supervision {
         return !server_ || server_->is_shutting_down();
     }
 
+    void supervision_manager::refuse_new_observers(
+        bool const refuse, hpx::error_code& ec) const
+    {
+        if (!server_)
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "hpx::supervision::supervision_manager::refuse_new_observers",
+                "server is not registered");
+            return;
+        }
+
+        server_->refuse_new_observers(refuse);
+        if (&ec != &throws)
+            ec = make_success_code();
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     naming::gid_type supervision_manager::get_service_instance(
         std::uint32_t const service_locality_id)

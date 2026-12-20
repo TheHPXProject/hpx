@@ -39,6 +39,7 @@ Functions
    :hpx:func:`hpx::supervision::discover_peers`     :ref:`One-time discovery pull across localities. <supervision_dispatch_peer_discovery>`
    :hpx:func:`hpx::supervision::fan_out_join`       :ref:`Fan out join() calls to discovered peers. <supervision_dispatch_peer_discovery>`
    :hpx:func:`hpx::supervision::discover_and_join`  :ref:`Composed discovery-and-join pass. <supervision_dispatch_peer_discovery>`
+   :hpx:func:`hpx::supervision::registry_name`      :ref:`AGAS symbol name of a locality's registry. <supervision_dispatch_registry_client>`
    :hpx:func:`hpx::supervision::current_epoch`      :ref:`Dispatch-cycle epoch of a locality's runtime. <supervision_dispatch_state_query>`
    :hpx:func:`hpx::supervision::dispatch_work`      :ref:`Dispatch an action under supervision fencing. <supervision_dispatch_fenced_dispatch>`
    ===============================================  ===========================================================================================
@@ -134,10 +135,16 @@ Peer discovery
 
 .. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::discover_peers(hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 
-    Performs a one-time discovery pull: concurrently resolves the pinned
-    registry name of every remote locality, bounded by a single wait for
-    ``timeout``. Localities that have not yet called :hpx:func:`init() <hpx::supervision::init>` are
-    silently excluded rather than causing a hang or failure.
+    Performs a one-time discovery pull: concurrently resolves the registry
+    name (see :hpx:func:`registry_name() <hpx::supervision::registry_name>`) of every remote locality, bounded by
+    a single wait for ``timeout``. Localities that have not yet called
+    :hpx:func:`init() <hpx::supervision::init>` are silently excluded rather than causing a hang or failure.
+    Localities whose local supervision state latched ``event::failed`` and
+    whose registry name is not registered, i.e. that this locality knows to
+    be lost, are skipped without being looked up. A locality whose state
+    latched ``event::failed`` while its name is registered (it was fenced
+    while still alive, or initialized again since) is looked up as any
+    other.
 
 .. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::fan_out_join(hpx::supervision::registry const& local_registry, std::vector<hpx::supervision::discovered_peer> const& peers, hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 
@@ -284,15 +291,33 @@ Registry client
         that changes the state after that check, and is not being mirrored
         yet, ends as if it started right after the removal: it is not
         mirrored, and the peer has to be joined again, see the manual.
+        If the terminal state is ``event::failed`` and the peer doesn't
+        answer the unregistration of the observers either (the peer was
+        lost), the call also unregisters the peer's registry name,
+        fire-and-forget, since the lost peer cannot do that itself anymore.
+        A fenced peer that answers is alive and keeps its name.
 
     .. cpp:function:: hpx::future<bool> register_name()
     .. cpp:function:: bool register_name(hpx::launch::sync_policy, hpx::error_code& ec = hpx::throws)
+
+        Registers this registry under :hpx:func:`registry_name() <hpx::supervision::registry_name>` for the
+        locality hosting its component.
+
     .. cpp:function:: hpx::future<hpx::id_type> unregister_name() const
     .. cpp:function:: hpx::id_type unregister_name(hpx::launch::sync_policy, hpx::error_code& ec = hpx::throws) const
 
     .. cpp:function:: hpx::id_type get_locality() const
 
         Returns the locality hosting this registry's component.
+
+.. cpp:function:: std::string hpx::supervision::registry_name(std::uint32_t locality_id)
+
+    Returns the AGAS symbol name the registry of the locality
+    ``locality_id`` is registered under:
+    ``/0/supervision_dispatch/registry/<locality_id>``. The leading ``/0/``
+    makes AGAS keep all registry names on locality 0 instead of on the
+    locality each registry lives on, so a name stays resolvable, and
+    removable, after its locality was lost.
 
 .. cpp:struct:: hpx::supervision::joined_peer
 

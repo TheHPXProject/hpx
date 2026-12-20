@@ -7,7 +7,8 @@
 // This test verifies that hpx::components::process::launch_connecting_locality
 // can be used to launch a new locality that connects back to this (bootstrap)
 // locality, and that it is properly removed from AGAS again once it
-// disconnects.
+// disconnects. It also checks that an additional argument that would change
+// the name the new locality reports its id under is refused.
 
 #include <hpx/config.hpp>
 
@@ -39,6 +40,23 @@ int hpx_main(hpx::program_options::variables_map& vm)
         exe = vm["launch"].as<std::string>();
 
     std::size_t const before = hpx::find_all_localities().size();
+
+    // An argument that would change the name under which the new locality
+    // reports its id is refused, before anything is started.
+    {
+        bool refused = false;
+        try
+        {
+            process::launch_connecting_locality(hpx::filesystem::to_string(exe),
+                {"--hpx:ini=hpx.on_startup.wait_on_latch=another_launch"});
+        }
+        catch (hpx::exception const& e)
+        {
+            refused = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(refused);
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+    }
 
     // Launch the worker as a connecting locality; this blocks (via an
     // internally-managed startup latch) until the worker has connected back.

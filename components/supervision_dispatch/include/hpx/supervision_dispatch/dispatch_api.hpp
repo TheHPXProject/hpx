@@ -109,6 +109,13 @@ namespace hpx::supervision {
     /// resetting the lifecycle back to \a uninitialized, allowing a subsequent
     /// init() call to re-arm the runtime from scratch.
     ///
+    /// As soon as it started, this locality's supervision manager refuses
+    /// new observers, and this locality's registry refuses new joins, both
+    /// with hpx::error::service_unavailable: a locality that is leaving starts
+    /// no new deliveries, which might have to wait for a locality that dies
+    /// meanwhile. Other localities treat that error as the locality leaving.
+    /// init() accepts them again.
+    ///
     /// Calling \a finalize() when the runtime is \a uninitialized, still \a
     /// initializing, or already \a finalizing is a documented no-op: it
     /// resolves immediately without publishing any event, unregistering any
@@ -150,6 +157,17 @@ namespace hpx::supervision {
     ///       finalize() is concurrently in flight.
     ///
     HPX_SUPERVISION_DISPATCH_EXPORT bool is_initialized() noexcept;
+
+    namespace detail {
+
+        /// \cond NOINTERNAL
+        // Returns whether finalize() has started on this locality, and init()
+        // wasn't called again since, i.e. whether this locality is leaving or
+        // has left. The registries of this locality refuse joins then, also
+        // one whose handle was kept beyond finalize().
+        HPX_SUPERVISION_DISPATCH_EXPORT bool refuses_joins() noexcept;
+        /// \endcond
+    }    // namespace detail
 
     /// \brief Query the current dispatch-cycle epoch of the supervision-
     ///        dispatch runtime on a possibly remote locality.

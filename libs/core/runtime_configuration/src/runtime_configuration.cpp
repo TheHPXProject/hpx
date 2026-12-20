@@ -210,7 +210,8 @@ namespace hpx::util {
             "arity = ${HPX_LCOS_COLLECTIVES_ARITY:32}",
             "cut_off = ${HPX_LCOS_COLLECTIVES_CUT_OFF:-1}",
 
-            // connect back to the given latch if specified
+            // report the startup to the locality that launched this one
+            // (see hpx::components::process::wait_on_latch)
             "[hpx.on_startup]",
             "wait_on_latch = ${HPX_ON_STARTUP_WAIT_ON_LATCH}",
 
