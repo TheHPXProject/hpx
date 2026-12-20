@@ -970,7 +970,24 @@ namespace hpx::parcelset {
         }
         catch (...)
         {
-            hpx::report_error(std::current_exception());
+            // The handler that reports the error (the on_error callback of
+            // the runtime) may throw as well. That exception mustn't leave
+            // here either: it would reach the same recovery code. It is
+            // logged instead.
+            std::exception_ptr const handler_error = std::current_exception();
+            try
+            {
+                hpx::report_error(handler_error);
+            }
+            catch (...)
+            {
+                LPT_(error).format(
+                    "parcelhandler::complete_disconnected_parcel: reporting "
+                    "the exception of a write handler failed: {} (the "
+                    "exception was {})",
+                    hpx::get_error_what(std::current_exception()),
+                    hpx::get_error_what(handler_error));
+            }
         }
         return nullptr;
     }
