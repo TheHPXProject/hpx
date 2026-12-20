@@ -173,7 +173,19 @@ namespace {
         HPX_TEST(new_locality);
         if (new_locality)
         {
-            HPX_TEST(hpx::async<worker_is_running_action>(new_locality).get());
+            // The worker sends its id while its runtime is still starting:
+            // wait until it runs, for a limited time only.
+            auto const deadline =
+                std::chrono::steady_clock::now() + disconnect_deadline;
+            bool running =
+                hpx::async<worker_is_running_action>(new_locality).get();
+            while (!running && std::chrono::steady_clock::now() < deadline)
+            {
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+                running =
+                    hpx::async<worker_is_running_action>(new_locality).get();
+            }
+            HPX_TEST(running);
         }
         return std::make_pair(HPX_MOVE(worker), new_locality);
     }
