@@ -154,9 +154,12 @@ namespace {
         std::uint64_t cycle_ = 0;
 
         // The peers that announced themselves while this locality was still
-        // initializing, i.e. before registry_ was installed; they are joined
-        // once init() succeeded. Guarded by mtx_.
-        std::vector<hpx::id_type> announced_while_initializing_;
+        // initializing, i.e. before registry_ was installed, each with the
+        // registry of this locality it announced itself to; they are joined
+        // once init() succeeded, if that is the registry of this cycle (see
+        // auto_join()). Guarded by mtx_.
+        std::vector<std::pair<hpx::id_type, hpx::naming::gid_type>>
+            announced_while_initializing_;
 
         // The joins started for announcing peers that may still be in
         // flight, with the locality each of them joins, so that finalize()
@@ -1197,7 +1200,13 @@ namespace {
     // that cycle is still the current one: if it ended, and a new cycle
     // started, the new cycle is not asked to join a peer announced to the
     // old one.
+    //
+    // An announcement names the registry of this locality the peer joined
+    // (announced_to). One that was still on its way while that registry's
+    // cycle ended is dropped as well: the peer never joined the registry of
+    // the current cycle, so this cycle doesn't owe it a join in turn.
     void auto_join(hpx::id_type const& peer,
+        hpx::naming::gid_type const& announced_to,
         std::optional<std::uint64_t> const announced_in_cycle = std::nullopt)
     {
         dispatch_state& ds = get_dispatch_state();
@@ -1215,12 +1224,20 @@ namespace {
             auto const state = ds.state_.load(std::memory_order_acquire);
             if (state == dispatcher_lifecycle_state::initializing)
             {
-                ds.announced_while_initializing_.push_back(peer);
+                // registry_ isn't installed yet: the registry is checked
+                // once it is, see init()
+                ds.announced_while_initializing_.emplace_back(
+                    peer, announced_to);
                 return;
             }
             if (state != dispatcher_lifecycle_state::active)
             {
                 return;    // finalize() started
+            }
+            if (!ds.registry_ ||
+                ds.registry_.get_id().get_gid() != announced_to)
+            {
+                return;    // announced to the registry of an earlier cycle
             }
             local_registry = ds.registry_;
             cycle = ds.cycle_;
@@ -1256,10 +1273,12 @@ namespace hpx::supervision::detail {
 
     // Free function (needs external linkage for the plain action wrapping it
     // below), run on a locality a peer announced itself to, see
-    // announce_to_peers().
-    void peer_ready_impl(hpx::id_type const& peer)
+    // announce_to_peers(). registry is the registry of this locality the peer
+    // joined, as a plain gid: the announcement doesn't keep it alive.
+    void peer_ready_impl(
+        hpx::id_type const& peer, hpx::naming::gid_type const& registry)
     {
-        auto_join(peer);
+        auto_join(peer, registry);
     }
 }    // namespace hpx::supervision::detail
 
@@ -1286,10 +1305,20 @@ namespace {
         hpx::id_type const here = hpx::find_here();
         for (hpx::supervision::discovered_peer const& peer : peers)
         {
+            // The peer joins in turn only if the registry this locality
+            // joined is still the one of its current cycle, see auto_join().
+            if (!peer.registry_client)
+            {
+                continue;
+            }
+            hpx::naming::gid_type const registry =
+                hpx::naming::detail::get_stripped_gid(
+                    peer.registry_client.get_id().get_gid());
+
             hpx::detail::try_catch_exception_ptr(
                 [&]() {
                     hpx::post<supervision_dispatch_peer_ready_action>(
-                        peer.locality, here);
+                        peer.locality, here, registry);
                 },
                 [](std::exception_ptr const&) {
                     // best effort only, see above
@@ -1312,6 +1341,13 @@ namespace hpx::supervision {
     }
 
     namespace testing {
+
+        void announce_for_testing(hpx::id_type const& to,
+            hpx::id_type const& peer, hpx::naming::gid_type const& registry)
+        {
+            hpx::post<supervision_dispatch_peer_ready_action>(
+                to, peer, hpx::naming::detail::get_stripped_gid(registry));
+        }
 
         std::vector<server::peer_snapshot> local_snapshot_peers()
         {
@@ -1437,7 +1473,9 @@ namespace hpx::supervision {
                     {
                         std::vector<discovered_peer> const joined =
                             result.get();
-                        std::vector<hpx::id_type> announced;
+                        std::vector<
+                            std::pair<hpx::id_type, hpx::naming::gid_type>>
+                            announced;
                         std::uint64_t cycle = 0;
                         registry local_registry;
                         {
@@ -1476,9 +1514,9 @@ namespace hpx::supervision {
                         // are bound to this cycle: if it ends meanwhile, and
                         // a new one starts, they are dropped (see
                         // auto_join()).
-                        for (hpx::id_type const& peer : announced)
+                        for (auto const& [peer, announced_to] : announced)
                         {
-                            auto_join(peer, cycle);
+                            auto_join(peer, announced_to, cycle);
                         }
                         announce_to_peers(joined);
                         return local_registry;
