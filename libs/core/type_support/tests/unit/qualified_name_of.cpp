@@ -16,6 +16,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace app {
@@ -149,7 +150,31 @@ int main()
         HPX_TEST_EQ(
             std::string(
                 qualified_name_of<app::array<app::array<int, 2>, 3>>::get()),
-            std::string("app::array<app::array<int,2>,3>"));
+            std::string("app::array<app::array<int32,2>,3>"));
+    }
+
+    // integer types by their signedness and size, the same on every platform
+    // (std::uint32_t is 'unsigned int' on x86-64, 'long unsigned int' on
+    // 32-bit RISC-V); char is a type of its own
+    {
+        HPX_TEST_EQ(
+            std::string(qualified_name_of<app::wrap<std::uint8_t>>::get()),
+            std::string("app::wrap<uint8>"));
+        HPX_TEST_EQ(
+            std::string(qualified_name_of<app::wrap<std::int16_t>>::get()),
+            std::string("app::wrap<int16>"));
+        HPX_TEST_EQ(
+            std::string(qualified_name_of<app::wrap<std::uint32_t>>::get()),
+            std::string("app::wrap<uint32>"));
+        HPX_TEST_EQ(
+            std::string(qualified_name_of<app::wrap<std::int64_t>>::get()),
+            std::string("app::wrap<int64>"));
+        HPX_TEST_EQ(std::string(qualified_name_of<app::wrap<char>>::get()),
+            std::string("app::wrap<char>"));
+        HPX_TEST_EQ(
+            std::string(
+                qualified_name_of<app::wrap<unsigned char const*>>::get()),
+            std::string("app::wrap<const uint8*>"));
     }
 
     // enumerators, and values of an enumeration without an enumerator

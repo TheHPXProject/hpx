@@ -87,6 +87,27 @@ namespace hpx::util::detail {
     using base_type_t = std::remove_cv_t<
         std::remove_pointer_t<std::remove_reference_t<std::remove_cv_t<T>>>>;
 
+    // The name of an integer type: its signedness and its size in bits, for
+    // instance "uint32". The names of these types differ between platforms
+    // (std::uint32_t is 'unsigned int' on x86-64, 'long unsigned int' on
+    // 32-bit RISC-V), their sizes don't. Types of the same size, such as long
+    // and long long on LP64 platforms, have the same name.
+    template <typename T>
+    consteval std::string_view integer_name() noexcept
+    {
+        constexpr bool is_signed = std::is_signed_v<T>;
+        if constexpr (sizeof(T) == 1)
+            return is_signed ? "int8" : "uint8";
+        else if constexpr (sizeof(T) == 2)
+            return is_signed ? "int16" : "uint16";
+        else if constexpr (sizeof(T) == 4)
+            return is_signed ? "int32" : "uint32";
+        else if constexpr (sizeof(T) == 8)
+            return is_signed ? "int64" : "uint64";
+        else
+            return is_signed ? "int128" : "uint128";
+    }
+
     // Helper to recursively build the enclosing namespaces of a type
     template <std::meta::info Scope>
     struct scope_builder
@@ -95,17 +116,22 @@ namespace hpx::util::detail {
         {
             static constexpr std::pair<std::meta::info, std::string_view>
                 lookup_table[] = {
-                    std::pair{^^signed char, "signed char"},
-                    std::pair{^^unsigned char, "unsigned char"},
-                    std::pair{^^short int, "short int"},
-                    std::pair{^^unsigned short int, "unsigned short int"},
-                    std::pair{^^int, "int"},
-                    std::pair{^^unsigned int, "unsigned int"},
-                    std::pair{^^long int, "long int"},
-                    std::pair{^^unsigned long int, "unsigned long int"},
-                    std::pair{^^long long int, "long long int"},
+                    // integer types by their size, see integer_name
+                    std::pair{^^signed char, integer_name<signed char>()},
+                    std::pair{^^unsigned char, integer_name<unsigned char>()},
+                    std::pair{^^short int, integer_name<short int>()},
+                    std::pair{^^unsigned short int,
+                        integer_name<unsigned short int>()},
+                    std::pair{^^int, integer_name<int>()},
+                    std::pair{^^unsigned int, integer_name<unsigned int>()},
+                    std::pair{^^long int, integer_name<long int>()},
                     std::pair{
-                        ^^unsigned long long int, "unsigned long long int"},
+                        ^^unsigned long int, integer_name<unsigned long int>()},
+                    std::pair{^^long long int, integer_name<long long int>()},
+                    std::pair{^^unsigned long long int,
+                        integer_name<unsigned long long int>()},
+                    // a type of its own, whose signedness differs between
+                    // platforms
                     std::pair{^^char, "char"},
                     std::pair{^^char8_t, "char8_t"},
                     std::pair{^^char16_t, "char16_t"},
@@ -425,12 +451,15 @@ namespace hpx::util::detail {
 
 namespace hpx::util {
 
-    /// The qualified name of the type \a T, the same for every compiler:
-    /// for instance "app::request", "app::wrap<app::request,int>" or
-    /// "app::times<2>". Types without a name of their own (closure types,
-    /// unnamed classes) fall back to std::meta::display_string_of, which
-    /// depends on the compiler; name a lambda through the variable that holds
-    /// it, with qualified_name_of_entity, instead.
+    /// The qualified name of the type \a T, the same for every compiler and
+    /// platform: for instance "app::request", "app::times<2>" or
+    /// "app::wrap<app::request,int32>". Integer types are named by their
+    /// signedness and size ("uint32" for std::uint32_t), as the names of these
+    /// types differ between platforms. Types without a name of their own
+    /// (closure types, unnamed classes) fall back to
+    /// std::meta::display_string_of, which depends on the compiler; name a
+    /// lambda through the variable that holds it, with
+    /// qualified_name_of_entity, instead.
     HPX_CXX_CORE_EXPORT template <typename T>
     struct qualified_name_of
     {
