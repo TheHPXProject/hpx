@@ -17,6 +17,8 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <meta>
+#include <ranges>
 #include <string>
 
 namespace app {
@@ -150,6 +152,34 @@ namespace app {
         return x;
     }
 
+    // specializations of a function template, told apart by their template
+    // arguments
+    template <int N>
+    int pick(int x)
+    {
+        return x + N;
+    }
+
+    // C variadic arguments, and member functions that differ in their
+    // qualifiers only
+    int print(char const*, ...)
+    {
+        return 0;
+    }
+
+    struct server
+    {
+        int get() &
+        {
+            return 1;
+        }
+
+        int get() const&&
+        {
+            return 2;
+        }
+    };
+
     namespace nested {
 
         inline constexpr int answer = 42;
@@ -260,11 +290,14 @@ int main()
         HPX_TEST_EQ(
             std::string(qualified_name_of<app::kernel<app::compute>>::get()),
             std::string("app::kernel<app::compute(std::int32_t)>"));
-        HPX_TEST_NEQ(
+        HPX_TEST_EQ(
             std::string(
                 qualified_name_of<app::bound<int(int), app::scale>>::get()),
-            std::string(qualified_name_of<
-                app::bound<double(double), app::scale>>::get()));
+            std::string("app::bound<std::int32_t(std::int32_t),"
+                        "app::scale(std::int32_t)>"));
+        HPX_TEST_EQ(std::string(qualified_name_of<
+                        app::bound<double(double), app::scale>>::get()),
+            std::string("app::bound<double(double),app::scale(double)>"));
     }
 
     // members of different specializations of a class template differ
@@ -281,11 +314,12 @@ int main()
                 qualified_name_of<app::outer<double>::inner<char>>::get()));
     }
 
-    // named entities: functions, variables, a lambda through its variable
+    // named entities: functions (with their parameter types, as overloads
+    // need different names), variables, a lambda through its variable
     {
         HPX_TEST_EQ(
             std::string(qualified_name_of_entity<^^app::compute>::get()),
-            std::string("app::compute"));
+            std::string("app::compute(std::int32_t)"));
         HPX_TEST_EQ(std::string(qualified_name_of_entity<^^app::twice>::get()),
             std::string("app::twice"));
         HPX_TEST_EQ(
@@ -294,6 +328,57 @@ int main()
         HPX_TEST_EQ(
             std::string(qualified_name_of<app::kernel<app::twice>>::get()),
             std::string("app::kernel<app::twice>"));
+    }
+
+    // a function has one name, as a template argument and as an entity;
+    // specializations of a function template keep their template arguments,
+    // C variadic arguments and member function qualifiers are named as well
+    {
+        HPX_TEST_EQ(
+            std::string(qualified_name_of_entity<^^app::pick<1>>::get()),
+            std::string("app::pick<1>(std::int32_t)"));
+        HPX_TEST_NEQ(
+            std::string(qualified_name_of_entity<^^app::pick<1>>::get()),
+            std::string(qualified_name_of_entity<^^app::pick<2>>::get()));
+        HPX_TEST_EQ(std::string(qualified_name_of_entity<^^app::print>::get()),
+            std::string("app::print(const char*,...)"));
+
+        constexpr auto gets = std::define_static_array(
+            std::meta::members_of(
+                ^^app::server, std::meta::access_context::unchecked()) |
+            std::views::filter([](std::meta::info m) {
+                return std::meta::is_function(m) &&
+                    std::meta::has_identifier(m) &&
+                    std::meta::identifier_of(m) == "get";
+            }));
+        static_assert(gets.size() == 2);
+        HPX_TEST_EQ(std::string(qualified_name_of_entity<gets[0]>::get()),
+            std::string("app::server::get() &"));
+        HPX_TEST_EQ(std::string(qualified_name_of_entity<gets[1]>::get()),
+            std::string("app::server::get() const &&"));
+    }
+
+    // function types are named with their return and parameter types named
+    // as other types are
+    {
+        HPX_TEST_EQ(std::string(qualified_name_of<long long(short)>::get()),
+            std::string("std::int64_t(std::int16_t)"));
+        HPX_TEST_EQ(
+            std::string(qualified_name_of<void(char const*, ...)>::get()),
+            std::string("void(const char*,...)"));
+        HPX_TEST_EQ(std::string(qualified_name_of<int() noexcept>::get()),
+            std::string("std::int32_t() noexcept"));
+    }
+
+    // a specialization given as an entity keeps its template arguments, the
+    // same name qualified_name_of gives it
+    {
+        HPX_TEST_EQ(
+            std::string(qualified_name_of_entity<^^app::times<2>>::get()),
+            std::string(qualified_name_of<app::times<2>>::get()));
+        HPX_TEST_EQ(
+            std::string(qualified_name_of_entity<^^app::wrap<int>>::get()),
+            std::string("app::wrap<std::int32_t>"));
     }
 
     // different arguments give different names

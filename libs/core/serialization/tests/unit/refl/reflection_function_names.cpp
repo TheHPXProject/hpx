@@ -47,33 +47,38 @@ int main()
     // Simple namespace function
     {
         char const* name = qualified_name_of_entity<^^app::compute>::get();
-        HPX_TEST_EQ(std::string(name), std::string("app::compute"));
+        HPX_TEST_EQ(
+            std::string(name), std::string("app::compute(double,double)"));
     }
 
     // Void return noexcept function
     {
         char const* name = qualified_name_of_entity<^^app::broadcast>::get();
-        HPX_TEST_EQ(std::string(name), std::string("app::broadcast"));
+        HPX_TEST_EQ(
+            std::string(name), std::string("app::broadcast(std::int32_t)"));
     }
 
     // Multiple parameters
     {
         char const* name = qualified_name_of_entity<^^app::transform>::get();
-        HPX_TEST_EQ(std::string(name), std::string("app::transform"));
+        HPX_TEST_EQ(std::string(name),
+            std::string("app::transform(float,std::int32_t)"));
     }
 
     // Nested namespace inline
     {
         char const* name =
             qualified_name_of_entity<^^app::nested::deep_func>::get();
-        HPX_TEST_EQ(std::string(name), std::string("app::nested::deep_func"));
+        HPX_TEST_EQ(std::string(name),
+            std::string("app::nested::deep_func(std::int32_t)"));
     }
 
     // Nested namespace traditional
     {
         char const* name =
             qualified_name_of_entity<^^outer::inner::my_func>::get();
-        HPX_TEST_EQ(std::string(name), std::string("outer::inner::my_func"));
+        HPX_TEST_EQ(std::string(name),
+            std::string("outer::inner::my_func(std::int32_t)"));
     }
 
     return hpx::util::report_errors();

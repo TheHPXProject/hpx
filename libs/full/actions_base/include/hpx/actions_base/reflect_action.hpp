@@ -285,7 +285,8 @@ namespace hpx::actions {
         }
 #endif
 
-        /// Returns the action name in HPX format: "plain action(app::compute)"
+        /// Returns the action name in HPX format:
+        /// "plain action(app::compute(std::int32_t))"
         static std::string get_action_name(
             naming::address::address_type /*lva*/)
         {

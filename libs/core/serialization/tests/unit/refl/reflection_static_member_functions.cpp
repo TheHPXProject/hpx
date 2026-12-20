@@ -53,16 +53,16 @@ int main()
     {
         char const* name =
             qualified_name_of_entity<^^app::compute_server::compute>::get();
-        HPX_TEST_EQ(
-            std::string(name), std::string("app::compute_server::compute"));
+        HPX_TEST_EQ(std::string(name),
+            std::string("app::compute_server::compute(double,double)"));
     }
 
     // Void return noexcept static member function
     {
         char const* name =
             qualified_name_of_entity<^^app::compute_server::broadcast>::get();
-        HPX_TEST_EQ(
-            std::string(name), std::string("app::compute_server::broadcast"));
+        HPX_TEST_EQ(std::string(name),
+            std::string("app::compute_server::broadcast(std::int32_t)"));
     }
 
     // Static member function in nested inline namespace
@@ -70,7 +70,8 @@ int main()
         char const* name = qualified_name_of_entity<
             ^^app::nested::rpc_server::transform>::get();
         HPX_TEST_EQ(std::string(name),
-            std::string("app::nested::rpc_server::transform"));
+            std::string(
+                "app::nested::rpc_server::transform(float,std::int32_t)"));
     }
 
     // Static member function in traditional nested namespace
@@ -78,7 +79,7 @@ int main()
         char const* name = qualified_name_of_entity<
             ^^outer::inner::helper_server::process>::get();
         HPX_TEST_EQ(std::string(name),
-            std::string("outer::inner::helper_server::process"));
+            std::string("outer::inner::helper_server::process(std::int32_t)"));
     }
 
     return hpx::util::report_errors();

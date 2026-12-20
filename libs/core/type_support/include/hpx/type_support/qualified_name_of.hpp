@@ -405,21 +405,128 @@ namespace hpx::util::detail {
         static constexpr auto storage = get_value();
     };
 
+    // Whether a function type takes C variadic arguments, for any qualifiers
+    // of a member function (std::meta::has_ellipsis_parameter isn't
+    // available everywhere yet).
+    template <typename F>
+    struct is_c_variadic : std::false_type
+    {
+    };
+
+#define HPX_DETAIL_C_VARIADIC(qualifiers)                                      \
+    template <typename R, typename... Args>                                    \
+    struct is_c_variadic<R(Args..., ...) qualifiers> : std::true_type          \
+    {                                                                          \
+    };                                                                         \
+    template <typename R, typename... Args>                                    \
+    struct is_c_variadic<R(Args..., ...) qualifiers noexcept> : std::true_type \
+    {                                                                          \
+    };
+
+    HPX_DETAIL_C_VARIADIC()
+    HPX_DETAIL_C_VARIADIC(const)
+    HPX_DETAIL_C_VARIADIC(volatile)
+    HPX_DETAIL_C_VARIADIC(const volatile)
+    HPX_DETAIL_C_VARIADIC(&)
+    HPX_DETAIL_C_VARIADIC(const&)
+    HPX_DETAIL_C_VARIADIC(volatile&)
+    HPX_DETAIL_C_VARIADIC(const volatile&)
+    HPX_DETAIL_C_VARIADIC(&&)
+    HPX_DETAIL_C_VARIADIC(const&&)
+    HPX_DETAIL_C_VARIADIC(volatile&&)
+    HPX_DETAIL_C_VARIADIC(const volatile&&)
+
+#undef HPX_DETAIL_C_VARIADIC
+
     // The parameter types of a function, as "(std::int32_t,double)", which
     // tell overloads of a function apart (overloads can't differ in their
-    // return types only). Functions with C variadic arguments fall back to
-    // the name of the type that std::meta::display_string_of gives.
-    template <typename F>
+    // return types only). They are taken from the function's parameters, so
+    // that C variadic arguments ("(char const*,...)") and the qualifiers of a
+    // member function (" const", " &&"), by which overloads can differ as
+    // well, are named the same way by every compiler.
+    template <std::meta::info F>
     struct parameters_name
+    {
+        static constexpr auto params =
+            std::define_static_array(std::meta::parameters_of(F));
+
+        template <std::size_t I>
+        static consteval auto fragment() noexcept
+        {
+            using param_type = typename[:std::meta::type_of(params[I]):];
+            if constexpr (I == 0)
+                return make_fixed<qualified_name_of<param_type>::get>();
+            else
+                return fixed_string(",") +
+                    make_fixed<qualified_name_of<param_type>::get>();
+        }
+
+        static consteval auto get_args_name() noexcept
+        {
+            if constexpr (params.size() == 0)
+            {
+                return fixed_string("");
+            }
+            else
+            {
+                return ([]<std::size_t... Is>(std::index_sequence<Is...>) {
+                    return (fragment<Is>() + ...);
+                })(std::make_index_sequence<params.size()>{});
+            }
+        }
+
+        static consteval auto get_ellipsis() noexcept
+        {
+            if constexpr (!is_c_variadic<
+                              typename[:std::meta::type_of(F):]>::value)
+                return fixed_string("");
+            else if constexpr (params.size() == 0)
+                return fixed_string("...");
+            else
+                return fixed_string(",...");
+        }
+
+        // the cv and reference qualifiers of a member function
+        static consteval auto get_qualifiers() noexcept
+        {
+            constexpr auto cv = []() {
+                if constexpr (std::meta::is_const(F) &&
+                    std::meta::is_volatile(F))
+                    return fixed_string(" const volatile");
+                else if constexpr (std::meta::is_const(F))
+                    return fixed_string(" const");
+                else if constexpr (std::meta::is_volatile(F))
+                    return fixed_string(" volatile");
+                else
+                    return fixed_string("");
+            }();
+
+            if constexpr (std::meta::is_lvalue_reference_qualified(F))
+                return cv + fixed_string(" &");
+            else if constexpr (std::meta::is_rvalue_reference_qualified(F))
+                return cv + fixed_string(" &&");
+            else
+                return cv;
+        }
+
+        static constexpr auto value = fixed_string("(") + get_args_name() +
+            get_ellipsis() + fixed_string(")") + get_qualifiers();
+    };
+
+    // The name of a function type, as "std::int32_t(std::int32_t,double)",
+    // with its return and parameter types named as qualified_name_of names
+    // them. Function types with qualifiers (the types of member functions)
+    // fall back to the name std::meta::display_string_of gives.
+    template <typename F>
+    struct function_type_name
     {
         static constexpr std::string_view display =
             std::define_static_string(std::meta::display_string_of(^^F));
-        static constexpr auto value =
-            fixed_string("(") + to_fixed<display>() + fixed_string(")");
+        static constexpr auto value = to_fixed<display>();
     };
 
     template <typename R, typename... Args>
-    struct parameters_name<R(Args...)>
+    struct function_type_name<R(Args...)>
     {
         template <std::size_t I, typename Arg>
         static consteval auto fragment() noexcept
@@ -445,14 +552,56 @@ namespace hpx::util::detail {
             }
         }
 
-        static constexpr auto value =
+        static constexpr auto value = make_fixed<qualified_name_of<R>::get>() +
             fixed_string("(") + get_args_name() + fixed_string(")");
     };
 
     template <typename R, typename... Args>
-    struct parameters_name<R(Args...) noexcept> : parameters_name<R(Args...)>
+    struct function_type_name<R(Args..., ...)>
     {
+        using plain = function_type_name<R(Args...)>;
+
+        static consteval auto get_ellipsis() noexcept
+        {
+            if constexpr (sizeof...(Args) == 0)
+                return fixed_string("...");
+            else
+                return fixed_string(",...");
+        }
+
+        static constexpr auto value = make_fixed<qualified_name_of<R>::get>() +
+            fixed_string("(") + plain::get_args_name() + get_ellipsis() +
+            fixed_string(")");
     };
+
+    template <typename R, typename... Args>
+    struct function_type_name<R(Args...) noexcept>
+    {
+        static constexpr auto value =
+            function_type_name<R(Args...)>::value + fixed_string(" noexcept");
+    };
+
+    template <typename R, typename... Args>
+    struct function_type_name<R(Args..., ...) noexcept>
+    {
+        static constexpr auto value =
+            function_type_name<R(Args..., ...)>::value +
+            fixed_string(" noexcept");
+    };
+
+    // The name of a function: its qualified name, the template arguments of a
+    // function template specialization (pick<1> and pick<2> differ), and its
+    // parameter types, as it may be one of several overloads. Functions are
+    // named this way both as template arguments and as named entities, so
+    // that one function has one name.
+    template <std::meta::info F>
+    consteval auto function_name() noexcept
+    {
+        if constexpr (std::meta::has_template_arguments(F))
+            return specialization_name<F>::value + parameters_name<F>::value;
+        else
+            return scope_builder<F>::value + parameters_name<F>::value;
+    }
 
     // The name of one template argument: a type, a value, or an entity that
     // is named directly (a variable or a function given to a reference or
@@ -466,10 +615,7 @@ namespace hpx::util::detail {
         }
         else if constexpr (std::meta::is_function(Arg))
         {
-            // a function is named with its parameter types, as it may be
-            // one of several overloads
-            return scope_builder<Arg>::value +
-                parameters_name<typename[:std::meta::type_of(Arg):]>::value;
+            return function_name<Arg>();
         }
         else if constexpr (std::meta::is_variable(Arg))
         {
@@ -547,9 +693,13 @@ namespace hpx::util {
 
         static consteval auto make() noexcept
         {
+            // function types, with their return and parameter types named
+            // the same way as other types
+            if constexpr (std::is_function_v<T>)
+                return detail::function_type_name<T>::value;
             // specializations with arguments that aren't types; those with
             // only type arguments use the partial specialization below
-            if constexpr (std::meta::has_template_arguments(dT))
+            else if constexpr (std::meta::has_template_arguments(dT))
                 return detail::specialization_name<dT>::value;
             else
                 return detail::scope_builder<dT>::value;
@@ -621,14 +771,39 @@ namespace hpx::util {
 
     /// The qualified name of a named entity: a namespace, a variable, a
     /// function or a type, given as its reflection, for instance
-    /// qualified_name_of_entity<^^app::scale>. A lambda held by a variable
+    /// qualified_name_of_entity<^^app::scale>. A function is named with its
+    /// parameter types ("app::scale(std::int32_t)"), as it may be one of
+    /// several overloads, and a class template specialization with its
+    /// template arguments, as qualified_name_of names them. A lambda held by a variable
     /// at namespace scope gets the variable's name, the same for every
     /// compiler, unlike the name of its closure type.
     HPX_CXX_CORE_EXPORT template <std::meta::info Entity>
     struct qualified_name_of_entity
     {
     private:
-        static constexpr auto storage = detail::scope_builder<Entity>::value;
+        static consteval auto make() noexcept
+        {
+            if constexpr (std::meta::is_function(Entity))
+            {
+                // with its parameter types, the same name the function gets
+                // as a template argument
+                return detail::function_name<Entity>();
+            }
+            else if constexpr (std::meta::is_type(Entity) &&
+                std::meta::has_template_arguments(Entity))
+            {
+                // a specialization keeps its template arguments, the same
+                // name qualified_name_of gives it
+                return detail::make_fixed<
+                    qualified_name_of<typename[:Entity:]>::get>();
+            }
+            else
+            {
+                return detail::scope_builder<Entity>::value;
+            }
+        }
+
+        static constexpr auto storage = make();
 
     public:
         /// \returns the qualified name as a null terminated string with
