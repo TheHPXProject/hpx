@@ -1672,14 +1672,25 @@ namespace hpx::agas {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // Releases credits that were split off an id for a bind that didn't take
+    // them over. They aren't added back to the id: another split of the same
+    // id may have changed its credits meanwhile, and the sum of the two need
+    // not be a power of two, which is all a gid can hold. The id keeps the
+    // credits it has now, the next split that needs more asks for them.
+    static void release_split_credits(
+        hpx::id_type const& id, std::int64_t const credits)
+    {
+        agas::decref(naming::detail::get_stripped_gid(id.get_gid()), credits);
+    }
+
     static bool correct_credit_on_failure(future<bool> f, hpx::id_type id,
         std::int64_t const mutable_gid_credit,
         std::int64_t const new_gid_credit)
     {
-        // Return the credit to the GID if the operation failed
+        // Release the credit handed over if the operation failed
         if ((f.has_exception() && mutable_gid_credit != 0) || !f.get())
         {
-            naming::detail::add_credit_to_gid(id.get_gid(), new_gid_credit);
+            release_split_credits(id, new_gid_credit);
             return false;
         }
         return true;
@@ -1710,12 +1721,13 @@ namespace hpx::agas {
         // the id to keep that gid alive. The symbol namespace is a member of
         // the addressing service, which outlives every AGAS request.
         //
-        // The credits handed over are returned to the id once the bind has
-        // completed without binding the name, never earlier: a caller that
-        // stops waiting doesn't know whether the bind has taken them over.
-        // With report_errors, an error of the bind is passed on (after the
-        // credits were returned), otherwise it is reported as the name not
-        // having been bound, as register_name_async always did.
+        // The credits handed over are released once the bind has completed
+        // without binding the name, never earlier: a caller that stops
+        // waiting doesn't know whether the bind has taken them over (see
+        // release_split_credits). With report_errors, an error of the bind is
+        // passed on (after the credits were released), otherwise it is
+        // reported as the name not having been bound, also for an id without
+        // credits.
         hpx::future<bool> bind_name_splitting_credits(
             symbol_namespace const& symbol_ns, std::string const& name,
             hpx::id_type const& id, bool const report_errors)
@@ -1728,7 +1740,16 @@ namespace hpx::agas {
                 hpx::future<bool> f = symbol_ns.bind_async(name, new_gid);
                 if (new_credit == 0)
                 {
-                    return f;
+                    if (report_errors)
+                    {
+                        return f;
+                    }
+
+                    // no credits to release, only the error to hide
+                    return f.then(hpx::launch::sync,
+                        [](hpx::future<bool>&& result) -> bool {
+                            return !result.has_exception() && result.get();
+                        });
                 }
 
                 if (!report_errors)
@@ -1743,18 +1764,14 @@ namespace hpx::agas {
                     [id, new_credit](hpx::future<bool>&& result) -> bool {
                         if (result.has_exception())
                         {
-                            naming::detail::add_credit_to_gid(
-                                const_cast<hpx::id_type&>(id).get_gid(),
-                                new_credit);
+                            release_split_credits(id, new_credit);
                             return result.get();    // rethrows
                         }
 
                         bool const bound = result.get();
                         if (!bound)
                         {
-                            naming::detail::add_credit_to_gid(
-                                const_cast<hpx::id_type&>(id).get_gid(),
-                                new_credit);
+                            release_split_credits(id, new_credit);
                         }
                         return bound;
                     });
@@ -1793,11 +1810,12 @@ namespace hpx::agas {
         // namespace together for longer than the AGAS RPC timeout. Both are
         // done right away if the id has credits to hand over and the name is
         // handled locally.
-        hpx::future<bool> f =
-            bind_name_splitting_credits(symbol_ns_, name, id, true);
-
         try
         {
+            // (a name handled locally is bound right here, which may throw)
+            hpx::future<bool> f =
+                bind_name_splitting_credits(symbol_ns_, name, id, true);
+
             if (f.wait_for(get_rpc_timeout()) == hpx::future_status::timeout)
             {
                 // The bind may still complete, it then takes over the credits
@@ -1809,7 +1827,15 @@ namespace hpx::agas {
                     name);
                 return false;
             }
-            return f.get();
+
+            // also false for a name that is bound already, which isn't an
+            // error: clear one a reused ec may still hold
+            bool const bound = f.get();
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return bound;
         }
         catch (hpx::exception const& e)
         {
