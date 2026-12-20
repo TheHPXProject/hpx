@@ -137,11 +137,48 @@ void test_ordering()
     HPX_TEST(locality("10.0.0.1", 9999) < locality("10.0.0.2", 1));
 }
 
+// Every port number is a port a locality may have: 0 (the operating system
+// picks one when binding) as well as 65535, which the operating system may
+// hand out as an ephemeral port (macOS does). Neither must make the locality
+// invalid, before or after serialization. Only a locality without an address
+// is invalid.
+void test_any_port_is_valid()
+{
+    for (std::uint16_t const port : {std::uint16_t(0), std::uint16_t(1),
+             std::uint16_t(65534), std::uint16_t(65535)})
+    {
+        locality const loc("127.0.0.1", port);
+        HPX_TEST(static_cast<bool>(loc));
+        HPX_TEST_EQ(loc.port(), port);
+
+        locality const copy = round_trip(loc);
+        HPX_TEST(static_cast<bool>(copy));
+        HPX_TEST(copy == loc);
+
+        locality const from_list(std::vector<std::string>{"127.0.0.1"}, port);
+        HPX_TEST(static_cast<bool>(from_list));
+    }
+
+    // an empty address stands for this host, the locality is valid
+    HPX_TEST(static_cast<bool>(locality("", 65535)));
+
+    // a list without any entry stands for this host, like an empty address
+    locality const no_entries(",", 7910);
+    HPX_TEST(static_cast<bool>(no_entries));
+    HPX_TEST_EQ(no_entries.addresses().size(), std::size_t(1));
+    HPX_TEST_EQ(no_entries.address(), std::string());
+    HPX_TEST(no_entries == locality("", 7910));
+
+    // the invalid locality stays invalid when serialized
+    HPX_TEST(!static_cast<bool>(round_trip(locality())));
+}
+
 int main()
 {
     test_single_address();
     test_multiple_addresses();
     test_ordering();
+    test_any_port_is_valid();
 
     return hpx::util::report_errors();
 }

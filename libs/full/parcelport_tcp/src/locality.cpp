@@ -38,6 +38,16 @@ namespace hpx::parcelset::policies::tcp {
         else
         {
             addresses_ = hpx::util::split_address_list(addr);
+
+            // A list without any entry (just commas and blanks) names no
+            // host, like an empty address: it stands for this host, as a
+            // single empty address (see hpx::util::connect_begin). The
+            // literal string would not resolve to anything. A locality
+            // constructed from an address always has one, see operator bool.
+            if (addresses_.empty())
+            {
+                addresses_.emplace_back();
+            }
         }
     }
 
