@@ -173,6 +173,34 @@ Process launch
   back to this application via TCP.
 - The new function ``hpx::string_util::shell_quote`` quotes a string for a POSIX
   shell.
+- The handle of a process started by ``hpx::process::execute`` is now called
+  ``hpx::process::process_handle`` (declared in
+  ``hpx/process_local/process_handle.hpp``), to tell it apart from the client
+  of the process component, ``hpx::components::process::child``. The old name
+  ``hpx::process::child`` is deprecated; it stays the name of the class during
+  the deprecation period (``hpx::process::process_handle`` is an alias of it),
+  so that code that declares it with ``struct`` or ``class`` still compiles. On
+  Windows the member function that returns the handle of the process is now
+  called ``native_handle()``; its old name ``process_handle()`` is deprecated.
+  If a launch fails after the process was started (an initializer threw from
+  its ``on_fork_success``, on Windows ``on_CreateProcess_success``),
+  ``hpx::process::execute`` now ends the process before it throws, instead of
+  leaving it running without a handle.
+- The new member function ``hpx::components::process::child::locality()``
+  returns a future of the id of the locality a child process runs if it was
+  launched as a new locality of the application (by
+  ``hpx::components::process::launch_connecting_locality`` or with the
+  initializer ``hpx::components::process::wait_on_latch``), and of
+  ``hpx::invalid_id`` otherwise. As these wait until the new locality has
+  connected, the future is ready once they have returned the child: the id is
+  ``child.locality().get()``, or ``child.locality(hpx::launch::sync)``. The
+  new locality now sends its id to a promise the launcher registers under the
+  name given in ``HPX_ON_STARTUP_WAIT_ON_LATCH``
+  (``hpx.on_startup.wait_on_latch``), instead of arriving at a latch
+  registered under it. The launching and the launched locality therefore have
+  to use the same version of |hpx|. The name is registered before the process
+  is started, so a launch under a name that another launch holds fails without
+  starting a process, and it is unregistered once the id has arrived.
 
 Supervision Module
 ==================

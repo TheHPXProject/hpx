@@ -10,6 +10,7 @@
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
@@ -37,6 +38,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -148,12 +150,28 @@ namespace {
         std::atomic<bool> refusing_joins_{false};
     };
 
-    // Meyer's singleton: constructed on first use, destroyed at program exit,
-    // and shared by every init()/finalize()/is_initialized() call on this
-    // locality.
+    // Singleton constructed on first use and shared by every
+    // init()/finalize()/is_initialized() call on this locality.
+    //
+    // It is deliberately never destroyed. A process that exits without
+    // calling finalize() (e.g. through exit() from an HPX thread) would
+    // otherwise destroy registry_ while its name is still registered, and
+    // registry_'s destructor would unregister that name. As the name is kept
+    // on locality 0 (see registry_name()), that is a remote AGAS call, made
+    // from a static destructor long after the runtime has stopped. On
+    // Windows, static destructors run on the exiting thread after all other
+    // threads, including the parcelport's, were killed, so the reply never
+    // arrives and the process never finishes exiting. finalize() already
+    // releases everything that has to be released while the runtime is up,
+    // so nothing is lost by leaking the (small) object itself.
     dispatch_state& get_dispatch_state() noexcept
     {
-        static dispatch_state state;
+        // The allocation happens only once, on the first use of supervision
+        // dispatch on this locality. If even that small allocation fails,
+        // nothing could work anyway, so terminating (as noexcept implies) is
+        // the right response.
+        // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
+        static dispatch_state& state = *new dispatch_state();
         return state;
     }
 
@@ -383,9 +401,9 @@ namespace {
     //     the continuation returns, so a peer's entry in the map of running
     //     probes stays pending until its probe has finished, and later sweeps
     //     skip the peer until then. The continuation itself only reads the
-    //     stop and lifecycle flags of dispatch_state, which is a function-local
-    //     static (see get_dispatch_state()) and therefore outlives the
-    //     runtime. The probe only touches a captured-by-value shadow/epoch and calls
+    //     stop and lifecycle flags of dispatch_state, which is never destroyed
+    //     (see get_dispatch_state()) and therefore outlives the runtime. The
+    //     probe only touches a captured-by-value shadow/epoch and calls
     //     publish_event against that local shadow; neither reaches into
     //     dispatch_state's registry_, so they cannot race finalize()'s
     //     teardown. Probe failures are reported through hpx::error_code
@@ -999,15 +1017,130 @@ namespace {
         }
     }
 
+    // Binds this locality's registry name (see registry_name()) to
+    // local_registry again if the name is missing, i.e. not bound to anything.
+    //
+    // Why: a locality that fences this one may remove the name for the whole
+    // cluster (see server::registry::unregister_lost_peer_name()). It does
+    // that if this locality doesn't answer the requests that unregister its
+    // observers here, which also happens if only the connection between the
+    // two localities broke while this locality is alive. Other localities
+    // could then no longer discover this one, and nothing else would ever
+    // bring the name back. Only the owner of the name can tell that it is
+    // still alive, so it repairs the name itself; a locality that is really
+    // lost doesn't, and its name stays removed.
+    //
+    // Called from heartbeat_loop() only, on a thread of its own, and never
+    // twice at the same time. The heartbeat loop waits for a running call to
+    // finish before it returns, and finalize() joins the heartbeat loop
+    // before it unregisters the name, so no call can bind the name again
+    // after finalize() removed it.
+    void repair_registry_name(hpx::supervision::registry const& local_registry)
+    {
+        dispatch_state const& ds = get_dispatch_state();
+
+        // Same name as registry::register_name() uses in run_init_sequence().
+        std::string const name = hpx::supervision::registry_name(
+            hpx::naming::get_locality_id_from_id(local_registry.get_id()));
+
+        // One lookup, answered by locality 0 which keeps all registry names.
+        // An unregistered name resolves to an invalid id. If the lookup
+        // failed, nothing is known, try again on the next heartbeat.
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::id_type const bound =
+            hpx::agas::resolve_name(hpx::launch::sync, name, ec);
+        if (ec || bound)
+        {
+            // Bound: normally to local_registry. Should it be bound to
+            // anything else, it is left alone as well: this never takes a
+            // name away from another component.
+            return;
+        }
+
+        // finalize() may have started while the name was looked up. It
+        // removes the name only after this function has returned (see
+        // above), but a finalizing locality must not even try to bind the
+        // name again. Acquire pairs with the release stores of the stop flag
+        // in finalize() and stop_background_loops().
+        if (needs_stopping(ds.stop_heartbeat_, std::memory_order_acquire))
+        {
+            return;
+        }
+
+        // AGAS binds a name only if it is not bound yet (or bound to the same
+        // id already), atomically on locality 0. Should another component
+        // have bound the name since the lookup above, this fails and leaves
+        // that binding alone. Should a fencing locality remove the name again
+        // right after this (a removal that was sent before this call and
+        // arrives late), the next heartbeat repairs it again.
+        hpx::error_code ec_register(hpx::throwmode::lightweight);
+        if (hpx::agas::register_name(hpx::launch::sync, name,
+                local_registry.get_id(), ec_register) &&
+            !ec_register)
+        {
+            LRT_(info).format(
+                "supervision heartbeat: registered the registry name {} "
+                "again, it had been removed (presumably by a locality that "
+                "fenced this one)",
+                name);
+        }
+    }
+
     // Periodically republishes event::running against this locality so
     // failure_detection_loop() on peers observes a moving
     // event_sequence_number/ timestamp even when no work is being dispatched.
     // Started/stopped the same way failure_detection_loop() is: last step of
     // run_init_sequence()'s success path, joined by finalize() before registry_
     // teardown.
+    //
+    // Each pulse also checks that this locality's registry name is still
+    // bound, and binds it again if it was removed (see
+    // repair_registry_name()). The check costs one AGAS lookup (at locality
+    // 0) per heartbeat interval, which is a quarter of the failure-detection
+    // poll timeout (15 s by default), so there is no need to check less
+    // often than every pulse, and a removed name is back within about one
+    // interval. The check runs on a thread of its own, so that a slow lookup
+    // never delays the pulses (peers would fence this locality if the pulses
+    // stopped); a pulse skips the check while the previous one still runs.
     void heartbeat_loop()
     {
         dispatch_state& ds = get_dispatch_state();
+
+        // The name check started last, see repair_registry_name().
+        hpx::future<void> name_check;
+
+        // Starts a name check unless the previous one is still running.
+        auto check_registry_name = [&]() {
+            if (name_check.valid() && !name_check.is_ready())
+            {
+                return;
+            }
+
+            hpx::supervision::registry local_registry;
+            {
+                std::scoped_lock<hpx::spinlock> l(ds.mtx_);
+                local_registry = ds.registry_;
+            }
+            if (!local_registry)
+            {
+                return;    // torn down concurrently by finalize()
+            }
+
+            // The outcome is not needed (the check reports nothing back), a
+            // failure is retried on the next pulse.
+            name_check =
+                hpx::async(&repair_registry_name, HPX_MOVE(local_registry));
+        };
+
+        // Wait for a name check still running before returning: finalize()
+        // unregisters the name once this loop returned, and a check that
+        // binds it after that would leave a stale name behind.
+        auto wait_for_name_check = hpx::experimental::scope_exit([&]() {
+            if (name_check.valid())
+            {
+                name_check.wait();
+            }
+        });
 
         auto publish_pulse = [&]() {
             {
@@ -1040,7 +1173,12 @@ namespace {
                 break;
             }
 
-            publish_pulse();
+            // No check together with the first pulse above: init() has just
+            // registered the name.
+            if (publish_pulse())
+            {
+                check_registry_name();
+            }
         }
     }
 }    // namespace
