@@ -105,7 +105,11 @@ settings above.
 
 An installed |hpx| package may export a ``tracy::tracy`` wrapper target. If a
 consumer supplies its own target with that name, define it before calling
-``find_package(HPX)`` so the package uses the consumer's target.
+``find_package(HPX)`` so the package uses the consumer's target. For a static
+|hpx| installation, that target must transitively link the Tracy client
+library. A static |hpx| build made with a pre-existing ``tracy::tracy`` target
+does not export that target, so its consumers must provide one before
+``find_package(HPX)``.
 
 On Windows, |hpx| sets ``TRACY_DBGHELP_LOCK=HpxDbgHelp`` on the Tracy client,
 so DbgHelp calls from Tracy and from the symbol lookup in |hpx| share a single
