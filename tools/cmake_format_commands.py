@@ -50,11 +50,13 @@ it may have been chosen by hand; only flags and keywords are added.
 
 import argparse
 import contextlib
+import io
 import os
 import pprint
 import re
 import subprocess
 import sys
+import tokenize
 
 try:
     from cmakelang import lex
@@ -270,12 +272,17 @@ def own_signature(definition):
             for word in words(args[1], variables):
                 if word not in flags:
                     flags.append(word)
-            for word in words(args[2], variables):
-                kwargs.setdefault(word, 1)
-            for word in words(args[3], variables):
-                kwargs.setdefault(word, "+")
+            merge_kwargs(kwargs, {w: 1 for w in words(args[2], variables)})
+            merge_kwargs(kwargs, {w: "+" for w in words(args[3], variables)})
 
     return flags, kwargs, variadic
+
+
+def merge_kwargs(kwargs, more):
+    """Adds the keywords of more to kwargs. If the two disagree, a list ('+')
+    wins: it fits a single value too, a single value doesn't fit a list."""
+    for k, v in more.items():
+        kwargs[k] = "+" if v == "+" else kwargs.get(k, v)
 
 
 def combined_signature(variants):
@@ -285,8 +292,7 @@ def combined_signature(variants):
     for definition in variants:
         more_flags, more_kwargs, more_variadic = own_signature(definition)
         flags += [f for f in more_flags if f not in flags]
-        for k, v in more_kwargs.items():
-            kwargs.setdefault(k, v)
+        merge_kwargs(kwargs, more_kwargs)
         variadic = variadic or more_variadic
     return flags, kwargs, variadic
 
@@ -308,8 +314,7 @@ def signatures(definitions):
             ):
                 more_flags, more_kwargs = keywords(callee, seen | {callee})
                 flags += [f for f in more_flags if f not in flags]
-                for k, v in more_kwargs.items():
-                    kwargs.setdefault(k, v)
+                merge_kwargs(kwargs, more_kwargs)
         return flags, kwargs
 
     result = {}
@@ -375,6 +380,22 @@ def render(name, entry):
     return "    '%s': %s" % (name, ("\n" + pad).join(lines.split("\n")))
 
 
+def with_separator(entry):
+    """The text of an entry with a comma after its last token: ahead of a
+    comment that ends it, which the comma would otherwise land in."""
+    last = None
+    for token in tokenize.generate_tokens(io.StringIO(entry).readline):
+        if token.type not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+                              tokenize.INDENT, tokenize.DEDENT,
+                              tokenize.ENDMARKER):
+            last = token
+    if last is None or last.string == ",":
+        return entry
+    lines = entry.splitlines(keepends=True)
+    at = sum(len(line) for line in lines[:last.end[0] - 1]) + last.end[1]
+    return entry[:at] + "," + entry[at:]
+
+
 def update(config_path, listed, wanted, missing, lacking, stale):
     """Writes the new additional_commands into the file. Entries that don't
     change keep their text; new ones come last, in alphabetical order."""
@@ -398,7 +419,7 @@ def update(config_path, listed, wanted, missing, lacking, stale):
     spans = {}
     for i, head in enumerate(heads):
         stop = heads[i + 1].start() if i + 1 != len(heads) else len(body)
-        spans[head.group(2)] = body[head.start():stop].rstrip().rstrip(",")
+        spans[head.group(2)] = body[head.start():stop].rstrip()
 
     # an entry whose text isn't found would be lost in the rewrite
     unfound = sorted(name for name in listed if name not in spans)
@@ -428,8 +449,21 @@ def update(config_path, listed, wanted, missing, lacking, stale):
     for name in missing:
         out.append(render(name, wanted[name]))
 
+    # a comma after each entry but the last, ahead of its comments; and only
+    # a configuration that still compiles is written
+    new_text = (text[:start] +
+                "\n".join([with_separator(e) for e in out[:-1]] + out[-1:]) +
+                text[end:])
+    try:
+        compile(new_text, config_path, "exec")
+    except SyntaxError as e:
+        raise SystemExit(
+            f"{config_path}: the updated configuration wouldn't compile "
+            f"({e.msg}, line {e.lineno}); nothing is changed"
+        ) from e
+
     with open(config_path, "w", encoding="utf-8") as f:
-        f.write(text[:start] + ",\n".join(out) + text[end:])
+        f.write(new_text)
 
 
 ###############################################################################
