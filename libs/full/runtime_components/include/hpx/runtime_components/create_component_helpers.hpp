@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -127,18 +128,38 @@ namespace hpx::components {
                     // and the id is simply not used again.
                     naming::address const addr = f.get();
 
+                    // Don't leave an instance behind that nobody can reach
+                    // if binding its id fails: delete it on its host. A
+                    // failure to delete it (e.g. the target is gone already)
+                    // is not reported, the failure to bind is.
+                    auto const discard = [&]() noexcept {
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() { agas::destroy_component(id, addr); },
+                            [](std::exception_ptr const&) {});
+                    };
+
                     // The object's host is the target, not this locality:
                     // AGAS deletes the object there once its last
                     // reference is gone. bind_gid_local would record the
                     // locality named by the id (this one) as the host.
-                    if (!agas::bind(launch::sync,
-                            naming::detail::get_stripped_gid(id), addr,
-                            addr.locality_))
-                    {
-                        // Don't leave an instance behind that nobody can
-                        // reach: delete it on its host.
-                        agas::destroy_component(id, addr);
+                    // Binding may throw as well as fail (e.g. if the
+                    // binding table can't grow), both have to delete the
+                    // instance.
+                    bool bound = false;
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() {
+                            bound = agas::bind(launch::sync,
+                                naming::detail::get_stripped_gid(id), addr,
+                                addr.locality_);
+                        },
+                        [&](std::exception_ptr const& e) {
+                            discard();
+                            std::rethrow_exception(e);
+                        });
 
+                    if (!bound)
+                    {
+                        discard();
                         HPX_THROW_EXCEPTION(
                             hpx::error::duplicate_component_address,
                             "components::create_named_async",
