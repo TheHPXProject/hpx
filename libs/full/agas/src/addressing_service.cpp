@@ -1683,12 +1683,17 @@ namespace hpx::agas {
         agas::decref(naming::detail::get_stripped_gid(id.get_gid()), credits);
     }
 
-    static bool correct_credit_on_failure(future<bool> f, hpx::id_type id,
-        std::int64_t const mutable_gid_credit,
-        std::int64_t const new_gid_credit)
+    static bool correct_credit_on_failure(
+        future<bool> f, hpx::id_type id, std::int64_t const new_gid_credit)
     {
-        // Release the credit handed over if the operation failed
-        if ((f.has_exception() && mutable_gid_credit != 0) || !f.get())
+        // Release the credit handed over only if the name wasn't bound. An
+        // error doesn't tell whether the symbol namespace has taken the
+        // credits over (see bind_name_splitting_credits): they are kept then.
+        if (f.has_exception())
+        {
+            return false;
+        }
+        if (!f.get())
         {
             release_split_credits(id, new_gid_credit);
             return false;
@@ -1724,10 +1729,15 @@ namespace hpx::agas {
         // The credits handed over are released once the bind has completed
         // without binding the name, never earlier: a caller that stops
         // waiting doesn't know whether the bind has taken them over (see
-        // release_split_credits). With report_errors, an error of the bind is
-        // passed on (after the credits were released), otherwise it is
-        // reported as the name not having been bound, also for an id without
-        // credits.
+        // release_split_credits). They are released only if the bind
+        // returned false. An error doesn't tell whether the symbol namespace
+        // has taken them over: it inserts the name before it notifies the
+        // subscribers to it, which may fail, and the reply of a remote bind
+        // may be lost after the bind. Releasing credits the namespace owns
+        // could destroy the object while it is still bound; keeping credits
+        // nobody owns only keeps it alive longer. With report_errors, an
+        // error of the bind is passed on, otherwise it is reported as the
+        // name not having been bound, also for an id without credits.
         hpx::future<bool> bind_name_splitting_credits(
             symbol_namespace const& symbol_ns, std::string const& name,
             hpx::id_type const& id, bool const report_errors)
@@ -1737,8 +1747,8 @@ namespace hpx::agas {
                 std::int64_t const new_credit =
                     naming::detail::get_credit_from_gid(new_gid);
 
-                // A name handled locally is bound right here, which may
-                // throw: the credits split off for it are released then.
+                // A name handled locally is bound right here, which may throw
+                // (the credits are kept then, see above).
                 hpx::future<bool> f;
                 try
                 {
@@ -1746,10 +1756,6 @@ namespace hpx::agas {
                 }
                 catch (...)
                 {
-                    if (new_credit != 0)
-                    {
-                        release_split_credits(id, new_credit);
-                    }
                     if (report_errors)
                     {
                         throw;
@@ -1774,16 +1780,15 @@ namespace hpx::agas {
                 if (!report_errors)
                 {
                     return f.then(hpx::launch::sync,
-                        util::one_shot(
-                            hpx::bind_back(&correct_credit_on_failure, id,
-                                HPX_GLOBALCREDIT_INITIAL, new_credit)));
+                        util::one_shot(hpx::bind_back(
+                            &correct_credit_on_failure, id, new_credit)));
                 }
 
                 return f.then(hpx::launch::sync,
                     [id, new_credit](hpx::future<bool>&& result) -> bool {
                         if (result.has_exception())
                         {
-                            release_split_credits(id, new_credit);
+                            // (the credits are kept, see above)
                             return result.get();    // rethrows
                         }
 
