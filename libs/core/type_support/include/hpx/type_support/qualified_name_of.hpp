@@ -591,14 +591,21 @@ namespace hpx::util::detail {
 
     // The name of a function: its qualified name, the template arguments of a
     // function template specialization (pick<1> and pick<2> differ), and its
-    // parameter types, as it may be one of several overloads. Functions are
+    // parameter types, as it may be one of several overloads; for a function
+    // template specialization its return type as well ("->std::int32_t"). Functions are
     // named this way both as template arguments and as named entities, so
     // that one function has one name.
     template <std::meta::info F>
     consteval auto function_name() noexcept
     {
+        // specializations of two function templates can differ in their
+        // return types only (template <class T> int f(T) and
+        // template <class T> double f(T)), so theirs is part of the name
         if constexpr (std::meta::has_template_arguments(F))
-            return specialization_name<F>::value + parameters_name<F>::value;
+            return specialization_name<F>::value + parameters_name<F>::value +
+                fixed_string("->") +
+                make_fixed<qualified_name_of<
+                    typename[:std::meta::return_type_of(F):]>::get>();
         else
             return scope_builder<F>::value + parameters_name<F>::value;
     }

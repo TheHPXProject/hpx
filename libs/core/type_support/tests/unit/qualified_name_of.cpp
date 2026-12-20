@@ -160,6 +160,25 @@ namespace app {
         return x + N;
     }
 
+    // function templates whose specializations differ in their return types
+    // only
+    template <typename T>
+    int choose(T)
+    {
+        return 1;
+    }
+
+    template <typename T>
+    double choose(T)
+    {
+        return 2.0;
+    }
+
+    template <auto& F>
+    struct function_ref
+    {
+    };
+
     // C variadic arguments, and member functions that differ in their
     // qualifiers only
     int print(char const*, ...)
@@ -336,10 +355,18 @@ int main()
     {
         HPX_TEST_EQ(
             std::string(qualified_name_of_entity<^^app::pick<1>>::get()),
-            std::string("app::pick<1>(std::int32_t)"));
+            std::string("app::pick<1>(std::int32_t)->std::int32_t"));
         HPX_TEST_NEQ(
             std::string(qualified_name_of_entity<^^app::pick<1>>::get()),
             std::string(qualified_name_of_entity<^^app::pick<2>>::get()));
+        HPX_TEST_EQ(std::string(qualified_name_of<app::function_ref<
+                            static_cast<int (&)(int)>(app::choose)>>::get()),
+            std::string("app::function_ref<app::choose<std::int32_t>("
+                        "std::int32_t)->std::int32_t>"));
+        HPX_TEST_EQ(std::string(qualified_name_of<app::function_ref<
+                            static_cast<double (&)(int)>(app::choose)>>::get()),
+            std::string("app::function_ref<app::choose<std::int32_t>("
+                        "std::int32_t)->double>"));
         HPX_TEST_EQ(std::string(qualified_name_of_entity<^^app::print>::get()),
             std::string("app::print(const char*,...)"));
 
