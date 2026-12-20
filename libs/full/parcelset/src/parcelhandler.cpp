@@ -660,6 +660,10 @@ namespace hpx::parcelset {
         {
             if (it->first.first == dest)
             {
+                if (it->second)
+                {
+                    std::erase(active_handlers_, it->second);
+                }
                 removed.push_back(HPX_MOVE(it->second));
                 it = handlers_.erase(it);
             }
@@ -775,23 +779,20 @@ namespace hpx::parcelset {
         {
             std::unique_lock<mutex_type> l(handlers_mtx_, std::try_to_lock);
 
-            if (l.owns_lock() && !handlers_.empty())
+            if (l.owns_lock() && !active_handlers_.empty())
             {
                 using parcelset::policies::message_handler;
                 constexpr message_handler::flush_mode flush_mode =
                     message_handler::flush_mode_background_work;
 
-                message_handler_map handlers = handlers_;
+                auto handlers = active_handlers_;
                 unlock_guard<std::unique_lock<mutex_type>> ul(l);
 
-                for (auto& handler : handlers | std::views::values)
+                for (auto const& handler : handlers)
                 {
-                    if (handler)
-                    {
-                        did_some_work =
-                            handler->flush(flush_mode, stop_buffering) ||
-                            did_some_work;
-                    }
+                    did_some_work =
+                        handler->flush(flush_mode, stop_buffering) ||
+                        did_some_work;
                 }
 
                 // a handler removed meanwhile is released here, before the
@@ -842,6 +843,7 @@ namespace hpx::parcelset {
 
         // release all message handlers
         handlers_.clear();
+        active_handlers_.clear();
     }
 
     bool parcelhandler::get_raw_remote_localities(
@@ -1661,6 +1663,10 @@ namespace hpx::parcelset {
 
             std::pair<message_handler_map::iterator, bool> const r =
                 handlers_.emplace(handler_key_type(loc, action), p);
+            if (r.second)
+            {
+                active_handlers_.push_back(p);
+            }
 
             l.unlock();
             if (!r.second)

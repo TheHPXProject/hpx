@@ -611,6 +611,10 @@ namespace hpx::parcelset {
         /// Store message handlers for actions
         mutex_type handlers_mtx_;
         message_handler_map handlers_;
+        /// Non-null entries of handlers_; flushed by background work so its
+        /// cost does not scale with negative-cache entries.
+        std::vector<std::shared_ptr<policies::message_handler>>
+            active_handlers_;
         bool const load_message_handlers_;
 
         /// Count number of (outbound) parcels routed
