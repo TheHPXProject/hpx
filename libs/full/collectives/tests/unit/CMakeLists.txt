@@ -65,10 +65,6 @@ if(HPX_WITH_NETWORKING)
     set(${test}_PARAMETERS LOCALITIES 2)
   endforeach()
 
-  # Four localities with arity two give a tree with several levels, so that the
-  # non-zero roots are exercised across real localities.
-  set(all_to_all_hierarchical_PARAMETERS LOCALITIES 4 TIMEOUT 300)
-
   foreach(
     test
     all_gather_hierarchical
@@ -85,6 +81,10 @@ if(HPX_WITH_NETWORKING)
   )
     set(${test}_PARAMETERS LOCALITIES 4)
   endforeach()
+
+  # Four localities with arity two give a tree with several levels, so that the
+  # non-zero roots are exercised across real localities.
+  set(all_to_all_hierarchical_PARAMETERS LOCALITIES 4 TIMEOUT 300)
 
   # Five localities with arity two force an uneven, three-level tree and a
   # serialized intermediate payload hop.
