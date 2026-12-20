@@ -190,18 +190,12 @@ namespace hpx::util {
     }
 #endif
 
-    std::string const& thread_mapper::get_thread_label(
-        std::uint32_t const tix) const
+    std::string thread_mapper::get_thread_label(std::uint32_t const tix) const
     {
         std::scoped_lock m(mtx_);
 
         auto const it = thread_map_.find(tix);
-        if (it == thread_map_.end())
-        {
-            static std::string invalid_label;
-            return invalid_label;
-        }
-        return it->second.label_;
+        return it == thread_map_.end() ? std::string{} : it->second.label_;
     }
 
     runtime_local::os_thread_type thread_mapper::get_thread_type(

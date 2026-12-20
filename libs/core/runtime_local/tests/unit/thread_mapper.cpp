@@ -108,8 +108,12 @@ namespace {
         registered.wait();
 
         auto const second_index = mapper.get_thread_index("second");
+        std::string const first_label = mapper.get_thread_label(first);
+        HPX_TEST_EQ(first_label, "first");
+
         HPX_TEST(mapper.unregister_thread());
         HPX_TEST_EQ(mapper.get_thread_index("second"), second_index);
+        HPX_TEST_EQ(first_label, "first");
         HPX_TEST(mapper.get_thread_label(first).empty());
         HPX_TEST_EQ(mapper.get_thread_id(first), std::thread::id{});
 
