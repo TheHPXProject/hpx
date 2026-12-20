@@ -921,11 +921,29 @@ namespace hpx::parcelset {
                 p.parcel_id(), e.what());
         }
 
-        // complete the parcel outside of the catch block: the write handler
-        // may run arbitrary code (including code that throws)
-        f(make_error_code(
-              hpx::error::locality_was_disconnected, throwmode::lightweight),
-            p);
+        // Complete the parcel on a thread of its own, the way a parcelport
+        // completes a send. The write handler runs arbitrary code, which may
+        // throw. Called here, inside put_parcel, its exception would be taken
+        // for a failed send by the callers' recovery code, which would then
+        // call this handler again (and, for a batch, the handlers of the
+        // parcels completed before it).
+        auto complete = [f, p]() {
+            f(make_error_code(hpx::error::locality_was_disconnected,
+                  throwmode::lightweight),
+                p);
+        };
+
+        if (hpx::threads::threadmanager_is(hpx::state::running))
+        {
+            reschedule_parcel_send(
+                "parcelhandler::complete_disconnected_parcel",
+                HPX_MOVE(complete));
+        }
+        else
+        {
+            // no threads can be scheduled: complete it here, as before
+            complete();
+        }
         return nullptr;
     }
 
