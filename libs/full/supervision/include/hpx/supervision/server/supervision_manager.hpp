@@ -281,7 +281,11 @@ namespace hpx::supervision::server {
         /// is_shutting_down(). Idempotent, local-only, not exposed as a
         /// remote action. Meant for the runtime only, applications must not
         /// call it.
-        void start_shutdown() noexcept;
+        ///
+        /// \param removed Whether this locality has been removed by another
+        ///                one (hpx::force_disconnect()), see was_removed().
+        ///                Once recorded, a later call doesn't clear it.
+        void start_shutdown(bool removed = false) noexcept;
 
         /// \brief Returns whether start_shutdown() has been called.
         ///
@@ -293,6 +297,17 @@ namespace hpx::supervision::server {
         /// finalized supervision would otherwise keep the whole application
         /// from shutting down.
         [[nodiscard]] bool is_shutting_down() const noexcept;
+
+        /// \brief Returns whether this locality shuts down because another
+        ///        one removed it with hpx::force_disconnect(), see
+        ///        start_shutdown().
+        ///
+        /// A removed locality can't reach the others anymore: services that
+        /// shut down with the runtime skip the remote calls they would make
+        /// otherwise (they would wait for answers that never come), e.g. the
+        /// supervision dispatcher doesn't unregister its registry name, which
+        /// is kept on locality 0.
+        [[nodiscard]] bool was_removed() const noexcept;
 
         /// \brief Refuses (or accepts again) new per-target and activity
         ///        observers.
@@ -806,6 +821,11 @@ namespace hpx::supervision::server {
         // down, read by is_shutting_down() without any lock. Never reset, for
         // the same reason as waiters_closed_.
         std::atomic<bool> shutdown_started_{false};
+
+        // Set by start_shutdown(true) if this locality was removed by another
+        // one, read by was_removed() without any lock. Never reset, for the
+        // same reason as waiters_closed_.
+        std::atomic<bool> removed_{false};
 
         // Set by the destructor, under mtx_, before waiting for any
         // sweep_timer_callback() invocation already in flight (tracked by

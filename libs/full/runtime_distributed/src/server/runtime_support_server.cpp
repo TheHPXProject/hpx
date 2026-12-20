@@ -146,7 +146,7 @@ namespace hpx::components::server {
     {
     }
 
-    static void notify_supervision_of_shutdown() noexcept;
+    static void notify_supervision_of_shutdown(bool removed = false) noexcept;
 
     // How long the locality that removes another one with
     // hpx::force_disconnect() waits for the removed locality to run its
@@ -234,7 +234,7 @@ namespace hpx::components::server {
                 }
             });
 
-            notify_supervision_of_shutdown();
+            notify_supervision_of_shutdown(true);
             call_shutdown_functions(true);
             call_shutdown_functions(false);
         }
@@ -378,11 +378,14 @@ namespace hpx::components::server {
     // application may well never finalize supervision itself (a connecting
     // worker, for instance, can't know when the application ends). Called
     // before the first termination detection runs, so before any
-    // pre-shutdown function.
-    static void notify_supervision_of_shutdown() noexcept
+    // pre-shutdown function. 'removed' tells it that another locality has
+    // removed this one (hpx::force_disconnect()), see
+    // supervision_manager::was_removed().
+    static void notify_supervision_of_shutdown(
+        [[maybe_unused]] bool const removed) noexcept
     {
 #if defined(HPX_HAVE_SUPERVISION)
-        supervision::get_supervision_manager().start_shutdown();
+        supervision::get_supervision_manager().start_shutdown(removed);
 #endif
     }
 
@@ -1019,7 +1022,7 @@ namespace hpx::components::server {
             // Waiting for all threads below requires supervision services
             // to have ended, this locality may not have been part of any
             // termination detection (e.g. if it disconnects).
-            notify_supervision_of_shutdown();
+            notify_supervision_of_shutdown(force_disconnected_);
 
             {
                 unlock_guard<std::mutex> ul(mtx_);

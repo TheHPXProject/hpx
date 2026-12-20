@@ -321,8 +321,25 @@ namespace {
         // manage_lifetime=true), but the application may still hold a copy
         // returned by init(), which would keep the name registered until
         // that copy goes away, possibly after the runtime has ended.
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        local_registry.unregister_name(hpx::launch::sync, ec);
+        //
+        // A locality that another one removed (hpx::force_disconnect()) can't
+        // reach locality 0 anymore, which keeps all registry names (see
+        // hpx::supervision::registry_name()): unregistering the name would
+        // wait for an answer that never comes, and this locality would never
+        // stop. Leave the name registered then, and stop the registry from
+        // unregistering it once its last copy goes away, for the same reason.
+        // The name is left to the peers: a locality that fences this one
+        // removes it (see server::registry::unregister_lost_peer_name()).
+        if (hpx::supervision::get_supervision_manager().was_removed())
+        {
+            [[maybe_unused]] std::string const name =
+                local_registry.release_registered_name();
+        }
+        else
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            local_registry.unregister_name(hpx::launch::sync, ec);
+        }
 
         local_registry = hpx::supervision::registry();
 

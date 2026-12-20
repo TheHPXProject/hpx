@@ -155,7 +155,10 @@ namespace hpx::supervision {
         ///
         /// \note This is meant for runtime shutdown only, applications must
         ///       not call it.
-        void start_shutdown() const noexcept;
+        ///
+        /// \param removed Whether this locality has been removed by another
+        ///                one (hpx::force_disconnect()), see was_removed().
+        void start_shutdown(bool removed = false) const noexcept;
 
         /// \brief Returns whether this locality has started to shut down,
         ///        see start_shutdown().
@@ -165,6 +168,14 @@ namespace hpx::supervision {
         /// termination detection from ever finishing, or a stopping locality
         /// from ever stopping.
         [[nodiscard]] bool is_shutting_down() const noexcept;
+
+        /// \brief Returns whether this locality shuts down because another
+        ///        one removed it with hpx::force_disconnect(), see
+        ///        start_shutdown().
+        ///
+        /// A removed locality can't reach the other localities anymore, so
+        /// services shutting down with the runtime skip their remote calls.
+        [[nodiscard]] bool was_removed() const noexcept;
 
         /// \brief Refuses (or accepts again) new observers.
         ///
