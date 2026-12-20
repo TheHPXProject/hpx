@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
@@ -208,6 +209,12 @@ namespace hpx::agas {
     {
         locality_ = g;
         primary_ns_.set_local_locality(g);
+
+#if !defined(HPX_WINDOWS)
+        // the handlers of fatal signals print it, but can't ask for it
+        threads::coroutines::set_locality_id_on_terminate(
+            naming::get_locality_id_from_gid(g));
+#endif
     }
 
     bool addressing_service::register_locality(

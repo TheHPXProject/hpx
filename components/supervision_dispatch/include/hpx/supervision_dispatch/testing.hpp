@@ -17,6 +17,8 @@
 /// \page hpx::supervision::testing::set_lifecycle_observer_hook_for_testing
 /// \page hpx::supervision::testing::set_evict_peer_wait_hook_for_testing
 /// \page hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing
+/// \page hpx::supervision::testing::set_finalize_hook_for_testing
+/// \page hpx::supervision::testing::set_init_hook_for_testing
 /// \headerfile hpx/supervision_dispatch.hpp
 
 #pragma once
@@ -172,4 +174,25 @@ namespace hpx::supervision::testing {
     /// wait.
     HPX_SUPERVISION_DISPATCH_EXPORT std::size_t
     evict_peers_waiting_for_mirrors_for_testing();
+
+    /// Installs \p hook to be called by finalize() on this locality right
+    /// after it started refusing new observers and joins, before it stops the
+    /// background loops and publishes event::completed. Pass an empty function
+    /// to remove the hook. Not part of the public dispatch API - exists only
+    /// so tests can act while this locality is leaving.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_finalize_hook_for_testing(
+        hpx::function<void()> hook);
+
+    /// Installs \p hook to be called by init() on this locality after it
+    /// registered the name of its registry, before it discovers and joins the
+    /// peers. An exception thrown by the hook makes init() fail: it rolls back
+    /// and rethrows the exception. Pass an empty function to remove the hook.
+    /// Not part of the public dispatch API - exists only so tests can make an
+    /// initialization fail.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_init_hook_for_testing(
+        hpx::function<void()> hook);
 }    // namespace hpx::supervision::testing

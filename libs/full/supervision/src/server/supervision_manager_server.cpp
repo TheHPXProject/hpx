@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
@@ -130,6 +131,7 @@ namespace hpx::supervision::server {
     }
 
     void supervision_manager::record_error(hpx::id_type const& target,
+        std::uint64_t const expected_epoch,
         std::uint64_t const expected_sequence_number, hpx::error_code const& ec)
     {
         lifecycle_event_notification notification;
@@ -142,8 +144,10 @@ namespace hpx::supervision::server {
             // the failure occurred is still the current state for this target.
             // Otherwise, a newer publish_event may have already superseded it,
             // and recording the (now stale) failure would incorrectly stomp
-            // that newer state.
+            // that newer state. The epoch has to match as well: a new epoch
+            // starts with sequence number 1 again.
             if (auto const it = states_.find(target); it != states_.end() &&
+                it->second.epoch == expected_epoch &&
                 it->second.event_sequence_number == expected_sequence_number)
             {
                 it->second.last_event = supervision::event::failed;
@@ -658,8 +662,8 @@ namespace hpx::supervision::server {
     // the header for what each of the two callers does differently with the
     // returned outcome.
     supervision_manager::apply_event_outcome
-    supervision_manager::apply_event_and_resolve(
-        hpx::id_type const& target, event const ev, std::uint64_t const epoch)
+    supervision_manager::apply_event_and_resolve(hpx::id_type const& target,
+        event const ev, std::uint64_t const epoch, bool const notify)
     {
         sweep_expired_waiters();
 
@@ -686,6 +690,10 @@ namespace hpx::supervision::server {
         // it acquires mtx_ before this critical section) - never both, never
         // neither.
         std::vector<observer_entry> activity_observers_snapshot;
+
+        // reserved for the first_event notification, see
+        // reserve_activity_notification_locked()
+        std::optional<activity_slot> slot;
 
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
@@ -766,7 +774,8 @@ namespace hpx::supervision::server {
                     return {.result = publish_result::already_terminal,
                         .notification = {},
                         .had_state_before = had_state_before,
-                        .activity_observers_snapshot = {}};
+                        .activity_observers_snapshot = {},
+                        .slot = {}};
                 }
 
                 notification = HPX_MOVE(result->notification);
@@ -780,7 +789,8 @@ namespace hpx::supervision::server {
                 return {.result = publish_result::stale_epoch,
                     .notification = {},
                     .had_state_before = had_state_before,
-                    .activity_observers_snapshot = {}};
+                    .activity_observers_snapshot = {},
+                    .slot = {}};
             }
 
             // Record the target's original activation time for
@@ -799,6 +809,11 @@ namespace hpx::supervision::server {
                 // before mtx_ is released below, not later after mtx_ has
                 // already been released.
                 activity_observers_snapshot = activity_observers_;
+
+                if (notify)
+                {
+                    slot = reserve_activity_notification_locked(l, target);
+                }
             }
         }
 
@@ -816,15 +831,16 @@ namespace hpx::supervision::server {
             .notification = HPX_MOVE(notification),
             .had_state_before = had_state_before,
             .activity_observers_snapshot =
-                HPX_MOVE(activity_observers_snapshot)};
+                HPX_MOVE(activity_observers_snapshot),
+            .slot = HPX_MOVE(slot)};
     }
 
     publish_result supervision_manager::publish_event(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch)
     {
         auto [result, notification, had_state_before,
-            activity_observers_snapshot] =
-            apply_event_and_resolve(target, ev, epoch);
+            activity_observers_snapshot, slot] =
+            apply_event_and_resolve(target, ev, epoch, true);
         if (result != publish_result::applied)
         {
             return result;
@@ -834,7 +850,8 @@ namespace hpx::supervision::server {
         auto f = fire_events(target, notification);
         hpx::detail::try_catch_exception_ptr([&]() { f.get(); },
             [&](std::exception_ptr const& e) {
-                record_error(target, notification.event_sequence_number,
+                record_error(target, notification.epoch,
+                    notification.event_sequence_number,
                     hpx::make_error_code(e));
             });
 
@@ -852,9 +869,13 @@ namespace hpx::supervision::server {
                 .event_time = notification.event_time,
                 .epoch = notification.epoch};
 
-            deliver_activity_notification(
-                activity_notification, activity_observers_snapshot)
-                .get();
+            // Delivered right away, unless an earlier activity notification
+            // for target is still being delivered (see register_observer()):
+            // it is delivered after that one then, without waiting for it
+            // here (see reserve_activity_notification_locked()).
+            HPX_ASSERT(slot);
+            deliver_activity_notification_in_order(HPX_MOVE(*slot),
+                activity_notification, HPX_MOVE(activity_observers_snapshot));
         }
 
         return publish_result::applied;
@@ -863,53 +884,95 @@ namespace hpx::supervision::server {
     publish_result supervision_manager::publish_event_no_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch)
     {
-        return apply_event_and_resolve(target, ev, epoch).result;
+        return apply_event_and_resolve(target, ev, epoch, false).result;
     }
 
     hpx::future<void> supervision_manager::fire_events(
         hpx::id_type const& target,
         lifecycle_event_notification const& notification)
     {
-        std::vector<observer_entry> observers;
+        // The observers of target, each with the notification of target's
+        // current state register_observer() sent it, if that wasn't delivered
+        // yet: this event has to be delivered after it.
+        struct observer_to_notify
+        {
+            observer_entry observer;
+            hpx::shared_future<void> initial_notification;
+        };
+
+        std::vector<observer_to_notify> observers;
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
             if (auto const it = observers_.find(target); it != observers_.end())
             {
-                observers = it->second;
+                observers.reserve(it->second.size());
+                for (auto const& entry : it->second)
+                {
+                    observer_to_notify o{
+                        .observer = entry, .initial_notification = {}};
+                    if (auto const pending_it =
+                            pending_initial_notifications_.find(
+                                std::make_pair(target, entry.agent));
+                        pending_it != pending_initial_notifications_.end() &&
+                        !pending_it->second.delivered.is_ready())
+                    {
+                        o.initial_notification = pending_it->second.delivered;
+                    }
+                    observers.push_back(HPX_MOVE(o));
+                }
             }
         }
 
+        // Delivers the event to agent, after the notification of target's
+        // current state, if that is still pending. Copied into the
+        // continuations below, so it holds copies only.
+        auto const fire_event_in_order =
+            [this, target, notification](hpx::id_type const& agent,
+                hpx::shared_future<void> const& initial_notification) {
+                if (!initial_notification.valid())
+                {
+                    return fire_event(target, agent, notification);
+                }
+                return initial_notification.then(hpx::launch::sync,
+                    [this, target, agent, notification](
+                        hpx::shared_future<void> const&) {
+                        return fire_event(target, agent, notification);
+                    });
+            };
+
         hpx::future<void> f;
-        for (auto const& [observer, filter] : observers)
+        for (auto& [observer, initial_notification] : observers)
         {
             // An observer scoped to a specific epoch does not get notified of
             // events published under any other epoch.
-            if (auto const epoch_filter = filter;
+            if (auto const epoch_filter = observer.epoch_filter;
                 (epoch_filter != static_cast<std::uint64_t>(-1)) &&
                 epoch_filter != notification.epoch)
             {
                 continue;
             }
 
-            auto agent = observer;
+            auto agent = observer.agent;
 
             if (f.valid())
             {
-                f = f.then([this, target, agent, notification](
-                               hpx::future<void>&& prev_f) {
-                    hpx::detail::try_catch_exception_ptr(
-                        [&]() { prev_f.get(); },
-                        [&](std::exception_ptr const& e) {
-                            record_error(target,
-                                notification.event_sequence_number,
-                                hpx::make_error_code(e));
-                        });
-                    return fire_event(target, agent, notification);
-                });
+                f = f.then(
+                    [this, target, agent, notification, fire_event_in_order,
+                        initial_notification = HPX_MOVE(initial_notification)](
+                        hpx::future<void>&& prev_f) {
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() { prev_f.get(); },
+                            [&](std::exception_ptr const& e) {
+                                record_error(target, notification.epoch,
+                                    notification.event_sequence_number,
+                                    hpx::make_error_code(e));
+                            });
+                        return fire_event_in_order(agent, initial_notification);
+                    });
             }
             else
             {
-                f = fire_event(target, agent, notification);
+                f = fire_event_in_order(agent, initial_notification);
             }
         }
 
@@ -997,6 +1060,9 @@ namespace hpx::supervision::server {
             // been released.
             std::vector<observer_entry> activity_observers_snapshot;
 
+            // see reserve_activity_notification_locked()
+            std::optional<activity_slot> slot;
+
             if (!keep_registered)
             {
                 // remove observer from the given target
@@ -1022,10 +1088,17 @@ namespace hpx::supervision::server {
                 if (deactivated)
                 {
                     activity_observers_snapshot = activity_observers_;
+                    slot = reserve_activity_notification_locked(l, target);
                 }
             }
 
             // Fired with mtx_ released, mirroring unregister_observer() below.
+            // If agent was target's first observer, this may run before the
+            // first_observer notification was delivered, which waits for this
+            // delivery to agent to finish (see register_observer()): this
+            // notification is then delivered after it, asynchronously (see
+            // reserve_activity_notification_locked()), waiting for it here
+            // would never end.
             if (deactivated)
             {
                 activity_notification const activity_notification{
@@ -1036,9 +1109,9 @@ namespace hpx::supervision::server {
                     .event_time = std::chrono::steady_clock::now(),
                     .epoch = current_epoch_for(target)};
 
-                deliver_activity_notification(
-                    activity_notification, activity_observers_snapshot)
-                    .get();
+                deliver_activity_notification_in_order(HPX_MOVE(*slot),
+                    activity_notification,
+                    HPX_MOVE(activity_observers_snapshot));
             }
 
             // rethrow exception, if any
@@ -1074,8 +1147,31 @@ namespace hpx::supervision::server {
         // instead be taken later, after mtx_ has already been released.
         std::vector<observer_entry> activity_observers_snapshot;
 
+        // Made ready once the initial notification was delivered, registered
+        // in pending_initial_notifications_ under mtx_ below, so that every
+        // event fire_events() delivers to agent later waits for it.
+        std::optional<hpx::promise<void>> initial_delivered;
+        hpx::shared_future<void> initial_delivered_future;
+        std::uint64_t initial_delivery_id = 0;
+
+        // see reserve_activity_notification_locked()
+        std::optional<activity_slot> slot;
+
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
+
+            // A locality that is leaving does not start waiting for a new
+            // observer (see refuse_new_observers()).
+            if (refusing_observers_.load(std::memory_order_acquire))
+            {
+                l.unlock();
+
+                HPX_THROW_EXCEPTION(hpx::error::service_unavailable,
+                    "supervision_manager::register_observer",
+                    "locality {} does not accept new observers anymore: it "
+                    "is leaving (hpx::supervision::finalize() was called)",
+                    agas::get_locality_id());
+            }
 
             // insert observer into table of registered observers
             auto it = observers_.find(target);
@@ -1145,14 +1241,15 @@ namespace hpx::supervision::server {
                 // before mtx_ is released below, not later after mtx_ has
                 // already been released.
                 activity_observers_snapshot = activity_observers_;
+                slot = reserve_activity_notification_locked(l, target, true);
             }
 
             // An existing target gets an initial notification. Keep a value
             // snapshot: do not let a subsequent publish replace its contents.
             // A freshly-registered observer scoped to a specific epoch
-            // (epoch_filter engaged) does not receive this synchronous
-            // snapshot if it belongs to a different epoch, for consistency
-            // with the filtering applied in fire_events.
+            // (epoch_filter engaged) does not receive this snapshot if it
+            // belongs to a different epoch, for consistency with the
+            // filtering applied in fire_events.
             if (auto const it3 = states_.find(target); it3 != states_.end())
             {
                 if (lifecycle_state const& state = it3->second;
@@ -1166,6 +1263,15 @@ namespace hpx::supervision::server {
                         .event_sequence_number = state.event_sequence_number,
                         .epoch = state.epoch,
                         .ec = state.ec};
+
+                    initial_delivered.emplace();
+                    initial_delivered_future =
+                        initial_delivered->get_future().share();
+                    initial_delivery_id = ++next_delivery_id_;
+                    pending_initial_notifications_.insert_or_assign(
+                        std::make_pair(target, agent),
+                        pending_delivery{.id = initial_delivery_id,
+                            .delivered = initial_delivered_future});
                 }
             }
         }
@@ -1176,27 +1282,65 @@ namespace hpx::supervision::server {
             hook();
         }
 
-        // now fire event for new observer; dispatched asynchronously, see
-        // fire_event
+        // Now send the initial notification to the new observer, without
+        // waiting for it to be delivered: for a remote agent this would make
+        // this thread wait for the agent's locality, which may die meanwhile.
+        // Nothing would complete the call then if this locality isn't
+        // monitoring that one (anymore), e.g. because it is leaving, and the
+        // waiting thread would keep this locality from stopping.
         if (initial_notification)
         {
-            // Capture the sequence number before the notification is moved out
-            // below, so record_error() can still compare it against the
-            // (possibly since-updated) state for target.
+            // Capture the epoch and sequence number before the notification
+            // is moved out below, so record_error() can still compare them
+            // against the (possibly since-updated) state for target. The
+            // epoch may have changed by the time the delivery fails: the
+            // caller may already have started a new one.
+            auto const initial_epoch = initial_notification->epoch;
             auto const initial_sequence =
                 initial_notification->event_sequence_number;
 
-            auto f = fire_event(target, agent, HPX_MOVE(*initial_notification));
-            hpx::detail::try_catch_exception_ptr([&]() { f.get(); },
+            hpx::future<void> f = hpx::detail::try_catch_exception_ptr(
+                [&]() {
+                    return fire_event(
+                        target, agent, HPX_MOVE(*initial_notification));
+                },
                 [&](std::exception_ptr const& e) {
-                    record_error(
-                        target, initial_sequence, hpx::make_error_code(e));
+                    return hpx::make_exceptional_future<void>(e);
+                });
+
+            // Runs where the delivery completes: record_error() and the
+            // bookkeeping below only take mtx_ briefly, and the events that
+            // wait for this delivery are sent without waiting for them.
+            f.then(hpx::launch::sync,
+                [this, target, agent, initial_epoch, initial_sequence,
+                    initial_delivery_id,
+                    delivered = HPX_MOVE(*initial_delivered)](
+                    hpx::future<void>&& result) mutable {
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() { result.get(); },
+                        [&](std::exception_ptr const& e) {
+                            record_error(target, initial_epoch,
+                                initial_sequence, hpx::make_error_code(e));
+                        });
+
+                    {
+                        std::scoped_lock<hpx::spinlock> l(mtx_);
+                        if (auto const it = pending_initial_notifications_.find(
+                                std::make_pair(target, agent));
+                            it != pending_initial_notifications_.end() &&
+                            it->second.id == initial_delivery_id)
+                        {
+                            pending_initial_notifications_.erase(it);
+                        }
+                    }
+
+                    delivered.set_value();
                 });
         }
 
-        // Delivery ordering: the per-target register_observer replay above
-        // fires before this activity-observer notification, both synchronous
-        // for local delivery.
+        // Delivery ordering: the per-target register_observer replay above is
+        // delivered before this activity-observer notification, which is
+        // delivered asynchronously as well (see above).
         if (target_had_no_observers)
         {
             activity_notification const activity_notification{.actor = target,
@@ -1205,9 +1349,10 @@ namespace hpx::supervision::server {
                 .event_time = activation_time,
                 .epoch = current_epoch_for(target)};
 
-            deliver_activity_notification(
-                activity_notification, activity_observers_snapshot)
-                .get();
+            HPX_ASSERT(slot);
+            deliver_activity_notification_in_order(HPX_MOVE(*slot),
+                activity_notification, HPX_MOVE(activity_observers_snapshot),
+                initial_delivered_future);
         }
 
         return agent;
@@ -1259,6 +1404,10 @@ namespace hpx::supervision::server {
         // the corresponding activity_transition::last_observer_unregistered
         // notifications are fired below, once mtx_ has been released.
         std::vector<hpx::id_type> deactivated_targets;
+
+        // the activity notifications for deactivated_targets, see
+        // reserve_activity_notification_locked()
+        std::vector<activity_slot> slots;
 
         // Snapshot of activity_observers_ taken in the very same mtx_
         // critical section as the observers_/activated_at_ mutations below,
@@ -1325,20 +1474,31 @@ namespace hpx::supervision::server {
             if (!deactivated_targets.empty())
             {
                 activity_observers_snapshot = activity_observers_;
+
+                slots.reserve(deactivated_targets.size());
+                for (hpx::id_type const& target : deactivated_targets)
+                {
+                    slots.push_back(
+                        reserve_activity_notification_locked(l, target));
+                }
             }
         }
 
-        for (hpx::id_type const& target : deactivated_targets)
+        // Delivered right away, unless an earlier activity notification for
+        // the same target is still being delivered (see register_observer()):
+        // it is delivered after that one then, without waiting for it here
+        // (see reserve_activity_notification_locked()).
+        for (std::size_t i = 0; i != deactivated_targets.size(); ++i)
         {
+            hpx::id_type const& target = deactivated_targets[i];
             activity_notification const activity_notification{.actor = target,
                 .state = activity_state::inactive,
                 .transition = activity_transition::last_observer_unregistered,
                 .event_time = std::chrono::steady_clock::now(),
                 .epoch = current_epoch_for(target)};
 
-            deliver_activity_notification(
-                activity_notification, activity_observers_snapshot)
-                .get();
+            deliver_activity_notification_in_order(HPX_MOVE(slots[i]),
+                activity_notification, activity_observers_snapshot);
         }
 
         // A delivery action that was already queued may still reach the agent.
@@ -1399,6 +1559,9 @@ namespace hpx::supervision::server {
         // waiters registered for this target (all epochs)
         stale_waiters_t stale_waiters;
 
+        // see reserve_activity_notification_locked()
+        std::optional<activity_slot> slot;
+
         {
             using unique_lock = std::unique_lock<hpx::spinlock>;
 
@@ -1433,6 +1596,7 @@ namespace hpx::supervision::server {
             if (was_tracked)
             {
                 activity_observers_snapshot = activity_observers_;
+                slot = reserve_activity_notification_locked(l, target);
             }
         }
 
@@ -1451,9 +1615,13 @@ namespace hpx::supervision::server {
                 .event_time = std::chrono::steady_clock::now(),
                 .epoch = epoch_at_removal};
 
-            deliver_activity_notification(
-                activity_notification, activity_observers_snapshot)
-                .get();
+            // Delivered right away, unless an earlier activity notification
+            // for target is still being delivered (see register_observer()):
+            // it is delivered after that one then, without waiting for it
+            // here (see reserve_activity_notification_locked()).
+            HPX_ASSERT(slot);
+            deliver_activity_notification_in_order(HPX_MOVE(*slot),
+                activity_notification, HPX_MOVE(activity_observers_snapshot));
         }
     }
 
@@ -1482,6 +1650,115 @@ namespace hpx::supervision::server {
         }
 
         return hpx::make_ready_future();
+    }
+
+    supervision_manager::activity_slot
+    supervision_manager::reserve_activity_notification_locked(
+        [[maybe_unused]] std::unique_lock<hpx::spinlock>& l,
+        hpx::id_type const& target, bool const asynchronous)
+    {
+        HPX_ASSERT_OWNS_LOCK(l);
+
+        activity_slot slot;
+        slot.id = ++next_delivery_id_;
+        slot.delivered_future = slot.delivered.get_future().share();
+
+        // Wait for the last asynchronous notification for target, if it was
+        // not delivered yet.
+        auto const it = pending_activity_notifications_.find(target);
+        if (it != pending_activity_notifications_.end() &&
+            !it->second.delivered.is_ready())
+        {
+            slot.predecessor = it->second.delivered;
+        }
+
+        // A notification that has to wait for an earlier one is delivered
+        // asynchronously as well: the caller may be a callback invoked for
+        // that one, see the declaration. Later notifications wait for an
+        // asynchronous one.
+        slot.asynchronous = asynchronous || slot.predecessor.valid();
+        if (slot.asynchronous)
+        {
+            pending_activity_notifications_.insert_or_assign(target,
+                pending_delivery{
+                    .id = slot.id, .delivered = slot.delivered_future});
+        }
+        return slot;
+    }
+
+    void supervision_manager::deliver_activity_notification_in_order(
+        activity_slot slot, activity_notification const& notification,
+        std::vector<observer_entry> observers, hpx::shared_future<void> after)
+    {
+        auto deliver = [this, id = slot.id,
+                           delivered = HPX_MOVE(slot.delivered), notification,
+                           observers = HPX_MOVE(observers)]() mutable {
+            // best effort, see deliver_activity_notification()
+            hpx::detail::try_catch_exception_ptr(
+                [&]() {
+                    deliver_activity_notification(notification, observers)
+                        .get();
+                },
+                [](std::exception_ptr const&) {});
+
+            // A later notification for the target replaced the entry already
+            // if there is one, it waits for this one by itself.
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                if (auto const it = pending_activity_notifications_.find(
+                        notification.actor);
+                    it != pending_activity_notifications_.end() &&
+                    it->second.id == id)
+                {
+                    pending_activity_notifications_.erase(it);
+                }
+            }
+
+            delivered.set_value();
+        };
+
+        // Nothing to wait for: delivered by the calling thread, which returns
+        // once it was delivered, just like deliver_activity_notification().
+        if (!slot.asynchronous)
+        {
+            HPX_ASSERT(!slot.predecessor.valid() && !after.valid());
+            deliver();
+            return;
+        }
+
+        std::vector<hpx::shared_future<void>> predecessors;
+        if (slot.predecessor.valid())
+        {
+            predecessors.push_back(HPX_MOVE(slot.predecessor));
+        }
+        if (after.valid() && !after.is_ready())
+        {
+            // after is the delivery of an initial notification to a lifecycle
+            // observer, which may be remote. Once tidy() started, that one
+            // may never answer anymore (fire_activity_event() stops waiting
+            // for remote activity agents then, for the same reason), and
+            // waiting for it would hold up the teardown, see tidy().
+            predecessors.push_back(
+                hpx::when_any(HPX_MOVE(after), teardown_started_)
+                    .then(hpx::launch::sync, [](auto&&) {})
+                    .share());
+        }
+
+        // On a thread of its own: delivering may wait for the activity
+        // agents, which must not hold up the caller, nor the thread that
+        // completes a predecessor.
+        if (predecessors.empty())
+        {
+            complete_waiters(HPX_MOVE(deliver));
+        }
+        else
+        {
+            hpx::when_all(HPX_MOVE(predecessors))
+                .then(hpx::launch::sync,
+                    [deliver = HPX_MOVE(deliver)](auto&&) mutable {
+                        complete_waiters(HPX_MOVE(deliver));
+                    });
+        }
     }
 
     hpx::future<void> supervision_manager::fire_activity_event(
@@ -1595,6 +1872,19 @@ namespace hpx::supervision::server {
 
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
+
+            // A locality that is leaving does not start waiting for a new
+            // observer (see refuse_new_observers()).
+            if (refusing_observers_.load(std::memory_order_acquire))
+            {
+                l.unlock();
+
+                HPX_THROW_EXCEPTION(hpx::error::service_unavailable,
+                    "supervision_manager::register_activity_observer",
+                    "locality {} does not accept new observers anymore: it "
+                    "is leaving (hpx::supervision::finalize() was called)",
+                    agas::get_locality_id());
+            }
 
             // Union of states_ and observers_ keys: a target counts as tracked
             // if it has ever published an event (states_ entry exists) or
@@ -1898,6 +2188,14 @@ namespace hpx::supervision::server {
         }
     }
 
+    void supervision_manager::refuse_new_observers(bool const refuse) noexcept
+    {
+        // Under mtx_, so that a registration either completed before or sees
+        // the flag.
+        std::scoped_lock<hpx::spinlock> l(mtx_);
+        refusing_observers_.store(refuse, std::memory_order_release);
+    }
+
     // Unconditionally clears all locally tracked state by snapshotting every
     // target currently present in states_ or observers_ under mtx_ (a target is
     // considered tracked if it has ever published an event, i.e. has a states_
@@ -1918,10 +2216,19 @@ namespace hpx::supervision::server {
     // Once called, tearing_down_ stays set: remote activity agents are no
     // longer waited for or notified, even if tidy() was called while the
     // runtime was still running (as tests do). Keeping the flag set also means
-    // repeated or overlapping calls need no special handling.
+    // repeated or overlapping calls need no special handling. Activity
+    // notifications still waiting for the delivery of an initial notification
+    // to a lifecycle observer stop waiting for it as well, see
+    // deliver_activity_notification_in_order().
     void supervision_manager::tidy()
     {
-        tearing_down_.store(true, std::memory_order_release);
+        // Lets activity notifications stop waiting for initial notifications,
+        // see deliver_activity_notification_in_order(). Only the first call
+        // makes the future ready.
+        if (!tearing_down_.exchange(true, std::memory_order_acq_rel))
+        {
+            teardown_started_promise_.set_value();
+        }
 
         std::vector<hpx::id_type> targets;
 
@@ -1944,6 +2251,26 @@ namespace hpx::supervision::server {
 
         std::ranges::for_each(targets,
             [&](hpx::id_type const& target) { remove_target(target); });
+
+        // Wait for the activity notifications that are delivered
+        // asynchronously (see reserve_activity_notification_locked()),
+        // including those remove_target() reserved above, so that the
+        // callbacks of local activity agents have returned once this returns,
+        // as they have for the notifications delivered synchronously. Their
+        // waits end: initial notifications are no longer waited for (see
+        // deliver_activity_notification_in_order()), nor are remote activity
+        // agents (see fire_activity_event()).
+        std::vector<hpx::shared_future<void>> pending;
+        {
+            std::unique_lock<hpx::spinlock> l(mtx_);
+            pending.reserve(pending_activity_notifications_.size());
+            for (auto const& entry :
+                pending_activity_notifications_ | std::views::values)
+            {
+                pending.push_back(entry.delivered);
+            }
+        }
+        hpx::wait_all(pending);
     }
 
     // Drains every waiter still pending in waiters_ (all targets, all epochs)

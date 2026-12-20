@@ -11,11 +11,14 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -751,6 +754,364 @@ void test_assign_to_void()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// set_value placement-news the result before publishing the shared state, so
+// a second setter still observes an empty state and can construct over the
+// object the first setter is still constructing.
+struct overlap_value
+{
+    int id;
+
+    explicit overlap_value(int id)
+      : id(id)
+    {
+    }
+
+    overlap_value(overlap_value&& other) noexcept
+      : id(other.id)
+    {
+        other.id = 0;
+
+        int const depth = in_move.fetch_add(1, std::memory_order_relaxed) + 1;
+        int seen = max_in_move.load(std::memory_order_relaxed);
+        while (seen < depth &&
+            !max_in_move.compare_exchange_weak(
+                seen, depth, std::memory_order_relaxed))
+        {
+        }
+
+        if (id == 1)
+        {
+            while (!release_first.load(std::memory_order_acquire))
+            {
+                std::this_thread::yield();
+            }
+        }
+
+        in_move.fetch_sub(1, std::memory_order_relaxed);
+    }
+
+    overlap_value(overlap_value const&) = delete;
+    overlap_value& operator=(overlap_value const&) = delete;
+    overlap_value& operator=(overlap_value&&) = delete;
+
+    static std::atomic<int> in_move;
+    static std::atomic<int> max_in_move;
+    static std::atomic<bool> release_first;
+};
+
+std::atomic<int> overlap_value::in_move{0};
+std::atomic<int> overlap_value::max_in_move{0};
+std::atomic<bool> overlap_value::release_first{false};
+
+void test_concurrent_set_value_does_not_overlap_construction()
+{
+    overlap_value::in_move.store(0, std::memory_order_relaxed);
+    overlap_value::max_in_move.store(0, std::memory_order_relaxed);
+    overlap_value::release_first.store(false, std::memory_order_relaxed);
+
+    hpx::promise<overlap_value> p;
+    hpx::future<overlap_value> f = p.get_future();
+
+    std::atomic<int> successes{0};
+    std::atomic<int> already_satisfied{0};
+    std::atomic<int> unexpected{0};
+    std::atomic<bool> second_reached_set{false};
+
+    std::thread first([&] {
+        try
+        {
+            p.set_value(overlap_value(1));
+            successes.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (hpx::exception const& e)
+        {
+            if (e.get_error() == hpx::error::promise_already_satisfied)
+            {
+                already_satisfied.fetch_add(1, std::memory_order_relaxed);
+            }
+            else
+            {
+                unexpected.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        catch (...)
+        {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    auto const give_up =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (overlap_value::in_move.load(std::memory_order_acquire) == 0 &&
+        std::chrono::steady_clock::now() < give_up)
+    {
+        std::this_thread::yield();
+    }
+
+    std::thread second([&] {
+        second_reached_set.store(true, std::memory_order_release);
+        try
+        {
+            p.set_value(overlap_value(2));
+            successes.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (hpx::exception const& e)
+        {
+            if (e.get_error() == hpx::error::promise_already_satisfied)
+            {
+                already_satisfied.fetch_add(1, std::memory_order_relaxed);
+            }
+            else
+            {
+                unexpected.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        catch (...)
+        {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    while (!second_reached_set.load(std::memory_order_acquire) &&
+        std::chrono::steady_clock::now() < give_up)
+    {
+        std::this_thread::yield();
+    }
+
+    auto const overlap_deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (overlap_value::max_in_move.load(std::memory_order_relaxed) < 2 &&
+        std::chrono::steady_clock::now() < overlap_deadline)
+    {
+        std::this_thread::yield();
+    }
+
+    overlap_value::release_first.store(true, std::memory_order_release);
+    first.join();
+    second.join();
+
+    // The losing setter must be rejected without ever entering the
+    // constructor that runs inside set_value. One of the two values is
+    // stored.
+    HPX_TEST_EQ(overlap_value::max_in_move.load(), 1);
+    HPX_TEST_EQ(successes.load(), 1);
+    HPX_TEST_EQ(already_satisfied.load(), 1);
+    HPX_TEST_EQ(unexpected.load(), 0);
+
+    overlap_value result = f.get();
+    HPX_TEST(result.id == 1 || result.id == 2);
+}
+
+// A throwing constructor leaves the promise unset, so a later set_value
+// has to be able to store a value.
+struct throw_on_first_move
+{
+    int id;
+
+    explicit throw_on_first_move(int id)
+      : id(id)
+    {
+    }
+
+    throw_on_first_move(throw_on_first_move&& other)
+      : id(other.id)
+    {
+        other.id = 0;
+        if (moves.fetch_add(1, std::memory_order_relaxed) == 0)
+        {
+            throw std::runtime_error("first move");
+        }
+    }
+
+    throw_on_first_move(throw_on_first_move const&) = delete;
+    throw_on_first_move& operator=(throw_on_first_move const&) = delete;
+    throw_on_first_move& operator=(throw_on_first_move&&) = delete;
+
+    static std::atomic<int> moves;
+};
+
+std::atomic<int> throw_on_first_move::moves{0};
+
+void test_set_value_retries_after_constructor_throws()
+{
+    throw_on_first_move::moves.store(0, std::memory_order_relaxed);
+
+    hpx::promise<throw_on_first_move> p;
+    hpx::future<throw_on_first_move> f = p.get_future();
+
+    bool threw = false;
+    try
+    {
+        p.set_value(throw_on_first_move(1));
+    }
+    catch (std::runtime_error const&)
+    {
+        threw = true;
+    }
+    HPX_TEST(threw);
+    HPX_TEST(!f.is_ready());
+
+    p.set_value(throw_on_first_move(2));
+    HPX_TEST_EQ(f.get().id, 2);
+}
+
+// A setter that finds another setter constructing the value has to wait for
+// it: if that constructor throws, the shared state is empty again and the
+// waiting setter has to store its value instead of reporting
+// promise_already_satisfied.
+struct throw_after_handshake
+{
+    int id;
+
+    explicit throw_after_handshake(int id)
+      : id(id)
+    {
+    }
+
+    throw_after_handshake(throw_after_handshake&& other)
+      : id(other.id)
+    {
+        other.id = 0;
+        if (id == 1)
+        {
+            first_constructing.store(true, std::memory_order_release);
+            while (!second_started.load(std::memory_order_acquire))
+            {
+                std::this_thread::yield();
+            }
+
+            // give the second setter time to reach the claim while this
+            // setter still holds the shared state in 'constructing'
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            throw std::runtime_error("first setter fails");
+        }
+    }
+
+    throw_after_handshake(throw_after_handshake const&) = delete;
+    throw_after_handshake& operator=(throw_after_handshake const&) = delete;
+    throw_after_handshake& operator=(throw_after_handshake&&) = delete;
+
+    static std::atomic<bool> first_constructing;
+    static std::atomic<bool> second_started;
+};
+
+std::atomic<bool> throw_after_handshake::first_constructing{false};
+std::atomic<bool> throw_after_handshake::second_started{false};
+
+void test_set_value_waits_for_throwing_constructor()
+{
+    throw_after_handshake::first_constructing.store(
+        false, std::memory_order_relaxed);
+    throw_after_handshake::second_started.store(
+        false, std::memory_order_relaxed);
+
+    hpx::promise<throw_after_handshake> p;
+    hpx::future<throw_after_handshake> f = p.get_future();
+
+    std::atomic<bool> first_threw{false};
+    std::atomic<bool> second_stored{false};
+    std::atomic<int> unexpected{0};
+
+    std::thread first([&] {
+        try
+        {
+            p.set_value(throw_after_handshake(1));
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+        catch (std::runtime_error const&)
+        {
+            first_threw.store(true, std::memory_order_relaxed);
+        }
+        catch (...)
+        {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    while (!throw_after_handshake::first_constructing.load(
+        std::memory_order_acquire))
+    {
+        std::this_thread::yield();
+    }
+
+    std::thread second([&] {
+        throw_after_handshake::second_started.store(
+            true, std::memory_order_release);
+        try
+        {
+            p.set_value(throw_after_handshake(2));
+            second_stored.store(true, std::memory_order_relaxed);
+        }
+        catch (...)
+        {
+            unexpected.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+
+    first.join();
+    second.join();
+
+    HPX_TEST(first_threw.load());
+    HPX_TEST(second_stored.load());
+    HPX_TEST_EQ(unexpected.load(), 0);
+
+    // don't block on a shared state that was never set
+    HPX_TEST(f.is_ready());
+    if (f.is_ready())
+    {
+        HPX_TEST_EQ(f.get().id, 2);
+    }
+}
+
+// The constructor run by set_value may attach a continuation to the shared
+// state that is being set. This must not deadlock on the shared state's lock.
+struct then_in_move
+{
+    int id;
+
+    explicit then_in_move(int id)
+      : id(id)
+    {
+    }
+
+    then_in_move(then_in_move&& other) noexcept
+      : id(other.id)
+    {
+        other.id = 0;
+        if (hpx::shared_future<then_in_move>* sf = attach_to.exchange(nullptr))
+        {
+            continuation = sf->then([](hpx::shared_future<then_in_move>&& f) {
+                return f.get().id;
+            });
+        }
+    }
+
+    then_in_move(then_in_move const&) = delete;
+    then_in_move& operator=(then_in_move const&) = delete;
+    then_in_move& operator=(then_in_move&&) = delete;
+
+    static std::atomic<hpx::shared_future<then_in_move>*> attach_to;
+    static hpx::future<int> continuation;
+};
+
+std::atomic<hpx::shared_future<then_in_move>*> then_in_move::attach_to{nullptr};
+hpx::future<int> then_in_move::continuation;
+
+void test_set_value_constructor_attaches_continuation()
+{
+    hpx::promise<then_in_move> p;
+    hpx::shared_future<then_in_move> sf = p.get_future().share();
+
+    then_in_move::attach_to.store(&sf);
+    p.set_value(then_in_move(42));
+
+    HPX_TEST(then_in_move::attach_to.load() == nullptr);
+    HPX_TEST(then_in_move::continuation.valid());
+    HPX_TEST_EQ(then_in_move::continuation.get(), 42);
+    HPX_TEST_EQ(sf.get().id, 42);
+}
+
+///////////////////////////////////////////////////////////////////////////////
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
 
@@ -787,6 +1148,10 @@ int hpx_main(variables_map&)
         test_destroying_a_promise_stores_broken_promise();
         test_destroying_a_packaged_task_stores_broken_task();
         test_assign_to_void();
+        test_concurrent_set_value_does_not_overlap_construction();
+        test_set_value_retries_after_constructor_throws();
+        test_set_value_waits_for_throwing_constructor();
+        test_set_value_constructor_attaches_continuation();
     }
 
     hpx::local::finalize();

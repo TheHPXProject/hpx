@@ -1133,9 +1133,12 @@ system and application performance.
        number of transmitted bytes should be queried for. The :term:`locality`
        id is a (zero based) number identifying the :term:`locality`.
    * * Description
-     * Returns the overall number of raw (uncompressed) bytes sent or received
-       (see ``<operation>``, e.g. ``sent`` or ``received``) for the specified
-       ``<connection_type>``.
+     * Returns the overall number of raw (uncompressed) bytes in the main
+       parcel buffers sent or received (see ``<operation>``, e.g. ``sent`` or
+       ``received``) for the specified ``<connection_type>``. Bytes transferred
+       separately as zero-copy chunks are not included. Their total size is
+       reported by
+       ``/parcelport/size/<connection_type>/zero_copy_chunks/<operation>``.
 
        The performance counters are available only if the compile time constant
        ``HPX_HAVE_PARCELPORT_COUNTERS`` was defined while compiling the |hpx|
@@ -1174,6 +1177,8 @@ system and application performance.
        asynchronous transmission operation and the end of the corresponding
        operation for the specified ``<connection_type>`` the given
        :term:`locality` (see ``<operation>``, e.g. ``sent`` or ``received``).
+       For ``received``, this includes receiving all separately transferred
+       zero-copy chunks.
 
        The performance counters are available only if the compile time constant
        ``HPX_HAVE_PARCELPORT_COUNTERS`` was defined while compiling the |hpx|
@@ -1207,9 +1212,12 @@ system and application performance.
        number of transmitted bytes should be queried for. The :term:`locality`
        id is a (zero based) number identifying the :term:`locality`.
    * * Description
-     * Returns the overall number of bytes transferred (see ``<operation>``,
-       e.g. ``sent`` or ``received`` possibly compressed) for the specified
-       ``<connection_type>`` by the given :term:`locality`.
+     * Returns the overall number of bytes in the main parcel buffers
+       transferred (see ``<operation>``, e.g. ``sent`` or ``received``, possibly
+       compressed) for the specified ``<connection_type>`` by the given
+       :term:`locality`. Bytes transferred separately as zero-copy chunks are
+       not included. Their total size is reported by
+       ``/parcelport/size/<connection_type>/zero_copy_chunks/<operation>``.
 
        The performance counters are available only if the compile time constant
        ``HPX_HAVE_PARCELPORT_COUNTERS`` was defined while compiling the |hpx|

@@ -59,6 +59,7 @@ namespace hpx {
     ///////////////////////////////////////////////////////////////////////////
     namespace functional {
 
+        /// Invokes a callable with the supplied arguments.
         HPX_CXX_CORE_EXPORT struct invoke
         {
             template <typename F, typename... Ts>
@@ -70,6 +71,7 @@ namespace hpx {
             }
         };
 
+        /// Invokes a callable and converts its result to the specified type.
         HPX_CXX_CORE_EXPORT template <typename R>
         struct invoke_r
         {

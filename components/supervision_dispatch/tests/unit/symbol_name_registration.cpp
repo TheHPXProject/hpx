@@ -28,8 +28,9 @@
 // Test Cases
 // ============================================================================
 
-// register_name() must succeed and register the registry's id under a name
-// pinned to the locality derived from the registry's own id.
+// register_name() must succeed and register the registry's id under the name
+// for the locality derived from the registry's own id. All of these names are
+// kept by locality 0 (see hpx::supervision::registry_name()).
 void test_registry_register_name()
 {
     hpx::id_type const target = hpx::find_here();
@@ -44,8 +45,13 @@ void test_registry_register_name()
     HPX_TEST_EQ(locality_id, hpx::naming::get_locality_id_from_id(target));
 
     std::string const expected_name =
-        "/" + std::to_string(locality_id) + "/supervision_dispatch/registry";
+        "/0/supervision_dispatch/registry/" + std::to_string(locality_id);
     HPX_TEST_EQ(r.registered_name(), expected_name);
+    HPX_TEST_EQ(hpx::supervision::registry_name(locality_id), expected_name);
+
+    // the name resolves to this very registry
+    HPX_TEST_EQ(
+        hpx::agas::resolve_name(hpx::launch::sync, expected_name), r.get_id());
 
     r.unregister_name(hpx::launch::sync);
 }

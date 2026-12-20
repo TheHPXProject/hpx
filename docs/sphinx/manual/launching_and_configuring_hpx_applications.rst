@@ -1,5 +1,5 @@
 ..
-    Copyright (C) 2007-2015 Hartmut Kaiser
+    Copyright (C) 2007-2026 Hartmut Kaiser
     Copyright (C) 2011-2012 Bryce Adelstein-Lelbach
 
     SPDX-License-Identifier: BSL-1.0
@@ -1435,7 +1435,10 @@ The ``hpx.parcel`` configuration section
        line option). The expected format is any valid IP address or domain name
        format that can be resolved into an IP address. The default depends on
        the compile time preprocessor constant ``HPX_INITIAL_IP_ADDRESS``
-       (``"127.0.0.1"``).
+       (``"127.0.0.1"``). A :term:`locality` that is reachable on several
+       networks can be given a comma separated list of addresses (for instance,
+       ``accel-host,lan-host``) for the TCP parcelport, see
+       :ref:`tcp_multiple_addresses`.
    * * ``hpx.parcel.port``
      * This property defines the default IP port to be used for the :term:`parcel` layer
        to listen to. This IP port will be used as long as no other values are
@@ -1580,6 +1583,7 @@ The following settings relate to the TCP/IP parcelport.
    max_message_size =  ${HPX_PARCEL_TCP_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_PARCEL_TCP_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_TCP_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}
 
 .. _ini_hpx_parcel_tcp:
 
@@ -1640,6 +1644,13 @@ The following settings relate to the TCP/IP parcelport.
    * * ``hpx.parcel.tcp.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.tcp.connect_timeout``
+     * This property defines the time limit (in milliseconds) of one attempt to
+       connect to a :term:`locality` that has several addresses (see
+       :ref:`tcp_multiple_addresses`): the addresses that have not answered
+       when it expires count as unreachable. ``0`` leaves the time limit to the
+       operating system. It does not apply to localities with a single address,
+       which are connected to as before. The default is ``10000``.
 
 The following settings relate to the MPI parcelport. These settings take effect
 only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` is set (the
@@ -1800,6 +1811,58 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
    progress_interval = 16
    io_pool_size = 2
 
+.. _tcp_multiple_addresses:
+
+Localities on several networks
+..............................
+
+A host can be attached to more than one network, for instance to a LAN and to
+a separate network that connects it to accelerator nodes. If the
+:term:`locality` running there is to be reached from localities started on
+machines of either network, it has to be reachable under more than one
+address. For the TCP parcelport, ``hpx.parcel.address`` (and with it
+:option:`--hpx:hpx`), as well as ``hpx.agas.address`` (:option:`--hpx:agas`,
+``HPX_AGAS_SERVER_ADDRESS``), accept a comma separated list of addresses or
+host names. All addresses share one port, which may be given once at the end
+of the list:
+
+.. code-block:: shell-session
+
+   $ ./app --hpx:hpx=accel-host,lan-host:7910 --hpx:expect-connecting-localities
+
+A :term:`locality` that is given a single address behaves exactly as it always
+did: it listens on that address only, and that address is the one it
+advertises.
+
+A :term:`locality` that is given several addresses listens on all network
+interfaces (on the IPv4 wildcard address, or on the IPv6 one, which accepts
+IPv4 connections as well, if one of the addresses is an IPv6 address). It
+advertises the list it was given, so the list must contain only addresses
+under which the host can be reached. Make sure that the port isn't reachable
+from networks it shouldn't be reached from, for instance with a firewall.
+
+Another :term:`locality` that connects to it tries all of its addresses at the
+same time and uses whichever connection is established first. An address that
+can't be reached from there (because it belongs to a network the connecting
+host isn't attached to) doesn't delay the connection. The address that worked
+is tried first, and alone, the next time a connection to the same
+:term:`locality` is made; if that fails, all addresses are tried again. An
+attempt is limited by ``hpx.parcel.tcp.connect_timeout``. As for a single
+address, a refused connection is retried for a while (the destination may
+still be starting); addresses that did not answer within the time limit are
+not tried again in the same attempt. With ``hpx.enable_fault_tolerance``, a
+destination is reported as gone only if none of its addresses could be
+reached.
+
+A :term:`locality` started with
+``hpx::components::process::launch_connecting_locality`` gets the list of the
+launching :term:`locality` in ``HPX_AGAS_SERVER_ADDRESS``, so it can connect to
+it from either network.
+
+Localities that use lists of addresses can't exchange messages with localities
+built with an older version of |hpx|: the serialized form of a TCP
+:term:`locality` address has changed.
+
 The ``hpx.agas`` configuration section
 ......................................
 
@@ -1832,7 +1895,9 @@ The ``hpx.agas`` configuration section
        command line option). The expected format is any valid IP address or
        domain name format that can be resolved into an IP address. The default
        depends on the compile time preprocessor constant
-       ``HPX_INITIAL_IP_ADDRESS`` (``"127.0.0.1"``).
+       ``HPX_INITIAL_IP_ADDRESS`` (``"127.0.0.1"``). If the :term:`AGAS` root
+       server is reachable on several networks, this is a comma separated list
+       of its addresses, see :ref:`tcp_multiple_addresses`.
    * * ``hpx.agas.port``
      * This property defines the default IP port to be used for the :term:`AGAS`
        root server. This IP port will be used as long as no other values are
@@ -2537,12 +2602,17 @@ The predefined command line options for any application using
 .. option:: --hpx:hpx arg
 
    The IP address the |hpx| parcelport is listening on, expected format:
-   ``address:port`` (default: ``127.0.0.1:7910``).
+   ``address:port`` (default: ``127.0.0.1:7910``). A :term:`locality` that is
+   reachable on several networks is given a comma separated list of addresses
+   that share one port, ``address1,address2:port`` (see
+   :ref:`tcp_multiple_addresses`).
 
 .. option:: --hpx:agas arg
 
    The IP address the :term:`AGAS` root server is running on, expected format:
-   ``address:port`` (default: ``127.0.0.1:7910``).
+   ``address:port`` (default: ``127.0.0.1:7910``). If it is reachable on
+   several networks, a comma separated list of its addresses that share one
+   port, ``address1,address2:port``.
 
 .. option:: --hpx:run-agas-server-only
 

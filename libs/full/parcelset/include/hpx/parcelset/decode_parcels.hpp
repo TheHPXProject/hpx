@@ -425,7 +425,11 @@ namespace hpx::parcelset {
                 // store the time required for serialization
                 data.serialization_time_ =
                     timer.elapsed_nanoseconds() - overall_add_parcel_time;
-                pp.add_received_data(data);
+                // Zero-copy receives are counted after their chunks arrive.
+                if (!allow_zero_copy_receive)
+                {
+                    pp.add_received_data(data);
+                }
 #endif
                 return deferred_parcels;
             }

@@ -77,7 +77,7 @@ namespace hpx::program_options::detail {
         /** @overload */
         cmdline(int argc, char const* const* argv);
 
-        void style(int style) noexcept;
+        void style(int style);
 
         /**
          * returns the canonical option prefix associated with the
