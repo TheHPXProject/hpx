@@ -74,6 +74,9 @@ namespace hpx::util::detail {
         bool stop_locked();
 
     private:
+        // Takes an owned lock and releases it before immediate evaluation.
+        bool start_locked(std::unique_lock<mutex_type>& l, bool evaluate);
+
         mutable mutex_type mtx_;
         /// function to call
         hpx::function<bool()> f_;
