@@ -11,6 +11,7 @@
 #include <cstddef>
 
 #if !defined(HPX_WINDOWS)
+#include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -76,6 +77,8 @@ namespace hpx::threads::coroutines {
         // wait for it to end the process instead of mixing their output
         // with its own, or of ending the process before it is done.
         std::atomic<bool> reporting_signal(false);
+        pthread_t reporting_thread;
+        std::atomic<bool> reporting_thread_known(false);
 
         // Set by a thread that received a Ctrl-C while another one reports,
         // before it starts the watchdog. The reporting thread cancels the
@@ -311,14 +314,8 @@ namespace hpx::threads::coroutines {
     void terminate_on_signal(
         int signum, siginfo_t const* info, bool stack_overflow) noexcept
     {
-        // Block the other signals the handlers are installed for on this
-        // thread before anything else, so that none of them enters this
-        // function again on the thread that reports (it would wait below for
-        // itself forever). A write to stderr that is a pipe nobody reads
-        // then fails with EPIPE instead of raising SIGPIPE. A fault while
-        // reporting (SIGSEGV, SIGBUS, ...) can't be blocked: the kernel
-        // gives it the default action, which ends the process. SIGALRM stays
-        // unblocked for the watchdog.
+        // Elect the reporter with fatal signals blocked. Once its identity
+        // is published, synchronous faults on that thread can be unblocked.
         sigset_t handled;
         sigemptyset(&handled);
         sigaddset(&handled, SIGINT);
@@ -332,10 +329,7 @@ namespace hpx::threads::coroutines {
 
         // Blocking SIGPIPE isn't enough on all systems: macOS raises it for
         // the process, not for the thread that wrote to the broken pipe, so
-        // another thread takes it. Its handler is reset after the first one
-        // (SA_RESETHAND), so the next SIGPIPE got the default action, which
-        // ended the process before the report was done (with SIGPIPE instead
-        // of SIGABRT). Ignore it for the whole process instead, which ends
+        // another thread takes it. Ignore it for the whole process, which ends
         // here anyway; the writes below then fail with EPIPE. sigaction is
         // async-signal-safe.
         struct sigaction ignore_sigpipe = {};
@@ -350,6 +344,24 @@ namespace hpx::threads::coroutines {
         // no data
         if (reporting_signal.exchange(true, std::memory_order_relaxed))
         {
+            // If the reporter itself faults, it cannot finish the report.
+            // Restore the default disposition and deliver the fault to this
+            // thread. A second fault on any other thread still waits below.
+            if (reporting_thread_known.load(std::memory_order_acquire) &&
+                ::pthread_equal(reporting_thread, ::pthread_self()))
+            {
+                struct sigaction action = {};
+                action.sa_handler = SIG_DFL;
+                sigemptyset(&action.sa_mask);
+                ::sigaction(signum, &action, nullptr);
+                sigset_t fault;
+                sigemptyset(&fault);
+                sigaddset(&fault, signum);
+                ::pthread_sigmask(SIG_UNBLOCK, &fault, nullptr);
+                ::raise(signum);
+                ::_exit(128 + signum);
+            }
+
             // A Ctrl-C ends the process within the watchdog's time also if
             // the reporting thread waits for a debugger (if it reports
             // already, its watchdog is restarted).
@@ -366,6 +378,13 @@ namespace hpx::threads::coroutines {
                 ::pause();
             }
         }
+
+        reporting_thread = ::pthread_self();
+        reporting_thread_known.store(true, std::memory_order_release);
+        sigset_t faults = handled;
+        sigdelset(&faults, SIGINT);
+        sigdelset(&faults, SIGPIPE);
+        ::pthread_sigmask(SIG_UNBLOCK, &faults, nullptr);
 
         // Ctrl-C is no error to debug
         if (attach_debugger_on_sigv && signum != SIGINT)

@@ -300,10 +300,7 @@ namespace hpx {
             struct sigaction new_action = {};
             new_action.sa_sigaction = detail::termination_handler_siginfo;
             sigemptyset(&new_action.sa_mask);
-            // a second signal of the same kind (for instance a fault while
-            // printing the diagnostics) ends the process instead of entering
-            // the handler again
-            new_action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+            new_action.sa_flags = SA_SIGINFO;
 
             sigaction(SIGINT, &new_action, nullptr);    // Interrupted
             sigaction(SIGBUS, &new_action, nullptr);    // Bus error

@@ -509,9 +509,7 @@ namespace hpx::threads::coroutines::detail::lx {
                 segv_stack.install();
 
                 std::memset(&action, '\0', sizeof(action));
-                // a second fault while printing the diagnostics ends the
-                // process instead of entering the handler again
-                action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+                action.sa_flags = SA_SIGINFO | SA_ONSTACK;
                 action.sa_sigaction = &sigsegv_handler;
 
                 sigemptyset(&action.sa_mask);

@@ -18,6 +18,7 @@
 // that sent it.
 
 #include <hpx/init.hpp>
+#include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading.hpp>
@@ -56,7 +57,9 @@ namespace {
         // handler has to name the sender instead of a fault address (on
         // macOS the code of a signal sent with kill, SI_USER, is positive,
         // like the codes of the faults)
-        sent_with_kill
+        sent_with_kill,
+        second_thread_fault,
+        reporter_fault
     };
 
     char const* name(fault_kind kind)
@@ -71,6 +74,10 @@ namespace {
             return "SIGSEGV while allocating memory";
         case fault_kind::sent_with_kill:
             return "SIGSEGV sent with kill";
+        case fault_kind::second_thread_fault:
+            return "same signal on a second thread";
+        case fault_kind::reporter_fault:
+            return "same signal on the reporting thread";
         }
         return "unknown";
     }
@@ -130,8 +137,72 @@ namespace {
         }
     }
 
+    // SIGUSR1 interrupts the second thread. Its SIGFPE is unblocked in
+    // normal execution and blocked while it waits in the fatal handler.
+    void check_waiter_mask(int)
+    {
+        sigset_t mask;
+        if (::pthread_sigmask(SIG_BLOCK, nullptr, &mask) == 0 &&
+            sigismember(&mask, SIGFPE) == 1)
+        {
+            ::_exit(EXIT_SUCCESS);
+        }
+    }
+
+    [[noreturn]] void second_fault(bool on_reporter)
+    {
+        int prompt[2];
+        if (::pipe(prompt) != 0 || ::dup2(prompt[1], STDERR_FILENO) < 0)
+            ::_exit(EXIT_FAILURE);
+        ::close(prompt[1]);
+        struct sigaction action = {};
+        action.sa_handler = &check_waiter_mask;
+        sigemptyset(&action.sa_mask);
+        if (::sigaction(SIGUSR1, &action, nullptr) != 0)
+            ::_exit(EXIT_FAILURE);
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGFPE);
+        sigaddset(&signals, SIGUSR1);
+        ::pthread_sigmask(SIG_UNBLOCK, &signals, nullptr);
+
+        // Keep the first reporter in its debugger wait. The prompt tells
+        // us deterministically that it has entered the fatal handler.
+        hpx::threads::coroutines::attach_debugger_on_sigv = true;
+        std::thread reporter([] { ::raise(SIGFPE); });
+        std::string message;
+        while (
+            message.find("ready for attaching debugger") == std::string::npos)
+        {
+            char buffer[128];
+            auto const n = ::read(prompt[0], buffer, sizeof(buffer));
+            if (n <= 0)
+                ::_exit(EXIT_FAILURE);
+            message.append(buffer, static_cast<std::size_t>(n));
+        }
+
+        if (on_reporter)
+        {
+            ::pthread_kill(reporter.native_handle(), SIGFPE);
+            reporter.join();
+            ::_exit(EXIT_FAILURE);
+        }
+
+        std::thread waiter([] { ::raise(SIGFPE); });
+        for (;;)
+        {
+            ::pthread_kill(waiter.native_handle(), SIGUSR1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
     int hpx_main()
     {
+        if (kind_of_fault == fault_kind::second_thread_fault ||
+            kind_of_fault == fault_kind::reporter_fault)
+        {
+            second_fault(kind_of_fault == fault_kind::reporter_fault);
+        }
         std::atomic<bool> stop(false);
         std::vector<std::thread> busy;
         for (int i = 0; i != 2; ++i)
@@ -153,6 +224,9 @@ namespace {
 
         switch (kind_of_fault)
         {
+        case fault_kind::second_thread_fault:
+        case fault_kind::reporter_fault:
+            std::abort();    // handled above
         case fault_kind::hpx_thread:
             hpx::async(&write_to_null_pointer).get();
             break;
@@ -219,6 +293,9 @@ namespace {
 
         switch (kind)
         {
+        case fault_kind::second_thread_fault:
+        case fault_kind::reporter_fault:
+            return;
         case fault_kind::hpx_thread:
         case fault_kind::os_thread:
             // a fault the kernel raised, at address 0
@@ -340,6 +417,19 @@ namespace {
         std::fflush(stdout);
 
         HPX_TEST_MSG(ended, name(kind));
+        if (kind == fault_kind::second_thread_fault)
+        {
+            HPX_TEST_MSG(
+                WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS,
+                name(kind));
+            return;
+        }
+        if (kind == fault_kind::reporter_fault)
+        {
+            HPX_TEST_MSG(
+                WIFSIGNALED(status) && WTERMSIG(status) == SIGFPE, name(kind));
+            return;
+        }
         HPX_TEST_MSG(WIFSIGNALED(status), name(kind));
         if (ended && WIFSIGNALED(status))
         {
@@ -380,6 +470,8 @@ int main(int argc, char* argv[])
     }
 
     run_child(fault_kind::sent_with_kill, argc, argv);
+    run_child(fault_kind::second_thread_fault, argc, argv);
+    run_child(fault_kind::reporter_fault, argc, argv);
 
     return hpx::util::report_errors();
 }
