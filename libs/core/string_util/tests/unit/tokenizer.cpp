@@ -15,6 +15,7 @@
 #include <array>
 #include <iterator>
 #include <string>
+#include <vector>
 
 int main()
 {
@@ -153,6 +154,85 @@ int main()
         tokenizer t(
             test_string, char_delimiters_separator<char>(true, ",", ""));
         HPX_TEST(std::equal(t.begin(), t.end(), answer));
+    }
+
+    // offset_separator with return_partial_last = false suppresses trailing
+    // partial tokens of any length < c, including length c - 1
+    {
+        std::string const s = "abcde";
+        offset_separator sep({3}, true, false);
+        tokenizer<offset_separator> t(s, sep);
+        std::vector<std::string> const tokens(t.begin(), t.end());
+        std::vector<std::string> const expected = {"abc"};
+        HPX_TEST(tokens == expected);
+    }
+    {
+        std::string const s = "abXY";
+        offset_separator sep({2, 3}, false, false);
+        tokenizer<offset_separator> t(s, sep);
+        std::vector<std::string> const tokens(t.begin(), t.end());
+        std::vector<std::string> const expected = {"ab"};
+        HPX_TEST(tokens == expected);
+    }
+    {
+        std::string const s = "abcdef";
+        offset_separator sep({3}, true, false);
+        tokenizer<offset_separator> t(s, sep);
+        std::vector<std::string> const tokens(t.begin(), t.end());
+        std::vector<std::string> const expected = {"abc", "def"};
+        HPX_TEST(tokens == expected);
+    }
+    {
+        std::string const s = "abcde";
+        offset_separator sep({3}, true, true);
+        tokenizer<offset_separator> t(s, sep);
+        std::vector<std::string> const tokens(t.begin(), t.end());
+        std::vector<std::string> const expected = {"abc", "de"};
+        HPX_TEST(tokens == expected);
+    }
+
+    // char_separator::reset() resets m_output_done so reusing a separator
+    // with empty_token_policy::keep preserves leading empty tokens
+    {
+        char_separator<char> sep(",", "", empty_token_policy::keep);
+        std::string const s1 = "x";
+        auto it = s1.begin();
+        std::string tok;
+        HPX_TEST(sep(it, s1.end(), tok));
+        HPX_TEST_EQ(tok, std::string("x"));
+
+        // Direct reset() reuse
+        sep.reset();
+        std::string const s2 = ",a";
+        auto it2 = s2.begin();
+        HPX_TEST(sep(it2, s2.end(), tok));
+        HPX_TEST_EQ(tok, std::string(""));
+
+        // Reusing a separator whose m_output_done is true in a new tokenizer
+        tokenizer<char_separator<char>> t(s2, sep);
+        std::vector<std::string> const tokens(t.begin(), t.end());
+        std::vector<std::string> const expected = {"", "a"};
+        HPX_TEST(tokens == expected);
+    }
+
+    // Default char_separator and char_delimiters_separator must handle
+    // non-ASCII (high-bit) bytes safely on platforms with signed char
+    {
+        std::string const utf8 = "word\xC3\xA9, \xE2\x9C\x93!";
+        {
+            tokenizer<char_separator<char>> t(utf8);
+            std::vector<std::string> const tokens(t.begin(), t.end());
+            std::vector<std::string> const expected = {
+                "word\xC3\xA9", ",", "\xE2\x9C\x93", "!"};
+            HPX_TEST(tokens == expected);
+        }
+        {
+            tokenizer<char_delimiters_separator<char>> t(utf8);
+            std::vector<std::string> const tokens(t.begin(), t.end());
+            std::vector<std::string> const expected = {
+                "word\xC3\xA9", "\xE2\x9C\x93"};
+            HPX_TEST(tokens == expected);
+        }
     }
 
     return hpx::util::report_errors();

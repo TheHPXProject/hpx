@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -53,10 +53,17 @@ namespace hpx::util {
             ipv4_ = f;
         }
 
+        // Map the given host name to its IP address. A comma separated list
+        // of host names (a locality that is reachable on several networks) is
+        // mapped entry by entry, the result is the list of the addresses.
         [[nodiscard]] std::string map(
-            std::string host_name, std::uint16_t port) const;
+            std::string const& host_name, std::uint16_t port) const;
 
     private:
+        // map a single host name
+        [[nodiscard]] std::string map_one(
+            std::string host_name, std::uint16_t port) const;
+
         transform_function_type transform_;
         std::string suffix_;
         std::string prefix_;

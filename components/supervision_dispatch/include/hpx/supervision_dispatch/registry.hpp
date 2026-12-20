@@ -104,6 +104,14 @@ namespace hpx::supervision {
         /// Every join() holds a reference to the peer's entry; leave() releases
         /// it, and the peer is left once the last reference is released.
         ///
+        /// The join completes once the observers are registered. The peer's
+        /// lifecycle state at that time is mirrored when its notification
+        /// arrives (see hpx::supervision::register_observer()), which may be
+        /// after the join completed: until then the local state may not show
+        /// yet that the peer has reached a terminal state, as it may not for
+        /// any later transition until that is mirrored. The admission check
+        /// on the peer itself is authoritative.
+        ///
         /// \param peer_locality The peer locality to join.
         ///
         /// \return A future that becomes ready with the local supervision state
@@ -187,7 +195,11 @@ namespace hpx::supervision {
         /// locality, don't find the dead registry. A fenced peer that answers
         /// is alive and keeps its name. One that is alive but can't answer
         /// (only its connection to this locality broke) loses its name, but
-        /// its heartbeat binds it again within about one heartbeat interval.
+        /// its heartbeat binds it again within about one heartbeat interval,
+        /// if it runs supervision dispatch (hpx::supervision::init()). A
+        /// registry whose name was registered without init() (see
+        /// register_name()) has no heartbeat, nothing binds its name again
+        /// then.
         ///
         /// \param peer_locality The peer locality to remove.
         /// \param generation The server::peer_snapshot::generation of the

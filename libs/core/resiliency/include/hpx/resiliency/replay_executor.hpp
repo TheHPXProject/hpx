@@ -28,6 +28,7 @@
 namespace hpx::resiliency::experimental {
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Executes work with replay and validates the results.
     HPX_CXX_CORE_EXPORT template <typename BaseExecutor, typename Validate>
     class replay_executor
     {

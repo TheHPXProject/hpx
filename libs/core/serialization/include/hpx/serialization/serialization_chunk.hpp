@@ -21,11 +21,15 @@
 namespace hpx::serialization {
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Stores a buffer index or a pointer to external chunk data.
     HPX_CXX_CORE_EXPORT union chunk_data
     {
-        std::size_t index_;    // position inside the data buffer //-V117
-        void const* cpos_;     // const pointer to external data buffer //-V117
-        void* pos_;            // pointer to external data buffer //-V117
+        /// Position inside the data buffer.
+        std::size_t index_;    //-V117
+        /// Pointer to immutable external data.
+        void const* cpos_;    //-V117
+        /// Pointer to mutable external data.
+        void* pos_;    //-V117
     };
 
     HPX_CXX_CORE_EXPORT enum class chunk_type : std::uint8_t {
@@ -46,12 +50,17 @@ namespace hpx::serialization {
         device = 1
     };
 
+    /// Describes a contiguous chunk of serialized data.
     HPX_CXX_CORE_EXPORT struct serialization_chunk
     {
-        chunk_data data_;     // index or pointer
-        std::size_t size_;    // size of serialization_chunk starting pos_
-        chunk_type type_;     // chunk_type
-        chunk_memory memory_ = chunk_memory::host;    // pointer chunks only
+        /// Index or pointer identifying the chunk's data.
+        chunk_data data_;
+        /// Size of the chunk in bytes.
+        std::size_t size_;
+        /// Identifies the active representation in \a data_.
+        chunk_type type_;
+        /// Memory location for pointer chunks.
+        chunk_memory memory_ = chunk_memory::host;
 
         /// Active union member depends on \a type_: use this for both
         /// pointer kinds (mutable storage is returned as \c void const*).
@@ -73,6 +82,7 @@ namespace hpx::serialization {
             return data_.pos_;
         }
 
+        /// Returns the chunk size in bytes.
         [[nodiscard]] constexpr std::size_t size() const noexcept
         {
             return size_;
