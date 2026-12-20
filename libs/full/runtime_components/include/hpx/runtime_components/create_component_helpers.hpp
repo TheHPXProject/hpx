@@ -171,8 +171,28 @@ namespace hpx::components {
                     // to be treated as split off, so that returning them goes
                     // through AGAS and releases the instance there.
                     naming::detail::set_credit_split_mask_for_gid(id);
-                    return hpx::id_type(
-                        id, hpx::id_type::management_type::managed);
+
+                    // The id is bound now: if the managed id can't be created
+                    // (it allocates), its credits are given back instead,
+                    // which unbinds the id and deletes the instance, as
+                    // releasing its last reference would. A failure to give
+                    // them back is not reported, the original error is.
+                    try
+                    {
+                        return hpx::id_type(
+                            id, hpx::id_type::management_type::managed);
+                    }
+                    catch (...)
+                    {
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() {
+                                agas::decref(
+                                    naming::detail::get_stripped_gid(id),
+                                    naming::detail::get_credit_from_gid(id));
+                            },
+                            [](std::exception_ptr const&) {});
+                        throw;
+                    }
                 });
     }
 
