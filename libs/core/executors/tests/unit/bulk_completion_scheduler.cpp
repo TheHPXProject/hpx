@@ -26,6 +26,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ex = hpx::execution::experimental;
@@ -153,7 +154,8 @@ void test_busy_worker()
     if (num_workers < 2)
         return;
 
-    std::size_t const busy_worker = num_workers - 1;
+    std::size_t const busy_worker =
+        (hpx::get_worker_thread_num() + 1) % num_workers;
     std::atomic<bool> started(false);
     std::atomic<bool> release(false);
 
@@ -180,10 +182,15 @@ void test_busy_worker()
     std::atomic<std::size_t> calls(0);
     std::atomic<bool> done(false);
 
-    ex::start_detached(ex::schedule(ex::thread_pool_scheduler{}) |
+    // Start the HPX bulk sender on the current worker. A separately queued
+    // predecessor can get stuck on the busy worker before submitting bulk.
+    auto const scheduler = ex::with_priority(
+        ex::thread_pool_scheduler{}, hpx::threads::thread_priority::bound);
+    auto bulk = ex::get_domain(scheduler).transform_sender(ex::set_value,
         ex::bulk_unchunked(
-            ex::par, num_elements, [&](std::size_t) { ++calls; }) |
-        ex::then([&] { done = true; }));
+            ex::just(), ex::par, num_elements, [&](std::size_t) { ++calls; }),
+        ex::prop(ex::get_scheduler, scheduler));
+    ex::start_detached(std::move(bulk) | ex::then([&] { done = true; }));
 
     // Poll instead of suspending: a suspended thread may be resumed on the
     // busy worker, where nothing else runs until it is released.
@@ -209,6 +216,7 @@ void test_bulk_shape_limits()
     constexpr std::uint64_t max_size =
         (std::numeric_limits<std::uint32_t>::max)();
 
+    // Chunked bulk can exercise the maximum shape without visiting each item.
     for (std::uint64_t size :
         {std::uint64_t{0}, std::uint64_t{1}, std::uint64_t{1024}, max_size})
     {
@@ -222,6 +230,45 @@ void test_bulk_shape_limits()
                 }));
         HPX_TEST_EQ(processed.load(), size);
     }
+
+    auto const valid_size =
+        ex::detail::checked_bulk_scheduler_shape_size(max_size);
+    HPX_TEST_EQ(valid_size, static_cast<std::uint32_t>(max_size));
+
+    auto const chunked_size =
+        ex::detail::get_bulk_scheduler_chunk_size_chunked(1, valid_size);
+    HPX_TEST_EQ(chunked_size, valid_size);
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, chunked_size),
+        std::uint32_t{1});
+
+    auto const unchunked_size =
+        ex::detail::get_bulk_scheduler_chunk_size(1, valid_size);
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, unchunked_size),
+        std::uint32_t{8});
+
+    // The completion counter reserves one count for task dispatch.
+    // UINT32_MAX chunks would overflow that extra count.
+    bool chunk_overflow_caught = false;
+    try
+    {
+        (void) ex::detail::get_bulk_scheduler_num_chunks(
+            valid_size, std::uint32_t{1});
+    }
+    catch (hpx::exception const& e)
+    {
+        chunk_overflow_caught = e.get_error() == hpx::error::length_error;
+    }
+    HPX_TEST(chunk_overflow_caught);
+
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, std::uint32_t{2}),
+        std::uint32_t{2147483648u});
+
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, valid_size),
+        std::uint32_t{1});
 
     for (std::uint64_t size : {max_size + 1, max_size + 2})
     {
@@ -253,15 +300,22 @@ int hpx_main()
     test_exceptions([](std::size_t) { return true; });
 
     test_exceptions_from_two_workers();
-    test_bulk_shape_limits();
 
     // Only schedulers with bound queues that take work from a busy worker. The
     // local scheduler has no bound queues, it may move the busy task, the
     // static schedulers don't steal, and the work-requesting schedulers need
     // the busy worker to answer the steal requests.
     std::string const scheduler = hpx::get_config_entry("hpx.scheduler", "");
-    if (scheduler.starts_with("local-priority") ||
-        scheduler.starts_with("abp-priority") || scheduler == "shared-priority")
+    bool const supports_busy_worker = scheduler.starts_with("local-priority") ||
+        scheduler.starts_with("abp-priority") || scheduler == "shared-priority";
+    if (supports_busy_worker)
+    {
+        test_busy_worker();
+    }
+
+    test_bulk_shape_limits();
+
+    if (supports_busy_worker)
     {
         test_busy_worker();
     }
