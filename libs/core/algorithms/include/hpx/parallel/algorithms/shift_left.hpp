@@ -139,6 +139,19 @@ namespace hpx::parallel {
     // shift_left
     namespace detail {
 
+        HPX_CXX_CORE_EXPORT template <typename Size>
+        constexpr bool is_non_positive(Size n) noexcept
+        {
+            if constexpr (std::is_signed_v<Size>)
+            {
+                return n <= 0;
+            }
+            else
+            {
+                return n == 0;
+            }
+        }
+
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
             typename Sent, typename Size>
         decltype(auto) shift_left_helper(
@@ -155,13 +168,18 @@ namespace hpx::parallel {
             auto fin = first;
             auto const dist = static_cast<std::size_t>(
                 detail::advance_and_get_distance(fin, last));
+            bool const non_positive = detail::is_non_positive(n);
+            bool const out_of_range =
+                !non_positive && static_cast<std::size_t>(n) >= dist;
             bool const noop = static_cast<std::size_t>(n) >= dist;
             // C++20 [alg.shift]: n==0 -> do nothing, return last;
             //                    n>=dist -> do nothing, return first.
             // Both degenerate cases collapse to empty-range reverses below.
             FwdIter const rev1_begin = noop ? fin : std::next(first, n);
             FwdIter const rev2_end = noop ? first : fin;
-            FwdIter const ret = noop ? first : std::next(first, dist - n);
+            FwdIter const ret = non_positive ? fin :
+                out_of_range                 ? first :
+                                               std::next(first, dist - n);
 
             if constexpr (!has_scheduler_executor)
             {
@@ -243,8 +261,8 @@ namespace hpx::parallel {
             {
                 auto dist =
                     static_cast<std::size_t>(detail::distance(first, last));
-                // C++20 [alg.shift]: if n is 0, do nothing and return last.
-                if (n == 0)
+                // C++20 [alg.shift]: if n <= 0, do nothing and return last.
+                if (detail::is_non_positive(n))
                 {
                     return std::next(first, dist);
                 }
