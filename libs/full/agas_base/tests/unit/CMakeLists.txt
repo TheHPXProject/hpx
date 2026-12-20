@@ -6,6 +6,17 @@
 
 set(tests agas_rpc_timeout agas_rpc_timeout_ini)
 
+# tests that need a second locality
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} symbol_namespace_on_event_split)
+
+  # a single worker thread per locality: the test blocks the only worker thread
+  # of locality 1 to delay its answers
+  set(symbol_namespace_on_event_split_PARAMETERS LOCALITIES 2
+                                                 THREADS_PER_LOCALITY 1
+  )
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 
