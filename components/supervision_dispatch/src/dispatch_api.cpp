@@ -1454,11 +1454,12 @@ namespace hpx::supervision {
         {
             // Peers announcing themselves from now on are joined, if asked
             // to (see init_params::auto_join).
+            std::uint64_t this_cycle = 0;
             {
                 std::scoped_lock<hpx::spinlock> l(ds.mtx_);
                 ds.auto_join_ = params.auto_join;
                 ds.announced_while_initializing_.clear();
-                ++ds.cycle_;    // a new cycle starts, see auto_join()
+                this_cycle = ++ds.cycle_;    // a new cycle starts
             }
 
             // Winner: publish in_flight_init_ before running the sequence so
@@ -1534,9 +1535,22 @@ namespace hpx::supervision {
                     return {};
                 });
 
+            // Published for the init() calls arriving while this cycle
+            // initializes, but only if it still does: the continuation above
+            // runs inline if the sequence completed already, and may suspend
+            // (sending the announcements) after it made the cycle active. A
+            // finalize() may then have ended this cycle, and a new init() may
+            // have started the next one meanwhile, whose callers must not
+            // attach to this cycle's registry.
             {
                 std::scoped_lock<hpx::spinlock> l(ds.mtx_);
-                ds.in_flight_init_ = sf;
+                // acquire: finalize() changes state_ without holding mtx_
+                if (ds.cycle_ == this_cycle &&
+                    ds.state_.load(std::memory_order_acquire) ==
+                        dispatcher_lifecycle_state::initializing)
+                {
+                    ds.in_flight_init_ = sf;
+                }
             }
 
             return sf;
