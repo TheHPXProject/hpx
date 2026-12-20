@@ -878,6 +878,46 @@ namespace hpx::parcelset {
             strm.str());
     }
 
+    parcelhandler::destination_ptr parcelhandler::find_destination_or_complete(
+        naming::gid_type const& dest_gid, parcel const& p,
+        write_handler_type const& f)
+    {
+        // hpx::post_cb doesn't throw for a destination that is recorded as
+        // disconnected: it completes the callback with
+        // locality_was_disconnected (see post_cb_impl), and a parcel queued
+        // just before its destination left reaches the write handler with
+        // the same error. A destination that disconnects concurrently (for
+        // instance, two localities that call hpx::disconnect at the same time
+        // and tell each other to drop their connections) may be recorded only
+        // after that check, while this locality resolves it in AGAS: report it
+        // in the same way, instead of throwing an exception the caller doesn't
+        // expect (and that escapes from a broadcast that is meant to ignore
+        // disconnected localities).
+        try
+        {
+            return find_appropriate_destination(dest_gid);
+        }
+        catch (hpx::exception const& e)
+        {
+            // any other error is still reported to the caller as before
+            if (e.get_error() != hpx::error::locality_was_disconnected)
+            {
+                throw;
+            }
+
+            LPT_(debug).format("parcelhandler::put_parcel: destination of {} "
+                               "was disconnected: {}",
+                p.parcel_id(), e.what());
+        }
+
+        // complete the parcel outside of the catch block: the write handler
+        // may run arbitrary code (including code that throws)
+        f(make_error_code(
+              hpx::error::locality_was_disconnected, throwmode::lightweight),
+            p);
+        return nullptr;
+    }
+
     locality parcelhandler::find_endpoint(
         endpoints_type const& eps, std::string const& name)
     {
@@ -1106,7 +1146,11 @@ namespace hpx::parcelset {
             // dispatch to the message handler which is associated with the
             // encapsulated action
             destination_ptr const destination =
-                find_appropriate_destination(addr.locality_);
+                find_destination_or_complete(addr.locality_, p, wrapped_f);
+            if (!destination)
+            {
+                return;    // the parcel was completed already
+            }
             destination_type const& dest = *destination;
 
             if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
@@ -1347,7 +1391,11 @@ namespace hpx::parcelset {
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
                 destination_ptr const destination =
-                    find_appropriate_destination(addr.locality_);
+                    find_destination_or_complete(addr.locality_, p, f);
+                if (!destination)
+                {
+                    continue;    // the parcel was completed already
+                }
                 destination_type const& dest = *destination;
 
                 if (load_message_handlers_)
