@@ -155,6 +155,12 @@ namespace hpx { namespace performance_counters { namespace papi {
         return true;
     }
 
+    static bool is_bare_papi_query(counter_path_elements const& p)
+    {
+        return p.objectname_ == "papi" && p.parentinstancename_.empty() &&
+            p.instancename_.empty() && p.countername_.empty();
+    }
+
     // discover available PAPI counters
     static bool discover_papi_counters_helper(
         hpx::performance_counters::counter_info const& info,
@@ -171,8 +177,7 @@ namespace hpx { namespace performance_counters { namespace papi {
         if (!status_is_valid(status))
             return false;
 
-        if (p.objectname_ == "papi" && p.parentinstancename_.empty() &&
-            p.instancename_.empty() && p.countername_.empty())
+        if (is_bare_papi_query(p))
         {    // discover all available PAPI counters
             // obtain known OS thread labels
             std::set<std::string> tdesc;
@@ -250,6 +255,13 @@ namespace hpx { namespace performance_counters { namespace papi {
         hpx::performance_counters::discover_counters_mode mode,
         hpx::error_code& ec)
     {
+        counter_path_elements path;
+        if (!status_is_valid(
+                get_counter_path_elements(info.fullname_, path, ec)))
+            return false;
+        if (is_bare_papi_query(path))
+            return discover_papi_counters_helper(info, ec, f, mode);
+
         return performance_counters::locality_thread_counter_discoverer(info,
             hpx::bind_back(&discover_papi_counters_helper, f, mode), mode, ec);
     }

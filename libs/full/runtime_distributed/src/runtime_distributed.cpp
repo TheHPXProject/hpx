@@ -1609,12 +1609,12 @@ namespace hpx {
 #pragma GCC diagnostic pop
 #endif
 
+        // Register before publishing the name in thread-local storage, so a
+        // failed registration leaves the thread ready for another attempt.
+        thread_support_->register_thread(fullname.c_str(), type);
         detail::thread_name() = HPX_MOVE(fullname);
 
         char const* name = detail::thread_name().c_str();
-
-        // initialize thread mapping for external libraries (i.e. PAPI)
-        thread_support_->register_thread(name, type);
 
         // register this thread with any possibly active Intel tool
         hpx::tracing::set_thread_name(name);

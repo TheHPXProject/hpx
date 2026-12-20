@@ -136,7 +136,8 @@ namespace hpx::util {
         pid_t get_linux_thread_id(std::uint32_t tix) const;
 #endif
 
-        /// Returns a copy of the label of the specified registered thread.
+        /// Returns an owning copy of the specified registered thread's label.
+        /// Keep the returned string alive while using a view of its contents.
         std::string get_thread_label(std::uint32_t tix) const;
 
         /// Returns the type of the specified registered thread.

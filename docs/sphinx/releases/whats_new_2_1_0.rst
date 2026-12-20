@@ -31,6 +31,10 @@ skeleton of such a module. See :ref:`external_modules`.
 Breaking changes
 ================
 
+- ``hpx::util::thread_mapper::get_thread_label`` now returns an owning
+  ``std::string`` so unregistration cannot invalidate the result. Store the
+  string before taking a ``std::string_view`` of it, and update explicitly
+  typed member-function pointers to use the new return type.
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
   ``starts_with``, ``ends_with``, ``contains_subrange``, ``is_partitioned``,
