@@ -27,14 +27,14 @@ namespace hpx::process::windows {
     HPX_CXX_CORE_EXPORT template <typename Process>
     int wait_for_exit(Process const& p)
     {
-        if (::WaitForSingleObject(p.process_handle(), INFINITE) == WAIT_FAILED)
+        if (::WaitForSingleObject(p.native_handle(), INFINITE) == WAIT_FAILED)
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "process::wait_for_exit", "WaitForSingleObject() failed");
         }
 
         DWORD exit_code;
-        if (!::GetExitCodeProcess(p.process_handle(), &exit_code))
+        if (!::GetExitCodeProcess(p.native_handle(), &exit_code))
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "process::wait_for_exit", "GetExitCodeProcess() failed");
@@ -47,12 +47,12 @@ namespace hpx::process::windows {
     {
         DWORD exit_code = 1;
 
-        if (::WaitForSingleObject(p.process_handle(), INFINITE) == WAIT_FAILED)
+        if (::WaitForSingleObject(p.native_handle(), INFINITE) == WAIT_FAILED)
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "process::wait_for_exit", "WaitForSingleObject() failed");
         }
-        else if (!::GetExitCodeProcess(p.process_handle(), &exit_code))
+        else if (!::GetExitCodeProcess(p.native_handle(), &exit_code))
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "process::wait_for_exit", "GetExitCodeProcess() failed");
@@ -69,7 +69,7 @@ namespace hpx::process::windows {
     HPX_CXX_CORE_EXPORT template <typename Process>
     bool wait_until_exited(Process const& p) noexcept
     {
-        return ::WaitForSingleObject(p.process_handle(), INFINITE) ==
+        return ::WaitForSingleObject(p.native_handle(), INFINITE) ==
             WAIT_OBJECT_0;
     }
 
@@ -92,7 +92,7 @@ namespace hpx::process::windows {
         else if (ms_wanted > 0.0)
             wait_ms = static_cast<DWORD>(ms_wanted);
 
-        DWORD const result = ::WaitForSingleObject(p.process_handle(), wait_ms);
+        DWORD const result = ::WaitForSingleObject(p.native_handle(), wait_ms);
         if (result == WAIT_TIMEOUT)
         {
             if (&ec != &hpx::throws)
@@ -107,7 +107,7 @@ namespace hpx::process::windows {
         }
 
         DWORD exit_code = 1;
-        if (!::GetExitCodeProcess(p.process_handle(), &exit_code))
+        if (!::GetExitCodeProcess(p.native_handle(), &exit_code))
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "process::wait_for_exit_for", "GetExitCodeProcess() failed");
