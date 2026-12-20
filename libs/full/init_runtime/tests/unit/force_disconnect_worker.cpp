@@ -130,8 +130,13 @@ void disconnect_slowly(int const local_wait_ms, int const pre_shutdown_ms)
 
     hpx::register_shutdown_function([] {
         shutdown_calls.fetch_add(1, std::memory_order_relaxed);
-        if (pre_shutdown_finished.load(std::memory_order_relaxed) !=
-            pre_shutdown_calls.load(std::memory_order_relaxed))
+
+        // The pre-shutdown function has to have run (and finished) exactly
+        // once before: comparing the two counters alone would accept a
+        // shutdown function running before any pre-shutdown function (both
+        // are 0 then).
+        if (pre_shutdown_finished.load(std::memory_order_relaxed) != 1 ||
+            pre_shutdown_calls.load(std::memory_order_relaxed) != 1)
         {
             shutdown_after_pre_shutdown.store(false, std::memory_order_relaxed);
         }

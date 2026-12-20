@@ -152,7 +152,9 @@ namespace hpx::components::server {
     // (pre-)shutdown functions and to stop, see remove_locality(). The
     // removed locality knows that it is removed from then on, see
     // shutdown().
-    constexpr std::chrono::seconds force_disconnect_notify_timeout(5);
+    // Not used in builds without networking.
+    [[maybe_unused]] constexpr std::chrono::seconds
+        force_disconnect_notify_timeout(5);
 
     // function to be called during shutdown
     // Action: shut down this runtime system instance
@@ -214,7 +216,7 @@ namespace hpx::components::server {
             // the functions have run, so it doesn't keep stop() from ending.
             hpx::promise<void> functions_done;
             hpx::future<void> timer;
-#if defined(HPX_HAVE_NETWORKING)
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
             timer = hpx::async([done = functions_done.get_future()]() {
                 if (done.wait_for(force_disconnect_notify_timeout) ==
                     hpx::future_status::timeout)
