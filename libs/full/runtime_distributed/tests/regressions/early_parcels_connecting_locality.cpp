@@ -123,24 +123,12 @@ bool launch_one(std::string const& exe, std::string const& threads,
         }
     });
 
-    // This is what process::launch_connecting_locality does, in two steps:
-    // the worker has to be terminated if it doesn't connect, so the test
+    // The worker has to be terminated if it doesn't connect, so the test
     // needs its child before it has connected.
-    process::detail::connecting_locality_launch const launch =
-        process::detail::prepare_connecting_locality(exe, {threads}, {}, i);
+    process::child c = process::launch_connecting_locality(
+        hpx::launch::async, exe, {threads}, {}, i);
 
-    // clang-format off
-    process::child c = process::execute(hpx::find_here(),
-        process::run_exe(launch.executable),
-        process::set_args(launch.args),
-        process::set_env(launch.env),
-        process::start_in_dir(launch.directory),
-        process::throw_on_error());
-    // clang-format on
-
-    hpx::future<process::child> connected = hpx::async([&]() {
-        return process::detail::wait_for_connecting_locality(c, launch.latch);
-    });
+    hpx::future<hpx::id_type> connected = c.locality();
 
     if (connected.wait_for(std::chrono::seconds(60)) ==
         hpx::future_status::timeout)
