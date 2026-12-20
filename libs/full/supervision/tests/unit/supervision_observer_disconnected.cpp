@@ -96,17 +96,40 @@ void test_throwing_callback_replay_keeps_target(hpx::id_type const& locality)
 
     reach_running(locality, target);
 
+    // The registration doesn't wait for the replay, and the callback having
+    // been called doesn't mean the manager has handled its failure yet. The
+    // first_observer activity notification for the target is delivered only
+    // after that (see supervision_manager::register_observer()): the state
+    // is checked once it has arrived. The failure leaves the state as it is,
+    // so there is no state change to wait for instead.
+    auto const first_observer_seen = std::make_shared<std::atomic<bool>>(false);
+    auto const activity_handle = hpx::supervision::register_activity_observer(
+        hpx::launch::sync, locality,
+        [first_observer_seen, target](
+            hpx::supervision::activity_notification const& notification) {
+            if (notification.actor == target &&
+                notification.transition ==
+                    hpx::supervision::activity_transition::first_observer)
+            {
+                // release: pairs with the acquire load below, which orders
+                // the state check after the delivery
+                first_observer_seen->store(true, std::memory_order_release);
+            }
+            return true;
+        });
+
     auto const observer_handle = hpx::supervision::register_observer(
         hpx::launch::sync, locality, target, make_throwing_observer(calls));
 
-    // The registration doesn't wait for the replay: wait until it was
-    // delivered. Its failure leaves the target's state as it is, so there is
-    // no state change to wait for.
-    HPX_TEST(wait_until([&] { return calls->load() != 0; }));
+    HPX_TEST(wait_until(
+        [&] { return first_observer_seen->load(std::memory_order_acquire); }));
     HPX_TEST_EQ(calls->load(), static_cast<std::size_t>(1));
 
     check_unchanged_and_still_registered(
         locality, target, hpx::supervision::event::running, observer_handle);
+
+    hpx::supervision::unregister_activity_observer(
+        hpx::launch::sync, locality, activity_handle);
 }
 
 int hpx_main()
