@@ -538,6 +538,7 @@ namespace hpx::components::server {
         [[maybe_unused]] std::uint32_t initiating_locality_id,
         [[maybe_unused]] std::uint64_t const probe,
         [[maybe_unused]] std::vector<std::uint32_t> const& ring,
+        std::vector<std::uint64_t> observations,
         [[maybe_unused]] std::chrono::milliseconds const send_timeout,
         [[maybe_unused]] bool dijkstra_token,
         [[maybe_unused]] bool send_timed_out)
@@ -571,7 +572,28 @@ namespace hpx::components::server {
         // a message sent in between, and whitening after that point erases
         // that taint. If the send fails the taint is restored so that a retry
         // carries it.
-        bool const was_black = dijkstra_color_.exchange(false);
+        bool was_black;
+        if (get_locality_id() == initiating_locality_id)
+        {
+            was_black = dijkstra_color_.exchange(false);
+        }
+        else
+        {
+            auto const it = std::ranges::find(ring, get_locality_id());
+            HPX_ASSERT(it != ring.end() && observations.size() == ring.size());
+            if (it == ring.end() || observations.size() != ring.size())
+            {
+                // An inconsistent snapshot cannot establish quiescence.
+                was_black = true;
+            }
+            else
+            {
+                auto const index = static_cast<std::size_t>(it - ring.begin());
+                std::lock_guard l(dijkstra_mtx_);
+                was_black = dijkstra_worker_activity_.observe(
+                    dijkstra_color_.exchange(false), observations[index]);
+            }
+        }
         if (!passive || was_black)
             dijkstra_token = true;
 
@@ -695,7 +717,8 @@ namespace hpx::components::server {
                 // connection setup of TCP asynchronous removes this.
                 hpx::post(
                     [state, target_locality_id, initiating_locality_id, probe,
-                        ring, timeout, dijkstra_token, send_timed_out]() {
+                        ring, observations = HPX_MOVE(observations), timeout,
+                        dijkstra_token, send_timed_out]() mutable {
                         hpx::detail::try_catch_exception_ptr(
                             [&]() {
                                 hpx::id_type const id(
@@ -712,6 +735,7 @@ namespace hpx::components::server {
                                         }
                                     },
                                     initiating_locality_id, probe, ring,
+                                    HPX_MOVE(observations),
                                     static_cast<std::int64_t>(timeout.count()),
                                     dijkstra_token, send_timed_out);
                             },
@@ -821,6 +845,7 @@ namespace hpx::components::server {
     void runtime_support::dijkstra_termination(
         std::uint32_t const initiating_locality_id, std::uint64_t const probe,
         std::vector<std::uint32_t> const& ring,
+        std::vector<std::uint64_t> observations,
         std::int64_t const send_timeout_ms, bool const dijkstra_token,
         bool const send_timed_out)
     {
@@ -863,6 +888,7 @@ namespace hpx::components::server {
                 return;
             }
             dijkstra_awaited_probe_ = 0;
+            dijkstra_confirmed_activity_ = HPX_MOVE(observations);
 
             // The color is stored before the promise is fulfilled, and the
             // initiator reads it only after its wait for the promise
@@ -923,8 +949,8 @@ namespace hpx::components::server {
             locality_id, initiating_locality_id,
             [&](std::uint32_t const target_locality_id) {
                 return send_dijkstra_termination_token(target_locality_id,
-                           initiating_locality_id, probe, ring, send_timeout,
-                           dijkstra_token, send_timed_out) ==
+                           initiating_locality_id, probe, ring, observations,
+                           send_timeout, dijkstra_token, send_timed_out) ==
                     detail::dijkstra_send_result::sent;
             }).has_value();
 
@@ -943,8 +969,8 @@ namespace hpx::components::server {
             {
                 fallback_sent =
                     send_dijkstra_termination_token(initiating_locality_id,
-                        initiating_locality_id, probe, ring, send_timeout,
-                        dijkstra_token,
+                        initiating_locality_id, probe, ring, observations,
+                        send_timeout, dijkstra_token,
                         send_timed_out) == detail::dijkstra_send_result::sent;
             }
 
@@ -1095,10 +1121,19 @@ namespace hpx::components::server {
                 // information), which must not happen while the spinlock is
                 // held. Declared before the lock, so it is destroyed after it.
                 hpx::promise<void> previous_token_arrived;
+                std::vector<std::uint64_t> observations;
                 hpx::future<void> token_arrived;
                 {
                     std::unique_lock<dijkstra_mtx_type> const l(dijkstra_mtx_);
                     previous_token_arrived = HPX_MOVE(dijkstra_token_arrived_);
+                    // Never compare generations belonging to different
+                    // workers, even if the changed ring has the same size.
+                    if (ring != dijkstra_confirmed_ring_)
+                    {
+                        dijkstra_confirmed_activity_.assign(ring.size(), 0);
+                        dijkstra_confirmed_ring_ = ring;
+                    }
+                    observations = dijkstra_confirmed_activity_;
                     dijkstra_token_arrived_ = hpx::promise<void>();
                     token_arrived = dijkstra_token_arrived_.get_future();
                     dijkstra_awaited_probe_ = probe;
@@ -1131,8 +1166,8 @@ namespace hpx::components::server {
                         [&](std::uint32_t const target_locality_id) {
                             auto const sent = send_dijkstra_termination_token(
                                 target_locality_id, initiating_locality_id,
-                                probe, ring, send_timeout, dijkstra_color_,
-                                false);
+                                probe, ring, observations, send_timeout,
+                                dijkstra_color_, false);
                             if (sent == detail::dijkstra_send_result::failed ||
                                 sent == detail::dijkstra_send_result::timed_out)
                             {

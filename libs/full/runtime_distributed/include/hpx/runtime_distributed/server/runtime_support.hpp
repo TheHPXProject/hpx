@@ -261,6 +261,7 @@ namespace hpx::components::server {
         // initiator can grow that limit for its next probe.
         void dijkstra_termination(std::uint32_t initiating_locality_id,
             std::uint64_t probe, std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::int64_t send_timeout_ms, bool dijkstra_token,
             bool send_timed_out);
 #endif
@@ -493,6 +494,7 @@ namespace hpx::components::server {
             std::uint32_t target_locality_id,
             std::uint32_t initiating_locality_id, std::uint64_t probe,
             std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::chrono::milliseconds send_timeout, bool dijkstra_token,
             bool send_timed_out);
 
@@ -537,6 +539,13 @@ namespace hpx::components::server {
         // waiting for the token. Guarded by dijkstra_mtx_, together with the
         // promise the token fulfills (dijkstra_token_arrived_).
         std::uint64_t dijkstra_awaited_probe_ = 0;
+
+        // On the initiator, observations from the last accepted return. On
+        // workers, the generation advanced when a token samples black.
+        // Guarded by dijkstra_mtx_.
+        std::vector<std::uint32_t> dijkstra_confirmed_ring_;
+        std::vector<std::uint64_t> dijkstra_confirmed_activity_;
+        detail::dijkstra_worker_activity dijkstra_worker_activity_;
 
         // On the other localities: the highest probe number whose token this
         // locality has forwarded. A token whose probe number is not higher is

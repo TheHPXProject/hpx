@@ -26,6 +26,22 @@
 
 namespace hpx::components::server::detail {
 
+    // Each token starts with the observations from the last token the
+    // initiator accepted. Sampling a black worker advances its generation:
+    // an abandoned token can clear the color bit but cannot acknowledge
+    // that generation on behalf of another token.
+    HPX_CXX_EXPORT struct dijkstra_worker_activity
+    {
+        std::uint64_t generation = 0;
+
+        constexpr bool observe(bool black, std::uint64_t& observed) noexcept
+        {
+            if (black)
+                ++generation;
+            return std::exchange(observed, generation) != generation;
+        }
+    };
+
     /// \brief Whether the initiator should initiate another termination probe.
     ///
     /// A probe that leaves the initiator black means some locality was still
