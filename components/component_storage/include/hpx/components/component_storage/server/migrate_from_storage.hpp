@@ -119,7 +119,11 @@ namespace hpx::components::server {
     //       succeeded. If this fails, the data is left over in the storage. A
     //       later migration of the object to the same storage replaces it,
     //       and the storage gives back its credits (see
-    //       component_storage::store).
+    //       component_storage::store). Only the entry the object was
+    //       re-created from is removed (see the generation returned by
+    //       component_storage::get_data): the object is in use once its id is
+    //       rebound, and may have been migrated to the same storage again
+    //       already.
     // 2) The action resurrect_component_here_action is executed on the locality
     //    where the object should live. It de-serializes the object and moves it
     //    into a new component instance, which gets the object's global id. The
@@ -238,8 +242,9 @@ namespace hpx::components::server {
             hpx::id_type(
                 addr.locality_, hpx::id_type::management_type::unmanaged);
 
-        std::vector<char> const data =
+        stored_data const stored =
             hpx::async<component_storage::get_data_action>(storage, gid).get();
+        std::vector<char> const& data = stored.data;
 
         naming::address const new_addr =
             hpx::async<resurrect_component_here_action<Component>>(
@@ -269,7 +274,7 @@ namespace hpx::components::server {
         try
         {
             hpx::async<component_storage::migrate_from_here_action>(
-                storage, gid)
+                storage, gid, stored.generation)
                 .get();
         }
         // NOLINTNEXTLINE(bugprone-empty-catch)

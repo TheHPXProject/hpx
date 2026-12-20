@@ -66,6 +66,7 @@ namespace hpx::components::server {
         entry replaced;
         {
             std::lock_guard<mutex_type> l(mtx_);
+            added.generation = ++last_generation_;
             entry& e = data_[gid];
             replaced = std::exchange(e, HPX_MOVE(added));
         }
@@ -145,14 +146,46 @@ namespace hpx::components::server {
     }
 
     std::vector<char> component_storage::migrate_from_here(
-        naming::gid_type const& id)
+        naming::gid_type const& id, std::uint64_t const generation)
     {
+        entry e;
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+
+            auto const it = data_.find(naming::detail::get_stripped_gid(id));
+            if (it == data_.end())
+            {
+                if (generation != 0)
+                {
+                    return {};    // removed already, see below
+                }
+
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "component_storage::migrate_from_here",
+                    "no component with the id {} is stored here", id);
+            }
+
+            // The re-created component may have been stored here again
+            // before the re-creation got here to remove its data (it is in
+            // use as soon as AGAS has rebound its id): that later entry
+            // replaced the one the component was re-created from, and must
+            // stay. Checked under the same lock as the removal, so that no
+            // store can come in between.
+            if (generation != 0 && it->second.generation != generation)
+            {
+                return {};
+            }
+
+            e = HPX_MOVE(it->second);
+            data_.erase(it);
+        }
+
         // The re-created component owns the credits of its managed ids, the
         // storage renewed those of the data before (see renew_credits), and
         // gives them back now. The entry's reference to this storage is
         // released last, after the data has been moved out. This may delete
         // the storage, so nothing may touch it afterwards.
-        entry e = extract(id, "component_storage::migrate_from_here");
         return_credits(e.credits);
         return HPX_MOVE(e.data);
     }
@@ -212,8 +245,7 @@ namespace hpx::components::server {
         return credits;
     }
 
-    std::vector<char> component_storage::get_data(
-        naming::gid_type const& id) const
+    stored_data component_storage::get_data(naming::gid_type const& id) const
     {
         std::unique_lock<mutex_type> l(mtx_);
 
@@ -225,7 +257,7 @@ namespace hpx::components::server {
                 "component_storage::get_data",
                 "no component with the id {} is stored here", id);
         }
-        return it->second.data;
+        return stored_data{it->second.data, it->second.generation};
     }
 
     std::size_t component_storage::size() const

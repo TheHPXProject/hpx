@@ -19,6 +19,7 @@
 #include <hpx/components/component_storage/export_definitions.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <vector>
 
@@ -41,6 +42,23 @@ namespace hpx::components::server {
         {
             // clang-format off
             ar & gids;
+            // clang-format on
+        }
+    };
+
+    // A copy of the data stored for a component, see
+    // component_storage::get_data. The generation tells this entry apart from
+    // a later one stored for the same id (see component_storage::store).
+    struct stored_data
+    {
+        std::vector<char> data;
+        std::uint64_t generation = 0;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & data & generation;
             // clang-format on
         }
     };
@@ -100,8 +118,13 @@ namespace hpx::components::server {
 
         // Return the data stored for the given id and remove it, after the
         // component was re-created from it. The storage gives back the credits
-        // of the data, which it has renewed before (see renew_credits).
-        std::vector<char> migrate_from_here(naming::gid_type const&);
+        // of the data, which it has renewed before (see renew_credits). A
+        // non-zero generation removes the data only if it is still the entry
+        // of that generation (see get_data): the re-created component may have
+        // been stored here again meanwhile, and that entry has to stay. Returns
+        // nothing then.
+        std::vector<char> migrate_from_here(
+            naming::gid_type const&, std::uint64_t generation);
 
         // Delete a stored component without re-creating it. The references
         // owned by its data are given back. AGAS invokes this once there are
@@ -109,8 +132,9 @@ namespace hpx::components::server {
         void destroy_component(
             naming::gid_type const& gid, naming::address const& addr) override;
 
-        // Return a copy of the data stored for the given id.
-        std::vector<char> get_data(naming::gid_type const&) const;
+        // Return a copy of the data stored for the given id, with the
+        // generation of its entry.
+        stored_data get_data(naming::gid_type const&) const;
 
         // Take the credits of the data stored for the given id once more from
         // AGAS, and return them. A re-creation calls this right before it
@@ -142,12 +166,19 @@ namespace hpx::components::server {
 
             // keeps this storage alive while the component is stored here
             hpx::id_type host;
+
+            // tells this entry apart from a later one for the same id
+            std::uint64_t generation = 0;
         };
 
         entry extract(naming::gid_type const& id, char const* function);
 
         mutable mutex_type mtx_;
         std::map<naming::gid_type, entry> data_;
+
+        // The generation of the entry stored last, guarded by mtx_. Starts
+        // with 1 for the first entry, 0 means 'any' (see migrate_from_here).
+        std::uint64_t last_generation_ = 0;
     };
 }    // namespace hpx::components::server
 
