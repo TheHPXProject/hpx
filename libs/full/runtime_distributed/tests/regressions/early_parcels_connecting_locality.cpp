@@ -82,6 +82,7 @@ std::size_t send_lookups(
                 lookup_name(id);
                 ++sent;
             }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
             catch (hpx::exception const&)
             {
             }
