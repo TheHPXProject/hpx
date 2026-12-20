@@ -1,0 +1,132 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// This test checks that AGAS refuses to commit a migration to an address that
+// it wouldn't bind otherwise either (see primary_namespace::bind_gid()): one
+// with an invalid component type, or without the locality that owns it (which
+// the caller's side rejects already). The commit returns false then, the
+// migration stays in progress until the caller ends it, and the object keeps
+// its binding: it still answers where it was.
+
+#include <hpx/config.hpp>
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/hpx_main.hpp>
+#include <hpx/include/actions.hpp>
+#include <hpx/include/components.hpp>
+#include <hpx/include/runtime.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <utility>
+
+///////////////////////////////////////////////////////////////////////////////
+struct test_server
+  : hpx::components::migration_support<
+        hpx::components::component_base<test_server>>
+{
+    test_server() = default;
+
+    explicit test_server(int const data)
+      : data_(data)
+    {
+    }
+
+    [[nodiscard]] int get_data() const
+    {
+        return data_;
+    }
+
+    HPX_DEFINE_COMPONENT_ACTION(test_server, get_data, get_data_action)
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        // clang-format off
+        ar & data_;
+        // clang-format on
+    }
+
+private:
+    int data_ = 0;
+};
+
+using server_type = hpx::components::component<test_server>;
+HPX_REGISTER_COMPONENT(server_type, test_server)
+
+using get_data_action = test_server::get_data_action;
+HPX_REGISTER_ACTION(get_data_action)
+
+///////////////////////////////////////////////////////////////////////////////
+// Begins a migration of the object, tries to commit it to the given (broken)
+// version of its current address, and ends the migration again. Returns the
+// result of the commit.
+template <typename Break>
+bool commit_broken_address(hpx::id_type const& id, Break&& break_address)
+{
+    // begin_migration returns where the object lives, here this locality
+    auto [bound_to, addr] = hpx::agas::begin_migration(id).get();
+    HPX_TEST_EQ(bound_to, hpx::find_here());
+
+    hpx::naming::address broken = addr;
+    break_address(broken);
+
+    bool const committed = hpx::agas::end_migration(id, broken);
+    if (!committed)
+    {
+        // The migration is still in progress, end it as the caller of a
+        // refused commit does.
+        hpx::agas::end_migration(id);
+    }
+    return committed;
+}
+
+int main()
+{
+    hpx::id_type const id = hpx::new_<test_server>(hpx::find_here(), 42).get();
+
+    hpx::naming::address const before =
+        hpx::agas::resolve(hpx::launch::sync, id);
+
+    // A new address with an invalid component type is refused.
+    HPX_TEST(!commit_broken_address(id, [](hpx::naming::address& a) {
+        a.type_ = hpx::naming::address::component_invalid;
+    }));
+
+    // A new address without the locality owning it is rejected already by
+    // the caller's side (an address without a locality is invalid, see
+    // naming::address::operator bool), before it reaches AGAS.
+    {
+        auto [bound_to, addr] = hpx::agas::begin_migration(id).get();
+        HPX_TEST_EQ(bound_to, hpx::find_here());
+
+        addr.locality_ = hpx::naming::gid_type();
+        bool rejected = false;
+        try
+        {
+            hpx::agas::end_migration(id, addr);
+        }
+        catch (hpx::exception const& e)
+        {
+            rejected = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(rejected);
+        hpx::agas::end_migration(id);
+    }
+
+    // The object is still bound to where it was, and answers from there.
+    hpx::naming::address const after =
+        hpx::agas::resolve(hpx::launch::sync, id);
+    HPX_TEST(after == before);
+    HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
+
+    // A commit to a valid address (here the current one) still succeeds.
+    HPX_TEST(commit_broken_address(id, [](hpx::naming::address&) {}));
+    HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
+
+    return hpx::util::report_errors();
+}
+#endif

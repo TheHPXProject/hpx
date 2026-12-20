@@ -303,8 +303,10 @@ namespace hpx::agas {
     /// migration, atomically, on the locality managing the id. Returns false
     /// and leaves the binding as it is if the id is not being migrated
     /// anymore (e.g. because the locality the migration was started from was
-    /// considered lost meanwhile), or if the locality given by the address
-    /// is known to be lost.
+    /// considered lost meanwhile), if the locality given by the address is
+    /// known to be lost, or if the address is one AGAS wouldn't bind (an
+    /// invalid component type, or no locality). The migration is still in
+    /// progress in the latter two cases, the caller ends it.
     HPX_CXX_EXPORT HPX_EXPORT bool end_migration(
         hpx::id_type const& id, naming::address const& addr);
 

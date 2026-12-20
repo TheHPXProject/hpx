@@ -290,6 +290,24 @@ namespace hpx::agas::server {
         }
 #endif
 
+        // Refuse a new binding that bind_gid() would refuse as well: one with
+        // an invalid component type, or without the locality owning it. As
+        // for a lost target above, the migration stays in progress, the
+        // caller ends it (the object stays where it is).
+        if (HPX_UNLIKELY(
+                to_int(hpx::components::component_enum_type::invalid) ==
+                    g.type ||
+                !locality))
+        {
+            l.unlock();
+
+            LAGAS_(warning).format(
+                "primary_namespace::commit_migration, gid({1}), gva({2}), "
+                "locality({3}), response(invalid_binding)",
+                id, g, locality);
+            return false;
+        }
+
         // Rebind the id to the new instance. The object was bound when the
         // migration began. If it isn't anymore, the migration ends without a
         // new binding.
