@@ -31,11 +31,11 @@
 #include <hpx/runtime_distributed/detail/dijkstra_termination_token.hpp>
 #include <hpx/runtime_distributed/find_here.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <list>
 #include <map>
