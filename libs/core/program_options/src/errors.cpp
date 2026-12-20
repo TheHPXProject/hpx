@@ -68,13 +68,14 @@ namespace hpx::program_options {
     void error_with_option_name::replace_token(
         std::string const& from, std::string const& to) const
     {
-        for (;;)
+        if (from.empty())
+            return;
+
+        std::size_t pos = 0;
+        while ((pos = m_message.find(from, pos)) != std::string::npos)
         {
-            std::size_t const pos = m_message.find(from);
-            // not found: all replaced
-            if (pos == std::string::npos)
-                return;
             m_message.replace(pos, from.length(), to);
+            pos += to.length();
         }
     }
 

@@ -280,20 +280,29 @@ void test_register_observer_receives_existing_state(
                 return true;
             });
 
-    // register_observer synchronously waits for its initial delivery.
+    // register_observer does not wait for its initial delivery.
+    HPX_TEST(wait_until([&] {
+        std::scoped_lock<hpx::spinlock> l(mtx);
+        return !received.empty();
+    }));
+
     {
         std::scoped_lock<hpx::spinlock> l(mtx);
         HPX_TEST_EQ(received.size(), static_cast<std::size_t>(1));
-
-        auto const& [actor, event, event_time, event_sequence_number, epoch,
-            ec] = received.front();
-        HPX_TEST_EQ(actor, target);
-        HPX_TEST(event == hpx::supervision::event::started);
-        HPX_TEST_EQ(event_sequence_number, expected.event_sequence_number);
-        HPX_TEST(event_time == expected.timestamp);
-        HPX_TEST(ec == expected.ec);
+        if (!received.empty())
+        {
+            auto const& [actor, event, event_time, event_sequence_number, epoch,
+                ec] = received.front();
+            HPX_TEST_EQ(actor, target);
+            HPX_TEST(event == hpx::supervision::event::started);
+            HPX_TEST_EQ(event_sequence_number, expected.event_sequence_number);
+            HPX_TEST(event_time == expected.timestamp);
+            HPX_TEST(ec == expected.ec);
+        }
     }
 
+    // Also if the notification didn't arrive in time: unregistering drains
+    // the callback, which uses mtx and received.
     hpx::supervision::unregister_observer(
         hpx::launch::sync, locality, observer_handle);
 }
@@ -338,37 +347,36 @@ void test_register_observer_keeps_initial_state_snapshot()
     }
 
     // This replaces the manager's current state while registration is paused.
-    hpx::supervision::publish_event(target, hpx::supervision::event::running);
+    // The new observer has to get the initial notification first, which isn't
+    // sent before the registration continues: publish on a thread of its own.
+    auto publication = hpx::async([&] {
+        hpx::supervision::publish_event(
+            target, hpx::supervision::event::running);
+    });
 
     continue_registration.store(true);
     auto const observer_handle = registration.get();
+    publication.get();
+
+    HPX_TEST(wait_until([&] {
+        std::scoped_lock<hpx::spinlock> l(received_mtx);
+        return received.size() >= 2;
+    }));
 
     {
         std::scoped_lock<hpx::spinlock> l(received_mtx);
         HPX_TEST_EQ(received.size(), static_cast<std::size_t>(2));
 
-        bool saw_initial_snapshot = false;
-        bool saw_running_publication = false;
-
-        for (auto const& notification : received)
+        // the snapshot taken by the registration first, then the publication
+        if (received.size() == 2)
         {
-            if (notification.event == hpx::supervision::event::started &&
-                notification.event_sequence_number ==
-                    initial_state.event_sequence_number)
-            {
-                saw_initial_snapshot = true;
-            }
-
-            if (notification.event == hpx::supervision::event::running &&
-                notification.event_sequence_number ==
-                    initial_state.event_sequence_number + 1)
-            {
-                saw_running_publication = true;
-            }
+            HPX_TEST(received[0].event == hpx::supervision::event::started);
+            HPX_TEST_EQ(received[0].event_sequence_number,
+                initial_state.event_sequence_number);
+            HPX_TEST(received[1].event == hpx::supervision::event::running);
+            HPX_TEST_EQ(received[1].event_sequence_number,
+                initial_state.event_sequence_number + 1);
         }
-
-        HPX_TEST(saw_initial_snapshot);
-        HPX_TEST(saw_running_publication);
     }
 
     hpx::supervision::unregister_observer(observer_handle);
@@ -446,9 +454,11 @@ void test_sequence_numbers_no_gaps(hpx::id_type const& locality)
         hpx::launch::sync, locality, target, hpx::supervision::event::started);
 
     std::vector<uint64_t> sequence_numbers;
+    // publishes sequence_numbers: incremented with release, read with acquire
+    std::atomic<std::size_t> notifications(0);
     auto const observer_handle =
         hpx::supervision::register_observer(hpx::launch::sync, locality, target,
-            [&sequence_numbers, locality](
+            [&sequence_numbers, &notifications, locality](
                 hpx::supervision::lifecycle_event_notification const&
                     notification) {
                 // query state during callback
@@ -463,8 +473,16 @@ void test_sequence_numbers_no_gaps(hpx::id_type const& locality)
                 g_test_context.record_event(
                     notification.actor, notification.event, notification.ec);
 
+                notifications.fetch_add(1, std::memory_order_release);
                 return true;
             });
+
+    // The notification of the current state is delivered asynchronously, so
+    // it may arrive after the state changed. Wait for it before publishing, so
+    // that every notification still describes the current state when its
+    // callback runs.
+    HPX_TEST(wait_until(
+        [&] { return notifications.load(std::memory_order_acquire) == 1; }));
 
     g_test_context.reset();
 
@@ -926,18 +944,21 @@ void test_await_terminal_resolves_via_publish_event_no_notify()
     hpx::supervision::publish_event(target, hpx::supervision::event::started);
     hpx::supervision::publish_event(target, hpx::supervision::event::running);
 
-    int observer_calls = 0;
+    // counts calls only, publishes nothing
+    std::atomic<int> observer_calls(0);
     auto const observer_handle = hpx::supervision::register_observer(
         target, [&](hpx::supervision::lifecycle_event_notification const&) {
-            ++observer_calls;
+            observer_calls.fetch_add(1, std::memory_order_relaxed);
             return true;
         });
 
-    // register_observer() synchronously delivers one replay notification of
-    // the target's current (`running`) state as part of registration; reset
-    // the counter so the assertion below isolates the effect of the
+    // register_observer() delivers one replay notification of the target's
+    // current (`running`) state, asynchronously; wait for it and reset the
+    // counter so the assertion below isolates the effect of the
     // publish_event_no_notify() call that follows.
-    observer_calls = 0;
+    HPX_TEST(wait_until(
+        [&] { return observer_calls.load(std::memory_order_relaxed) == 1; }));
+    observer_calls.store(0, std::memory_order_relaxed);
 
     auto f = hpx::supervision::await_terminal(target);
     HPX_TEST(!f.is_ready());
@@ -950,7 +971,7 @@ void test_await_terminal_resolves_via_publish_event_no_notify()
     HPX_TEST_EQ(state.actor, target);
     HPX_TEST(state.last_event == hpx::supervision::event::completed);
 
-    HPX_TEST_EQ(observer_calls, 0);
+    HPX_TEST_EQ(observer_calls.load(std::memory_order_relaxed), 0);
 
     hpx::supervision::unregister_observer(observer_handle);
 }

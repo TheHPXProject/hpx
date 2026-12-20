@@ -172,6 +172,13 @@ namespace hpx::parcelset {
                 // the other errors of a lost peer (an aborted or closed
                 // connection, a broken pipe) mean the same, and the
                 // parcelports report all of them alike now.
+                // This includes a destination a parcelport can't reach
+                // anymore (e.g. a connect to a locality that went away
+                // fails), which it reports as disconnected if node faults are
+                // tolerated. That locality may not be known as disconnected
+                // yet (see below): it may still be in the middle of being
+                // disconnected, or nobody has disconnected it so far. Either
+                // way, this is the fault the application asked to tolerate.
                 if (is_locality_lost_error(ec))
                 {
                     return true;
