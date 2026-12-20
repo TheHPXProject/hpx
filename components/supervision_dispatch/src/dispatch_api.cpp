@@ -168,6 +168,23 @@ namespace {
         return hpx::make_ready_future(ds.registry_);
     }
 
+    // See hpx::supervision::testing::set_init_hook_for_testing().
+    hpx::spinlock init_hook_mtx;
+    hpx::function<void()> init_hook;
+
+    void run_init_hook()
+    {
+        hpx::function<void()> hook;
+        {
+            std::scoped_lock<hpx::spinlock> l(init_hook_mtx);
+            hook = init_hook;
+        }
+        if (hook)
+        {
+            hook();
+        }
+    }
+
     // Runs the actual initialization sequence. Only ever invoked by the caller
     // that won the uninitialized -> initializing transition.
     void run_init_sequence(
@@ -182,12 +199,16 @@ namespace {
 
         // A finalize() before refused new observers and joins, accept them
         // again. Before the discovery below, which joins the peers found.
+        // Remember whether they were refused: if this initialization fails,
+        // the rollback below closes them again, as nothing that serves
+        // observers and joins (heartbeat, failure detection) runs then.
+        bool const was_refusing =
+            ds.refusing_joins_.exchange(false, std::memory_order_relaxed);
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             hpx::supervision::get_supervision_manager().refuse_new_observers(
                 false, ec);
         }
-        ds.refusing_joins_.store(false, std::memory_order_relaxed);
 
         auto local_registry = hpx::supervision::registry(here);
 
@@ -201,6 +222,10 @@ namespace {
 
                 // Step 3: register symbol name.
                 local_registry.register_name(hpx::launch::sync);
+
+                // A test may make the initialization fail here, see
+                // hpx::supervision::testing::set_init_hook_for_testing().
+                run_init_hook();
 
                 // Step 4: single reactive discover_and_join() pass.
                 discover_and_join(local_registry, discovery_timeout);
@@ -216,6 +241,19 @@ namespace {
                 // Step 5: unregister both names, best-effort.
                 hpx::error_code ec1(hpx::throwmode::lightweight);
                 local_registry.unregister_name(hpx::launch::sync, ec1);
+
+                // Step 6: refuse new observers and joins again if a finalize()
+                // had refused them before, see above: the lifecycle goes back
+                // to uninitialized, where a finalize() is a no-op that
+                // wouldn't close them anymore.
+                if (was_refusing)
+                {
+                    ds.refusing_joins_.store(true, std::memory_order_relaxed);
+
+                    hpx::error_code ec2(hpx::throwmode::lightweight);
+                    hpx::supervision::get_supervision_manager()
+                        .refuse_new_observers(true, ec2);
+                }
 
                 std::rethrow_exception(e);
             });
@@ -1089,6 +1127,12 @@ namespace hpx::supervision {
         {
             std::scoped_lock<hpx::spinlock> l(finalize_hook_mtx);
             finalize_hook = HPX_MOVE(hook);
+        }
+
+        void set_init_hook_for_testing(hpx::function<void()> hook)
+        {
+            std::scoped_lock<hpx::spinlock> l(init_hook_mtx);
+            init_hook = HPX_MOVE(hook);
         }
 
         bool failure_detection_sweep_in_flight_for_testing()

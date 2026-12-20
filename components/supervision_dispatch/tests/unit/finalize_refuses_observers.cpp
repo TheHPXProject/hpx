@@ -13,6 +13,12 @@
 // it. Both stay refused once finalize() returned, until init() accepts them
 // again.
 //
+// Two more cases:
+//   - an init() that fails after a finalize() refuses observers and joins
+//     again when it rolls back, as nothing that serves them runs then;
+//   - a join that a leaving peer refuses doesn't remove the record of the
+//     peer the joining locality kept before (here a terminal one).
+//
 // Locality 0 drives the test, locality 1 only runs the actions below.
 
 #include <hpx/config.hpp>
@@ -31,6 +37,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -124,6 +131,30 @@ std::size_t fan_out_join_from_here(hpx::id_type const& peer)
 }
 HPX_PLAIN_ACTION(fan_out_join_from_here, fan_out_join_from_here_action)
 
+// Records a terminal state of target in the supervision manager of this
+// locality, as an evicted peer leaves it behind. A no-op if target already
+// reached a terminal state in a later epoch.
+void record_terminal_state_of(hpx::id_type const& target)
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::supervision::publish_event(hpx::launch::sync, here, target,
+        hpx::supervision::event::started, 0, ec);
+    hpx::supervision::publish_event(hpx::launch::sync, here, target,
+        hpx::supervision::event::failed, 0, ec);
+}
+HPX_PLAIN_ACTION(record_terminal_state_of, record_terminal_state_of_action)
+
+// Whether the supervision manager of this locality keeps a terminal state of
+// target.
+bool keeps_terminal_state_of(hpx::id_type const& target)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    auto const state = hpx::supervision::query_state(target, ec);
+    return !ec && hpx::supervision::is_terminal(state.last_event);
+}
+HPX_PLAIN_ACTION(keeps_terminal_state_of, keeps_terminal_state_of_action)
+
 ///////////////////////////////////////////////////////////////////////////////
 void test_finalize_refuses_observers(hpx::id_type const& peer)
 {
@@ -189,6 +220,90 @@ void test_finalize_refuses_observers(hpx::id_type const& peer)
     finalize_here_action()(peer);
 }
 
+// An init() that fails after a finalize() leaves observers and joins refused.
+void test_failed_init_keeps_refusing(hpx::id_type const& peer)
+{
+    hpx::id_type const here = hpx::find_here();
+    constexpr auto service_unavailable =
+        static_cast<int>(hpx::error::service_unavailable);
+
+    init_here_action()(peer);
+    hpx::supervision::registry local_registry =
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+    hpx::supervision::finalize();
+
+    // this initialization fails after it accepted observers and joins again
+    hpx::supervision::testing::set_init_hook_for_testing(
+        [] { throw std::runtime_error("init fails for testing"); });
+    bool init_failed = false;
+    try
+    {
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+    }
+    catch (std::runtime_error const&)
+    {
+        init_failed = true;
+    }
+    hpx::supervision::testing::set_init_hook_for_testing({});
+    HPX_TEST(init_failed);
+    HPX_TEST(!hpx::supervision::is_initialized());
+
+    // refused as after the finalize()
+    HPX_TEST_EQ(
+        register_observer_with_action()(peer, here), service_unavailable);
+    HPX_TEST_EQ(register_activity_observer_with_action()(peer, here),
+        service_unavailable);
+    HPX_TEST_EQ(join_from_here_action()(peer, here), service_unavailable);
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        local_registry.join(hpx::launch::sync, peer, ec);
+        HPX_TEST_EQ(ec.value(), service_unavailable);
+    }
+
+    // the next init() that succeeds accepts them again
+    local_registry =
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+    HPX_TEST_EQ(register_observer_with_action()(peer, here), 0);
+    HPX_TEST_EQ(join_from_here_action()(peer, here), 0);
+
+    hpx::supervision::finalize();
+    finalize_here_action()(peer);
+}
+
+// A join refused by a leaving peer keeps what the joining locality recorded
+// about the peer before.
+void test_refused_join_keeps_terminal_state(hpx::id_type const& peer)
+{
+    hpx::id_type const here = hpx::find_here();
+    constexpr auto service_unavailable =
+        static_cast<int>(hpx::error::service_unavailable);
+
+    init_here_action()(peer);
+    hpx::supervision::registry const local_registry =
+        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+
+    // The peer keeps a terminal state of this locality, as one that evicted
+    // it would. Its join below therefore seeds a new epoch.
+    record_terminal_state_of_action()(peer, here);
+    HPX_TEST(keeps_terminal_state_of_action()(peer, here));
+
+    bool hook_ran = false;
+    hpx::supervision::testing::set_finalize_hook_for_testing([&] {
+        hook_ran = true;
+
+        // this locality is leaving and refuses the join, the peer keeps the
+        // terminal state it had
+        HPX_TEST_EQ(join_from_here_action()(peer, here), service_unavailable);
+        HPX_TEST(keeps_terminal_state_of_action()(peer, here));
+    });
+
+    hpx::supervision::finalize();
+    hpx::supervision::testing::set_finalize_hook_for_testing({});
+    HPX_TEST(hook_ran);
+
+    finalize_here_action()(peer);
+}
+
 int hpx_main()
 {
     std::vector<hpx::id_type> const peers = hpx::find_remote_localities();
@@ -196,6 +311,8 @@ int hpx_main()
     if (!peers.empty())
     {
         test_finalize_refuses_observers(peers.front());
+        test_failed_init_keeps_refusing(peers.front());
+        test_refused_join_keeps_terminal_state(peers.front());
     }
     return hpx::finalize();
 }
