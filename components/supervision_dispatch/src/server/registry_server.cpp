@@ -648,14 +648,20 @@ namespace hpx::supervision::server {
                     // would drop the tombstone: the peer's epochs would start
                     // over, and dispatch to it would be admitted again. The
                     // failed join fences it in the epoch it started instead,
-                    // which moves the tombstone forward, and records the loss
-                    // for that epoch again (publishing event::started has
-                    // dropped the record, see supervision_manager), as
+                    // which moves the tombstone forward (also if the peer's
+                    // event::started of that epoch has been mirrored here
+                    // already), and records the loss for that epoch, as
                     // failure detection does (see fence_unresponsive_peer()).
+                    //
+                    // Only the state this locality keeps for the peer is
+                    // changed, with the local overload of publish_event(): the
+                    // peer may be alive and only cut off from this locality,
+                    // publishing event::failed on its own supervision manager
+                    // would make it terminal for every other locality
+                    // observing it.
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     [[maybe_unused]] auto const result =
-                        hpx::supervision::publish_event(hpx::launch::sync,
-                            peer_locality, peer_locality,
+                        hpx::supervision::publish_event(peer_locality,
                             hpx::supervision::event::failed,
                             *seeded_over_tombstone, ec);
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
