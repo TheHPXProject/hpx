@@ -203,8 +203,14 @@ namespace hpx::parallel {
                     return false;
                 }
 
-                auto&& value1 = hpx::invoke(proj1, *first1);
-                auto&& value2 = hpx::invoke(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = hpx::invoke(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = hpx::invoke(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(f, value2, value1))
                 {
@@ -234,8 +240,14 @@ namespace hpx::parallel {
                     return false;
                 }
 
-                auto&& value1 = hpx::invoke(proj1, *first1);
-                auto&& value2 = hpx::invoke(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = hpx::invoke(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = hpx::invoke(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(f, value2, value1))
                 {

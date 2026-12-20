@@ -128,6 +128,11 @@ used CMake options.
    :option:`HPX_WITH_PARCEL_PROFILING`) distributed parcel events. See :ref:`optimizing_with_tracy` for
    build and attach instructions.
 
+.. option:: HPX_WITH_TRACY_VERBOSE
+
+   Enable extra Tracy client diagnostic messages in Debug builds. Off by
+   default so those messages do not change application output.
+
 .. option:: HPX_WITH_ITTNOTIFY
 
    Enable |ittnotify|_ integration. Building needs only the ITT API header

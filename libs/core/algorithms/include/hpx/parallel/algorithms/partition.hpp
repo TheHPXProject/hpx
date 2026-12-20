@@ -640,7 +640,12 @@ namespace hpx::parallel {
             {
                 if (HPX_INVOKE(f, HPX_INVOKE(proj, *first)))
                 {
-                    *next = std::ranges::iter_move(first);
+                    // the leading elements are already in place, moving them
+                    // onto themselves could destroy their values
+                    if (next != first)
+                    {
+                        *next = std::ranges::iter_move(first);
+                    }
                     ++next;
                 }
                 else

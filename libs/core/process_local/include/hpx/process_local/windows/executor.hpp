@@ -14,7 +14,11 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/process_local/windows/child.hpp>
+// (process_handle, and the deprecated aliases that code including this
+// header got before the rename)
+#include <hpx/process_local/child.hpp>
+
+#include <cstdlib>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -146,7 +150,7 @@ namespace hpx::process::windows {
         };
 
         template <typename... Ts>
-        child operator()(Ts&&... ts)
+        process_handle operator()(Ts&&... ts)
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
             (call_on_CreateProcess_prepare(*this)(ts), ...);
@@ -164,13 +168,49 @@ namespace hpx::process::windows {
             }
             else
             {
-                (call_on_CreateProcess_success(*this)(ts), ...);
+                try
+                {
+                    (call_on_CreateProcess_success(*this)(ts), ...);
+                }
+                catch (...)
+                {
+                    // The launch fails, so the caller gets no handle of the
+                    // child: it is ended, and its handles are closed, rather
+                    // than left running out of anybody's control. An
+                    // initializer that waits for the child to start
+                    // (wait_on_latch) relies on it: a child the launch has
+                    // failed for doesn't run anymore.
+                    end_child();
+                    throw;
+                }
             }
 
-            return child(proc_info);
+            return process_handle(proc_info);
         }
 
     private:
+        // ends the child of a launch that failed after the child was started,
+        // and closes its handles (see operator())
+        void end_child() noexcept
+        {
+            // An initializer that ended the child already closed its handles
+            // and reset them (process_group::started). Don't touch them
+            // again: INVALID_HANDLE_VALUE is also the pseudo handle of this
+            // process, TerminateProcess would end the launching process.
+            if (proc_info.hProcess == INVALID_HANDLE_VALUE ||
+                proc_info.hProcess == nullptr)
+            {
+                return;
+            }
+
+            ::TerminateProcess(proc_info.hProcess, EXIT_FAILURE);
+            ::WaitForSingleObject(proc_info.hProcess, INFINITE);
+            ::CloseHandle(proc_info.hThread);
+            ::CloseHandle(proc_info.hProcess);
+            proc_info.hThread = INVALID_HANDLE_VALUE;
+            proc_info.hProcess = INVALID_HANDLE_VALUE;
+        }
+
         // With STARTF_USESTDHANDLES (set by an initializer that gave the
         // child a standard handle of its own, or closed one) the child gets
         // all three standard handles of the startup info. The ones no

@@ -39,6 +39,7 @@
 #include <exception>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #if defined(HPX_WINDOWS) && !defined(HPX_HAVE_STATIC_LINKING)
 // Prevent asio from initializing Winsock, the object must be constructed
@@ -428,8 +429,9 @@ namespace hpx::util {
 namespace hpx::util {
 
     ///////////////////////////////////////////////////////////////////////////
-    // Addresses are supposed to have the format <hostname>[:port]
-    bool split_ip_address(
+    // Addresses are supposed to have the format <hostname>[:port], this splits
+    // a single one of them
+    static bool split_one_ip_address(
         std::string const& v, std::string& host, std::uint16_t& port)
     {
         std::string::size_type const p = v.find_last_of(':');
@@ -494,6 +496,85 @@ namespace hpx::util {
             return false;
         }
         return true;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Addresses are supposed to have the format <hostname>[:port], or a comma
+    // separated list of those if a locality is reachable on several networks
+    bool split_ip_address(
+        std::string const& v, std::string& host, std::uint16_t& port)
+    {
+        // a single address is handled exactly as it always was
+        if (v.find(',') == std::string::npos)
+            return split_one_ip_address(v, host, port);
+
+        // All addresses of a list share one port: it may be given with any
+        // of them (typically the last one, "host1,host2:port"), but if it is
+        // given more than once, it must be the same each time.
+        std::vector<std::string> hosts;
+        std::uint16_t list_port = 0;
+        for (std::string const& entry : split_address_list(v))
+        {
+            std::string entry_host;
+            std::uint16_t entry_port = 0;
+            if (!split_one_ip_address(entry, entry_host, entry_port))
+                return false;
+
+            if (entry_port != 0)
+            {
+                if (list_port != 0 && list_port != entry_port)
+                    return false;    // different ports for one locality
+                list_port = entry_port;
+            }
+            if (!entry_host.empty())
+                hosts.push_back(HPX_MOVE(entry_host));
+        }
+
+        if (!hosts.empty())
+        {
+            host = join_address_list(hosts);
+            if (list_port != 0)
+                port = list_port;
+        }
+        return true;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    std::vector<std::string> split_address_list(std::string const& addresses)
+    {
+        std::vector<std::string> result;
+
+        std::string::size_type begin = 0;
+        while (begin <= addresses.size())
+        {
+            std::string::size_type end = addresses.find(',', begin);
+            if (end == std::string::npos)
+                end = addresses.size();
+
+            // remove blanks around the entry, skip empty ones
+            std::string::size_type first =
+                addresses.find_first_not_of(" \t", begin);
+            if (first != std::string::npos && first < end)
+            {
+                std::string::size_type const last =
+                    addresses.find_last_not_of(" \t", end - 1);
+                result.push_back(addresses.substr(first, last - first + 1));
+            }
+            begin = end + 1;
+        }
+        return result;
+    }
+
+    std::string join_address_list(std::vector<std::string> const& addresses)
+    {
+        std::string result;
+        for (std::string const& address : addresses)
+        {
+            if (!result.empty())
+                result += ',';
+            result += address;
+        }
+        return result;
     }
 }    // namespace hpx::util
 

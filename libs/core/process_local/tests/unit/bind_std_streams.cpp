@@ -72,7 +72,7 @@ namespace {
 
         hpx::process::pipe in = hpx::process::create_pipe();
         hpx::process::pipe out = hpx::process::create_pipe();
-        std::optional<hpx::process::child> child;
+        std::optional<hpx::process::process_handle> child;
         {
             file_descriptor_source child_in(
                 in.source, file_descriptor::flags::close_handle);
@@ -132,7 +132,7 @@ namespace {
 
         hpx::process::pipe in = hpx::process::create_pipe();
         hpx::process::pipe out = hpx::process::create_pipe();
-        std::optional<hpx::process::child> child;
+        std::optional<hpx::process::process_handle> child;
         {
             file_descriptor_source child_in(
                 in.source, file_descriptor::flags::close_handle);
@@ -182,7 +182,7 @@ namespace {
 
         hpx::process::pipe in = hpx::process::create_pipe();
         hpx::process::pipe out = hpx::process::create_pipe();
-        std::optional<hpx::process::child> child;
+        std::optional<hpx::process::process_handle> child;
         {
             file_descriptor_source child_in(
                 in.source, file_descriptor::flags::close_handle);
@@ -249,7 +249,7 @@ namespace {
                      sizeof(handles), nullptr, nullptr) != 0);
         bool deleted = false;
 
-        std::optional<hpx::process::child> child;
+        std::optional<hpx::process::process_handle> child;
         {
             file_descriptor_source child_in(
                 in.source, file_descriptor::flags::close_handle);
@@ -313,7 +313,7 @@ int main(int argc, char* argv[])
     hpx::process::pipe out = hpx::process::create_pipe();
     hpx::process::pipe err = hpx::process::create_pipe();
 
-    std::optional<hpx::process::child> child;
+    std::optional<hpx::process::process_handle> child;
     {
         // the child's ends, closed here once the child has them
         file_descriptor_source child_in(

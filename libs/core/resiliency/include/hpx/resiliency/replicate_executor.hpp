@@ -28,6 +28,7 @@
 namespace hpx::resiliency::experimental {
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Executes replicated work and selects a result using a voting function.
     HPX_CXX_CORE_EXPORT template <typename BaseExecutor, typename Vote,
         typename Validate>
     class replicate_executor
