@@ -902,7 +902,7 @@ namespace hpx::supervision::server {
             if (f.valid())
             {
                 f = f.then(
-                    [this, target, agent, notification, fire_event_in_order,
+                    [target, agent, notification, fire_event_in_order,
                         initial_notification = HPX_MOVE(initial_notification)](
                         hpx::future<void>&& prev_f) {
                         hpx::detail::try_catch_exception_ptr(
