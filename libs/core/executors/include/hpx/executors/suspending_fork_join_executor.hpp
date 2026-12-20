@@ -544,7 +544,7 @@ namespace hpx::execution::experimental {
                 hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>[]>
                 free_masks_;
             std::size_t num_masks_ = 0;
-            hpx::spinlock slot_claim_mtx_;
+            hpx::util::spinlock slot_claim_mtx_;
 
             // set once the worker threads were asked to stop
             std::atomic<bool> stopped_ = false;
