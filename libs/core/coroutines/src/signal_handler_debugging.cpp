@@ -77,6 +77,13 @@ namespace hpx::threads::coroutines {
         // with its own, or of ending the process before it is done.
         std::atomic<bool> reporting_signal(false);
 
+        // Set by a thread that received a Ctrl-C while another one reports,
+        // before it starts the watchdog. The reporting thread cancels the
+        // watchdog before it waits for a debugger, which would cancel the
+        // Ctrl-C's alarm as well, so it starts the watchdog again then (see
+        // wait_for_debugger()).
+        std::atomic<bool> interrupted_while_reporting(false);
+
         // only lock-free atomics are safe in a signal handler
         static_assert(std::atomic<bool>::is_always_lock_free);
         static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
@@ -148,7 +155,18 @@ namespace hpx::threads::coroutines {
             write_on_terminate(" ready for attaching debugger. Once attached "
                                "set i = 1 and continue\n");
 
+            // A Ctrl-C that arrived meanwhile has started the watchdog, which
+            // the alarm(0) has just cancelled: start it again, so that the
+            // Ctrl-C still ends the process. If the Ctrl-C arrives after the
+            // check, its own alarm stays armed.
+            // relaxed: alarm() is a system call, which orders the flag's
+            // store before the Ctrl-C's alarm, and the cancel before this
+            // load; the flag publishes no data
             ::alarm(0);
+            if (interrupted_while_reporting.load(std::memory_order_relaxed))
+            {
+                start_signal_handler_watchdog();
+            }
             while (i == 0)
             {
                 ::sleep(1);
@@ -337,6 +355,9 @@ namespace hpx::threads::coroutines {
             // already, its watchdog is restarted).
             if (signum == SIGINT)
             {
+                // relaxed: see wait_for_debugger()
+                interrupted_while_reporting.store(
+                    true, std::memory_order_relaxed);
                 start_signal_handler_watchdog();
             }
 
