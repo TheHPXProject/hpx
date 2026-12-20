@@ -301,9 +301,11 @@ int hpx_main(int, char*[])
 {
     // Type and Concept Tests
     static_assert(
-        std::has_virtual_destructor_v<ex::parallel_scheduler_receiver_proxy>);
-    static_assert(std::has_virtual_destructor_v<
-        ex::parallel_scheduler_bulk_item_receiver_proxy>);
+        !std::has_virtual_destructor_v<ex::parallel_scheduler_receiver_proxy>,
+        "P3804R2: Proxies must not have virtual destructors");
+    static_assert(!std::has_virtual_destructor_v<
+                      ex::parallel_scheduler_bulk_item_receiver_proxy>,
+        "P3804R2: Proxies must not have virtual destructors");
 
     // parallel_scheduler models scheduler concept
     {

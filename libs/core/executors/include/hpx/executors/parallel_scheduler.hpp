@@ -29,6 +29,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
+#include <new>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -238,18 +239,20 @@ namespace hpx::execution::experimental {
                 }
 
             protected:
-                void query_env(std::type_info const& query_type,
+                bool query_env_impl(std::type_info const& query_type,
                     std::type_info const& result_type,
-                    void* result) const noexcept override
+                    void* result_out) const noexcept override
                 {
                     using token_type = std::decay_t<decltype(get_stop_token(
                         get_env(op_.receiver_)))>;
                     if (query_type == typeid(get_stop_token_t) &&
                         result_type == typeid(token_type))
                     {
-                        static_cast<std::optional<token_type>*>(result)
-                            ->emplace(get_stop_token(get_env(op_.receiver_)));
+                        ::new (result_out)
+                            token_type(get_stop_token(get_env(op_.receiver_)));
+                        return true;
                     }
+                    return false;
                 }
             };
 
@@ -762,18 +765,20 @@ namespace hpx::execution::experimental {
                 }
 
             protected:
-                void query_env(std::type_info const& query_type,
+                bool query_env_impl(std::type_info const& query_type,
                     std::type_info const& result_type,
-                    void* result) const noexcept override
+                    void* result_out) const noexcept override
                 {
                     using token_type = std::decay_t<decltype(get_stop_token(
                         get_env(receiver_)))>;
                     if (query_type == typeid(get_stop_token_t) &&
                         result_type == typeid(token_type))
                     {
-                        static_cast<std::optional<token_type>*>(result)
-                            ->emplace(get_stop_token(get_env(receiver_)));
+                        ::new (result_out)
+                            token_type(get_stop_token(get_env(receiver_)));
+                        return true;
                     }
+                    return false;
                 }
             };
 
