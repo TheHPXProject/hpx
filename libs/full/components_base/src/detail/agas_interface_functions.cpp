@@ -203,6 +203,9 @@ namespace hpx::agas::detail {
     hpx::future<hpx::id_type> (*on_symbol_namespace_event)(
         std::string const& name, bool call_for_past_events) = nullptr;
 
+    hpx::future<bool> (*cancel_symbol_namespace_event)(
+        std::string const& name, hpx::id_type const& lco) = nullptr;
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<std::pair<hpx::id_type, naming::address>> (*begin_migration)(
         hpx::id_type const& id) = nullptr;
