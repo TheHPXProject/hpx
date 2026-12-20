@@ -108,7 +108,21 @@ namespace {
         args.emplace_back("--hpx:ini=hpx.parcel.tcp.priority=1000");
         args.emplace_back("--hpx:ini=hpx.parcel.bootstrap=tcp");
 
-        // optionally pass additional arguments
+        // Optionally pass additional arguments. The name the new locality
+        // reports its id under is the launch's own (see set_connection): a
+        // setting given here would override it, and the locality would report
+        // to another launch waiting under that name, or to none.
+        for (std::string const& arg : outer_args)
+        {
+            if (arg.find("hpx.on_startup.wait_on_latch") != std::string::npos)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "hpx::components::process::launch_connecting_locality",
+                    "the argument {} would change the name under which the "
+                    "new locality reports its id, which belongs to the launch",
+                    arg);
+            }
+        }
         args.insert(args.end(), outer_args.begin(), outer_args.end());
         return args;
     }
