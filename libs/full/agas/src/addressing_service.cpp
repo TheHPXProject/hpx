@@ -2261,12 +2261,60 @@ namespace hpx::agas {
             return;
         }
 
-        if (!enable_refcnt_caching_ ||
-            max_refcnt_requests_ == ++refcnt_requests_count_)
-            send_refcnt_requests_non_blocking(l, ec);
+        if (enable_refcnt_caching_ &&
+            max_refcnt_requests_ != ++refcnt_requests_count_)
+        {
+            if (&ec != &throws)
+                ec = make_success_code();
+            return;
+        }
 
+        std::shared_ptr<refcnt_requests_type> requests =
+            take_refcnt_requests(l);
+        if (!requests)
+        {
+            if (&ec != &throws)
+                ec = make_success_code();
+            return;
+        }
+
+        // This runs when an id_type is destroyed, possibly while its owner
+        // holds a lock. Sending a parcel may suspend the thread (e.g. while
+        // reporting that the destination is gone), which must not happen
+        // while a lock is held. Send the requests from a new thread instead.
+        // The requests are sent asynchronously anyway: nobody waits for
+        // them, and parcels sent from different threads aren't ordered.
+        threads::thread_init_data data(
+            threads::make_thread_function_nullary([requests]() -> void {
+                // Fire-and-forget, as for the caller (see decrement_refcnt):
+                // log what went wrong, there's nobody to report it to.
+                error_code ec(throwmode::lightweight);
+                post_refcnt_requests(*requests, ec);
+                if (ec)
+                {
+                    LAGAS_(error).format(
+                        "addressing_service::send_refcnt_requests: sending "
+                        "{1} decref requests failed: {2}",
+                        requests->size(), ec.get_message());
+                }
+            }),
+            "addressing_service::send_refcnt_requests",
+            threads::thread_priority::normal, threads::thread_schedule_hint(),
+            threads::thread_stacksize::default_,
+            threads::thread_schedule_state::pending, true);
+
+        error_code thread_ec(throwmode::lightweight);
+        threads::register_thread(data, thread_ec);
+        if (thread_ec)
+        {
+            // No thread can be created (anymore), e.g. late during shutdown:
+            // send the requests on this thread, as before.
+            post_refcnt_requests(*requests, ec);
+        }
         else if (&ec != &throws)
+        {
             ec = make_success_code();
+        }
     }
 
 #if defined(HPX_HAVE_AGAS_DUMP_REFCNT_ENTRIES)
@@ -2330,45 +2378,52 @@ namespace hpx::agas {
 #pragma warning(push)
 #pragma warning(disable : 26110)
 #endif
-    void addressing_service::send_refcnt_requests_non_blocking(
-        [[maybe_unused]] std::unique_lock<addressing_service::mutex_type>& l,
+    std::shared_ptr<addressing_service::refcnt_requests_type>
+    addressing_service::take_refcnt_requests(
+        [[maybe_unused]] std::unique_lock<addressing_service::mutex_type>& l)
+    {
+        HPX_ASSERT_OWNS_LOCK(l);
+
+        if (refcnt_requests_->empty())
+        {
+            l.unlock();
+            return nullptr;
+        }
+
+        auto p = std::make_shared<refcnt_requests_type>();
+
+        p.swap(refcnt_requests_);
+        refcnt_requests_count_ = 0;
+
+        l.unlock();
+
+        LAGAS_(info).format(
+            "addressing_service::take_refcnt_requests, requests({1})",
+            p->size());
+
+#if defined(HPX_HAVE_AGAS_DUMP_REFCNT_ENTRIES)
+        if (LAGAS_ENABLED(debug))
+            dump_refcnt_requests(
+                l, *p, "addressing_service::take_refcnt_requests");
+#endif
+
+        return p;
+    }
+
+    void addressing_service::post_refcnt_requests(
+        [[maybe_unused]] refcnt_requests_type const& requests,
         [[maybe_unused]] error_code& ec)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
-        HPX_ASSERT_OWNS_LOCK(l);
-
         try
         {
-            if (refcnt_requests_->empty())
-            {
-                l.unlock();
-                return;
-            }
-
-            auto p = std::make_shared<refcnt_requests_type>();
-
-            p.swap(refcnt_requests_);
-            refcnt_requests_count_ = 0;
-
-            l.unlock();
-
-            LAGAS_(info).format("addressing_service::send_refcnt_requests_non_"
-                                "blocking, requests({1})",
-                p->size());
-
-#if defined(HPX_HAVE_AGAS_DUMP_REFCNT_ENTRIES)
-            if (LAGAS_ENABLED(debug))
-                dump_refcnt_requests(l, *p,
-                    "addressing_service::send_refcnt_requests_non_blocking");
-#endif
-
             // collect all requests for each locality
             using requests_type = std::map<hpx::id_type,
                 std::vector<hpx::tuple<std::int64_t, naming::gid_type,
                     naming::gid_type>>>;
-            requests_type requests;
+            requests_type requests_by_locality;
 
-            for (refcnt_requests_type::const_reference e : *p)
+            for (refcnt_requests_type::const_reference e : requests)
             {
                 HPX_ASSERT(e.second < 0);
 
@@ -2378,12 +2433,12 @@ namespace hpx::agas {
                     primary_namespace::get_service_instance(raw),
                     hpx::id_type::management_type::unmanaged);
 
-                requests[target].emplace_back(e.second, raw, raw);
+                requests_by_locality[target].emplace_back(e.second, raw, raw);
             }
 
             // send requests to all locality
-            auto const end = requests.end();
-            for (auto it = requests.begin(); it != end; ++it)
+            auto const end = requests_by_locality.end();
+            for (auto it = requests_by_locality.begin(); it != end; ++it)
             {
                 // ignore errors caused by disconnected localities
                 hpx::detail::try_catch_exception_ptr<hpx::exception>(
@@ -2401,15 +2456,35 @@ namespace hpx::agas {
                     [&](std::exception_ptr const& ep) {
                         std::rethrow_exception(ep);
                     });
-
-                if (&ec != &throws)
-                    ec = make_success_code();
             }
+
+            if (&ec != &throws)
+                ec = make_success_code();
         }
         catch (hpx::exception const& e)
         {
-            HPX_RETHROWS_IF(
-                ec, e, "addressing_service::send_refcnt_requests_non_blocking");
+            HPX_RETHROWS_IF(ec, e, "addressing_service::post_refcnt_requests");
+        }
+#else
+        HPX_ASSERT(false);
+#endif
+    }
+
+    void addressing_service::send_refcnt_requests_non_blocking(
+        [[maybe_unused]] std::unique_lock<addressing_service::mutex_type>& l,
+        [[maybe_unused]] error_code& ec)
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        HPX_ASSERT_OWNS_LOCK(l);
+
+        if (std::shared_ptr<refcnt_requests_type> const requests =
+                take_refcnt_requests(l))
+        {
+            post_refcnt_requests(*requests, ec);
+        }
+        else if (&ec != &throws)
+        {
+            ec = make_success_code();
         }
 #else
         HPX_ASSERT(false);

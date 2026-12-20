@@ -1,10 +1,39 @@
 # Copyright (c) 2020-2021 The STE||AR-Group
+# Copyright (c) 2026 TheHPXProject
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests gva_cache)
+
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  # Destroying an id whose locality has left, while holding a lock
+  set(tests ${tests} decref_departed_locality)
+
+  add_hpx_executable(
+    decref_departed_locality_worker INTERNAL_FLAGS
+    SOURCES decref_departed_locality_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER "Tests/Unit/Modules/Full/AGAS"
+  )
+
+  # cmake-format: off
+  set(decref_departed_locality_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 1
+      TIMEOUT 300
+      --launch=$<TARGET_FILE:decref_departed_locality_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(decref_departed_locality_FLAGS
+      DEPENDENCIES process_component
+  )
+  # cmake-format: on
+endif()
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
@@ -22,3 +51,10 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.agas" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.agas.decref_departed_locality
+    decref_departed_locality_worker
+  )
+endif()
