@@ -52,29 +52,10 @@ namespace hpx::agas::detail::impl {
     bool register_name_id(
         std::string const& name, hpx::id_type const& id, error_code& ec)
     {
-        if (&ec == &throws)
-        {
-            return naming::get_agas_client().register_name(name, id);
-        }
-
-        // Use the asynchronous version to report all errors through ec. As
-        // for the synchronous version, don't wait for the (possibly remote)
-        // symbol namespace for longer than the AGAS RPC timeout. The future
-        // is ready right away if the name is handled locally.
-        hpx::future<bool> f = register_name_async(name, id);
-        if (f.wait_for(hpx::agas::get_rpc_timeout(), ec) ==
-            hpx::future_status::timeout)
-        {
-            HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out,
-                "hpx::agas::register_name", "future.wait_for timed out");
-            return false;
-        }
-
-        if (ec)
-        {
-            return false;
-        }
-        return f.get(ec);
+        // Doesn't wait for the credit split and the (possibly remote) symbol
+        // namespace for longer than the AGAS RPC timeout, and reports all
+        // errors through ec, if given.
+        return naming::get_agas_client().register_name(name, id, ec);
     }
 
     ///////////////////////////////////////////////////////////////////////////

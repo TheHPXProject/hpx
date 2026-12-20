@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -1699,27 +1699,120 @@ namespace hpx::agas {
         return false;
     }
 
+    namespace {
+
+        // Binds name to id in the symbol namespace, handing over a part of the
+        // id's credits (if it is managed). Splitting the credits may have to
+        // ask the id's owner for new ones (an incref round trip): the split is
+        // asynchronous, so that the caller can bound its wait for all of it,
+        // see addressing_service::register_name. The split updates the id's
+        // gid in place once new credits have arrived, the continuation holds
+        // the id to keep that gid alive. The symbol namespace is a member of
+        // the addressing service, which outlives every AGAS request.
+        //
+        // The credits handed over are returned to the id once the bind has
+        // completed without binding the name, never earlier: a caller that
+        // stops waiting doesn't know whether the bind has taken them over.
+        // With report_errors, an error of the bind is passed on (after the
+        // credits were returned), otherwise it is reported as the name not
+        // having been bound, as register_name_async always did.
+        hpx::future<bool> bind_name_splitting_credits(
+            symbol_namespace const& symbol_ns, std::string const& name,
+            hpx::id_type const& id, bool const report_errors)
+        {
+            auto bind = [&symbol_ns, name, id, report_errors](
+                            naming::gid_type const& new_gid) {
+                std::int64_t const new_credit =
+                    naming::detail::get_credit_from_gid(new_gid);
+
+                hpx::future<bool> f = symbol_ns.bind_async(name, new_gid);
+                if (new_credit == 0)
+                {
+                    return f;
+                }
+
+                if (!report_errors)
+                {
+                    return f.then(hpx::launch::sync,
+                        util::one_shot(
+                            hpx::bind_back(&correct_credit_on_failure, id,
+                                HPX_GLOBALCREDIT_INITIAL, new_credit)));
+                }
+
+                return f.then(hpx::launch::sync,
+                    [id, new_credit](hpx::future<bool>&& result) -> bool {
+                        if (result.has_exception())
+                        {
+                            naming::detail::add_credit_to_gid(
+                                const_cast<hpx::id_type&>(id).get_gid(),
+                                new_credit);
+                            return result.get();    // rethrows
+                        }
+
+                        bool const bound = result.get();
+                        if (!bound)
+                        {
+                            naming::detail::add_credit_to_gid(
+                                const_cast<hpx::id_type&>(id).get_gid(),
+                                new_credit);
+                        }
+                        return bound;
+                    });
+            };
+
+            // We need to modify the reference count.
+            naming::gid_type& mutable_gid =
+                const_cast<hpx::id_type&>(id).get_gid();
+            hpx::future_or_value<naming::gid_type> split =
+                naming::detail::split_gid_if_needed(mutable_gid);
+
+            if (split.has_value())
+            {
+                return bind(split.get_value());
+            }
+
+            // The credits are not handed over if the split fails, its error
+            // is passed on (or reported as the name not having been bound).
+            return hpx::future<bool>(HPX_MOVE(split).get_future().then(
+                hpx::launch::sync,
+                [bind = HPX_MOVE(bind), report_errors](
+                    hpx::future<naming::gid_type>&& f) -> hpx::future<bool> {
+                    if (!report_errors && f.has_exception())
+                    {
+                        return hpx::make_ready_future(false);
+                    }
+                    return bind(f.get());
+                }));
+        }
+    }    // namespace
+
     bool addressing_service::register_name(
         std::string const& name, hpx::id_type const& id, error_code& ec) const
     {
-        // We need to modify the reference count.
-        naming::gid_type& mutable_gid = const_cast<hpx::id_type&>(id).get_gid();
-        naming::gid_type const new_gid =
-            naming::detail::split_gid_if_needed(hpx::launch::sync, mutable_gid);
-
-        std::int64_t const new_credit =
-            naming::detail::get_credit_from_gid(new_gid);
+        // Don't wait for the credit split and the (possibly remote) symbol
+        // namespace together for longer than the AGAS RPC timeout. Both are
+        // done right away if the id has credits to hand over and the name is
+        // handled locally.
+        hpx::future<bool> f =
+            bind_name_splitting_credits(symbol_ns_, name, id, true);
 
         try
         {
-            return symbol_ns_.bind(name, new_gid);
+            if (f.wait_for(get_rpc_timeout()) == hpx::future_status::timeout)
+            {
+                // The bind may still complete, it then takes over the credits
+                // or returns them to the id (see bind_name_splitting_credits).
+                HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out,
+                    "addressing_service::register_name",
+                    "timed out waiting for the symbol namespace to bind name: "
+                    "{}",
+                    name);
+                return false;
+            }
+            return f.get();
         }
         catch (hpx::exception const& e)
         {
-            if (new_credit != 0)
-            {
-                naming::detail::add_credit_to_gid(mutable_gid, new_credit);
-            }
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_name");
         }
         return false;
@@ -1728,23 +1821,7 @@ namespace hpx::agas {
     hpx::future<bool> addressing_service::register_name_async(
         std::string const& name, hpx::id_type const& id) const
     {
-        // We need to modify the reference count.
-        naming::gid_type& mutable_gid = const_cast<hpx::id_type&>(id).get_gid();
-        naming::gid_type const new_gid =
-            naming::detail::split_gid_if_needed(hpx::launch::sync, mutable_gid);
-
-        std::int64_t new_credit = naming::detail::get_credit_from_gid(new_gid);
-
-        future<bool> f = symbol_ns_.bind_async(name, new_gid);
-
-        if (new_credit != 0)
-        {
-            return f.then(hpx::launch::sync,
-                util::one_shot(hpx::bind_back(&correct_credit_on_failure, id,
-                    HPX_GLOBALCREDIT_INITIAL, new_credit)));
-        }
-
-        return f;
+        return bind_name_splitting_credits(symbol_ns_, name, id, false);
     }
 
     ///////////////////////////////////////////////////////////////////////////
