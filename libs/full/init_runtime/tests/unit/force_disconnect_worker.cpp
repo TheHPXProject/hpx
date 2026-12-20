@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 // A trivial action used to probe whether a given locality is still reachable,
 // i.e. still registered with AGAS and present in the connection caches.
@@ -155,13 +156,19 @@ void disconnect_slowly(int const local_wait_ms, int const pre_shutdown_ms)
         }
     });
 
+    // hpx::disconnect() waits for hpx.finalize_wait_time (in microseconds)
+    // after checking that the runtime still runs, before it runs the shutdown
+    // functions. The overload that took this wait as an argument is
+    // deprecated, the configuration entry is the way to set it now.
+    hpx::set_config_entry("hpx.finalize_wait_time",
+        std::to_string(static_cast<std::int64_t>(local_wait_ms) * 1000));
+
     // Disconnect on another thread, so this action returns to the console
-    // right away. hpx::disconnect() busy-waits for local_wait_ms (in
-    // microseconds) on its thread, the locality needs a second worker thread
-    // to handle the console's removal meanwhile.
-    hpx::post([local_wait_ms] {
+    // right away. hpx::disconnect() busy-waits on its thread, the locality
+    // needs a second worker thread to handle the console's removal meanwhile.
+    hpx::post([] {
         hpx::error_code ec(hpx::throwmode::lightweight);
-        hpx::disconnect(-1.0, local_wait_ms * 1000.0, ec);
+        hpx::disconnect(ec);
     });
 }
 HPX_PLAIN_ACTION(disconnect_slowly, disconnect_slowly_action)
