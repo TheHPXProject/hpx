@@ -359,8 +359,12 @@ namespace hpx::detail {
         }
         if (hpx::has_async_policy(policy))
         {
+            // keep the priority and stack size of the given policy, which the
+            // distribution policies pass on as a launch
             return async_remote_impl<Action>(
-                launch::async, id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
+                launch::async_policy(
+                    policy.priority(), policy.stacksize(), policy.hint()),
+                id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
         }
         if (policy == launch::deferred)
         {
