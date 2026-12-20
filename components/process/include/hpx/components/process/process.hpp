@@ -89,7 +89,9 @@ namespace hpx::components::process {
     ///         not be started (\c process::throw_on_error() is used), and
     ///         with \a hpx::error::bad_parameter, without starting it, if
     ///         another launch waits for a locality under the same name (the
-    ///         same \p spawn_id).
+    ///         same \p spawn_id), or if \p outer_args set
+    ///         `hpx.on_startup.wait_on_latch` (the name under which the new
+    ///         locality reports its id belongs to the launch).
     ///
     /// \note The following environment variables are set (overriding any
     ///       inherited values) before launching:
