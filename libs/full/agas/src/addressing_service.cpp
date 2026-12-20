@@ -1775,6 +1775,17 @@ namespace hpx::agas {
         return symbol_ns_.unbind_async(name);
     }
 
+    hpx::future<bool> addressing_service::unregister_name_async(
+        std::string const& name, hpx::id_type const& expected) const
+    {
+        if (!expected.impl())
+        {
+            return hpx::make_ready_future(false);
+        }
+        return symbol_ns_.unbind_if_equals_async(
+            name, naming::detail::get_stripped_gid(expected.get_gid()));
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::id_type addressing_service::resolve_name(
         std::string const& name, error_code& ec) const
