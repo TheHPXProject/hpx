@@ -19,8 +19,10 @@
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,6 +40,24 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     if (vm.count("launch"))
         exe = vm["launch"].as<std::string>();
+
+    auto const launch =
+        process::detail::prepare_connecting_locality(fs::to_string(exe), {},
+            {"hpx_parcel_server_port=1234", "HPX_PARCEL_SERVER_PORT=5678",
+                "hpx_parcel_server_port_extra=keep"},
+            std::nullopt);
+    HPX_TEST_EQ(std::ranges::count(launch.env, "HPX_PARCEL_SERVER_PORT=0"), 1);
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "HPX_PARCEL_SERVER_PORT=5678"), 0);
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "hpx_parcel_server_port_extra=keep"), 1);
+#if defined(HPX_WINDOWS)
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "hpx_parcel_server_port=1234"), 0);
+#else
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "hpx_parcel_server_port=1234"), 1);
+#endif
 
     std::size_t const before = hpx::find_all_localities().size();
 

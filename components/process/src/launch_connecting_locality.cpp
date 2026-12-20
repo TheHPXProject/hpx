@@ -26,9 +26,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(HPX_WINDOWS)
+#include <cstring>
+#endif
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -61,6 +65,16 @@ namespace {
         return env;
     }
 
+    // The prefix includes the '=' so a longer name cannot match.
+    bool has_env_prefix(std::string const& entry, std::string_view prefix)
+    {
+#if defined(HPX_WINDOWS)
+        return ::_strnicmp(entry.c_str(), prefix.data(), prefix.size()) == 0;
+#else
+        return entry.starts_with(prefix);
+#endif
+    }
+
     // Replace any inherited entry for the given name. The environment is handed to
     // execve verbatim and getenv returns the first match, so appending alone would
     // leave an inherited entry shadowing the value set here.
@@ -71,7 +85,7 @@ namespace {
 
         env.erase(std::ranges::remove_if(env,
                       [&prefix](std::string const& entry) {
-                          return entry.starts_with(prefix);
+                          return has_env_prefix(entry, prefix);
                       })
                       .begin(),
             env.end());
@@ -311,8 +325,9 @@ namespace hpx::components::process {
         set_env_vars(env, outer_env);
 
         constexpr char const* address = "HPX_PARCEL_SERVER_ADDRESS=";
-        if (std::ranges::none_of(env,
-                [&](std::string const& e) { return e.starts_with(address); }))
+        if (std::ranges::none_of(env, [&](std::string const& e) {
+                return has_env_prefix(e, address);
+            }))
         {
             env.push_back(address + get_parcel_address(host));
         }
