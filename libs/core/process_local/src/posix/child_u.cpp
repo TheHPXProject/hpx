@@ -11,6 +11,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -26,9 +27,8 @@ namespace hpx::process::posix {
 
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
     namespace {
-        bool exchange_byte(int socket, bool send) noexcept
+        bool exchange_byte(int socket, char& byte, bool send) noexcept
         {
-            char byte = 0;
             ssize_t n;
             do
             {
@@ -36,6 +36,22 @@ namespace hpx::process::posix {
                            ::recv(socket, &byte, 1, 0);
             } while (n == -1 && errno == EINTR);
             return n == 1;
+        }
+
+        bool await_acknowledgement(int socket, int pidfd) noexcept
+        {
+            // Another fork can inherit the socket and keep it open after
+            // this child dies. The pidfd becomes readable on child exit.
+            pollfd fds[] = {{socket, POLLIN, 0}, {pidfd, POLLIN, 0}};
+            int ready;
+            do
+            {
+                ready = ::poll(fds, 2, -1);
+            } while (ready == -1 && errno == EINTR);
+
+            char ack = 0;
+            return ready > 0 && (fds[0].revents & POLLIN) != 0 &&
+                exchange_byte(socket, ack, false) && ack == 1;
         }
     }    // namespace
 #endif
@@ -59,7 +75,9 @@ namespace hpx::process::posix {
         if (pid == 0)
         {
             ::close(pair[0]);
-            if (!exchange_byte(pair[1], false) || !exchange_byte(pair[1], true))
+            char ack = 0;
+            if (!exchange_byte(pair[1], ack, false) ||
+                (ack != 0 && !exchange_byte(pair[1], ack, true)))
                 ::_exit(1);
             ::close(pair[1]);
             return 0;
@@ -82,7 +100,9 @@ namespace hpx::process::posix {
         }
         // The acknowledgement proves the original child was still alive
         // after pidfd_open, even when another thread reaps children.
-        if (!exchange_byte(pair[0], true) || !exchange_byte(pair[0], false))
+        char ack = fd_ >= 0 ? 1 : 0;
+        if (!exchange_byte(pair[0], ack, true) ||
+            (fd_ >= 0 && !await_acknowledgement(pair[0], fd_)))
         {
             if (fd_ >= 0)
                 ::close(fd_);

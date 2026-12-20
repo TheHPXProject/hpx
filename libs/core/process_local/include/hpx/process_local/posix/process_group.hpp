@@ -52,6 +52,8 @@ namespace hpx::process::posix {
             template <class PosixExecutor>
             void on_fork_success(PosixExecutor& e) const noexcept
             {
+                if (group_->target_ != 0)
+                    return;
 #if defined(__linux__)
                 group_->handle_ = e.child_handle;
 #endif
