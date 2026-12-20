@@ -674,7 +674,10 @@ namespace hpx::util {
     {
         if (frames_.empty())
             return;
-        stack_trace::write_symbols(&frames_.front(), frames_.size(), out);
+        // Match the two internal frames omitted by get_symbols.
+        auto const skip = frames_.size() > 2 ? 2u : 0u;
+        stack_trace::write_symbols(
+            frames_.data() + skip, frames_.size() - skip, out);
     }
 
     namespace detail {
