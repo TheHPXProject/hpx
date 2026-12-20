@@ -69,6 +69,12 @@ namespace hpx::agas {
         return detail::unregister_name_async(name);
     }
 
+    hpx::future<bool> unregister_name(
+        std::string const& name, hpx::id_type const& expected)
+    {
+        return detail::unregister_name_if_equals_async(name, expected);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<hpx::id_type> resolve_name(std::string const& name)
     {

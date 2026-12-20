@@ -298,13 +298,27 @@ namespace hpx::agas {
         bool transition_resolved_locality(hpx::naming::gid_type const& locality,
             resolved_locality_state from, resolved_locality_state to);
 
-        /// Assumes that \a refcnt_requests_mtx_ is locked.
+        /// Assumes that \a refcnt_requests_mtx_ is locked. Sends the pending
+        /// requests from a new thread once enough of them have been collected
+        /// (or right away if caching is disabled), as the caller may be
+        /// destroying an id_type while holding locks.
         void send_refcnt_requests(
             std::unique_lock<mutex_type>& l, error_code& ec = throws);
 
-        /// Assumes that \a refcnt_requests_mtx_ is locked.
+        /// Assumes that \a refcnt_requests_mtx_ is locked. Sends the pending
+        /// requests on the calling thread.
         void send_refcnt_requests_non_blocking(
             std::unique_lock<mutex_type>& l, error_code& ec);
+
+        /// Assumes that \a refcnt_requests_mtx_ is locked, unlocks it. Takes
+        /// the pending requests out, returns nullptr if there are none.
+        std::shared_ptr<refcnt_requests_type> take_refcnt_requests(
+            std::unique_lock<mutex_type>& l);
+
+        /// Posts the given requests to the localities managing the ids,
+        /// ignoring errors caused by disconnected localities.
+        static void post_refcnt_requests(
+            refcnt_requests_type const& requests, error_code& ec);
 
         /// Assumes that \a refcnt_requests_mtx_ is locked.
         std::vector<hpx::future<std::vector<std::int64_t>>>
@@ -1170,6 +1184,11 @@ namespace hpx::agas {
         ///          associated with the given name.
         hpx::future<hpx::id_type> unregister_name_async(
             std::string const& name) const;
+
+        /// Remove a name only if its current binding identifies \p expected.
+        /// The comparison and removal happen atomically in the symbol namespace.
+        hpx::future<bool> unregister_name_async(
+            std::string const& name, hpx::id_type const& expected) const;
 
         /// \brief Unregister a global name (release any existing association)
         ///

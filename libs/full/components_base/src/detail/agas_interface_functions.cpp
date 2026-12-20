@@ -47,6 +47,9 @@ namespace hpx::agas::detail {
     future<hpx::id_type> (*unregister_name_async)(
         std::string const& name) = nullptr;
 
+    future<bool> (*unregister_name_if_equals_async)(
+        std::string const& name, hpx::id_type const& expected) = nullptr;
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::id_type (*resolve_name)(
         std::string const& name, error_code& ec) = nullptr;
