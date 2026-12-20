@@ -66,6 +66,14 @@ namespace hpx::supervision {
         /// this registry as an observer of the peer's lifecycle/activity
         /// events.
         ///
+        /// The join completes once the observers are registered. The peer's
+        /// lifecycle state at that time is mirrored when its notification
+        /// arrives (see hpx::supervision::register_observer()), which may be
+        /// after the join completed: until then the local state may not show
+        /// yet that the peer has reached a terminal state, as it may not for
+        /// any later transition until that is mirrored. The admission check
+        /// on the peer itself is authoritative.
+        ///
         /// \param peer_locality The peer locality to join.
         ///
         /// \return A future that becomes ready with the local supervision state

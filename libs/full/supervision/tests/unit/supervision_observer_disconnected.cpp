@@ -90,6 +90,14 @@ void test_throwing_callback_replay_fails_target(hpx::id_type const& locality)
 
     auto const observer_handle = hpx::supervision::register_observer(
         hpx::launch::sync, locality, target, make_throwing_observer(calls));
+
+    // The registration doesn't wait for the replay: wait until it was
+    // delivered and its failure recorded.
+    HPX_TEST(wait_until([&] {
+        return hpx::supervision::query_state(
+                   hpx::launch::sync, locality, target)
+                   .last_event == hpx::supervision::event::failed;
+    }));
     HPX_TEST_EQ(calls->load(), static_cast<std::size_t>(1));
 
     check_failed_and_still_registered(locality, target, observer_handle);
