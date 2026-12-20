@@ -140,6 +140,7 @@ namespace {
         {
             std::cerr.exceptions(std::ios::badbit);
         }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
         catch (std::ios::failure const&)
         {
             // expected, see above
