@@ -419,8 +419,20 @@ namespace hpx::components::process {
         if (released_->exchange(true, std::memory_order_relaxed))
             return;
 
+        // A failure is logged as in the continuation: the name left behind
+        // keeps a later launch with the same spawn_id from starting (it fails
+        // with bad_parameter). Failing to unregister a name on the locality
+        // that registered it means that AGAS doesn't work anymore, there is
+        // nothing to retry.
         hpx::error_code ec(hpx::throwmode::lightweight);
         hpx::agas::unregister_name(hpx::launch::sync, name_, ec);
+        if (ec)
+        {
+            LRT_(warning).format(
+                "launch_connecting_locality: couldn't unregister the startup "
+                "name {} of a locality that didn't connect: {}",
+                name_, ec.get_message());
+        }
 
         // Only completing the promise frees it, and the continuation waiting
         // for it. (If the id has arrived just now, the promise is complete
