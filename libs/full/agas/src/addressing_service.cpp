@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -362,7 +362,23 @@ namespace hpx::agas {
         parcelset::endpoints_type endpoints;
         {
             hpx::unlock_guard<std::unique_lock<hpx::shared_mutex>> ul(l);
-            endpoints = locality_ns_->resolve_locality(gid);
+
+            // The request to the locality namespace may fail (e.g. its reply
+            // timed out). Report that through ec, as every other error of
+            // this function, instead of letting it escape a caller that
+            // asked not to throw.
+            try
+            {
+                endpoints = locality_ns_->resolve_locality(gid);
+            }
+            catch (hpx::exception const& e)
+            {
+                HPX_RETHROWS_IF(ec, e, "addressing_service::resolve_locality");
+
+                static parcelset::endpoints_type const empty_endpoints;
+                return empty_endpoints;
+            }
+
             if (endpoints.empty())
             {
                 // A locality removed from AGAS is already recorded as
