@@ -227,7 +227,8 @@ namespace hpx::parcelset {
         }
 
         template <typename F>
-        void reschedule_parcel_send(char const* name, F&& f)
+        void reschedule_parcel_send(
+            char const* name, F&& f, error_code& ec = throws)
         {
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(HPX_FORWARD(F, f)), name,
@@ -235,7 +236,7 @@ namespace hpx::parcelset {
                 threads::thread_schedule_hint(),
                 threads::thread_stacksize::medium,
                 threads::thread_schedule_state::pending, true);
-            threads::register_thread(data);
+            threads::register_thread(data, ec);
         }
     }    // namespace
 
@@ -935,14 +936,29 @@ namespace hpx::parcelset {
 
         if (hpx::threads::threadmanager_is(hpx::state::running))
         {
+            // The runtime may begin to stop after the check above: the
+            // registration fails then, and the parcel is completed here
+            // instead. complete is copied, it is still needed for that.
+            error_code ec(throwmode::lightweight);
             reschedule_parcel_send(
-                "parcelhandler::complete_disconnected_parcel",
-                HPX_MOVE(complete));
+                "parcelhandler::complete_disconnected_parcel", complete, ec);
+            if (!ec)
+            {
+                return nullptr;
+            }
         }
-        else
+
+        // No thread can be scheduled: complete the parcel here. An exception
+        // from the handler is reported the way one leaving the thread above
+        // would be (see scheduled_thread_pool::report_error), and not passed
+        // on to the caller, whose recovery code would call the handler again.
+        try
         {
-            // no threads can be scheduled: complete it here, as before
             complete();
+        }
+        catch (...)
+        {
+            hpx::report_error(std::current_exception());
         }
         return nullptr;
     }
