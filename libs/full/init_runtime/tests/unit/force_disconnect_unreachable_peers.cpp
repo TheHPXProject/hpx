@@ -173,7 +173,34 @@ namespace {
         HPX_TEST(new_locality);
         if (new_locality)
         {
-            HPX_TEST(hpx::async<worker_is_running_action>(new_locality).get());
+            // The worker sends its id while its runtime is still starting:
+            // wait until it runs, for a limited time only.
+            auto const deadline =
+                std::chrono::steady_clock::now() + disconnect_deadline;
+
+            // Each answer is waited for until the deadline as well. A worker
+            // that doesn't answer is ended here: it isn't among the workers
+            // fail_now ends anymore (see above).
+            auto const is_running = [&]() {
+                hpx::future<bool> answer =
+                    hpx::async<worker_is_running_action>(new_locality);
+                if (answer.wait_until(deadline) != hpx::future_status::ready)
+                {
+                    worker.terminate().wait();
+                    fail_now("worker " + std::to_string(spawn_id) +
+                        " did not answer within " +
+                        std::to_string(disconnect_deadline.count()) + " s");
+                }
+                return answer.get();
+            };
+
+            bool running = is_running();
+            while (!running && std::chrono::steady_clock::now() < deadline)
+            {
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+                running = is_running();
+            }
+            HPX_TEST(running);
         }
         return std::make_pair(HPX_MOVE(worker), new_locality);
     }
