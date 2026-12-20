@@ -1818,6 +1818,12 @@ namespace hpx::agas {
                 &detail::on_register_event, HPX_MOVE(result_f))));
     }
 
+    future<bool> addressing_service::cancel_symbol_namespace_event(
+        std::string const& name, hpx::id_type const& lco) const
+    {
+        return symbol_ns_.cancel_on_event(name, lco);
+    }
+
     // Return all matching entries in the symbol namespace
     hpx::future<addressing_service::iterate_names_return_type>
     addressing_service::iterate_ids(std::string const& pattern) const

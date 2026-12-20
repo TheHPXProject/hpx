@@ -52,6 +52,10 @@ HPX_REGISTER_ACTION_ID(symbol_namespace::on_event_action,
     symbol_namespace_on_event_action,
     hpx::actions::symbol_namespace_on_event_action_id)
 
+HPX_REGISTER_ACTION_ID(symbol_namespace::cancel_on_event_action,
+    symbol_namespace_cancel_on_event_action,
+    hpx::actions::symbol_namespace_cancel_on_event_action_id)
+
 namespace hpx::agas {
 
     naming::gid_type symbol_namespace::get_service_instance(
@@ -262,6 +266,24 @@ namespace hpx::agas {
             action, HPX_MOVE(dest), name, call_for_past_events, HPX_MOVE(lco));
 #else
         return hpx::make_ready_future(true);
+#endif
+    }
+
+    hpx::future<bool> symbol_namespace::cancel_on_event(
+        std::string const& name, hpx::id_type const& lco) const
+    {
+        hpx::id_type dest = symbol_namespace_locality(name);
+
+        if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
+        {
+            return hpx::make_ready_future(server_->cancel_on_event(name, lco));
+        }
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        constexpr server::symbol_namespace::cancel_on_event_action action;
+        return hpx::async(action, HPX_MOVE(dest), name, lco);
+#else
+        return hpx::make_ready_future(false);
 #endif
     }
 

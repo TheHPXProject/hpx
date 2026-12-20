@@ -73,6 +73,9 @@ namespace hpx::agas {
         hpx::future<bool> on_event(std::string const& name,
             bool call_for_past_events, hpx::id_type lco) const;
 
+        hpx::future<bool> cancel_on_event(
+            std::string const& name, hpx::id_type const& lco) const;
+
         hpx::future<iterate_names_return_type> iterate_async(
             std::string const& pattern) const;
         iterate_names_return_type iterate(std::string const& pattern) const;

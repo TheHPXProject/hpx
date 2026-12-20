@@ -362,6 +362,12 @@ namespace hpx::agas {
         return detail::on_symbol_namespace_event(name, call_for_past_events);
     }
 
+    hpx::future<bool> cancel_symbol_namespace_event(
+        std::string const& name, hpx::id_type const& lco)
+    {
+        return detail::cancel_symbol_namespace_event(name, lco);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
         hpx::id_type const& id)
