@@ -1292,7 +1292,9 @@ namespace hpx::agas {
 
         /// Commit the migration of an object: rebind its id to the new
         /// address and end the migration, atomically. Returns false if the
-        /// id is not being migrated (anymore).
+        /// id is not being migrated (anymore), if the address' locality is
+        /// known to be lost, or if the address can't be bound. Throws
+        /// hpx::error::bad_parameter for an invalid id or address.
         bool end_migration(hpx::id_type const& id, naming::address const& addr);
 
         /// End the migrations started by the given (lost) locality of the
