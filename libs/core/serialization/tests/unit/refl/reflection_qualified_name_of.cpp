@@ -85,10 +85,11 @@ int main()
             signed char const volatile* const, int&&, double&>;
         char const* name = qualified_name_of<type>::get();
         // integer types are named by their size, long by the platform's
-        std::string const long_name = sizeof(long) == 8 ? "int64" : "int32";
+        std::string const long_name =
+            sizeof(long) == 8 ? "std::int64_t" : "std::int32_t";
         HPX_TEST_EQ(std::string(name),
-            "a::b::c::d::pentagon<int32,char,double,float," + long_name +
-                ",const volatile int8* const,int32&&,double&>");
+            "a::b::c::d::pentagon<std::int32_t,char,double,float," + long_name +
+                ",const volatile std::int8_t* const,std::int32_t&&,double&>");
     }
 
     // Deeply Nested Custom Types as Template Args
@@ -125,8 +126,9 @@ int main()
                 long long const volatile* const>;
         char const* base_name = qualified_name_of<base_type>::get();
         HPX_TEST_EQ(std::string(base_name),
-            "crtp::base<crtp::derived<const volatile int16* const&&>,const "
-            "volatile int64* const>");
+            "crtp::base<crtp::derived<const volatile std::int16_t* "
+            "const&&>,const "
+            "volatile std::int64_t* const>");
 
         using derived_type = crtp::derived<wchar_t&>;
         char const* derived_name = qualified_name_of<derived_type>::get();

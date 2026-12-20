@@ -87,26 +87,34 @@ namespace hpx::util::detail {
     using base_type_t = std::remove_cv_t<
         std::remove_pointer_t<std::remove_reference_t<std::remove_cv_t<T>>>>;
 
-    // The name of an integer type: its signedness and its size in bits, for
-    // instance "uint32". The names of these types differ between platforms
-    // (std::uint32_t is 'unsigned int' on x86-64, 'long unsigned int' on
-    // 32-bit RISC-V), their sizes don't. Types of the same size, such as long
-    // and long long on LP64 platforms, have the same name.
+    // The name of an integer type: the fixed width type of the same
+    // signedness and size, for instance "std::uint32_t". The names of the
+    // integer types differ between platforms (std::uint32_t is 'unsigned int'
+    // on x86-64, 'long unsigned int' on 32-bit RISC-V), their sizes don't.
+    // Types of the same size, such as long and long long on LP64 platforms,
+    // have the same name. The names are in namespace std, where users may not
+    // declare anything, so they can't collide with the name of a user's type.
     template <typename T>
     consteval std::string_view integer_name() noexcept
     {
         constexpr bool is_signed = std::is_signed_v<T>;
         if constexpr (sizeof(T) == 1)
-            return is_signed ? "int8" : "uint8";
+            return is_signed ? "std::int8_t" : "std::uint8_t";
         else if constexpr (sizeof(T) == 2)
-            return is_signed ? "int16" : "uint16";
+            return is_signed ? "std::int16_t" : "std::uint16_t";
         else if constexpr (sizeof(T) == 4)
-            return is_signed ? "int32" : "uint32";
+            return is_signed ? "std::int32_t" : "std::uint32_t";
         else if constexpr (sizeof(T) == 8)
-            return is_signed ? "int64" : "uint64";
+            return is_signed ? "std::int64_t" : "std::uint64_t";
         else
-            return is_signed ? "int128" : "uint128";
+            return is_signed ? "std::int128_t" : "std::uint128_t";
     }
+
+    // The name of a class template specialization whose template arguments
+    // aren't all types, defined below; the name of a type nested in a
+    // specialization starts with it.
+    template <std::meta::info Specialization>
+    struct specialization_name;
 
     // Helper to recursively build the enclosing namespaces of a type
     template <std::meta::info Scope>
@@ -237,8 +245,17 @@ namespace hpx::util::detail {
             }
             else
             {
+                // the enclosing scope; a specialization, for a member of a
+                // class template, keeps its template arguments, so that
+                // outer<int>::inner and outer<long>::inner differ
                 constexpr auto parent = std::meta::parent_of(Scope);
-                constexpr auto prefix = scope_builder<parent>::value;
+                constexpr auto prefix = []() {
+                    if constexpr (std::meta::is_type(parent) &&
+                        std::meta::has_template_arguments(parent))
+                        return specialization_name<parent>::value;
+                    else
+                        return scope_builder<parent>::value;
+                }();
                 constexpr auto id = std::meta::identifier_of(Scope);
                 constexpr auto name = fixed_string<id.size()>(id);
 
@@ -307,10 +324,14 @@ namespace hpx::util::detail {
     }
 
     // The enumerator of an enumeration that has the given value, or a null
-    // reflection if there is none (for instance for a combination of flags).
+    // reflection if there is none (for instance for a combination of flags,
+    // or for an opaque enumeration, whose enumerators aren't known).
     template <typename Enum>
     consteval std::meta::info find_enumerator(Enum value)
     {
+        if (!std::meta::is_enumerable_type(^^Enum))
+            return std::meta::info{};
+
         for (auto e : std::meta::enumerators_of(^^Enum))
         {
             if (std::meta::extract<Enum>(e) == value)
@@ -369,8 +390,10 @@ namespace hpx::util::detail {
             if constexpr (std::is_integral_v<value_type>)
                 return std::define_static_string(to_decimal(value));
             else if constexpr (std::is_enum_v<value_type>)
+                // the unary + promotes an underlying type of bool, which
+                // to_decimal can't take, to int
                 return std::define_static_string(to_decimal(
-                    static_cast<std::underlying_type_t<value_type>>(value)));
+                    +static_cast<std::underlying_type_t<value_type>>(value)));
             else
                 return {};
         }
@@ -380,6 +403,55 @@ namespace hpx::util::detail {
             std::define_static_string(std::meta::display_string_of(Value));
 
         static constexpr auto storage = get_value();
+    };
+
+    // The parameter types of a function, as "(std::int32_t,double)", which
+    // tell overloads of a function apart (overloads can't differ in their
+    // return types only). Functions with C variadic arguments fall back to
+    // the name of the type that std::meta::display_string_of gives.
+    template <typename F>
+    struct parameters_name
+    {
+        static constexpr std::string_view display =
+            std::define_static_string(std::meta::display_string_of(^^F));
+        static constexpr auto value =
+            fixed_string("(") + to_fixed<display>() + fixed_string(")");
+    };
+
+    template <typename R, typename... Args>
+    struct parameters_name<R(Args...)>
+    {
+        template <std::size_t I, typename Arg>
+        static consteval auto fragment() noexcept
+        {
+            if constexpr (I == 0)
+                return make_fixed<qualified_name_of<Arg>::get>();
+            else
+                return fixed_string(",") +
+                    make_fixed<qualified_name_of<Arg>::get>();
+        }
+
+        static consteval auto get_args_name() noexcept
+        {
+            if constexpr (sizeof...(Args) == 0)
+            {
+                return fixed_string("");
+            }
+            else
+            {
+                return ([]<std::size_t... Is>(std::index_sequence<Is...>) {
+                    return (fragment<Is, Args>() + ...);
+                })(std::make_index_sequence<sizeof...(Args)>{});
+            }
+        }
+
+        static constexpr auto value =
+            fixed_string("(") + get_args_name() + fixed_string(")");
+    };
+
+    template <typename R, typename... Args>
+    struct parameters_name<R(Args...) noexcept> : parameters_name<R(Args...)>
+    {
     };
 
     // The name of one template argument: a type, a value, or an entity that
@@ -392,8 +464,14 @@ namespace hpx::util::detail {
         {
             return make_fixed<qualified_name_of<typename[:Arg:]>::get>();
         }
-        else if constexpr (std::meta::is_variable(Arg) ||
-            std::meta::is_function(Arg))
+        else if constexpr (std::meta::is_function(Arg))
+        {
+            // a function is named with its parameter types, as it may be
+            // one of several overloads
+            return scope_builder<Arg>::value +
+                parameters_name<typename[:std::meta::type_of(Arg):]>::value;
+        }
+        else if constexpr (std::meta::is_variable(Arg))
         {
             return scope_builder<Arg>::value;
         }
@@ -453,9 +531,10 @@ namespace hpx::util {
 
     /// The qualified name of the type \a T, the same for every compiler and
     /// platform: for instance "app::request", "app::times<2>" or
-    /// "app::wrap<app::request,int32>". Integer types are named by their
-    /// signedness and size ("uint32" for std::uint32_t), as the names of these
-    /// types differ between platforms. Types without a name of their own
+    /// "app::wrap<app::request,std::int32_t>". Integer types are named by the
+    /// fixed width type of their signedness and size ("std::uint64_t" for
+    /// unsigned long on LP64 platforms), as the names of these types differ
+    /// between platforms. Types without a name of their own
     /// (closure types, unnamed classes) fall back to
     /// std::meta::display_string_of, which depends on the compiler; name a
     /// lambda through the variable that holds it, with
