@@ -6,6 +6,7 @@
 
 include(HPX_AddDefinitions)
 
+set_property(GLOBAL PROPERTY HPX_TRACY_TARGET_EXPORTED OFF)
 if(NOT TARGET tracy::tracy)
   if(FETCHCONTENT_SOURCE_DIR_TRACY)
     hpx_info(
@@ -123,6 +124,7 @@ if(NOT TARGET tracy::tracy)
     NAMESPACE tracy::
     FILE "${CMAKE_BINARY_DIR}/lib/cmake/${HPX_PACKAGE_NAME}/HPXTracyTarget.cmake"
   )
+  set_property(GLOBAL PROPERTY HPX_TRACY_TARGET_EXPORTED ON)
 
   install(
     EXPORT HPXTracyTarget
