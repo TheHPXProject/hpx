@@ -94,6 +94,7 @@ namespace hpx::serialization {
     }    // namespace detail
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Writes serialized objects to an output buffer.
     HPX_CXX_CORE_EXPORT struct output_archive : basic_archive<output_archive>
     {
     private:

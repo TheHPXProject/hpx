@@ -92,7 +92,7 @@ namespace hpx::program_options::detail {
         m_allow_unregistered = false;
     }
 
-    void cmdline::style(int style) noexcept
+    void cmdline::style(int style)
     {
         if (style == 0)
             style = default_style;

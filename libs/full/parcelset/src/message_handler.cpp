@@ -27,6 +27,14 @@ namespace hpx::parcelset {
             action, type, num, interval, loc, ec);
     }
 
+    void put_parcel(parcelset::parcel&& p)
+    {
+        // The write handler is made here, in the module that compares it with
+        // default_write_handler (parcelhandler::invoke_if_not_default_handler)
+        detail::put_parcel(
+            HPX_MOVE(p), write_handler_type(&default_write_handler));
+    }
+
     void put_parcel(parcelset::parcel&& p, write_handler_type&& f)
     {
         detail::put_parcel(HPX_MOVE(p), HPX_MOVE(f));
