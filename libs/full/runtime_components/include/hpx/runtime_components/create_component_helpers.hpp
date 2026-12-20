@@ -10,6 +10,7 @@
 #include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -31,6 +32,12 @@ namespace hpx::components {
 
         template <bool WithCount, typename Component, typename... Ts>
         struct bulk_create_component_action;
+
+        template <typename Component, typename... Ts>
+        struct create_named_component_action;
+
+        template <typename Component, typename... Ts>
+        struct create_named_component_at_home_action;
     }    // namespace server
 
     ///////////////////////////////////////////////////////////////////////////
@@ -50,6 +57,142 @@ namespace hpx::components {
             server::create_component_action<Component, std::decay_t<Ts>...>;
 
         return hpx::async<action_type>(id, HPX_FORWARD(Ts, vs)...);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    /// Asynchronously create a new instance of a migratable component on the
+    /// locality \a target, with this locality as its home.
+    ///
+    /// The id of the new instance comes from this locality's id range, so its
+    /// AGAS entry is kept here, not on \a target. This is the same split a
+    /// migrated object has: the home owns the id and decides where it is
+    /// bound, while the instance lives elsewhere. Losing \a target therefore
+    /// does not lose the id, and the instance can later be migrated without
+    /// involving \a target's AGAS.
+    ///
+    /// The sequence is:
+    ///  1. allocate the id here, marked migratable and not cached, like
+    ///     migration_support::get_base_gid does for a locally created
+    ///     instance,
+    ///  2. create the instance on \a target under that id, without binding it
+    ///     there (create_named_component_action),
+    ///  3. bind the id here to the address the target returned.
+    ///
+    /// Only migratable components can be created this way: they are always
+    /// plain (non-managed) components, whose id is assigned on creation
+    /// (component_base::get_base_gid_dynamic). Managed components take their
+    /// id from their heap and can't be given one.
+    HPX_CXX_EXPORT template <typename Component, typename... Ts>
+    future<hpx::id_type> create_named_async(
+        hpx::id_type const& target, Ts&&... vs)
+    {
+        static_assert(traits::component_supports_migration<Component>::call(),
+            "create_named_async requires a component that supports migration");
+
+        if (!naming::is_locality(target))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "components::create_named_async",
+                "The id passed as the first argument is not representing "
+                "a locality");
+        }
+
+        // A new id from this locality's range carries the initial credits
+        // (see primary_namespace::allocate). They stay here and end up in the
+        // returned id_type, which then owns the lifetime of the instance.
+        naming::gid_type id = hpx::detail::get_next_id();
+
+        // The same marks migration_support::get_base_gid puts on the id of a
+        // locally created instance: resolve it through AGAS every time, as
+        // the object may move.
+        naming::detail::set_dont_store_in_cache(id);
+        naming::detail::set_is_migratable(id);
+
+        // The target gets the id without credits: it must not own a reference
+        // to the instance it hosts, or the instance would never be released.
+        naming::gid_type target_id = id;
+        naming::detail::strip_credits_from_gid(target_id);
+
+        using action_type = server::create_named_component_action<Component,
+            std::decay_t<Ts>...>;
+
+        // The id is bound in this locality's primary namespace, a local call,
+        // so the continuation can run on the thread delivering the result.
+        return hpx::async<action_type>(
+            target, target_id, HPX_FORWARD(Ts, vs)...)
+            .then(hpx::launch::sync,
+                [id](future<naming::address>&& f) mutable -> hpx::id_type {
+                    // If the creation failed, the id was never bound anywhere
+                    // and nothing has to be undone: the exception propagates
+                    // and the id is simply not used again.
+                    naming::address const addr = f.get();
+
+                    // The object's host is the target, not this locality:
+                    // AGAS deletes the object there once its last
+                    // reference is gone. bind_gid_local would record the
+                    // locality named by the id (this one) as the host.
+                    if (!agas::bind(launch::sync,
+                            naming::detail::get_stripped_gid(id), addr,
+                            addr.locality_))
+                    {
+                        // Don't leave an instance behind that nobody can
+                        // reach: delete it on its host.
+                        agas::destroy_component(id, addr);
+
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::duplicate_component_address,
+                            "components::create_named_async",
+                            "failed to bind id: {} to locality: {}", id,
+                            agas::get_locality_id());
+                    }
+
+                    // Like get_base_gid_dynamic: the credits handed out have
+                    // to be treated as split off, so that returning them goes
+                    // through AGAS and releases the instance there.
+                    naming::detail::set_credit_split_mask_for_gid(id);
+                    return hpx::id_type(
+                        id, hpx::id_type::management_type::managed);
+                });
+    }
+
+    HPX_CXX_EXPORT template <typename Component, typename... Ts>
+    hpx::id_type create_named(hpx::id_type const& target, Ts&&... vs)
+    {
+        return create_named_async<Component>(target, HPX_FORWARD(Ts, vs)...)
+            .get();
+    }
+
+    /// Asynchronously create a new instance of a migratable component on the
+    /// locality \a target, with the locality \a home as its home.
+    ///
+    /// Same as create_named_async, but the id is allocated and bound on
+    /// \a home instead of on the calling locality. An invalid \a home, or
+    /// one that is the calling locality, makes this the same as
+    /// create_named_async. Otherwise \a home runs create_named_async for the
+    /// caller and sends the new id back.
+    HPX_CXX_EXPORT template <typename Component, typename... Ts>
+    future<hpx::id_type> create_named_at_home_async(
+        hpx::id_type const& home, hpx::id_type const& target, Ts&&... vs)
+    {
+        if (!home ||
+            naming::get_locality_id_from_id(home) == agas::get_locality_id())
+        {
+            return create_named_async<Component>(
+                target, HPX_FORWARD(Ts, vs)...);
+        }
+
+        if (!naming::is_locality(home))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "components::create_named_at_home_async",
+                "The id passed as the home is not representing a locality");
+        }
+
+        using action_type =
+            server::create_named_component_at_home_action<Component,
+                std::decay_t<Ts>...>;
+
+        return hpx::async<action_type>(home, target, HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <bool WithCount, typename Component, typename... Ts>

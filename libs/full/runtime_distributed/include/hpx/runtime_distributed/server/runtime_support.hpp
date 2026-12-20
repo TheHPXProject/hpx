@@ -145,6 +145,26 @@ namespace hpx::components::server {
         naming::address migrate_component_to_here(
             std::shared_ptr<Component> const& p, hpx::id_type);
 
+        /// \brief Creates a new object here that is named by another locality
+        ///
+        /// The object is given the id \a id, which the locality managing it
+        /// (its home) allocated from its own range. The id is not bound to
+        /// the object here: the home binds it once this returns the object's
+        /// address (see named_target_distribution_policy).
+        template <typename Component, typename... Ts>
+        naming::address create_named_component(
+            naming::gid_type const& id, Ts... vs);
+
+        /// \brief Creates a new object on \a target, named by this locality
+        ///
+        /// This locality becomes the object's home: it allocates the id,
+        /// has the object created on \a target and binds the id here (see
+        /// components::create_named_async). Used when the locality creating
+        /// the object is not the one that should manage its name.
+        template <typename Component, typename... Ts>
+        hpx::future<hpx::id_type> create_named_component_at_home(
+            hpx::id_type const& target, Ts... vs);
+
         /// \brief Gracefully shutdown this runtime system instance
         void shutdown(double timeout, hpx::id_type const& respond_to,
             bool force_disconnect);
@@ -759,6 +779,86 @@ namespace hpx::components::server {
         // (which used to take over the credits).
         return addr;
     }
+
+    // This is executed on the locality a named_target_distribution_policy
+    // creates an object on (the target). The object's id was allocated by the
+    // locality that manages it (the home), from the home's range, so that the
+    // name outlives the target: an object that supports migration can be
+    // moved off the target or parked before the target leaves, and keeps its
+    // name. The instance is given that id, but the id is not bound to it
+    // here. The home binds it to the address returned from here, as it does
+    // when it commits a migration, and destroys the instance should the bind
+    // fail (see named_target_distribution_policy::create).
+    //
+    // server::create_migrated does exactly what is needed: it constructs the
+    // component from the given arguments and assigns it an id without
+    // binding it. The instance is a new one, it was not migrated, so
+    // on_migrated() is not called.
+#if defined(HPX_COMPUTE_DEVICE_CODE)
+    template <typename Component, typename... Ts>
+    naming::address runtime_support::create_named_component(
+        naming::gid_type const&, Ts...)
+    {
+        HPX_ASSERT(false);
+        return {};
+    }
+#else
+    template <typename Component, typename... Ts>
+    naming::address runtime_support::create_named_component(
+        naming::gid_type const& id, Ts... vs)
+    {
+        static_assert(Component::supports_migration(),
+            "a named object must support migration: its name is managed by "
+            "another locality than the one it lives on");
+
+        using wrapping_type = Component::wrapping_type;
+        typename wrapping_type::derived_type* new_instance = nullptr;
+
+        // Note, Ts can't be (non-const) references, and parameters are moved
+        // to allow for move-only constructor argument types.
+        naming::gid_type const created = create_migrated<wrapping_type>(
+            id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(vs)...);
+
+        // create_migrated either returns the given id or throws
+        HPX_ASSERT(created == id && new_instance != nullptr);
+        HPX_UNUSED(created);
+
+        LRT_(info).format(
+            "successfully created component {} of type: {}, its name is "
+            "managed by locality {}",
+            id,
+            components::get_component_type_name(components::get_component_type<
+                typename Component::wrapped_type>()),
+            naming::get_locality_id_from_gid(id));
+
+        return new_instance->get_current_address();
+    }
+#endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Runs the home side of creating a named object on behalf of another
+    // locality: the id is allocated from this locality's range and bound here,
+    // so this locality manages the object's name from then on.
+#if defined(HPX_COMPUTE_DEVICE_CODE)
+    template <typename Component, typename... Ts>
+    hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
+        hpx::id_type const&, Ts...)
+    {
+        HPX_ASSERT(false);
+        return {};
+    }
+#else
+    template <typename Component, typename... Ts>
+    hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
+        hpx::id_type const& target, Ts... vs)
+    {
+        // The returned future is sent back to the caller once it is ready,
+        // together with the credits of the new id: the caller's id_type then
+        // owns the object, this locality keeps none of its references.
+        return components::create_named_async<Component>(
+            target, HPX_MOVE(vs)...);
+    }
+#endif
 }    // namespace hpx::components::server
 
 #include <hpx/config/warnings_suffix.hpp>
@@ -911,6 +1011,29 @@ namespace hpx::components::server {
                                    hpx::id_type),
             &runtime_support::migrate_component_to_here<Component>,
             migrate_component_here_action<Component>>
+    {
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Creates an object on the target of a named_target_distribution_policy,
+    // with the id its home allocated (see create_named_component)
+    HPX_CXX_EXPORT template <typename Component, typename... Ts>
+    struct create_named_component_action
+      : ::hpx::actions::action<naming::address (runtime_support::*)(
+                                   naming::gid_type const&, Ts...),
+            &runtime_support::create_named_component<Component, Ts...>,
+            create_named_component_action<Component, Ts...>>
+    {
+    };
+
+    // Runs the home side of creating a named object, on the home given to a
+    // named_target_distribution_policy (see create_named_component_at_home)
+    HPX_CXX_EXPORT template <typename Component, typename... Ts>
+    struct create_named_component_at_home_action
+      : ::hpx::actions::action<hpx::future<hpx::id_type> (runtime_support::*)(
+                                   hpx::id_type const&, Ts...),
+            &runtime_support::create_named_component_at_home<Component, Ts...>,
+            create_named_component_at_home_action<Component, Ts...>>
     {
     };
 }    // namespace hpx::components::server
