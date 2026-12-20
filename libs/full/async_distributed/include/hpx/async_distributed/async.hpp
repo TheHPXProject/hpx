@@ -189,8 +189,13 @@ namespace hpx::detail {
         HPX_FORCEINLINE static decltype(auto) call(
             DistPolicy const& policy, Ts&&... ts)
         {
+            // the thread gets the action's priority and stack size, also for
+            // hpx::async(Action(), policy, ...), which calls this
+            constexpr hpx::launch::async_policy launch_policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             return async_action_dispatch<Action,
-                hpx::launch::async_policy>::call(launch::async, policy,
+                hpx::launch::async_policy>::call(launch_policy, policy,
                 HPX_FORWARD(Ts, ts)...);
         }
     };
