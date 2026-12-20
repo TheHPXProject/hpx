@@ -142,6 +142,8 @@ used CMake options.
 
    Enable extra Tracy client diagnostic messages in Debug builds. Off by
    default so those messages do not change application output.
+   This option has no effect on a predefined ``tracy::tracy`` target, whose
+   diagnostic settings are controlled by the provider of that target.
 
 .. option:: HPX_WITH_ITTNOTIFY
 
