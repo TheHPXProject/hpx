@@ -167,4 +167,14 @@ if(HPX_WITH_SUPERVISION
     tests.unit.modules.init_runtime.termination_detection_ring_change
     force_disconnect_worker
   )
+
+  # The termination detection tests launch the worker themselves: building one
+  # of them on its own has to build the worker as well, which the pseudo-target
+  # above doesn't do
+  if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+    add_dependencies(termination_detection_gap_test force_disconnect_worker)
+    add_dependencies(
+      termination_detection_ring_change_test force_disconnect_worker
+    )
+  endif()
 endif()
