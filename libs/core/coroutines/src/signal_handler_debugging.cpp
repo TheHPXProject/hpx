@@ -131,6 +131,12 @@ namespace hpx::threads::coroutines {
         // asks asio for the host name
         void wait_for_debugger() noexcept
         {
+            // The prompt is written to stderr, which blocks if it is a pipe
+            // nobody reads: the watchdog ends the process then, as for the
+            // report itself. It is disarmed before the wait, which only ends
+            // once a debugger has attached.
+            start_signal_handler_watchdog();
+
             int volatile i = 0;
             write_on_terminate("PID: ");
             write_number_on_terminate(static_cast<std::uint64_t>(::getpid()));
@@ -141,6 +147,8 @@ namespace hpx::threads::coroutines {
             }
             write_on_terminate(" ready for attaching debugger. Once attached "
                                "set i = 1 and continue\n");
+
+            ::alarm(0);
             while (i == 0)
             {
                 ::sleep(1);
@@ -324,6 +332,14 @@ namespace hpx::threads::coroutines {
         // no data
         if (reporting_signal.exchange(true, std::memory_order_relaxed))
         {
+            // A Ctrl-C ends the process within the watchdog's time also if
+            // the reporting thread waits for a debugger (if it reports
+            // already, its watchdog is restarted).
+            if (signum == SIGINT)
+            {
+                start_signal_handler_watchdog();
+            }
+
             for (;;)
             {
                 ::pause();
