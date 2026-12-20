@@ -63,6 +63,14 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<hpx::id_type> unregister_name(
         std::string const& name);
 
+    /// Remove \p name only if it is still bound to \p expected.
+    /// The comparison uses the GID's identity, ignoring credit bits. The
+    /// comparison and removal are one atomic symbol-namespace operation.
+    /// Returns true when the binding was removed and false when it was absent
+    /// or bound to a different GID.
+    HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> unregister_name(
+        std::string const& name, hpx::id_type const& expected);
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type resolve_name(
         launch::sync_policy, std::string const& name, error_code& ec = throws);

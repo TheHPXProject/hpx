@@ -1190,6 +1190,11 @@ namespace hpx::agas {
         hpx::future<hpx::id_type> unregister_name_async(
             std::string const& name) const;
 
+        /// Remove a name only if its current binding identifies \p expected.
+        /// The comparison and removal happen atomically in the symbol namespace.
+        hpx::future<bool> unregister_name_async(
+            std::string const& name, hpx::id_type const& expected) const;
+
         /// \brief Unregister a global name (release any existing association)
         ///
         /// This function releases any existing association of the given global
