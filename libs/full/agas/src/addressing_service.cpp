@@ -1737,7 +1737,26 @@ namespace hpx::agas {
                 std::int64_t const new_credit =
                     naming::detail::get_credit_from_gid(new_gid);
 
-                hpx::future<bool> f = symbol_ns.bind_async(name, new_gid);
+                // A name handled locally is bound right here, which may
+                // throw: the credits split off for it are released then.
+                hpx::future<bool> f;
+                try
+                {
+                    f = symbol_ns.bind_async(name, new_gid);
+                }
+                catch (...)
+                {
+                    if (new_credit != 0)
+                    {
+                        release_split_credits(id, new_credit);
+                    }
+                    if (report_errors)
+                    {
+                        throw;
+                    }
+                    return hpx::make_ready_future(false);
+                }
+
                 if (new_credit == 0)
                 {
                     if (report_errors)
