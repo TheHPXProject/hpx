@@ -6,6 +6,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <string>
 #include <vector>
@@ -68,7 +69,7 @@ HPX_SERIALIZATION_REGISTER_CLASS_NAME(person_type, "heisenberg");
 
 int main()
 {
-    using hpx::serialization::detail::qualified_name_of;
+    using hpx::util::qualified_name_of;
 
     // Empty/Variadic Template Test
     {

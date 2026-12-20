@@ -20,6 +20,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -155,7 +156,7 @@ namespace hpx::actions {
         static std::string get_action_name(naming::address_type lva)
         {
             return hpx::util::format("component action({}) lva({})",
-                hpx::serialization::detail::scope_builder<F>::value.data, lva);
+                hpx::util::qualified_name_of_entity<F>::get(), lva);
         }
 
         /// Invokes the reflected member function on the component located
@@ -284,16 +285,13 @@ namespace hpx::actions {
         }
 #endif
 
-        /// Compile-time storage for the fully qualified action name
-        static constexpr auto name_storage =
-            hpx::serialization::detail::scope_builder<F>::value;
-
         /// Returns the action name in HPX format: "plain action(app::compute)"
         static std::string get_action_name(
             naming::address::address_type /*lva*/)
         {
             return hpx::actions::detail::make_plain_action_name(
-                std::string_view(name_storage.data, name_storage.size));
+                std::string_view(
+                    hpx::util::qualified_name_of_entity<F>::get()));
         }
 
         /// Invokes the reflected function with the given arguments.

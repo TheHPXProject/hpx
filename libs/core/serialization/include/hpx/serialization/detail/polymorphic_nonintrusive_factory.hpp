@@ -33,7 +33,7 @@
 #include <hpx/config/warnings_prefix.hpp>
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
-#include <hpx/serialization/detail/refl_qualified_name_of.hpp>
+#include <hpx/modules/type_support.hpp>
 #endif
 
 namespace hpx::serialization::detail {
@@ -53,7 +53,7 @@ namespace hpx::serialization::detail {
             // we should be able to auto generate a full string description
             // for the type T using reflection and display_string_of()
 
-            return qualified_name_of<T>::get();
+            return hpx::util::qualified_name_of<T>::get();
         }
 #else
         [[nodiscard]] char const* operator()() const noexcept
