@@ -25,6 +25,16 @@
 // The test passes if the timing doesn't work out as planned (on a loaded
 // machine, say), it doesn't exercise the overlap then.
 //
+// Two more cases, for a shutdown function of the removed worker that calls
+// the console (see call_console_on_shutdown() in force_disconnect_worker.cpp):
+//
+//  - a call made right away: hpx::force_disconnect() waits for the shutdown
+//    functions to run, so the call has reached the console by the time it
+//    returns, and the worker gets the answer;
+//  - a call made only after the remover stopped waiting: the worker is
+//    removed by then, no answer reaches it, and the call has to fail rather
+//    than keep the worker from stopping.
+//
 // The workers are spawned as separate processes via
 // process::launch_connecting_locality(), each listening on a port picked by
 // the operating system. This test itself is always run as a single,
@@ -44,6 +54,7 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -67,6 +78,19 @@ HPX_PLAIN_ACTION(worker_is_running, worker_is_running_action)
 // Only the worker's version of this action does something, see there.
 void disconnect_slowly(int, int) {}
 HPX_PLAIN_ACTION(disconnect_slowly, disconnect_slowly_action)
+
+// Called by the worker's shutdown function, see call_console_on_shutdown().
+// Run on this locality only, by the worker's calls: relaxed is enough.
+std::atomic<int> shutdown_calls_noted{0};
+void note_shutdown_call()
+{
+    shutdown_calls_noted.fetch_add(1, std::memory_order_relaxed);
+}
+HPX_PLAIN_ACTION(note_shutdown_call, note_shutdown_call_action)
+
+// Only the worker's version of this action does something, see there.
+void call_console_on_shutdown(int, bool) {}
+HPX_PLAIN_ACTION(call_console_on_shutdown, call_console_on_shutdown_action)
 
 // The launch latch is released before the worker finishes runtime startup.
 // Wait for the running state before using it. Returns false if the worker
@@ -183,6 +207,53 @@ void test_disconnect_while_removed(
     HPX_TEST_EQ(worker.wait_for_exit(hpx::launch::sync), 0);
 }
 
+// The worker's shutdown function calls this locality right away: the call
+// has arrived by the time hpx::force_disconnect() returned, and the worker
+// got the answer (its exit code tells).
+void test_shutdown_function_calls_console(
+    fs::path const& exe, std::uint64_t const spawn_id)
+{
+    auto [worker, id] = launch_worker(exe, spawn_id);
+    if (!id)
+    {
+        abandon_worker(worker, id);
+        return;
+    }
+
+    shutdown_calls_noted.store(0, std::memory_order_relaxed);
+    hpx::async<call_console_on_shutdown_action>(id, 0, true).get();
+
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    HPX_TEST_EQ(hpx::force_disconnect(id, ec), 0);
+    HPX_TEST(!ec);
+    HPX_TEST_EQ(shutdown_calls_noted.load(std::memory_order_relaxed), 1);
+
+    HPX_TEST_EQ(worker.wait_for_exit(hpx::launch::sync), 0);
+}
+
+// The worker's shutdown function calls this locality only after
+// hpx::force_disconnect() stopped waiting for it, and removed it: the call
+// fails, and the worker stops (its exit code tells). Without that, the worker
+// would wait for the answer forever, and so would this test.
+void test_shutdown_function_calls_console_late(
+    fs::path const& exe, std::uint64_t const spawn_id)
+{
+    auto [worker, id] = launch_worker(exe, spawn_id);
+    if (!id)
+    {
+        abandon_worker(worker, id);
+        return;
+    }
+
+    hpx::async<call_console_on_shutdown_action>(id, 7000, false).get();
+
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    HPX_TEST_EQ(hpx::force_disconnect(id, ec), 0);
+    HPX_TEST(!ec);
+
+    HPX_TEST_EQ(worker.wait_for_exit(hpx::launch::sync), 0);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     // a worker ending while the console removes it must not take the console
@@ -210,6 +281,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // hpx::disconnect() comes first: it runs the pre-shutdown function right
     // away until 3 s, the removal reaches the worker after 1 s.
     test_disconnect_while_removed(exe, 2, 0);
+
+    // A shutdown function of the removed worker that calls this locality.
+    test_shutdown_function_calls_console(exe, 3);
+    test_shutdown_function_calls_console_late(exe, 4);
 
     return hpx::finalize();
 }

@@ -148,6 +148,47 @@ void disconnect_slowly(int const local_wait_ms, int const pre_shutdown_ms)
 }
 HPX_PLAIN_ACTION(disconnect_slowly, disconnect_slowly_action)
 
+// Run on the console by the shutdown function call_console_on_shutdown()
+// registers; only the console's version counts the calls, see
+// force_disconnect_self_disconnecting.cpp.
+void note_shutdown_call() {}
+HPX_PLAIN_ACTION(note_shutdown_call, note_shutdown_call_action)
+
+// The outcome of the call the shutdown function registered by
+// call_console_on_shutdown() makes, checked by main() once hpx::init()
+// returned (relaxed is enough, see above): 0 if no such function was
+// registered, 1 if the call is expected to be answered, 2 if it is expected
+// to fail, and the outcome itself.
+std::atomic<int> console_call_expected{0};
+std::atomic<bool> console_call_answered{false};
+std::atomic<bool> console_call_failed{false};
+
+// Registers a shutdown function that waits delay_ms, then calls the console
+// and waits for the result. The console removes this locality with
+// hpx::force_disconnect() afterwards. It waits for the shutdown functions to
+// run for a few seconds: a call made within that time is answered, a call
+// made later can't be answered anymore, and has to fail rather than wait
+// forever, see runtime_support::shutdown().
+void call_console_on_shutdown(int const delay_ms, bool const expect_answer)
+{
+    console_call_expected.store(
+        expect_answer ? 1 : 2, std::memory_order_relaxed);
+    hpx::register_shutdown_function([delay_ms] {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+        try
+        {
+            hpx::async<note_shutdown_call_action>(hpx::find_root_locality())
+                .get();
+            console_call_answered.store(true, std::memory_order_relaxed);
+        }
+        catch (hpx::exception const&)
+        {
+            console_call_failed.store(true, std::memory_order_relaxed);
+        }
+    });
+}
+HPX_PLAIN_ACTION(call_console_on_shutdown, call_console_on_shutdown_action)
+
 int hpx_main()
 {
     // This locality doesn't call hpx::disconnect itself, but will be either
@@ -180,6 +221,28 @@ int main(int argc, char* argv[])
                       << pre << " times, shutdown functions " << post
                       << " times" << (ordered ? "" : ", not in order") << "\n";
             return 3;
+        }
+    }
+
+    // The call of the shutdown function call_console_on_shutdown() registered
+    // has to have ended as expected; it can't have ended at all if the
+    // locality stopped. The exit code reports a violation to the console.
+    if (int const expected =
+            console_call_expected.load(std::memory_order_relaxed);
+        expected != 0)
+    {
+        bool const answered =
+            console_call_answered.load(std::memory_order_relaxed);
+        bool const failed = console_call_failed.load(std::memory_order_relaxed);
+        if (expected == 1 ? !answered : !failed)
+        {
+            std::cerr << "force_disconnect_worker: the shutdown function's "
+                         "call of the console was "
+                      << (answered      ? "answered" :
+                                 failed ? "not answered" :
+                                          "not completed")
+                      << "\n";
+            return 4;
         }
     }
 

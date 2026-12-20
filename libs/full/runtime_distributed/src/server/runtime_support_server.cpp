@@ -147,6 +147,13 @@ namespace hpx::components::server {
 
     static void notify_supervision_of_shutdown() noexcept;
 
+    // How long the locality that removes another one with
+    // hpx::force_disconnect() waits for the removed locality to run its
+    // (pre-)shutdown functions and to stop, see remove_locality(). The
+    // removed locality knows that it is removed from then on, see
+    // shutdown().
+    constexpr std::chrono::seconds force_disconnect_notify_timeout(5);
+
     // function to be called during shutdown
     // Action: shut down this runtime system instance
     void runtime_support::shutdown(double const timeout,
@@ -194,9 +201,49 @@ namespace hpx::components::server {
                 shutdown_sequence_.load(std::memory_order_acquire) !=
                     shutdown_sequence_state::none))
         {
+            // The remover waits for this locality to run the functions and
+            // to stop for force_disconnect_notify_timeout only (see
+            // remove_locality()), then removes it from the other localities'
+            // connection caches and from AGAS. From then on, no reply reaches
+            // this locality anymore: a function still waiting for one (e.g.
+            // the result of an action it called on the console) would wait
+            // forever, and this locality would never stop. So once that time
+            // has passed, all calls still waiting for a reply are completed
+            // with hpx::error::locality_was_disconnected, as for a locality
+            // that left all others (see stop()). The timer ends as soon as
+            // the functions have run, so it doesn't keep stop() from ending.
+            hpx::promise<void> functions_done;
+            hpx::future<void> timer;
+#if defined(HPX_HAVE_NETWORKING)
+            timer = hpx::async([done = functions_done.get_future()]() {
+                if (done.wait_for(force_disconnect_notify_timeout) ==
+                    hpx::future_status::timeout)
+                {
+                    parcelset::detail::abandon_all_outstanding_calls();
+                }
+            });
+#endif
+            auto end_timer = hpx::experimental::scope_exit([&]() noexcept {
+                functions_done.set_value();
+                if (timer.valid())
+                {
+                    timer.wait();
+                }
+            });
+
             notify_supervision_of_shutdown();
             call_shutdown_functions(true);
             call_shutdown_functions(false);
+        }
+
+        // A locality that is removed tells the remover as soon as its
+        // (pre-)shutdown functions have run, see remove_locality(): the
+        // remover doesn't need to wait for the threads to end in stop().
+        if (force_disconnect && respond_to)
+        {
+            hpx::trigger_lco_event(respond_to, false);
+            stop(timeout, hpx::invalid_id, false, force_disconnect);
+            return;
         }
 
         // initiate system shutdown
@@ -1158,24 +1205,53 @@ namespace hpx::components::server {
         }
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
-        // try to inform the locality that it has been disconnected (ignore any
-        // errors)
+        // Try to inform the locality that it has been disconnected (ignore
+        // any errors), and wait for it to run its (pre-)shutdown functions: it
+        // answers stopped once they have run (see shutdown()). Until it is
+        // removed below, the functions can still call other localities and
+        // get their replies. A locality that removes itself isn't waited for,
+        // it can't answer while it waits here.
         using action_type = server::runtime_support::shutdown_action;
 
         indirect_packaged_task ipt;
-        future<void> callback = ipt.get_future();
+        future<void> sent = ipt.get_future();
+
+        bool const removes_itself = locality == hpx::find_here();
+        auto stopped = std::make_shared<hpx::distributed::promise<void>>();
+        hpx::future<void> stopped_future = stopped->get_future();
 
         hpx::post_cb(action_type(), locality, HPX_MOVE(ipt), -1.0,
-            hpx::invalid_id, true);
+            removes_itself ? hpx::invalid_id : stopped->get_id(), true);
 
         // Bounded wait: don't let an unreachable/partitioned locality block
         // forced cleanup indefinitely. Best-effort - ignore timeout/errors.
-        constexpr std::chrono::seconds shutdown_notify_timeout(5);
-        if (callback.wait_for(shutdown_notify_timeout) ==
-            hpx::future_status::ready)
+        // The removed locality uses the same limit, see shutdown().
+        auto const deadline =
+            std::chrono::steady_clock::now() + force_disconnect_notify_timeout;
+        if (sent.wait_until(deadline) == hpx::future_status::ready)
         {
             error_code cb_ec(throwmode::lightweight);
-            callback.get(cb_ec);    // swallow any errors
+            sent.get(cb_ec);    // swallow any errors
+
+            if (!cb_ec && !removes_itself &&
+                stopped_future.wait_until(deadline) ==
+                    hpx::future_status::ready)
+            {
+                error_code stop_ec(throwmode::lightweight);
+                stopped_future.get(stop_ec);    // swallow any errors
+            }
+        }
+
+        // The removed locality may still answer after the wait timed out:
+        // keep the promise alive until it does, so that its answer doesn't
+        // reach a promise that is gone. If it never answers, the promise is
+        // released with the runtime. The future isn't valid anymore once its
+        // answer was taken above.
+        if (!removes_itself && stopped_future.valid() &&
+            !stopped_future.is_ready())
+        {
+            stopped_future.then(hpx::launch::sync,
+                [stopped = HPX_MOVE(stopped)](hpx::future<void>&&) {});
         }
 #endif
 
