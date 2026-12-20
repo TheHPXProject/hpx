@@ -176,6 +176,27 @@ HPX_ACTION_USES_LARGE_STACK(large_stack_action)
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
+// Plain actions that return the priority and the stack size of the thread
+// they run on, to call them through a distribution policy
+int current_priority()
+{
+    return static_cast<int>(
+        hpx::threads::get_thread_priority(hpx::threads::get_self_id()));
+}
+HPX_DECLARE_ACTION(current_priority, high_priority_plain_action)
+HPX_ACTION_HAS_PRIORITY(
+    high_priority_plain_action, hpx::threads::thread_priority::high)
+HPX_PLAIN_ACTION(current_priority, high_priority_plain_action)
+
+std::ptrdiff_t current_stacksize()
+{
+    return hpx::threads::get_stack_size(hpx::threads::get_self_id());
+}
+HPX_DECLARE_ACTION(current_stacksize, large_stack_plain_action)
+HPX_ACTION_USES_LARGE_STACK(large_stack_plain_action)
+HPX_PLAIN_ACTION(current_stacksize, large_stack_plain_action)
+
+///////////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 // a reflection based action given a size
 int reflected()
@@ -510,6 +531,27 @@ void test_component_actions()
 #endif
 }
 
+void test_distribution_policy_actions()
+{
+    // hpx::async takes the priority and stack size from the action with a
+    // distribution policy as well, in both forms
+    int const high = static_cast<int>(hpx::threads::thread_priority::high);
+    std::ptrdiff_t const large =
+        hpx::threads::get_stack_size(hpx::threads::thread_stacksize::large);
+
+    HPX_TEST_EQ(
+        hpx::async<high_priority_plain_action>(hpx::default_layout).get(),
+        high);
+    HPX_TEST_EQ(
+        hpx::async<large_stack_plain_action>(hpx::default_layout).get(), large);
+    HPX_TEST_EQ(
+        hpx::async(high_priority_plain_action(), hpx::default_layout).get(),
+        high);
+    HPX_TEST_EQ(
+        hpx::async(large_stack_plain_action(), hpx::default_layout).get(),
+        large);
+}
+
 void test_reflected_actions()
 {
 #if defined(HPX_HAVE_CXX26_REFLECTION)
@@ -684,6 +726,7 @@ int hpx_main(int, char*[])
 {
     test_plain_actions();
     test_component_actions();
+    test_distribution_policy_actions();
     test_reflected_actions();
     test_annotated_actions();
 
