@@ -11,6 +11,7 @@ set(parcelset_headers
     hpx/parcelset/connection_cache.hpp
     hpx/parcelset/decode_parcels.hpp
     hpx/parcelset/detail/call_for_each.hpp
+    hpx/parcelset/detail/held_parcels.hpp
     hpx/parcelset/device_conduit.hpp
     hpx/parcelset/detail/parcel_await.hpp
     hpx/parcelset/detail/message_handler_interface_functions.hpp
@@ -45,8 +46,13 @@ set(parcelset_compat_headers
 # cmake-format: on
 
 set(parcelset_sources
-    detail/message_handler_interface_functions.cpp detail/parcel_await.cpp
-    device_conduit.cpp message_handler.cpp parcel.cpp parcelhandler.cpp
+    detail/held_parcels.cpp
+    detail/message_handler_interface_functions.cpp
+    detail/parcel_await.cpp
+    device_conduit.cpp
+    message_handler.cpp
+    parcel.cpp
+    parcelhandler.cpp
 )
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME)
