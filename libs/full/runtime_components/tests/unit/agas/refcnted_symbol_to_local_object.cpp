@@ -1,4 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -92,7 +93,9 @@ void hpx_test_main(variables_map& vm)
 
         // Remove the symbolic name. This should return the final credits
         // to AGAS.
-        HPX_TEST_EQ(gid, unregister_name(hpx::launch::sync, name).get_gid());
+        HPX_TEST(unregister_name(
+            name, id_type(gid, id_type::management_type::unmanaged))
+                .get());
 
         // Flush pending reference counting operations.
         garbage_collect();

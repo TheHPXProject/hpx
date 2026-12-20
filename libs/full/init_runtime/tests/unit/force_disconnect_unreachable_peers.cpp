@@ -127,41 +127,16 @@ namespace {
             before.insert(id);
         }
 
-        // launch_connecting_locality returns only once the worker has
-        // connected, and it doesn't notice a worker that exits before that:
-        // it would wait forever. A worker that keeps running without
-        // connecting couldn't be ended either, as its handle is returned only
-        // after it connected. So the steps launch_connecting_locality takes
-        // are taken here one by one: the worker is started without waiting
-        // for it, and is listed among the workers fail_now ends while the
-        // test waits for it to connect, which is bounded. The wait used here
-        // (the one of a launch on another host) also notices a worker that
-        // exits early.
-        //
-        // Temporary: the steps are internal functions of the process
-        // component. They go once launch_connecting_locality can return the
-        // worker before it has connected.
-        process::detail::connecting_locality_launch const launch =
-            process::detail::prepare_connecting_locality(
+        // The worker is started without waiting for it to connect, and is
+        // listed among the workers fail_now ends while the test waits for it
+        // to connect, which is bounded. A worker that exits before it
+        // connected makes its locality() fail.
+        process::child worker =
+            process::launch_connecting_locality(hpx::launch::async,
                 fs::to_string(exe), {"--hpx:threads=1"}, {}, spawn_id);
-
-        // clang-format off
-        process::child worker = process::execute(hpx::find_here(),
-            process::run_exe(launch.executable),
-            process::set_args(launch.args),
-            process::set_env(launch.env),
-            process::start_in_dir(launch.directory),
-            process::throw_on_error());
-        // clang-format on
-        worker.wait();
         running_workers.push_back(&worker);
 
-        // On a thread of its own, so that the wait can be bounded. On timeout
-        // the thread that waits is abandoned: the process ends right away.
-        hpx::future<process::child> connected = hpx::async([&worker, &launch] {
-            return process::detail::wait_for_connecting_locality(
-                worker, launch.latch);
-        });
+        hpx::future<hpx::id_type> connected = worker.locality();
         if (connected.wait_for(disconnect_deadline) !=
             hpx::future_status::ready)
         {
