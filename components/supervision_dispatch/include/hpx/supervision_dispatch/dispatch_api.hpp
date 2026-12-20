@@ -130,7 +130,12 @@ namespace hpx::supervision {
     ///       without publishing event::completed, so that a runtime started
     ///       later in the same process can call init() again. Its registry
     ///       ends with the runtime, so its name is unregistered then, as by
-    ///       finalize().
+    ///       finalize(). This happens in a shutdown function of the
+    ///       runtime: to depart gracefully, call \a finalize() before
+    ///       hpx::finalize() or hpx::disconnect(), or from a pre-shutdown
+    ///       function (see hpx::register_pre_shutdown_function()). Called
+    ///       from a shutdown function, it may find the dispatcher reset
+    ///       already.
     HPX_SUPERVISION_DISPATCH_EXPORT void finalize();
 
     /// Returns whether the supervision-dispatch runtime for this locality is
