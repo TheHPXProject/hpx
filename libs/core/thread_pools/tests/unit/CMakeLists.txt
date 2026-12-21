@@ -8,6 +8,7 @@ set(tests
     bound_thread_yield
     create_background_thread
     fast_idle_cap
+    idle_background_work
     polling_role_handover
     reset_counters_concurrently
     scheduler_utilization

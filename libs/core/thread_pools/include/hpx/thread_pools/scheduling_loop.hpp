@@ -365,6 +365,7 @@ namespace hpx::threads::detail {
         // do background work in parcel layer and in agas
         background_work background(
             scheduler, num_thread, params, counters, idle_loop_count);
+        scheduler.set_has_background_work(num_thread, background.enabled());
         background.start();
 
         // a worker that leaves its scheduling loop doesn't poll anymore
