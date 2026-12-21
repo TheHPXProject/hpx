@@ -40,8 +40,10 @@ namespace hpx::components {
         template <typename Component, typename... Ts>
         struct create_named_component_at_home_action;
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         template <typename Component>
-        struct finish_named_component_action;
+        struct confirm_named_component_action;
+#endif
     }    // namespace server
 
     ///////////////////////////////////////////////////////////////////////////
@@ -63,150 +65,6 @@ namespace hpx::components {
         return hpx::async<action_type>(id, HPX_FORWARD(Ts, vs)...);
     }
 
-    namespace detail {
-
-        HPX_CXX_EXPORT template <typename Component, typename... Ts>
-        future<hpx::id_type> create_named_async(
-            hpx::id_type const& target, hpx::id_type const& caller, Ts&&... vs)
-        {
-            static_assert(
-                traits::component_supports_migration<Component>::call(),
-                "create_named_async requires a component that supports "
-                "migration");
-
-            if (!naming::is_locality(target))
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "components::create_named_async",
-                    "The id passed as the first argument is not representing "
-                    "a locality");
-            }
-
-            // A new id from this locality's range carries the initial credits
-            // (see primary_namespace::allocate). They stay here and end up in the
-            // returned id_type, which then owns the lifetime of the instance.
-            naming::gid_type id = hpx::detail::get_next_id();
-
-            // The same marks migration_support::get_base_gid puts on the id of a
-            // locally created instance: resolve it through AGAS every time, as
-            // the object may move.
-            naming::detail::set_dont_store_in_cache(id);
-            naming::detail::set_is_migratable(id);
-
-            // The target gets the id without credits: it must not own a reference
-            // to the instance it hosts, or the instance would never be released.
-            naming::gid_type target_id = id;
-            naming::detail::strip_credits_from_gid(target_id);
-
-            using action_type = server::create_named_component_action<Component,
-                std::decay_t<Ts>...>;
-
-            // Confirmation can suspend: don't block the thread delivering a reply.
-            return hpx::async<action_type>(
-                target, target_id, caller, HPX_FORWARD(Ts, vs)...)
-                .then(hpx::launch::async,
-                    [id, target, target_id](
-                        future<naming::address>&& f) mutable -> hpx::id_type {
-                        using finish_action =
-                            server::finish_named_component_action<Component>;
-                        auto const discard = [&]() noexcept {
-                            hpx::detail::try_catch_exception_ptr(
-                                [&]() {
-                                    hpx::async<finish_action>(
-                                        target, target_id, false)
-                                        .get();
-                                },
-                                [](std::exception_ptr const&) {});
-                        };
-
-                        naming::address addr;
-                        hpx::detail::try_catch_exception_ptr(
-                            [&]() { addr = f.get(); },
-                            [&](std::exception_ptr const& e) {
-                                discard();
-                                std::rethrow_exception(e);
-                            });
-
-                        // The object's host is the target, not this locality:
-                        // AGAS deletes the object there once its last
-                        // reference is gone. bind_gid_local would record the
-                        // locality named by the id (this one) as the host.
-                        // Binding may throw as well as fail (e.g. if the
-                        // binding table can't grow), both have to delete the
-                        // instance.
-                        bool bound = false;
-                        hpx::detail::try_catch_exception_ptr(
-                            [&]() {
-                                bound = agas::bind(launch::sync,
-                                    naming::detail::get_stripped_gid(id), addr,
-                                    addr.locality_);
-                            },
-                            [&](std::exception_ptr const& e) {
-                                discard();
-                                std::rethrow_exception(e);
-                            });
-
-                        if (!bound)
-                        {
-                            discard();
-                            HPX_THROW_EXCEPTION(
-                                hpx::error::duplicate_component_address,
-                                "components::create_named_async",
-                                "failed to bind id: {} to locality: {}", id,
-                                agas::get_locality_id());
-                        }
-
-                        // Like get_base_gid_dynamic: the credits handed out have
-                        // to be treated as split off, so that returning them goes
-                        // through AGAS and releases the instance there.
-                        naming::detail::set_credit_split_mask_for_gid(id);
-
-                        // The id is bound now: if the managed id can't be created
-                        // (it allocates), its credits are given back instead,
-                        // which unbinds the id and deletes the instance, as
-                        // releasing its last reference would. A failure to give
-                        // them back is not reported, the original error is.
-                        hpx::id_type result;
-                        try
-                        {
-                            result = hpx::id_type(
-                                id, hpx::id_type::management_type::managed);
-                            if (!hpx::async<finish_action>(
-                                    target, target_id, true)
-                                    .get())
-                            {
-                                result.make_unmanaged();
-                                agas::unbind(launch::sync,
-                                    naming::detail::get_stripped_gid(id));
-                                HPX_THROW_EXCEPTION(
-                                    hpx::error::locality_was_disconnected,
-                                    "components::create_named_async",
-                                    "a locality owning the pending component "
-                                    "was disconnected before binding "
-                                    "completed");
-                            }
-                            return result;
-                        }
-                        catch (...)
-                        {
-                            if (!result)
-                            {
-                                hpx::detail::try_catch_exception_ptr(
-                                    [&]() {
-                                        agas::decref(
-                                            naming::detail::get_stripped_gid(
-                                                id),
-                                            naming::detail::get_credit_from_gid(
-                                                id));
-                                    },
-                                    [](std::exception_ptr const&) {});
-                            }
-                            throw;
-                        }
-                    });
-        }
-    }    // namespace detail
-
     ///////////////////////////////////////////////////////////////////////////
     /// Asynchronously create a new instance of a migratable component on the
     /// locality \a target, with this locality as its home.
@@ -224,11 +82,11 @@ namespace hpx::components {
     ///     instance,
     ///  2. create the instance on \a target under that id, without binding it
     ///     there (create_named_component_action),
-    ///  3. bind the id here to the address the target returned,
-    ///  4. confirm binding on \a target, releasing its pending ownership.
+    ///  3. bind the id here to the address the target returned.
     ///
-    /// With forced-disconnection support enabled, loss of the home or caller
-    /// before confirmation cancels creation and releases the target instance.
+    /// With HPX_WITH_FORCE_DISCONNECT and networking, the target deletes the
+    /// object if it takes this locality for lost before the id is bound, so
+    /// the binding is confirmed to the target afterwards.
     ///
     /// Only migratable components can be created this way: they are always
     /// plain (non-managed) components, whose id is assigned on creation
@@ -238,9 +96,171 @@ namespace hpx::components {
     future<hpx::id_type> create_named_async(
         hpx::id_type const& target, Ts&&... vs)
     {
-        return detail::create_named_async<Component>(target,
-            naming::get_id_from_locality_id(agas::get_locality_id()),
-            HPX_FORWARD(Ts, vs)...);
+        static_assert(traits::component_supports_migration<Component>::call(),
+            "create_named_async requires a component that supports migration");
+
+        if (!naming::is_locality(target))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "components::create_named_async",
+                "The id passed as the first argument is not representing "
+                "a locality");
+        }
+
+        // A new id from this locality's range carries the initial credits
+        // (see primary_namespace::allocate). They stay here and end up in the
+        // returned id_type, which then owns the lifetime of the instance.
+        naming::gid_type id = hpx::detail::get_next_id();
+
+        // The same marks migration_support::get_base_gid puts on the id of a
+        // locally created instance: resolve it through AGAS every time, as
+        // the object may move.
+        naming::detail::set_dont_store_in_cache(id);
+        naming::detail::set_is_migratable(id);
+
+        // The target gets the id without credits: it must not own a reference
+        // to the instance it hosts, or the instance would never be released.
+        naming::gid_type target_id = id;
+        naming::detail::strip_credits_from_gid(target_id);
+
+        using action_type = server::create_named_component_action<Component,
+            std::decay_t<Ts>...>;
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Confirming the binding to the target waits for its reply: don't
+        // block the thread delivering the result.
+        auto const policy = hpx::launch::async;
+#else
+        // The id is bound in this locality's primary namespace, a local call,
+        // so the continuation can run on the thread delivering the result.
+        auto const policy = hpx::launch::sync;
+#endif
+        return hpx::async<action_type>(
+            target, target_id, HPX_FORWARD(Ts, vs)...)
+            .then(policy,
+                [id, target, target_id](
+                    future<naming::address>&& f) mutable -> hpx::id_type {
+                    // If the creation failed, the id was never bound anywhere
+                    // and nothing has to be undone: the exception propagates
+                    // and the id is simply not used again.
+                    naming::address const addr = f.get();
+
+                    // Don't leave an instance behind that nobody can reach
+                    // if binding its id fails: delete it on its host. A
+                    // failure to delete it (e.g. the target is gone already)
+                    // is not reported, the failure to bind is.
+                    auto const discard = [&]() noexcept {
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() { agas::destroy_component(id, addr); },
+                            [](std::exception_ptr const&) {});
+                    };
+
+                    // The object's host is the target, not this locality:
+                    // AGAS deletes the object there once its last
+                    // reference is gone. bind_gid_local would record the
+                    // locality named by the id (this one) as the host.
+                    // Binding may throw as well as fail (e.g. if the
+                    // binding table can't grow), both have to delete the
+                    // instance.
+                    bool bound = false;
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() {
+                            bound = agas::bind(launch::sync,
+                                naming::detail::get_stripped_gid(id), addr,
+                                addr.locality_);
+                        },
+                        [&](std::exception_ptr const& e) {
+                            discard();
+                            std::rethrow_exception(e);
+                        });
+
+                    if (!bound)
+                    {
+                        discard();
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::duplicate_component_address,
+                            "components::create_named_async",
+                            "failed to bind id: {} to locality: {}", id,
+                            agas::get_locality_id());
+                    }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                    // The target keeps the object pending until it knows the
+                    // id is bound (it deletes the object if it takes this
+                    // locality for lost before). If the target deleted it
+                    // already, the binding has to go again. If the
+                    // confirmation fails, the object may still be pending:
+                    // delete it.
+                    if (naming::get_locality_id_from_gid(addr.locality_) !=
+                        agas::get_locality_id())
+                    {
+                        using confirm_action =
+                            server::confirm_named_component_action<Component>;
+
+                        auto const unbind = [&]() noexcept {
+                            hpx::detail::try_catch_exception_ptr(
+                                [&]() {
+                                    agas::unbind(launch::sync,
+                                        naming::detail::get_stripped_gid(id));
+                                },
+                                [](std::exception_ptr const&) {});
+                        };
+
+                        bool confirmed = false;
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() {
+                                confirmed = hpx::async<confirm_action>(
+                                    target, target_id)
+                                                .get();
+                            },
+                            [&](std::exception_ptr const& e) {
+                                discard();
+                                unbind();
+                                std::rethrow_exception(e);
+                            });
+
+                        if (!confirmed)
+                        {
+                            unbind();
+                            HPX_THROW_EXCEPTION(
+                                hpx::error::locality_was_disconnected,
+                                "components::create_named_async",
+                                "the target deleted the object, it took this "
+                                "locality for lost before the id was bound");
+                        }
+                    }
+#else
+                    HPX_UNUSED(target);
+                    HPX_UNUSED(target_id);
+#endif
+
+                    // Like get_base_gid_dynamic: the credits handed out have
+                    // to be treated as split off, so that returning them goes
+                    // through AGAS and releases the instance there.
+                    naming::detail::set_credit_split_mask_for_gid(id);
+
+                    // The id is bound now: if the managed id can't be created
+                    // (it allocates), its credits are given back instead,
+                    // which unbinds the id and deletes the instance, as
+                    // releasing its last reference would. A failure to give
+                    // them back is not reported, the original error is.
+                    try
+                    {
+                        return hpx::id_type(
+                            id, hpx::id_type::management_type::managed);
+                    }
+                    catch (...)
+                    {
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() {
+                                agas::decref(
+                                    naming::detail::get_stripped_gid(id),
+                                    naming::detail::get_credit_from_gid(id));
+                            },
+                            [](std::exception_ptr const&) {});
+                        throw;
+                    }
+                });
     }
 
     HPX_CXX_EXPORT template <typename Component, typename... Ts>

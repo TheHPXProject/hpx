@@ -194,8 +194,9 @@ void test_committed_component(
 int test_already_lost(hpx::id_type const& caller, hpx::id_type const& home,
     hpx::id_type const& target)
 {
+    // the home watches the caller
     auto const caller_id = hpx::naming::get_locality_id_from_id(caller);
-    lose_locality_action()(target, caller_id);
+    lose_locality_action()(home, caller_id);
     hpx::future<hpx::id_type> creation = hpx::async<create_on_caller_action>(
         caller, home, target, hpx::id_type{}, false);
     bool const ready = creation.wait_for(std::chrono::seconds(10)) ==
@@ -216,7 +217,7 @@ int test_already_lost(hpx::id_type const& caller, hpx::id_type const& home,
         HPX_TEST(failed);
     }
     wait_for_instances(target, 0);
-    rejoin_locality_action()(target, caller_id);
+    rejoin_locality_action()(home, caller_id);
     std::cout << "Already-lost caller was rejected before creation.\n";
     return hpx::util::report_errors();
 }
@@ -225,8 +226,11 @@ HPX_PLAIN_ACTION(test_already_lost, test_already_lost_action)
 int test_loss(hpx::id_type const& caller, hpx::id_type const& home,
     hpx::id_type const& target, bool lose_caller, bool rejoin_before_release)
 {
+    // The home watches the caller, the target watches the home. A lost home
+    // is also lost the other way round: the home takes the target for lost.
     auto const lost =
         hpx::naming::get_locality_id_from_id(lose_caller ? caller : home);
+    auto const watcher = lose_caller ? home : target;
     auto const target_id = hpx::naming::get_locality_id_from_id(target);
     prepare_constructor_action()(target);
     hpx::distributed::promise<bool> started;
@@ -243,12 +247,12 @@ int test_loss(hpx::id_type const& caller, hpx::id_type const& home,
         HPX_TEST_EQ(get_instances_action()(target), 1);
         std::cout << "Constructor suspended; losing "
                   << (lose_caller ? "caller" : "home") << " " << lost << ".\n";
-        lose_locality_action()(target, lost);
+        lose_locality_action()(watcher, lost);
         if (!lose_caller)
             lose_locality_action()(home, target_id);
         if (rejoin_before_release)
         {
-            rejoin_locality_action()(target, lost);
+            rejoin_locality_action()(watcher, lost);
             if (!lose_caller)
                 rejoin_locality_action()(home, target_id);
             std::cout << "Locality rejoined before the constructor resumed.\n";
@@ -279,7 +283,7 @@ int test_loss(hpx::id_type const& caller, hpx::id_type const& home,
               << " (expected 0).\n";
     if (!rejoin_before_release || !entered)
     {
-        rejoin_locality_action()(target, lost);
+        rejoin_locality_action()(watcher, lost);
         if (!lose_caller)
             rejoin_locality_action()(home, target_id);
     }

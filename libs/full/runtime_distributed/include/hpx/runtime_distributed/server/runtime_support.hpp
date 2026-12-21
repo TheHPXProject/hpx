@@ -64,18 +64,28 @@ namespace hpx::components::server {
     private:
         using plugin_map_mutex_type = hpx::spinlock;
 
-        struct named_component_creation;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Watches a locality for being lost while a named object is created
+        // (see create_named_component and create_named_component_at_home)
+        struct locality_watch;
 
-        HPX_EXPORT static std::shared_ptr<named_component_creation>
-        start_named_component(
-            naming::gid_type const& id, hpx::id_type const& caller);
+        // A named object created here whose id its home hasn't bound yet
+        // (see create_named_component)
+        struct pending_named_component;
 
-        HPX_EXPORT static naming::address remember_named_component(
-            std::shared_ptr<named_component_creation> const& creation,
-            naming::address const& address);
+        static std::shared_ptr<pending_named_component> start_named_component(
+            naming::gid_type const& id);
+        static naming::address add_named_component(
+            std::shared_ptr<pending_named_component> const& pending,
+            naming::address const& addr);
+        static void abort_named_component(
+            std::shared_ptr<pending_named_component> const& pending) noexcept;
 
-        HPX_EXPORT static bool finish_named_component_impl(
-            naming::gid_type const& id, bool commit);
+        static std::shared_ptr<locality_watch> watch_locality(
+            hpx::id_type const& locality);
+        [[nodiscard]] static bool was_lost(
+            std::shared_ptr<locality_watch> const& watch);
+#endif
 
         struct plugin_factory
         {
@@ -169,7 +179,7 @@ namespace hpx::components::server {
         /// address (see named_target_distribution_policy).
         template <typename Component, typename... Ts>
         naming::address create_named_component(
-            naming::gid_type const& id, hpx::id_type const& caller, Ts... vs);
+            naming::gid_type const& id, Ts... vs);
 
         /// \brief Creates a new object on \a target, named by this locality
         ///
@@ -177,16 +187,23 @@ namespace hpx::components::server {
         /// has the object created on \a target and binds the id here (see
         /// components::create_named_async). Used when the locality creating
         /// the object is not the one that should manage its name.
+        ///
+        /// \a caller is the locality the object is created for: it gets the
+        /// object's id, which owns the object from then on.
         template <typename Component, typename... Ts>
         hpx::future<hpx::id_type> create_named_component_at_home(
             hpx::id_type const& target, hpx::id_type const& caller, Ts... vs);
 
-        /// \brief Complete or discard a pending named component.
-        template <typename Component>
-        bool finish_named_component(naming::gid_type const& id, bool commit)
-        {
-            return finish_named_component_impl(id, commit);
-        }
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        /// \brief Confirms that the home of a named object created here has
+        ///        bound its id
+        ///
+        /// Until then the object is pending: it is deleted if its home is
+        /// lost, as nobody could reach or release it otherwise. Returns false
+        /// if the object was deleted already, the home then has to unbind
+        /// the id again.
+        bool confirm_named_component(naming::gid_type const& id);
+#endif
 
         /// \brief Gracefully shutdown this runtime system instance
         void shutdown(double timeout, hpx::id_type const& respond_to,
@@ -901,7 +918,7 @@ namespace hpx::components::server {
 #if defined(HPX_COMPUTE_DEVICE_CODE)
     template <typename Component, typename... Ts>
     naming::address runtime_support::create_named_component(
-        naming::gid_type const&, hpx::id_type const&, Ts...)
+        naming::gid_type const&, Ts...)
     {
         HPX_ASSERT(false);
         return {};
@@ -909,7 +926,7 @@ namespace hpx::components::server {
 #else
     template <typename Component, typename... Ts>
     naming::address runtime_support::create_named_component(
-        naming::gid_type const& id, hpx::id_type const& caller, Ts... vs)
+        naming::gid_type const& id, Ts... vs)
     {
         static_assert(Component::supports_migration(),
             "a named object must support migration: its name is managed by "
@@ -918,7 +935,10 @@ namespace hpx::components::server {
         using wrapping_type = Component::wrapping_type;
         typename wrapping_type::derived_type* new_instance = nullptr;
 
-        auto creation = start_named_component(id, caller);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Keep the object pending until its home has bound its id: if the
+        // home is lost before, nobody else could delete it.
+        auto const pending = start_named_component(id);
         naming::gid_type created;
         try
         {
@@ -927,9 +947,15 @@ namespace hpx::components::server {
         }
         catch (...)
         {
-            finish_named_component_impl(id, false);
+            abort_named_component(pending);
             throw;
         }
+#else
+        // Note, Ts can't be (non-const) references, and parameters are moved
+        // to allow for move-only constructor argument types.
+        naming::gid_type const created = create_migrated<wrapping_type>(
+            id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(vs)...);
+#endif
 
         // create_migrated either returns the given id or throws
         HPX_ASSERT(created == id && new_instance != nullptr);
@@ -943,8 +969,12 @@ namespace hpx::components::server {
                 typename Component::wrapped_type>()),
             naming::get_locality_id_from_gid(id));
 
-        return remember_named_component(
-            creation, new_instance->get_current_address());
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        return add_named_component(
+            pending, new_instance->get_current_address());
+#else
+        return new_instance->get_current_address();
+#endif
     }
 #endif
 
@@ -965,8 +995,36 @@ namespace hpx::components::server {
     hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
         hpx::id_type const& target, hpx::id_type const& caller, Ts... vs)
     {
-        return components::detail::create_named_async<Component>(
-            target, caller, HPX_MOVE(vs)...);
+        // The returned future is sent back to the caller once it is ready,
+        // together with the credits of the new id: the caller's id_type then
+        // owns the object, this locality keeps none of its references.
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // If the caller is lost before it gets the id, nobody would release
+        // the object: drop the id here instead, which deletes the object.
+        auto watch = watch_locality(caller);
+        return components::create_named_async<Component>(
+            target, HPX_MOVE(vs)...)
+            .then(hpx::launch::sync,
+                [watch = HPX_MOVE(watch)](
+                    hpx::future<hpx::id_type>&& f) -> hpx::id_type {
+                    bool const lost = was_lost(watch);
+                    hpx::id_type id = f.get();
+                    if (lost)
+                    {
+                        id = hpx::invalid_id;
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::locality_was_disconnected,
+                            "runtime_support::create_named_component_at_home",
+                            "the locality the object was created for was "
+                            "lost");
+                    }
+                    return id;
+                });
+#else
+        HPX_UNUSED(caller);
+        return components::create_named_async<Component>(
+            target, HPX_MOVE(vs)...);
+#endif
     }
 #endif
 }    // namespace hpx::components::server
@@ -1130,8 +1188,7 @@ namespace hpx::components::server {
     HPX_CXX_EXPORT template <typename Component, typename... Ts>
     struct create_named_component_action
       : ::hpx::actions::action<naming::address (runtime_support::*)(
-                                   naming::gid_type const&, hpx::id_type const&,
-                                   Ts...),
+                                   naming::gid_type const&, Ts...),
             &runtime_support::create_named_component<Component, Ts...>,
             create_named_component_action<Component, Ts...>>
     {
@@ -1149,14 +1206,18 @@ namespace hpx::components::server {
     {
     };
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // Confirms to the target of a named_target_distribution_policy that the
+    // home has bound the id of the object (see confirm_named_component)
     HPX_CXX_EXPORT template <typename Component>
-    struct finish_named_component_action
+    struct confirm_named_component_action
       : ::hpx::actions::action<bool (runtime_support::*)(
-                                   naming::gid_type const&, bool),
-            &runtime_support::finish_named_component<Component>,
-            finish_named_component_action<Component>>
+                                   naming::gid_type const&),
+            &runtime_support::confirm_named_component,
+            confirm_named_component_action<Component>>
     {
     };
+#endif
 }    // namespace hpx::components::server
 
 ///////////////////////////////////////////////////////////////////////////
