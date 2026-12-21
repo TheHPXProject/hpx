@@ -111,6 +111,9 @@ int main(int argc, char* argv[])
             ::close(self_fd);
             waiting_child c = start_waiting(exe);
             auto copy = *c.child;
+            c.child.reset();
+            HPX_TEST_EQ(copy.handle.use_count(), 1);
+            HPX_TEST_EQ(copy.handle->signal(copy.pid, 0), 0);
             c.release.reset();
             int status;
             pid_t reaped;
