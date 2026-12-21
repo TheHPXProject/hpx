@@ -428,9 +428,9 @@ namespace hpx::supervision::server {
         // localities at the same time. An observer gets the notification
         // after that of the current state register_observer() sent it, and
         // after an outstanding heartbeat for its locality. If `notification`
-        // is a heartbeat itself, the observers that would have to wait are
-        // skipped instead, as are those on a locality with any other
-        // outstanding event of `target`.
+        // is a heartbeat itself, all observers on a locality are skipped
+        // instead if one of them would have to wait, or if any other event of
+        // `target` is outstanding there.
         std::vector<hpx::future<void>> fire_events(hpx::id_type const& target,
             lifecycle_event_notification const& notification,
             delivery_mode mode);

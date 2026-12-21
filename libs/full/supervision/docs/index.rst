@@ -114,11 +114,17 @@ Registering observers
     gap in the sequence numbers. A callback that handles a heartbeat must not
     call ``publish_event`` for the same target and wait for it: that event is
     delivered to the observers on the callback's locality only after the
-    callback has returned. It can use ``publish_event_no_notify`` instead.
+    callback has returned. The same holds for a callback that handles the
+    state the target had when the observer was registered. If the observers
+    have to be notified, publish the event once the callback has returned. If
+    they don't, and the target lives on the callback's locality, the callback
+    can use ``publish_event_no_notify``, which notifies nobody and is available
+    on the target's locality only.
 
     Events that are published for one target at the same time, by different
-    threads, may reach an observer in any order. Their sequence numbers tell
-    the order in which they were applied.
+    threads, may reach an observer in any order. Their epochs and sequence
+    numbers tell the order in which they were applied: compare the epochs
+    first, as the sequence numbers start again with each new epoch.
 
     A failed send is told apart from an exception thrown by ``callback`` by
     the locality the error was raised on: an exception thrown by a remote

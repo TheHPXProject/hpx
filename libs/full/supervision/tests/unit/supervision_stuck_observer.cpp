@@ -158,10 +158,14 @@ struct observers
     hpx::id_type healthy;
     event_recorder recorder;
 
-    explicit observers(hpx::id_type const& remote)
+    explicit observers(hpx::id_type const& remote, bool const replay = false)
     {
-        // No event was published yet, so registering the observers doesn't
-        // notify them.
+        // Registering the observers notifies them of the target's current
+        // state, but only if an event was published already.
+        if (replay)
+        {
+            hpx::supervision::publish_event(target, event::started, 1);
+        }
         stuck = register_stuck_observer_action()(remote, here, target);
         healthy = hpx::supervision::register_observer(
             target, [this](lifecycle_event_notification const& n) {
@@ -262,6 +266,30 @@ void test_publish_event(hpx::id_type const& remote)
     hpx::supervision::remove_target(o.target);
 }
 
+// Heartbeats skip a locality as well if one of its observers is still busy
+// with the target's current state, which it got when it was registered.
+void test_replay(hpx::id_type const& remote)
+{
+    observers o(remote, true);
+
+    HPX_TEST(
+        wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
+    HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 1; }));
+
+    publish_heartbeats(o, 3);
+    HPX_TEST_EQ(
+        stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
+    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(1));
+
+    release_action()(remote);
+    hpx::supervision::publish_event(o.target, event::completed, 1);
+    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(2));
+    HPX_TEST(stuck_observer_completed_action()(remote));
+    HPX_TEST(stuck_observer_in_order_action()(remote));
+
+    hpx::supervision::remove_target(o.target);
+}
+
 // The first event of a target notifies the activity observers. A heartbeat
 // doesn't wait for them either.
 void test_activity_observer()
@@ -285,9 +313,10 @@ void test_activity_observer()
                 return true;
             }
             state->called.store(true, std::memory_order_relaxed);
-            wait_until([&] {
+            // If this times out, the check below proves nothing.
+            HPX_TEST(wait_until([&] {
                 return state->may_return.load(std::memory_order_relaxed);
-            });
+            }));
             return true;
         });
 
@@ -316,6 +345,7 @@ int hpx_main()
     {
         HPX_SUPERVISION_TEST_RUN(test_heartbeat, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_publish_event, remotes[0]);
+        HPX_SUPERVISION_TEST_RUN(test_replay, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_activity_observer);
     }
     return hpx::finalize();
