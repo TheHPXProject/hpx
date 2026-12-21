@@ -62,6 +62,11 @@ inputs:
     description: "Collect core dumps and debug logs on failure"
     required: false
     default: "true"
+  hang-backtraces:
+    # see .github/ci-scripts/hang_backtraces.sh
+    description: "Linux: backtraces of tests about to time out (installs gdb)"
+    required: false
+    default: "true"
 
 runs:
   using: "composite"
@@ -157,6 +162,30 @@ runs:
           ninja -j1 -k 0 "${targets[@]}"
         fi
 
+    # gdb for the backtraces of a test that is about to time out, see the
+    # next step. Neither the CI images nor the runners have it. Not having it
+    # isn't an error, there are just no backtraces then.
+    - name: Install gdb
+      if: >-
+        inputs.run-tests == 'true' && inputs.hang-backtraces == 'true' &&
+        runner.os == 'Linux'
+      shell: bash
+      run: |
+        if command -v gdb > /dev/null || ! command -v apt-get > /dev/null; then
+          exit 0
+        fi
+        sudo=
+        if [ "$(id -u)" != 0 ]; then
+          sudo="sudo -n"
+        fi
+        if ! { $sudo apt-get -qq update &&
+               $sudo env DEBIAN_FRONTEND=noninteractive \
+                 apt-get -qq install -y --no-install-recommends gdb; } \
+             > /dev/null; then
+          echo "::notice::Could not install gdb, a test that times out" \
+            "leaves no backtraces"
+        fi
+
     - name: Run ctest
       if: inputs.run-tests == 'true'
       shell: bash
@@ -211,7 +240,39 @@ runs:
         fi
 
         ulimit -c unlimited
-        ctest "${ctest_args[@]}"
+
+        # CTest kills a test that times out without saying where it was.
+        # Write the backtraces of the test processes shortly before that
+        # (20 seconds before the timeout, as gdb needs a while to attach).
+        # They go to the uploaded test artifacts and into this log.
+        backtraces="${{ inputs.artifact-job-name }}/hang-backtraces"
+        watchdog=
+        if [ "${{ inputs.hang-backtraces }}" = "true" ] &&
+           [ "$(uname -s)" = "Linux" ] && command -v gdb > /dev/null; then
+          limit=$(( ${{ inputs.ctest-timeout }} - 20 ))
+          if [ "$limit" -lt 10 ]; then
+            limit=10
+          fi
+          bash "$GITHUB_WORKSPACE/.github/ci-scripts/hang_backtraces.sh" \
+            bin "$limit" "$backtraces" &
+          watchdog=$!
+        fi
+
+        result=0
+        ctest "${ctest_args[@]}" || result=$?
+
+        if [ -n "$watchdog" ]; then
+          kill "$watchdog" 2> /dev/null || true
+          wait "$watchdog" 2> /dev/null || true
+          for file in "$backtraces"/backtrace_*.txt; do
+            if [ -f "$file" ]; then
+              echo "::group::${file##*/}"
+              cat "$file"
+              echo "::endgroup::"
+            fi
+          done
+        fi
+        exit "$result"
 
     - name: Collect test artifacts
       if: always() && inputs.upload-artifacts == 'true' && inputs.run-tests == 'true'
