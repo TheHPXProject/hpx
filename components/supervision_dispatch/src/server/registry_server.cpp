@@ -529,14 +529,13 @@ namespace hpx::supervision::server {
                 // establish peer_locality's initial started state (see the
                 // registered observer callback in register_observers() above).
                 //
-                // Query peer_locality's own current shadow state here - not
-                // peer_locality's unrelated per-target state - since that is
-                // what publish_event() below is about to mutate. A freshly
-                // joined peer_locality always reports "unknown"/epoch 0, which
-                // would otherwise make this always seed at epoch 0 regardless
-                // of what state peer_locality's shared shadow is actually in
-                // (e.g. still "failed" from a previous, not yet evicted, peer
-                // occupying the same shadow).
+                // Query the local shadow state of peer_locality here, since
+                // that is what the local publish_event() below is about to
+                // mutate. A freshly joined peer_locality always reports
+                // "unknown"/epoch 0 in the local shadow, which would otherwise
+                // make this always seed at epoch 0 regardless of what state
+                // the local shadow is actually in (e.g. still "failed" from a
+                // previous, not yet evicted, peer occupying the same shadow).
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     auto const local_state =
@@ -603,9 +602,11 @@ namespace hpx::supervision::server {
 
                     if (need_publish_started)
                     {
+                        // Publish locally: this seeds the local shadow of the
+                        // peer. The peer's own record of itself belongs to the
+                        // peer and uses its own epoch numbering.
                         hpx::error_code ec1(hpx::throwmode::lightweight);
-                        hpx::supervision::publish_event(hpx::launch::sync,
-                            peer_locality, peer_locality,
+                        hpx::supervision::publish_event(peer_locality,
                             hpx::supervision::event::started, seed_epoch, ec1);
                     }
                 }
