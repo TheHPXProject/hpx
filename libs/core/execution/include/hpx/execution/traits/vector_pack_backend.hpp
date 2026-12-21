@@ -154,8 +154,32 @@ namespace hpx::parallel::traits {
     //       bool and long double) as packs.
     //   template <typename T> static constexpr bool stores_value_type: packs
     //       of T are stored to ranges of T.
+    //
+    // and may have this one:
+    //
+    //   static constexpr bool fills_with_memset: whether fill and fill_n use
+    //       memset instead of packs for values whose bytes are all the same
+    //       (true if missing). False for a backend whose packs reach the
+    //       memory in a faster way than the processor (an accelerator's).
     HPX_CXX_CORE_EXPORT template <typename Backend>
     struct datapar_backend_traits;
+
+    // Whether fill and fill_n use memset with Backend where it can store the
+    // value (see datapar_backend_traits).
+    HPX_CXX_CORE_EXPORT template <typename Backend>
+    constexpr bool datapar_fills_with_memset() noexcept
+    {
+        if constexpr (requires {
+                          datapar_backend_traits<Backend>::fills_with_memset;
+                      })
+        {
+            return datapar_backend_traits<Backend>::fills_with_memset;
+        }
+        else
+        {
+            return true;
+        }
+    }
 
     namespace detail {
 

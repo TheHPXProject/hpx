@@ -181,7 +181,8 @@ namespace hpx::parallel::detail {
     // the others where datapar_fill_applies accepts the call and the size of
     // the range is known, with datapar_kernel_policy_t<ExPolicy> and the
     // value converted to the element type. memset goes first, where it can
-    // store the value.
+    // store the value and the policy's backend doesn't ask for its packs
+    // instead (see traits::datapar_backend_traits).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename T>
         requires(
@@ -200,9 +201,13 @@ namespace hpx::parallel::detail {
         }
 
         // memset where it can store the value (see fill_memset)
-        if (fill_memset(first, last, value))
+        if constexpr (traits::datapar_fills_with_memset<
+                          traits::policy_datapar_backend_t<ExPolicy>>())
         {
-            return std::ranges::next(first, last);
+            if (fill_memset(first, last, value))
+            {
+                return std::ranges::next(first, last);
+            }
         }
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
@@ -234,10 +239,14 @@ namespace hpx::parallel::detail {
         }
 
         // memset where it can store the value (see fill_n_memset)
-        if (fill_n_memset(first, count, value))
+        if constexpr (traits::datapar_fills_with_memset<
+                          traits::policy_datapar_backend_t<ExPolicy>>())
         {
-            return std::next(
-                first, static_cast<std::iter_difference_t<Iter>>(count));
+            if (fill_n_memset(first, count, value))
+            {
+                return std::next(
+                    first, static_cast<std::iter_difference_t<Iter>>(count));
+            }
         }
 
         if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)

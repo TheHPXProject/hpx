@@ -47,6 +47,7 @@ struct hpx::parallel::traits::datapar_backend_traits<one_lane_backend>
     static constexpr bool has_fast_pack_operations = false;
     static constexpr bool has_fast_interleave = false;
     static constexpr bool has_bitonic_network = false;
+    static constexpr bool fills_with_memset = false;
 
     // (no packs of double)
     template <typename T>
@@ -275,6 +276,12 @@ void test_modifying(ExPolicy const& policy, std::size_t count, Wrap wrap)
     HPX_TEST_EQ(std::size_t(std::count(b.begin(), b.end(), T(3))), count);
     hpx::fill_n(policy, b.begin(), count, T(4));
     HPX_TEST_EQ(std::size_t(std::count(b.begin(), b.end(), T(4))), count);
+    // (memset can store zeros)
+    hpx::fill(policy, b.begin(), b.end(), T(0));
+    HPX_TEST_EQ(std::size_t(std::count(b.begin(), b.end(), T(0))), count);
+    std::fill(b.begin(), b.end(), T(1));
+    hpx::fill_n(policy, b.begin(), count, T(0));
+    HPX_TEST_EQ(std::size_t(std::count(b.begin(), b.end(), T(0))), count);
     hpx::generate(policy, b.begin(), b.end(), generate_value<T>{T(6)});
     HPX_TEST_EQ(std::size_t(std::count(b.begin(), b.end(), T(6))), count);
 

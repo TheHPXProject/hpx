@@ -16,11 +16,16 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/tuple.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <iterator>
+#include <numeric>
 #include <type_traits>
+#include <utility>
 
 // the std::experimental::simd based backends (std, emulation, SVE) and the
 // C++26 std::simd backend; EVE maps the packs to its own types
@@ -90,6 +95,7 @@ namespace backend_traits_test {
 #else
     static_assert(configured::has_fast_pack_operations);
 #endif
+    static_assert(traits::datapar_fills_with_memset<default_backend>());
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
     defined(HPX_HAVE_DATAPAR_STD_SIMD)
     static_assert(!configured::has_fast_interleave);
@@ -170,6 +176,7 @@ namespace backend_pack_type_test {
                 traits::vector_pack_type_t<float, 4>>>);
 
     // a backend from outside HPX brings its own packs, for tuples as well
+    static_assert(traits::datapar_fills_with_memset<outside_backend>());
     static_assert(std::is_same_v<
         traits::vector_pack_type_t<float, 0, void, outside_backend>,
         std::array<float, 8>>);
@@ -289,6 +296,83 @@ void test_mask_bits()
     }
 }
 
+// The libraries of the backends see the function objects of the standard
+// library for the operations known to do the same.
+namespace pack_reduction_test {
+
+    namespace detail = hpx::parallel::detail;
+
+    template <typename T, typename Reduce>
+    using reduction_t =
+        decltype(hpx::parallel::traits::detail::pack_reduction<T>(
+            std::declval<Reduce>()));
+
+    static_assert(
+        std::is_same_v<reduction_t<float, detail::plus>, std::plus<>>);
+    static_assert(
+        std::is_same_v<reduction_t<float, std::plus<float>>, std::plus<>>);
+    static_assert(std::is_same_v<reduction_t<float, std::plus<>>, std::plus<>>);
+    static_assert(std::is_same_v<reduction_t<int, detail::multiplies>,
+        std::multiplies<>>);
+    static_assert(
+        std::is_same_v<reduction_t<int, std::bit_or<int>>, std::bit_or<>>);
+
+    // converts the values first
+    static_assert(
+        std::is_same_v<reduction_t<float, std::plus<int>>, std::plus<int>>);
+
+    struct unknown
+    {
+        template <typename V>
+        V operator()(V const& a, V const& b) const
+        {
+            return V(a + b);
+        }
+    };
+    static_assert(std::is_same_v<reduction_t<float, unknown>, unknown>);
+}    // namespace pack_reduction_test
+
+template <typename T, std::size_t N, typename Reduce>
+void test_reduce(Reduce r)
+{
+    namespace traits = hpx::parallel::traits;
+    using V = traits::vector_pack_type_t<T, N>;
+    constexpr std::size_t lanes = traits::vector_pack_size_v<V>;
+
+    // (small values: floating point sums and products are exact)
+    T values[lanes];
+    std::generate(std::begin(values), std::end(values),
+        [i = 0]() mutable { return static_cast<T>(i++ % 7 == 3 ? 2 : 1); });
+    T const expected = std::accumulate(std::begin(values) + 1, std::end(values),
+        values[0], [&](T a, T b) { return static_cast<T>(r(a, b)); });
+
+    T const* first = values;
+    V const v = traits::vector_pack_load<V, T>::unaligned(first);
+    HPX_TEST_EQ(traits::reduce(r, v), expected);
+}
+
+template <typename T>
+void test_reduce_type()
+{
+    auto const test = [](auto r) {
+        test_reduce<T, 0>(r);
+        test_reduce<T, 4>(r);
+        test_reduce<T, 8>(r);
+    };
+    test(hpx::parallel::detail::plus{});
+    test(hpx::parallel::detail::multiplies{});
+    test(std::plus<>{});
+    test(std::plus<T>{});
+    test(std::multiplies<T>{});
+    test(pack_reduction_test::unknown{});
+    if constexpr (std::is_integral_v<T>)
+    {
+        test(std::bit_and<T>{});
+        test(std::bit_or<>{});
+        test(std::bit_xor<T>{});
+    }
+}
+
 int hpx_main()
 {
 #if defined(HPX_HAVE_DATAPAR_EVE)
@@ -302,6 +386,13 @@ int hpx_main()
     test_iota_type<std::int64_t>();
     test_iota_type<float>();
     test_iota_type<double>();
+
+    test_reduce_type<std::int8_t>();
+    test_reduce_type<std::uint16_t>();
+    test_reduce_type<std::int32_t>();
+    test_reduce_type<std::int64_t>();
+    test_reduce_type<float>();
+    test_reduce_type<double>();
 
 #if defined(HPX_HAVE_DATAPAR)
     test_mask_bits<std::uint8_t>();
