@@ -363,6 +363,27 @@ void test_cannot_get_future_twice_from_task()
     }
 }
 
+void test_cannot_get_future_twice_from_task_with_error_code()
+{
+    hpx::packaged_task<int()> task([] { return 42; });
+    hpx::error_code ec;
+    auto first = task.get_future(ec);
+    HPX_TEST(!ec);
+    try
+    {
+        auto second = task.get_future(ec);
+        HPX_TEST(!second.valid());
+        HPX_TEST_EQ(
+            ec.value(), static_cast<int>(hpx::error::future_already_retrieved));
+    }
+    catch (hpx::exception const&)
+    {
+        HPX_TEST(false);
+    }
+    task();
+    HPX_TEST_EQ(first.get(), 42);
+}
+
 void test_task_stores_exception_if_function_throws()
 {
     hpx::packaged_task<int()> pt(throw_runtime_error);
@@ -1130,26 +1151,8 @@ int hpx_main(variables_map&)
         test_invoking_a_packaged_task_populates_future();
         test_invoking_a_packaged_task_twice_throws();
         test_invoking_a_packaged_task_twice_does_not_rerun_callable();
-        {
-            hpx::packaged_task<int()> task([] { return 42; });
-            hpx::error_code ec;
-            auto first = task.get_future(ec);
-            HPX_TEST(!ec);
-            try
-            {
-                auto second = task.get_future(ec);
-                HPX_TEST(!second.valid());
-                HPX_TEST_EQ(ec.value(),
-                    static_cast<int>(hpx::error::future_already_retrieved));
-            }
-            catch (hpx::exception const&)
-            {
-                HPX_TEST(false);
-            }
-            task();
-            HPX_TEST_EQ(first.get(), 42);
-        }
         test_cannot_get_future_twice_from_task();
+        test_cannot_get_future_twice_from_task_with_error_code();
         test_task_stores_exception_if_function_throws();
         test_void_promise();
         test_reference_promise();
