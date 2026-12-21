@@ -11,6 +11,7 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
@@ -21,11 +22,30 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
 
 ///////////////////////////////////////////////////////////////////////////////
+namespace hpx::components::testing {
+
+    /// The point at which the hook set by set_store_hook is called
+    enum class store_stage
+    {
+        received,     ///< the storage doesn't have the data yet
+        bound,        ///< the storage has the data, the id is bound to it
+        confirming    ///< the storage is asked what became of the data
+    };
+
+    /// Install a function that is called on the locality of a component
+    /// storage while it stores an object. For testing only: an exception thrown
+    /// by the function is sent back instead of the answer of the storage. An
+    /// empty function removes it.
+    HPX_MIGRATE_TO_STORAGE_EXPORT void set_store_hook(
+        hpx::function<void(store_stage)> hook);
+}    // namespace hpx::components::testing
+
 namespace hpx::components::server {
 
     ///////////////////////////////////////////////////////////////////////////
@@ -107,10 +127,17 @@ namespace hpx::components::server {
 
         // Store the given data and make the id refer to this storage. This is
         // the last step of the migration of a component to this storage. The
-        // data owns the given credits.
+        // data owns the given credits. The attempt identifies this call for
+        // confirm_store, zero if that isn't used.
         naming::gid_type store(std::vector<char> const&,
             std::vector<naming::gid_type> const&, hpx::id_type,
-            naming::address const&);
+            naming::address const&, std::uint64_t attempt);
+
+        // Find out what became of a call to store whose answer was lost.
+        // Returns true if the data is stored here and the id is bound to this
+        // storage. Returns false if it isn't, a call that arrives only later
+        // is refused then. The credits belong to the caller in this case.
+        bool confirm_store(naming::gid_type const& id, std::uint64_t attempt);
 
         // The same, for data which owns no credits (no managed ids)
         naming::gid_type migrate_to_here(
@@ -146,12 +173,17 @@ namespace hpx::components::server {
         // Return the number of stored components.
         std::size_t size() const;
 
+        // Returns a number that identifies one call to store, it is never zero
+        // and differs between all localities.
+        static std::uint64_t next_store_attempt() noexcept;
+
         // Gives back the given credits to AGAS. The storage does this for the
         // data it drops, and the caller of store for data the storage refused.
         static void return_credits(
             std::vector<naming::gid_type> const& credits) noexcept;
 
         HPX_DEFINE_COMPONENT_ACTION(component_storage, store)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, confirm_store)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_data)
@@ -169,6 +201,11 @@ namespace hpx::components::server {
 
             // tells this entry apart from a later one for the same id
             std::uint64_t generation = 0;
+
+            // the call to store that added this entry, and what it binds the
+            // id to (see confirm_store)
+            std::uint64_t attempt = 0;
+            naming::address addr = {};
         };
 
         entry extract(naming::gid_type const& id, char const* function);
@@ -179,6 +216,13 @@ namespace hpx::components::server {
         // The generation of the entry stored last, guarded by mtx_. Starts
         // with 1 for the first entry, 0 means 'any' (see migrate_from_here).
         std::uint64_t last_generation_ = 0;
+
+        // The calls to store that are binding their id right now, and those
+        // that confirm_store has given up before they arrived. Both guarded
+        // by mtx_.
+        std::set<std::uint64_t> binding_;
+        std::set<std::uint64_t> abandoned_;
+        hpx::condition_variable_any binding_done_;
     };
 }    // namespace hpx::components::server
 
@@ -187,6 +231,9 @@ namespace hpx::components::server {
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::store_action,
     component_storage_store_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::confirm_store_action,
+    component_storage_confirm_store_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::migrate_to_here_action,
     component_storage_migrate_component_to_here_action)

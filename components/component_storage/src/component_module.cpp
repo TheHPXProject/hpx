@@ -33,6 +33,9 @@ HPX_DEFINE_GET_COMPONENT_TYPE(component_storage_type)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::store_action,
     component_storage_store_action)
 HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::confirm_store_action,
+    component_storage_confirm_store_action)
+HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::migrate_to_here_action,
     component_storage_migrate_component_to_here_action)
 HPX_REGISTER_ACTION(
