@@ -14,6 +14,7 @@
 #include <hpx/components/component_storage/component_storage.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -58,8 +59,9 @@ namespace hpx { namespace components {
         naming::gid_type const& id)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // Generation 0: remove whatever is stored for the id.
         typedef server::component_storage::migrate_from_here_action action_type;
-        return hpx::async<action_type>(this->get_id(), id);
+        return hpx::async<action_type>(this->get_id(), id, std::uint64_t(0));
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(id);

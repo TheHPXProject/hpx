@@ -155,11 +155,23 @@ namespace hpx::supervision {
         // ready already, however late it became so. When several futures
         // share one deadline, all but the first may be looked at after it,
         // and the caller itself may resume late. The continuation runs on
-        // the thread that completes the given future, when it does (or right
-        // away if it is ready already when attached, which is before the
-        // deadline), so it records when the result arrived, not when the
-        // caller looks at it: a result that arrived in time still counts if
-        // the caller resumes late.
+        // the thread that completes the given future, right after it did (or
+        // right away if it is ready already when attached, which the callers
+        // do as soon as they have started the lookup), so it records when the
+        // result arrived, not when the caller looks at it: a result that
+        // arrived in time still counts if the caller resumes late.
+        //
+        // The clock is read by the continuation, not where the result is
+        // produced (for a lookup, in the handling of AGAS's reply), so a
+        // thread that is preempted between completing the future and running
+        // the continuation, or between starting a lookup and attaching the
+        // continuation, makes a result that arrived just before the deadline
+        // count as late. Such a result is treated as any late one: its peer
+        // isn't reported (and isn't joined, or its join is left again). That
+        // is the safe side: a peer missed by one pass is found by the next
+        // one, or joins this locality itself, while a peer reported but not
+        // joined would be wrong. So the deadline separates timely from late
+        // results only up to the scheduling delay of one thread.
         template <typename Future>
         hpx::future<hpx::id_type> completed_by(
             Future&& f, std::chrono::steady_clock::time_point const deadline)
@@ -259,21 +271,18 @@ namespace hpx::supervision {
     ////////////////////////////////////////////////////////////////////////////
     discovery_policy discovery_policy::all()
     {
-        return {};
+        return discovery_policy(discovery_mode::all);
     }
 
     discovery_policy discovery_policy::none()
     {
-        discovery_policy policy;
-        policy.mode_ = discovery_mode::none;
-        return policy;
+        return discovery_policy(discovery_mode::none);
     }
 
     discovery_policy discovery_policy::only(
         std::vector<hpx::id_type> localities)
     {
-        discovery_policy policy;
-        policy.mode_ = discovery_mode::only;
+        discovery_policy policy(discovery_mode::only);
         policy.localities_ = HPX_MOVE(localities);
         return policy;
     }
@@ -307,7 +316,16 @@ namespace hpx::supervision {
         // to registry_clients.size() * timeout in the worst case). Inputs are
         // left untouched by wait_all_for, so they remain individually queryable
         // via is_ready() below regardless of the returned status.
-        hpx::wait_all_for_nothrow(timeout, registry_clients);
+        //
+        // The wait ends at the same deadline the lookups were started with
+        // (see completed_by()): selecting the candidates and starting the
+        // lookups took part of the budget already.
+        auto const now = std::chrono::steady_clock::now();
+        hpx::wait_all_for_nothrow(
+            hpx::chrono::steady_duration(now >= deadline ?
+                    std::chrono::steady_clock::duration::zero() :
+                    deadline - now),
+            registry_clients);
 
         std::vector<hpx::supervision::discovered_peer> peers;
         peers.reserve(registry_clients.size());
@@ -378,8 +396,10 @@ namespace hpx::supervision {
                 // Surface the join_epoch join() already computed, so callers
                 // can dispatch directly against {peer.locality,
                 // peer.join_epoch} without a redundant follow-up join() call.
+                joined_peer const result = f.get();
                 discovered_peer joined_peer_entry = peers[i];
-                joined_peer_entry.join_epoch = f.get().join_epoch;
+                joined_peer_entry.join_epoch = result.join_epoch;
+                joined_peer_entry.generation = result.generation;
                 joined.push_back(HPX_MOVE(joined_peer_entry));
                 continue;
             }
@@ -421,10 +441,15 @@ namespace hpx::supervision {
         // just went away, but isn't known to be lost yet) is given up after
         // half of the budget, so the peers that did resolve can still be
         // joined. Round the half up so a positive budget never truncates to
-        // zero (a zero budget stays zero).
-        auto const budget = remaining().value();
-        auto const lookup_deadline = std::chrono::steady_clock::now() +
-            (budget + std::chrono::steady_clock::duration{1}) / 2;
+        // zero (a zero budget stays zero). The budget and the deadline of the
+        // lookups come from one reading of the clock, so that the deadline of
+        // the lookups never lies past the one of the whole pass.
+        auto const now = std::chrono::steady_clock::now();
+        auto const budget = now >= deadline ?
+            std::chrono::steady_clock::duration::zero() :
+            deadline - now;
+        auto const lookup_deadline =
+            now + (budget + std::chrono::steady_clock::duration{1}) / 2;
 
         // Start all lookups at once, the name checks of the localities known
         // to be lost included (see start_lookups()); those end at the
@@ -546,6 +571,9 @@ namespace hpx::supervision {
         std::vector<discovered_peer> joined;
         joined.reserve(joins.size());
 
+        // the releases of the joins that completed, but not in time, see below
+        std::vector<hpx::future<void>> releases;
+
         for (std::size_t i = 0; i != joins.size(); ++i)
         {
             hpx::shared_future<joined_peer> const& f = joins[i];
@@ -553,13 +581,17 @@ namespace hpx::supervision {
             // A future is marked ready before its continuations run, so the
             // one that records whether the join completed in time may still
             // be about to run (on the thread that completed the join) when
-            // the join is seen ready here: wait for it, it doesn't block.
+            // the join is seen ready here: wait for it, it doesn't block. If
+            // that thread is preempted before the continuation runs, a join
+            // that completed just before the deadline counts as late and is
+            // left again (see completed_by()).
             if (f.is_ready() && !f.has_exception() && joined_in_time[i].get())
             {
                 joined_peer const& result = f.get();
                 joined.push_back(discovered_peer{.locality = result.target,
                     .registry_client = HPX_MOVE(lookups[i]),
-                    .join_epoch = result.join_epoch});
+                    .join_epoch = result.join_epoch,
+                    .generation = result.generation});
                 continue;
             }
 
@@ -574,17 +606,41 @@ namespace hpx::supervision {
                 continue;
             }
 
-            // Not joined in time, or failed: retract the join once it
-            // completes, as fan_out_join() does, so that
+            // Not joined in time, or failed: retract the join, so that
             // registry::snapshot_peers() never lists a peer this call didn't
-            // report. leave() ignores a join that failed (or that was never
-            // started because the name resolved too late).
+            // report.
+            //
+            // A join that completed already (only too late) is released right
+            // away, and waited for below, before this call returns: a
+            // snapshot taken afterwards doesn't list the peer anymore. A
+            // join that failed joined nothing.
+            if (f.is_ready())
+            {
+                if (!f.has_exception())
+                {
+                    releases.push_back(
+                        local_registry.leave(candidates[i], f.get()));
+                }
+                continue;
+            }
+
+            // A join still in progress is retracted once it completes, as
+            // fan_out_join() does: waiting for it could take as long as the
+            // peer doesn't answer. Until the release has run, a snapshot may
+            // list the peer. leave() ignores a join that failed (or that was
+            // never started because the name resolved too late).
             local_registry.leave(candidates[i],
                 f.then(hpx::launch::sync,
                     [](hpx::shared_future<joined_peer> const& join) {
                         return join.get();    // rethrows
                     }));
         }
+
+        // The releases don't depend on the peers: a leave does its part on
+        // this locality first, and doesn't wait for the peer's replies (see
+        // server::registry::cleanup_peer()). So this wait is short, also
+        // once the budget of the pass is used up.
+        hpx::wait_all(releases);
 
         // A completed join() only means it settled server-side; the registry
         // component's own bookkeeping (marking the entry ready /
@@ -595,11 +651,28 @@ namespace hpx::supervision {
         // visibility before returning, so callers (failure_detection_loop(),
         // find_locality_for()) never observe a "joined" peer the registry
         // snapshot doesn't yet reflect.
-        for (;;)
+        //
+        // The polling stays within the budget of the whole pass, the request
+        // for a snapshot included: once no time is left, the joins are
+        // returned as they are, also if their visibility couldn't be
+        // confirmed. There is nothing to confirm if nothing was joined.
+        while (!joined.empty())
         {
+            hpx::chrono::steady_duration const left = remaining();
+            if (left.value() <= std::chrono::steady_clock::duration::zero())
+            {
+                break;
+            }
+
+            hpx::future<std::vector<server::peer_snapshot>> pending =
+                local_registry.snapshot_peers();
+            if (pending.wait_for(left) != hpx::future_status::ready)
+            {
+                break;
+            }
+
             hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const snapshot =
-                local_registry.snapshot_peers(hpx::launch::sync, ec);
+            auto const snapshot = pending.get(ec);
 
             bool const all_visible = !ec &&
                 std::ranges::all_of(joined, [&](discovered_peer const& peer) {
@@ -609,11 +682,16 @@ namespace hpx::supervision {
                                 p.join_epoch == peer.join_epoch;
                         });
                 });
-
-            if (all_visible || std::chrono::steady_clock::now() >= deadline)
+            if (all_visible)
+            {
                 break;
+            }
 
-            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // retry shortly, but not past the deadline
+            hpx::this_thread::sleep_for(
+                (std::min) (std::chrono::steady_clock::duration(
+                                std::chrono::milliseconds(10)),
+                    remaining().value()));
         }
         return joined;
     }

@@ -276,7 +276,6 @@ Peer discovery
     localities known to be lost: those whose local supervision state latched
     ``event::failed`` and whose registry name is not registered.
 
-    .. cpp:function:: discovery_policy()
     .. cpp:function:: static discovery_policy all()
 
         Every remote locality (the default).
@@ -344,7 +343,10 @@ Peer discovery
     (whose lifecycle events are mirrored from then on). It does delay this
     call, and so the failure detection and heartbeat loops
     :hpx:func:`init() <hpx::supervision::init>` starts after its discovery
-    pass returned. Then polls
+    pass returned. While that pass runs, ``init()`` republishes
+    ``event::started`` at the heartbeat interval instead, so that peers
+    which joined the locality meanwhile don't take the pass for silence and
+    fence it, however long ``timeout`` is. Then polls
     ``local_registry.snapshot_peers()`` shortly until every joined peer is
     visible there. ``timeout`` is a single budget for all of that; a
     locality whose name has not resolved within its first half is given up.

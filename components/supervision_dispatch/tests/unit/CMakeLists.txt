@@ -8,7 +8,6 @@ set(tests
     symbol_name_registration
     discover_and_join
     discover_peers
-    discovery_policy
     dispatch_api
     failure_detection
     failure_detection_join
@@ -23,10 +22,17 @@ set(tests
     registry_snapshot
 )
 
-# registry_name_repair needs a second locality, which a build without networking
-# can't run
+# these tests need a second locality, which a build without networking can't run
 if(HPX_WITH_NETWORKING)
-  list(APPEND tests register_fenced_action registry_name_repair)
+  list(
+    APPEND
+    tests
+    discovery_init_liveness
+    discovery_policy
+    migrate_component_fenced_rejoin
+    register_fenced_action
+    registry_name_repair
+  )
 endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
@@ -113,6 +119,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
   set(failure_detection_stuck_probe_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
+
+  # launches itself as a worker locality which it kills while that locality
+  # migrates an object
+  list(APPEND tests migrate_component_fenced_source)
+
+  # cmake-format: off
+  set(migrate_component_fenced_source_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 2
+      TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(migrate_component_fenced_source_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
 endif()
 
 set(discover_and_join_PARAMETERS LOCALITIES 2)
@@ -120,6 +142,10 @@ set(discover_and_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(discover_peers_PARAMETERS LOCALITIES 2)
 set(discover_peers_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+# its discovery pass holds for about 12 s on purpose
+set(discovery_init_liveness_PARAMETERS LOCALITIES 2 TIMEOUT 300)
+set(discovery_init_liveness_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(discovery_policy_PARAMETERS LOCALITIES 2)
 set(discovery_policy_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
@@ -138,6 +164,8 @@ set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 set(finalize_refuses_observers_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+set(migrate_component_fenced_rejoin_PARAMETERS LOCALITIES 2)
 
 set(register_fenced_action_PARAMETERS LOCALITIES 2)
 

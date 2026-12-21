@@ -313,14 +313,15 @@ namespace hpx::supervision::server {
             std::optional<std::uint64_t> join_epoch, std::uint64_t generation,
             hpx::id_type keep_alive, bool preserve_terminal_state);
 
-        /// Unregisters a peer's observers and, unless
-        ///  \p preserve_terminal_state is set, removes its locally tracked
-        ///     supervision state.
+        /// Unless \p preserve_terminal_state is set, removes a peer's locally
+        /// tracked supervision state, and unregisters its observers.
         ///
-        /// Performs the actual peer teardown deferred by evict_peer():
+        /// Performs the actual peer teardown deferred by evict_peer(): first
+        /// removes \p peer_locality's locally tracked supervision state, then
         /// unregisters \p lifecycle_observer and \p activity_observer on
-        /// \p peer_locality, and removes \p peer_locality's locally tracked
-        /// supervision state unless \p preserve_terminal_state is true, in
+        /// \p peer_locality without waiting for the replies. So the part on
+        /// this locality is done once this returns, also if the peer is gone.
+        /// The state is removed unless \p preserve_terminal_state is true, in
         /// which case that state - which was last set to the peer's terminal
         /// event by register_observers()'s lifecycle callback - is left in
         /// place as a tombstone rather than reset to "unknown". This lets any
