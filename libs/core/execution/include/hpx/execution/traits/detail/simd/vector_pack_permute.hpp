@@ -147,15 +147,8 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     // the lanes of the lower halves of lhs and rhs, alternately: the
     // emulation, SVE and RVV provide it (lower_half), std::experimental::simd
-    // builds it with vector_pack_generate
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        false;
-#else
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        true;
-#endif
-
+    // builds it with vector_pack_generate (datapar_backend_traits'
+    // has_fast_interleave says which)
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_interleave_low(

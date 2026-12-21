@@ -33,9 +33,10 @@
 namespace hpx::parallel::detail {
 
     // Whether and up to how many elements of T the vectorized small sort
-    // handles. The emulation backend runs each pack operation as a loop over
-    // the lanes, which is slower than the scalar sort, so it is disabled
-    // there.
+    // handles: where the backend of the packs has the shuffles of the
+    // networks (has_bitonic_network) and fast pack operations (the emulation
+    // runs each pack operation as a loop over the lanes, which is slower
+    // than the scalar sort).
     // Packs of Lanes lanes, the native pack for 0 (see
     // traits::vector_pack_type).
     template <typename T, std::size_t Lanes = 0, typename Enable = void>
@@ -46,8 +47,7 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t max_elems = 0;
     };
 
-#if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK) &&                               \
-    !defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK)
     template <typename T, std::size_t Lanes>
     struct datapar_sort_int_traits<T, Lanes,
         std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool> &&
@@ -57,10 +57,14 @@ namespace hpx::parallel::detail {
             (Lanes == 0 || std::has_single_bit(Lanes))>>
     {
         using pack_type = traits::vector_pack_type_t<T, Lanes>;
+        using backend_traits = traits::datapar_backend_traits<
+            traits::vector_pack_backend_t<pack_type>>;
         static constexpr std::size_t width =
             traits::vector_pack_size_v<pack_type>;
         static constexpr bool enabled = traits::is_vector_pack_v<pack_type> &&
-            width >= 4 && std::has_single_bit(width);
+            backend_traits::has_bitonic_network &&
+            backend_traits::has_fast_pack_operations && width >= 4 &&
+            std::has_single_bit(width);
 
         // up to four packs, at most 64 elements
         static constexpr std::size_t max_elems = !enabled ? 0 :
@@ -94,8 +98,7 @@ namespace hpx::parallel::detail {
         // the largest range datapar_sort_small_key sorts with the networks
         inline constexpr std::size_t max_network_elems = 128;
 
-#if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK) &&                               \
-    !defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK)
         // lane i is compared with its mirror lane in its block of Stage
         // lanes, the lane in the upper half of the block takes the second
         template <std::size_t Stage, bool Descending, typename V>
@@ -300,8 +303,7 @@ namespace hpx::parallel::detail {
 #endif
     }    // namespace datapar_sort
 
-#if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK) &&                               \
-    !defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK)
     // Sort a short range of arithmetic elements in ascending (or descending)
     // order with the vectorized networks of packs of Lanes lanes: up to
     // 2 * max_elems elements (at most 128). Returns false, without touching

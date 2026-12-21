@@ -56,6 +56,7 @@ set(execution_headers
     hpx/execution/executors/task_size_chunk_size.hpp
     hpx/execution/traits/detail/eve/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/eve/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/eve/vector_pack_backend.hpp
     hpx/execution/traits/detail/eve/vector_pack_compress.hpp
     hpx/execution/traits/detail/eve/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/eve/vector_pack_count_bits.hpp
@@ -71,6 +72,7 @@ set(execution_headers
     hpx/execution/traits/detail/eve/vector_pack_type.hpp
     hpx/execution/traits/detail/simd/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/simd/vector_pack_backend.hpp
     hpx/execution/traits/detail/simd/vector_pack_compress.hpp
     hpx/execution/traits/detail/simd/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/simd/vector_pack_count_bits.hpp
@@ -84,6 +86,7 @@ set(execution_headers
     hpx/execution/traits/detail/simd/vector_pack_type.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_backend.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_compress.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_count_bits.hpp
@@ -101,6 +104,7 @@ set(execution_headers
     hpx/execution/traits/policy_traits.hpp
     hpx/execution/traits/vector_pack_alignment_size.hpp
     hpx/execution/traits/vector_pack_all_any_none.hpp
+    hpx/execution/traits/vector_pack_backend.hpp
     hpx/execution/traits/vector_pack_compress.hpp
     hpx/execution/traits/vector_pack_conditionals.hpp
     hpx/execution/traits/vector_pack_count_bits.hpp

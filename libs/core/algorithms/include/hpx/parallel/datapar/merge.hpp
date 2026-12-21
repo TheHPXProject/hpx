@@ -42,30 +42,14 @@ namespace hpx::parallel::detail {
     using datapar_merge_pack_t = traits::vector_pack_type_t<T,
         hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
 
-    // The integer types the backend puts into packs. SVE has packs of the
-    // fixed width integers only (not of char, long long, char8_t, ...), and
-    // so has EVE on SVE (its stores pass the pointer to intrinsics that take
-    // pointers to the fixed width integers: long long* doesn't convert to
-    // the long* of std::int64_t on 64-bit Linux). Otherwise, EVE loads plain
-    // char only on x86 (elsewhere its loads pass a char* to intrinsics that
-    // take std::int8_t* or std::uint8_t*).
+    // The integer types the backend puts into packs: those whose packs it
+    // stores (stores_value_type; SVE, and EVE outside of x86, store the
+    // fixed width integers only, not char, long long, ...).
     template <typename T>
     inline constexpr bool datapar_merge_value_type_v =
-#if defined(HPX_HAVE_DATAPAR_SVE) ||                                           \
-    (defined(HPX_HAVE_DATAPAR_EVE) && defined(__ARM_FEATURE_SVE))
-        std::is_same_v<T, std::int8_t> || std::is_same_v<T, std::uint8_t> ||
-        std::is_same_v<T, std::int16_t> || std::is_same_v<T, std::uint16_t> ||
-        std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::uint32_t> ||
-        std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint64_t>;
-#else
-        std::is_integral_v<T> && !std::is_same_v<T, bool>
-#if defined(HPX_HAVE_DATAPAR_EVE) &&                                           \
-    !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||           \
-        defined(_M_IX86))
-        && !std::is_same_v<T, char>
-#endif
-        ;
-#endif
+        std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+        traits::datapar_backend_traits<
+            traits::default_datapar_backend_t>::stores_value_type<T>;
 
     // Whether the vector kernel merges these ranges. It needs contiguous
     // ranges of elements that aren't volatile (it loads and stores whole

@@ -564,31 +564,25 @@ namespace hpx::parallel::detail {
     // Whether a policy takes a vector kernel whose result can't differ from
     // the scalar algorithm's. The vectorpack policies (simd, par_simd, ...)
     // always do. The other policies (seq, par, ...) do where the backend has
-    // fast pack operations: the emulation runs each pack operation as a loop
-    // over the lanes, which is slower than the scalar algorithm.
+    // fast pack operations (has_fast_pack_operations): the emulation runs
+    // each pack operation as a loop over the lanes, which is slower than the
+    // scalar algorithm.
     template <typename ExPolicy>
     inline constexpr bool datapar_policy_takes_kernel_v =
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
-        hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>>;
-#else
-        true;
-#endif
+        hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> ||
+        traits::datapar_backend_traits<
+            traits::default_datapar_backend_t>::has_fast_pack_operations;
 
     ///////////////////////////////////////////////////////////////////////////
     // The value types whose ranges the policies other than the vectorpack
     // ones run through the vector kernels: the vectorizable types the backend
-    // loads. EVE loads plain char only on x86 (elsewhere its loads pass a
-    // char* to intrinsics that take std::int8_t* or std::uint8_t*), so other
-    // architectures keep the scalar loop for ranges of char with EVE.
+    // loads (loads_value_type; EVE loads plain char only on x86, so other
+    // architectures keep the scalar loop for ranges of char with EVE).
     template <typename T>
     inline constexpr bool datapar_kernel_value_type_v =
-        is_vectorizable_value_type_v<T>
-#if defined(HPX_HAVE_DATAPAR_EVE) &&                                           \
-    !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||           \
-        defined(_M_IX86))
-        && !std::is_same_v<std::remove_cv_t<T>, char>
-#endif
-        ;
+        is_vectorizable_value_type_v<T> &&
+        traits::datapar_backend_traits<traits::default_datapar_backend_t>::
+            loads_value_type<std::remove_cv_t<T>>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether comparing ranges of Iter1 and Iter2 with Pred (after Proj1 and

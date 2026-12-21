@@ -18,6 +18,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 // the std::experimental::simd based backends (std, emulation, SVE) and the
 // C++26 std::simd backend; EVE maps the packs to its own types
@@ -44,6 +45,90 @@ static_assert(is_pack<std::int64_t, 4>);
 static_assert(is_pack<float, 16>);
 static_assert(is_pack<std::uint8_t, 32>);
 #endif
+
+// The backend of a pack: the configured one, for its native and fixed size
+// packs and for the scalars (the packs of one lane), and what it can do.
+namespace backend_traits_test {
+
+    namespace traits = hpx::parallel::traits;
+    namespace backends = hpx::execution::datapar_backend;
+
+    using default_backend = traits::default_datapar_backend_t;
+
+    static_assert(std::is_same_v<
+        traits::vector_pack_backend_t<traits::vector_pack_type_t<float>>,
+        default_backend>);
+    static_assert(std::is_same_v<
+        traits::vector_pack_backend_t<traits::vector_pack_type_t<int, 4>>,
+        default_backend>);
+    static_assert(
+        std::is_same_v<traits::vector_pack_backend_t<int>, default_backend>);
+
+#if defined(HPX_HAVE_DATAPAR_EVE)
+    static_assert(std::is_same_v<default_backend, backends::eve_t>);
+#elif defined(HPX_HAVE_DATAPAR_STD_SIMD)
+    static_assert(std::is_same_v<default_backend, backends::std_simd_t>);
+#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+    static_assert(std::is_same_v<default_backend, backends::emulate_t>);
+#elif defined(HPX_HAVE_DATAPAR_SVE)
+    static_assert(std::is_same_v<default_backend, backends::sve_t>);
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+    static_assert(std::is_same_v<default_backend, backends::rvv_t>);
+#else
+    static_assert(
+        std::is_same_v<default_backend, backends::std_experimental_simd_t>);
+#endif
+
+    // the capabilities of the configured backend (the gaps the algorithms
+    // used to test with the backend macros); only the configured backend's
+    // traits exist
+    using configured = traits::datapar_backend_traits<default_backend>;
+#if defined(HPX_HAVE_DATAPAR_EMULATION)
+    static_assert(!configured::has_fast_pack_operations);
+#else
+    static_assert(configured::has_fast_pack_operations);
+#endif
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
+    defined(HPX_HAVE_DATAPAR_STD_SIMD)
+    static_assert(!configured::has_fast_interleave);
+#else
+    static_assert(configured::has_fast_interleave);
+#endif
+#if defined(HPX_HAVE_DATAPAR_SVE)
+    static_assert(!configured::has_bitonic_network);
+    static_assert(configured::stores_value_type<std::int64_t>);
+    // (long long is std::int64_t on some platforms, Windows for one)
+    static_assert(std::is_same_v<long long, std::int64_t> ||
+        !configured::stores_value_type<long long>);
+#else
+    static_assert(configured::has_bitonic_network);
+#endif
+
+    // a backend from outside HPX describes itself with its own tag
+    struct outside_backend
+    {
+    };
+}    // namespace backend_traits_test
+
+template <>
+struct hpx::parallel::traits::datapar_backend_traits<
+    backend_traits_test::outside_backend>
+{
+    static constexpr bool has_fast_pack_operations = true;
+    static constexpr bool has_fast_interleave = false;
+    static constexpr bool has_bitonic_network = false;
+
+    template <typename T>
+    static constexpr bool loads_value_type = std::is_same_v<T, float>;
+
+    template <typename T>
+    static constexpr bool stores_value_type = std::is_same_v<T, float>;
+};
+
+static_assert(!hpx::parallel::traits::datapar_backend_traits<
+    backend_traits_test::outside_backend>::has_bitonic_network);
+static_assert(!hpx::parallel::traits::datapar_backend_traits<
+    backend_traits_test::outside_backend>::loads_value_type<int>);
 
 #if defined(HPX_HAVE_DATAPAR_EVE)
 // EVE translates some element types (with jfalcou/eve#2543 plain char to

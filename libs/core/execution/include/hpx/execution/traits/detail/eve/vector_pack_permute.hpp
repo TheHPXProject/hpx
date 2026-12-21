@@ -102,9 +102,6 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     // the lanes of the lower halves of lhs and rhs, alternately: a few
     // shuffles
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        true;
-
     HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
     HPX_HOST_DEVICE HPX_FORCEINLINE eve::wide<T, Width>
     vector_pack_interleave_low(

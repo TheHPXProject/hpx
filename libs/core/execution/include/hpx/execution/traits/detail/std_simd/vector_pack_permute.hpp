@@ -104,9 +104,7 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     // a[0], b[0], a[1], b[1], ...: built with the generator constructor, as
     // for std::experimental::simd, which is no faster than the scalar loops
-    // using it (see vector_pack_permute.hpp)
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        false;
+    // using it (datapar_backend_traits' has_fast_interleave is false)
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(detail::is_std_simd_pack_v<Vector>)

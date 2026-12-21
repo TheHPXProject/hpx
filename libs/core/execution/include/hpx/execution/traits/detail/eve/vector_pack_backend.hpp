@@ -1,0 +1,51 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_DATAPAR_EVE)
+
+#include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
+#include <hpx/execution/traits/vector_pack_backend.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
+#endif
+
+namespace hpx::parallel::traits {
+
+    // the packs of EVE (eve::wide)
+    template <typename T>
+    struct vector_pack_backend<T, std::enable_if_t<detail::is_eve_pack_v<T>>>
+    {
+        using type = hpx::execution::datapar_backend::eve_t;
+    };
+
+    // Outside of x86 EVE's loads and stores pass the pointer to intrinsics
+    // that take pointers to the fixed width integers, and neither char* nor
+    // long long* converts to those (std::int64_t is long on 64-bit Linux).
+    // Its loads of the other integer types work there.
+    template <>
+    struct datapar_backend_traits<hpx::execution::datapar_backend::eve_t>
+    {
+        static constexpr bool has_fast_pack_operations = true;
+        static constexpr bool has_fast_interleave = true;
+        static constexpr bool has_bitonic_network = true;
+
+        template <typename T>
+        static constexpr bool loads_value_type =
+            detail::datapar_target_is_x86 || !std::is_same_v<T, char>;
+
+        template <typename T>
+        static constexpr bool stores_value_type =
+            detail::datapar_target_is_x86 || !std::is_integral_v<T> ||
+            detail::is_fixed_width_integer_v<T>;
+    };
+}    // namespace hpx::parallel::traits
+
+#endif

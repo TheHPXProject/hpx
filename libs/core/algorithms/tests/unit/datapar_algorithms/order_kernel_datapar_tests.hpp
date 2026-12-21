@@ -112,7 +112,7 @@ static_assert(!compare_kernel<seq_policy, int>);
 #endif
 
 // the heap kernel needs a shuffle that doubles the parents
-// (vector_pack_interleave_is_fast), which EVE, SVE, RVV and the emulation have
+// (has_fast_interleave), which EVE, SVE, RVV and the emulation have
 // (std::experimental::simd and std::simd build it lane by lane)
 #if defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
     defined(HPX_HAVE_DATAPAR_RVV)
