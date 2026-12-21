@@ -389,6 +389,13 @@ namespace hpx::parallel {
                     return sequential_unique<ExPolicy>(first, last,
                         HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
                 }
+                else if constexpr (std::is_same_v<InIter, Sent>)
+                {
+                    return {
+                        sequential_unique<ExPolicy>(first, last,
+                            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)),
+                        last};
+                }
                 else
                 {
                     return sequential_unique_result(first, last,
@@ -439,7 +446,9 @@ namespace hpx::parallel {
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                auto [count, end] = detail::distance_and_end(first, last);
+                auto [count, end] =
+                    detail::distance_and_end<!std::is_same_v<Result, FwdIter>>(
+                        first, last);
 
                 if constexpr (!has_scheduler_executor)
                 {
@@ -552,7 +561,9 @@ namespace hpx::parallel {
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                auto [distance, end] = detail::distance_and_end(first, last);
+                auto [distance, end] =
+                    detail::distance_and_end<!std::is_same_v<Result, FwdIter>>(
+                        first, last);
                 auto const count = static_cast<std::size_t>(distance);
 
                 if constexpr (!has_scheduler_executor)

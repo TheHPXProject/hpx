@@ -333,7 +333,9 @@ namespace hpx::parallel {
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                auto [count, end] = detail::distance_and_end(first, last);
+                auto [count, end] =
+                    detail::distance_and_end<!std::is_same_v<Result, Iter>>(
+                        first, last);
 
                 if constexpr (!has_scheduler_executor)
                 {

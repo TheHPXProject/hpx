@@ -44,7 +44,8 @@ namespace hpx::parallel::detail {
     }
 
     // Return both the distance and the iterator reached at the sentinel.
-    HPX_CXX_CORE_EXPORT template <typename InIterB, typename InIterE>
+    HPX_CXX_CORE_EXPORT template <bool NeedEnd = true, typename InIterB,
+        typename InIterE>
     constexpr std::pair<typename std::iterator_traits<InIterB>::difference_type,
         InIterB>
     distance_and_end(InIterB first, InIterE last)
@@ -55,7 +56,10 @@ namespace hpx::parallel::detail {
         if constexpr (std::sized_sentinel_for<InIterE, InIterB>)
         {
             difference_type const count = last - first;
-            std::advance(first, count);
+            if constexpr (NeedEnd)
+            {
+                std::advance(first, count);
+            }
             return {count, first};
         }
         else
