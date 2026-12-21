@@ -61,6 +61,19 @@ namespace hpx::components::server {
     private:
         using plugin_map_mutex_type = hpx::spinlock;
 
+        struct named_component_creation;
+
+        HPX_EXPORT static std::shared_ptr<named_component_creation>
+        start_named_component(
+            naming::gid_type const& id, hpx::id_type const& caller);
+
+        HPX_EXPORT static naming::address remember_named_component(
+            std::shared_ptr<named_component_creation> const& creation,
+            naming::address const& address);
+
+        HPX_EXPORT static bool finish_named_component_impl(
+            naming::gid_type const& id, bool commit);
+
         struct plugin_factory
         {
             plugin_factory(
@@ -153,7 +166,7 @@ namespace hpx::components::server {
         /// address (see named_target_distribution_policy).
         template <typename Component, typename... Ts>
         naming::address create_named_component(
-            naming::gid_type const& id, Ts... vs);
+            naming::gid_type const& id, hpx::id_type const& caller, Ts... vs);
 
         /// \brief Creates a new object on \a target, named by this locality
         ///
@@ -163,7 +176,14 @@ namespace hpx::components::server {
         /// the object is not the one that should manage its name.
         template <typename Component, typename... Ts>
         hpx::future<hpx::id_type> create_named_component_at_home(
-            hpx::id_type const& target, Ts... vs);
+            hpx::id_type const& target, hpx::id_type const& caller, Ts... vs);
+
+        /// \brief Complete or discard a pending named component.
+        template <typename Component>
+        bool finish_named_component(naming::gid_type const& id, bool commit)
+        {
+            return finish_named_component_impl(id, commit);
+        }
 
         /// \brief Gracefully shutdown this runtime system instance
         void shutdown(double timeout, hpx::id_type const& respond_to,
@@ -799,7 +819,7 @@ namespace hpx::components::server {
 #if defined(HPX_COMPUTE_DEVICE_CODE)
     template <typename Component, typename... Ts>
     naming::address runtime_support::create_named_component(
-        naming::gid_type const&, Ts...)
+        naming::gid_type const&, hpx::id_type const&, Ts...)
     {
         HPX_ASSERT(false);
         return {};
@@ -807,7 +827,7 @@ namespace hpx::components::server {
 #else
     template <typename Component, typename... Ts>
     naming::address runtime_support::create_named_component(
-        naming::gid_type const& id, Ts... vs)
+        naming::gid_type const& id, hpx::id_type const& caller, Ts... vs)
     {
         static_assert(Component::supports_migration(),
             "a named object must support migration: its name is managed by "
@@ -816,10 +836,18 @@ namespace hpx::components::server {
         using wrapping_type = Component::wrapping_type;
         typename wrapping_type::derived_type* new_instance = nullptr;
 
-        // Note, Ts can't be (non-const) references, and parameters are moved
-        // to allow for move-only constructor argument types.
-        naming::gid_type const created = create_migrated<wrapping_type>(
-            id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(vs)...);
+        auto creation = start_named_component(id, caller);
+        naming::gid_type created;
+        try
+        {
+            created = create_migrated<wrapping_type>(
+                id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(vs)...);
+        }
+        catch (...)
+        {
+            finish_named_component_impl(id, false);
+            throw;
+        }
 
         // create_migrated either returns the given id or throws
         HPX_ASSERT(created == id && new_instance != nullptr);
@@ -833,7 +861,8 @@ namespace hpx::components::server {
                 typename Component::wrapped_type>()),
             naming::get_locality_id_from_gid(id));
 
-        return new_instance->get_current_address();
+        return remember_named_component(
+            creation, new_instance->get_current_address());
     }
 #endif
 
@@ -844,7 +873,7 @@ namespace hpx::components::server {
 #if defined(HPX_COMPUTE_DEVICE_CODE)
     template <typename Component, typename... Ts>
     hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
-        hpx::id_type const&, Ts...)
+        hpx::id_type const&, hpx::id_type const&, Ts...)
     {
         HPX_ASSERT(false);
         return {};
@@ -852,13 +881,10 @@ namespace hpx::components::server {
 #else
     template <typename Component, typename... Ts>
     hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
-        hpx::id_type const& target, Ts... vs)
+        hpx::id_type const& target, hpx::id_type const& caller, Ts... vs)
     {
-        // The returned future is sent back to the caller once it is ready,
-        // together with the credits of the new id: the caller's id_type then
-        // owns the object, this locality keeps none of its references.
-        return components::create_named_async<Component>(
-            target, HPX_MOVE(vs)...);
+        return components::detail::create_named_async<Component>(
+            target, caller, HPX_MOVE(vs)...);
     }
 #endif
 }    // namespace hpx::components::server
@@ -1022,7 +1048,8 @@ namespace hpx::components::server {
     HPX_CXX_EXPORT template <typename Component, typename... Ts>
     struct create_named_component_action
       : ::hpx::actions::action<naming::address (runtime_support::*)(
-                                   naming::gid_type const&, Ts...),
+                                   naming::gid_type const&, hpx::id_type const&,
+                                   Ts...),
             &runtime_support::create_named_component<Component, Ts...>,
             create_named_component_action<Component, Ts...>>
     {
@@ -1033,9 +1060,19 @@ namespace hpx::components::server {
     HPX_CXX_EXPORT template <typename Component, typename... Ts>
     struct create_named_component_at_home_action
       : ::hpx::actions::action<hpx::future<hpx::id_type> (runtime_support::*)(
-                                   hpx::id_type const&, Ts...),
+                                   hpx::id_type const&, hpx::id_type const&,
+                                   Ts...),
             &runtime_support::create_named_component_at_home<Component, Ts...>,
             create_named_component_at_home_action<Component, Ts...>>
+    {
+    };
+
+    HPX_CXX_EXPORT template <typename Component>
+    struct finish_named_component_action
+      : ::hpx::actions::action<bool (runtime_support::*)(
+                                   naming::gid_type const&, bool),
+            &runtime_support::finish_named_component<Component>,
+            finish_named_component_action<Component>>
     {
     };
 }    // namespace hpx::components::server

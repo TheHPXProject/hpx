@@ -779,11 +779,217 @@ namespace hpx::components::server {
         return *(get_runtime().get_config().get_section("application"));
     }
 
+    struct runtime_support::named_component_creation
+    {
+        struct registry
+        {
+            hpx::spinlock mutex;
+            std::map<naming::gid_type,
+                std::shared_ptr<named_component_creation>>
+                entries;
+        };
+
+        static registry& get_registry()
+        {
+            static registry value;
+            return value;
+        }
+
+        static std::shared_ptr<named_component_creation> find(
+            naming::gid_type const& id)
+        {
+            auto& registry = get_registry();
+            std::lock_guard<hpx::spinlock> lock(registry.mutex);
+            auto const it =
+                registry.entries.find(naming::detail::get_stripped_gid(id));
+            return it == registry.entries.end() ? nullptr : it->second;
+        }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        struct loss_watch
+          : parcelset::detail::outstanding_call
+          , std::enable_shared_from_this<loss_watch>
+        {
+            explicit loss_watch(
+                std::shared_ptr<named_component_creation> const& creation)
+              : creation_(creation)
+            {
+            }
+
+            void add_call_reference() noexcept override
+            {
+                reference_ = shared_from_this();
+            }
+
+            void release_call_reference() noexcept override
+            {
+                reference_.reset();
+            }
+
+            void complete_abandoned(std::exception_ptr) override
+            {
+                if (auto creation = creation_.lock())
+                {
+                    creation->finish(false);
+                }
+            }
+
+            std::weak_ptr<named_component_creation> creation_;
+            std::shared_ptr<loss_watch> reference_;
+        };
+
+        std::shared_ptr<loss_watch> home_watch;
+        std::shared_ptr<loss_watch> caller_watch;
+#endif
+
+        explicit named_component_creation(naming::gid_type const& id)
+          : id(id)
+        {
+        }
+
+        bool finish(bool commit)
+        {
+            naming::address discard;
+            {
+                std::lock_guard<hpx::spinlock> lock(mutex);
+                if (finished)
+                    return committed;
+                if (tracking)
+                {
+                    cancelled = true;
+                    return false;
+                }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                bool const home_completed = home_watch->claim_completion();
+                bool const caller_completed = caller_watch->claim_completion();
+                commit = commit && home_completed && caller_completed;
+#endif
+                commit = commit && static_cast<bool>(address);
+                committed = commit;
+                finished = true;
+                if (!commit)
+                    discard = address;
+                address = {};
+            }
+
+            auto& registry = get_registry();
+            {
+                std::lock_guard<hpx::spinlock> lock(registry.mutex);
+                registry.entries.erase(naming::detail::get_stripped_gid(id));
+            }
+            if (discard)
+                components::server::destroy_component(id, discard);
+            return commit;
+        }
+
+        hpx::spinlock mutex;
+        naming::gid_type id;
+        naming::address address;
+        bool finished = false;
+        bool committed = false;
+        bool tracking = true;
+        bool cancelled = false;
+    };
+
+    std::shared_ptr<runtime_support::named_component_creation>
+    runtime_support::start_named_component(
+        naming::gid_type const& id, hpx::id_type const& caller)
+    {
+        auto creation = std::make_shared<named_component_creation>(id);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        creation->home_watch =
+            std::make_shared<named_component_creation::loss_watch>(creation);
+        creation->caller_watch =
+            std::make_shared<named_component_creation::loss_watch>(creation);
+#endif
+        try
+        {
+            auto& registry = named_component_creation::get_registry();
+            {
+                std::lock_guard<hpx::spinlock> lock(registry.mutex);
+                registry.entries.emplace(
+                    naming::detail::get_stripped_gid(id), creation);
+            }
+
+            bool lost = false;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            auto const here = agas::get_locality_id();
+            auto const home = naming::get_locality_id_from_gid(id);
+            auto const owner = naming::get_locality_id_from_id(caller);
+            if (home != here)
+                creation->home_watch->track(home);
+            if (owner != here && owner != home)
+                creation->caller_watch->track(owner);
+
+            // Linking first also covers loss recorded before registration.
+            lost =
+                (home != here && parcelset::detail::was_locality_lost(home)) ||
+                (owner != here && parcelset::detail::was_locality_lost(owner));
+#else
+            HPX_UNUSED(caller);
+#endif
+            {
+                std::lock_guard<hpx::spinlock> lock(creation->mutex);
+                creation->tracking = false;
+                lost = lost || creation->cancelled;
+            }
+            if (lost)
+            {
+                creation->finish(false);
+                HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+                    "runtime_support::create_named_component",
+                    "a locality owning the pending component was disconnected");
+            }
+            return creation;
+        }
+        catch (...)
+        {
+            {
+                std::lock_guard<hpx::spinlock> lock(creation->mutex);
+                creation->tracking = false;
+            }
+            creation->finish(false);
+            throw;
+        }
+    }
+
+    naming::address runtime_support::remember_named_component(
+        std::shared_ptr<named_component_creation> const& creation,
+        naming::address const& address)
+    {
+        {
+            std::lock_guard<hpx::spinlock> lock(creation->mutex);
+            if (!creation->finished)
+            {
+                creation->address = address;
+                return address;
+            }
+        }
+
+        components::server::destroy_component(creation->id, address);
+        HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+            "runtime_support::create_named_component",
+            "a locality owning the pending component was disconnected");
+    }
+
+    bool runtime_support::finish_named_component_impl(
+        naming::gid_type const& id, bool commit)
+    {
+        if (auto creation = named_component_creation::find(id))
+            return creation->finish(commit);
+        return false;
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     void runtime_support::destroy_component(
         naming::gid_type const& gid, naming::address const& addr)
     {
-        // this deletes it locally, as the component lives here
+        if (auto creation = named_component_creation::find(gid))
+        {
+            if (!creation->finish(false))
+                return;
+        }
         components::server::destroy_component(gid, addr);
     }
 
