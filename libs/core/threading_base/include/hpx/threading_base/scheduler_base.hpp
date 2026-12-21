@@ -329,6 +329,22 @@ namespace hpx::threads::policies {
         }
 #endif
 
+        /// Release the idle sentinel role if this worker owns it. A worker
+        /// keeps the role across ordinary idle rounds and gives it up when it
+        /// finds work, before it suspends, or when its scheduling loop exits.
+        void release_idle_sentinel(
+            [[maybe_unused]] std::size_t num_thread) noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            auto& sentinel_worker = sentinel_.data_.worker;
+            if (sentinel_worker.load(std::memory_order_relaxed) ==
+                num_thread + 1)
+            {
+                sentinel_worker.store(0, std::memory_order_relaxed);
+            }
+#endif
+        }
+
         /// Called by a worker thread that found work: clear its idle backoff
         /// count (if set), so that do_some_work does not keep notifying it
         /// while it is busy. Only the worker itself writes here unless the
@@ -345,12 +361,7 @@ namespace hpx::threads::policies {
 
             // A worker that kept the sentinel role while it polled
             // background work gives it up once it has work again.
-            auto& sentinel_worker = sentinel_.data_.worker;
-            if (sentinel_worker.load(std::memory_order_relaxed) ==
-                num_thread + 1)
-            {
-                sentinel_worker.store(0, std::memory_order_relaxed);
-            }
+            release_idle_sentinel(num_thread);
 #endif
         }
 

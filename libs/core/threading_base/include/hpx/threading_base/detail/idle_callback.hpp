@@ -240,8 +240,8 @@ namespace hpx::threads::policies {
                 sentinel_.data_.worker.load(std::memory_order_relaxed) ==
                 num_thread + 1;
             if (is_sentinel ||
-                sentinel_.data_.worker.compare_exchange_strong(no_sentinel,
-                    num_thread + 1, std::memory_order_relaxed))
+                sentinel_.data_.worker.compare_exchange_strong(
+                    no_sentinel, num_thread + 1, std::memory_order_relaxed))
             {
                 l.unlock();
                 if (background_work)
