@@ -13,7 +13,8 @@
 //
 // It also checks that a migration can be committed if a request that has waited
 // for the previous migration of the same object resumes only after this one has
-// begun.
+// begun, and that marking an old instance of an object as migrated does not
+// affect a newer instance of the same object on the same locality.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -133,6 +134,55 @@ void test_late_waiter(hpx::id_type const& id)
     HPX_TEST_EQ(request.get(), hpx::find_here());
 }
 
+// The new instance created by a migration that wasn't committed is marked as
+// migrated once the migration has ended. The object may have been migrated to the
+// same locality again by then: the instance created by that migration must stay
+// reachable. The addresses are only compared, never used.
+void test_mark_old_instance(hpx::id_type const& id)
+{
+    hpx::naming::gid_type const gid = id.get_gid();
+    hpx::naming::address_type const current =
+        hpx::agas::resolve(hpx::launch::sync, id).address_;
+
+    int other = 0;
+    hpx::naming::address_type const old = &other;
+
+    auto const is_migrated = [&](hpx::naming::address_type lva) {
+        return hpx::agas::was_object_migrated(gid, lva, [] {
+            return hpx::components::pinned_ptr();
+        }).first;
+    };
+
+    // record the current instance, as a migration to this locality does
+    hpx::agas::unmark_as_migrated(gid, current, [] {});
+    HPX_TEST(!is_migrated(current));
+
+    // another instance: the object is not marked, the function isn't called
+    bool called = false;
+    HPX_TEST(!hpx::agas::mark_as_migrated(gid, old, [&] {
+        called = true;
+        return true;
+    }));
+    HPX_TEST(!called);
+    HPX_TEST(!is_migrated(current));
+
+    // the current instance, but the function refuses
+    HPX_TEST(!hpx::agas::mark_as_migrated(gid, current, [&] {
+        called = true;
+        return false;
+    }));
+    HPX_TEST(called);
+    HPX_TEST(!is_migrated(current));
+
+    // the current instance is marked
+    HPX_TEST(hpx::agas::mark_as_migrated(gid, current, [] { return true; }));
+    HPX_TEST(is_migrated(current));
+
+    // it hasn't been migrated in fact, make it usable again
+    hpx::agas::unmark_as_migrated(gid, current, [] {});
+    HPX_TEST(!is_migrated(current));
+}
+
 int main()
 {
     hpx::id_type const id = hpx::new_<test_server>(hpx::find_here(), 42).get();
@@ -177,6 +227,9 @@ int main()
     HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
 
     test_late_waiter(id);
+    HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
+
+    test_mark_old_instance(id);
     HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
 
     return hpx::util::report_errors();

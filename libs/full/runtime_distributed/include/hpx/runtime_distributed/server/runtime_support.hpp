@@ -612,20 +612,25 @@ namespace hpx::components::server {
 
             // The migration was abandoned. Mark the new instance as migrated
             // (it doesn't release its id when it is destroyed then), as long
-            // as it is still here under the same address. The AGAS lock is
-            // held while the instance is accessed.
+            // as it is still here under the same address. Parcels which reach
+            // this locality for the object are forwarded from then on (to
+            // wherever the id is bound to).
+            //
+            // Both is done in one step, while the AGAS lock is held: the object
+            // may be migrated to this locality again at any time. The instance
+            // created by that migration must not be marked instead of this one,
+            // all parcels for the object would be sent around forever.
             auto* p = get_lva<Component>::call(addr.address_);
-            bool discard = false;
-            agas::was_object_migrated(
-                gid, addr.address_, [p, &discard]() -> components::pinned_ptr {
+            bool const discard =
+                agas::mark_as_migrated(gid, addr.address_, [p]() -> bool {
                     // Nothing should be running on the new instance, it was
                     // not reachable. Leave it alone if something does.
-                    if (p->pin_count() == 0)
+                    if (p->pin_count() != 0)
                     {
-                        p->mark_as_migrated();
-                        discard = true;
+                        return false;
                     }
-                    return components::pinned_ptr{};
+                    p->mark_as_migrated();
+                    return true;
                 });
 
             if (!discard)
@@ -636,16 +641,6 @@ namespace hpx::components::server {
             LRT_(warning).format("discarding the new instance of component {} "
                                  "on locality {}, its migration was abandoned",
                 gid, find_here());
-
-            // Parcels which reach this locality for the object are forwarded
-            // from now on (to wherever the id is bound to).
-            agas::mark_as_migrated(
-                gid,
-                []() -> std::pair<bool, hpx::future<void>> {
-                    return std::make_pair(true, hpx::make_ready_future());
-                },
-                false)
-                .get();
 
             components::deleter(addr.type_)(gid, addr);
         }
