@@ -293,32 +293,34 @@ void test_modifying(ExPolicy const& policy, std::size_t count, Wrap wrap)
         a.begin(), a.end(), expected.begin(), [](T v) { return T(v + T(1)); });
     HPX_TEST(b == expected);
 
-    auto const check = [&](auto end, auto expected_end) {
+    auto const check_ends = [&](auto end, auto expected_end) {
         HPX_TEST(std::equal(b.begin(), end, expected.begin(), expected_end));
     };
 
     std::fill(b.begin(), b.end(), T(0));
-    check(hpx::copy_if(policy, a.begin(), a.end(), b.begin(), is_five),
+    check_ends(hpx::copy_if(policy, a.begin(), a.end(), b.begin(), is_five),
         std::copy_if(a.begin(), a.end(), expected.begin(), five));
-    check(hpx::remove_copy_if(policy, a.begin(), a.end(), b.begin(), is_five),
+    check_ends(
+        hpx::remove_copy_if(policy, a.begin(), a.end(), b.begin(), is_five),
         std::remove_copy_if(a.begin(), a.end(), expected.begin(), five));
-    check(hpx::unique_copy(policy, a.begin(), a.end(), b.begin(), equal),
+    check_ends(hpx::unique_copy(policy, a.begin(), a.end(), b.begin(), equal),
         std::unique_copy(a.begin(), a.end(), expected.begin()));
-    check(hpx::replace_copy(policy, a.begin(), a.end(), b.begin(), T(5), T(50)),
+    check_ends(
+        hpx::replace_copy(policy, a.begin(), a.end(), b.begin(), T(5), T(50)),
         std::replace_copy(a.begin(), a.end(), expected.begin(), T(5), T(50)));
-    check(hpx::replace_copy_if(
-              policy, a.begin(), a.end(), b.begin(), is_five, T(60)),
+    check_ends(hpx::replace_copy_if(
+                   policy, a.begin(), a.end(), b.begin(), is_five, T(60)),
         std::replace_copy_if(
             a.begin(), a.end(), expected.begin(), five, T(60)));
 
     b = expected = a;
-    check(hpx::unique(policy, b.begin(), b.end(), equal),
+    check_ends(hpx::unique(policy, b.begin(), b.end(), equal),
         std::unique(expected.begin(), expected.end()));
     // (the parallel remove_if can't be called with vectorpack policies)
     if constexpr (!hpx::is_parallel_execution_policy_v<ExPolicy>)
     {
         b = expected = a;
-        check(hpx::remove_if(policy, b.begin(), b.end(), is_five),
+        check_ends(hpx::remove_if(policy, b.begin(), b.end(), is_five),
             std::remove_if(expected.begin(), expected.end(), five));
     }
     b = expected = a;

@@ -137,7 +137,7 @@ void test_loops()
     T* const first = a.data();
     T* const last = first + count;
 
-    auto const check = [&](calls const& c) {
+    auto const check_calls = [&](calls const& c) {
         if constexpr (expect_packs)
         {
             HPX_TEST_LT(std::size_t(0), c.packs);
@@ -153,7 +153,7 @@ void test_loops()
     auto const by_pointer = [&](auto&& loop) {
         calls c;
         loop([&c](auto it) { c.add(*it); });
-        check(c);
+        check_calls(c);
     };
     by_pointer([&](auto f) { util::loop(policy, first, last, f); });
     by_pointer([&](auto f) { util::const_loop(policy, first, last, f); });
@@ -164,7 +164,7 @@ void test_loops()
     auto const by_value = [&](auto&& loop) {
         calls c;
         loop([&c](auto const& v) { c.add(v); });
-        check(c);
+        check_calls(c);
     };
     by_value([&](auto f) { util::loop_ind<ExPolicy>(first, last, f); });
     by_value([&](auto f) { util::loop_n_ind<ExPolicy>(first, count, f); });
@@ -172,7 +172,7 @@ void test_loops()
     auto const with_index = [&](auto&& loop) {
         calls c;
         loop([&c](auto const& v, std::size_t) { c.add(v); });
-        check(c);
+        check_calls(c);
     };
     with_index([&](auto f) { util::loop_idx_n<ExPolicy>(0, first, count, f); });
     with_index(
@@ -186,7 +186,7 @@ void test_loops()
                 return v == decltype(v + v)(T(count - 1));
             });
         HPX_TEST_EQ(pos, count - 1);
-        check(c);
+        check_calls(c);
     }
 
     // the transform loops store what the function returns
@@ -194,7 +194,7 @@ void test_loops()
         std::fill(b.begin(), b.end(), T(0));
         calls c;
         loop(c);
-        check(c);
+        check_calls(c);
         HPX_TEST(b == expected);
     };
     transforms([&](calls& c) {

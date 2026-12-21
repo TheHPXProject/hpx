@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
 
 #if defined(HPX_HAVE_DATAPAR_STD_SIMD)
 
