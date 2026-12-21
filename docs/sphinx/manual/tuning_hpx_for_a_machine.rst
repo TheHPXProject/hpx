@@ -284,10 +284,9 @@ processes on Windows).
 The check of the idle area starts, for each scheduler and tuner of the file, a
 child process with two pools, one of a pool size that has a section of its own
 in the file (if there is one) and one of a size that has none. Each pool's
-settings have to be those of the section the runtime takes for it. Rows the
-runtime never reads, such as ``none`` under ``local-priority-tuned-fifo`` or a
-tuner under another scheduler, are reported as never taken and are not
-checked.
+settings have to be those of the section the runtime takes for it. Rows no
+built-in tuner reads, such as ``none`` under ``local-priority-tuned-fifo`` or a
+tuner under another scheduler, are reported as not checked.
 
 .. _hpx_tune_chunk:
 

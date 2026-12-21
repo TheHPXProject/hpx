@@ -972,8 +972,8 @@ namespace hpx_tune {
             if (tuned && tuner == "none")
             {
                 result.lines.push_back(hpx::util::format(
-                    "{}: never taken ({} reads its rows for its tuner), not "
-                    "checked",
+                    "{}: not checked (no built-in tuner for {} is named "
+                    "none)",
                     row_name, tuned_scheduler));
                 continue;
             }
