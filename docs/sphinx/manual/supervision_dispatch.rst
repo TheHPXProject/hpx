@@ -776,12 +776,12 @@ mechanisms.
 The reverse case matters as well: the observers a joining locality
 registered live on the *peer's* locality, so they outlive the joining
 locality if it dies. When the peer next sends a notification to such an
-observer and the send fails with ``hpx::error::locality_was_disconnected``
-(or the joining locality was disconnected from the peer), the observer is
-unregistered on the peer, and the peer's own state is left alone, so it
-keeps admitting dispatch as before. A send that fails with any other error
-(for instance, a refused connection when the peer has to reconnect to the
-dead locality) is still recorded as the peer having failed, and fences it.
+observer and the send fails because the joining locality is lost (see
+``hpx::parcelset::is_locality_lost_error``; a refused connection to the dead
+locality counts as well), or the joining locality was disconnected from the
+peer, the observer is unregistered on the peer. A failed delivery never
+changes the peer's own state, whatever the error, so it keeps admitting
+dispatch as before.
 
 The joining locality is not told that its observer was dropped. A single
 failed send is enough to drop it, so this can also happen to a joining

@@ -212,8 +212,7 @@ namespace {
             hpx::detail::try_catch_exception_ptr<hpx::exception>(
                 [&]() { result.get(); },
                 [&](hpx::exception const& e) {
-                    if (hpx::get_error(e) !=
-                        hpx::error::locality_was_disconnected)
+                    if (!hpx::parcelset::is_locality_lost_error(e))
                     {
                         throw e;
                     }
@@ -384,8 +383,7 @@ namespace hpx::components::server {
                 if (was_black)
                     dijkstra_color_ = true;
 
-                if (auto const err = hpx::get_error(e);
-                    err != hpx::error::locality_was_disconnected)
+                if (!hpx::parcelset::is_locality_lost_error(e))
                 {
                     std::rethrow_exception(e);
                 }

@@ -622,9 +622,8 @@ namespace {
                 // peer became responsive during the grace window
                 return false;
             }
-            if (auto const err = get_error(ec2);
-                err != hpx::error::future_cancelled &&
-                err != hpx::error::locality_was_disconnected)
+            if (get_error(ec2) != hpx::error::future_cancelled &&
+                !hpx::parcelset::is_locality_lost_error(ec2))
             {
                 // peer became responsive during the grace window
                 return false;
@@ -1014,9 +1013,8 @@ namespace {
                             f.get();
                         },
                         [&](hpx::exception const& e) {
-                            if (auto const err = e.get_error();
-                                err != hpx::error::future_cancelled &&
-                                err != hpx::error::locality_was_disconnected)
+                            if (e.get_error() != hpx::error::future_cancelled &&
+                                !hpx::parcelset::is_locality_lost_error(e))
                             {
                                 return;
                             }
