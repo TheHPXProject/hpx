@@ -392,6 +392,15 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::cout << "using seed: " << seed << std::endl;
     gen.seed(seed);
 
+    {
+        std::vector<double> const input{1.0, 1.5, 2.0};
+        std::vector<double> output(input.size());
+        auto const end = hpx::ranges::remove_copy(
+            hpx::execution::par, input, output.begin(), 1)
+                             .out;
+        output.erase(end, output.end());
+        HPX_TEST(output == std::vector<double>({1.5, 2.0}));
+    }
     remove_copy_test();
     remove_copy_exception_test();
     remove_copy_bad_alloc_test();
