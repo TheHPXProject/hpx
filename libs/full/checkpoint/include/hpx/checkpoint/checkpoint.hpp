@@ -772,9 +772,14 @@ namespace hpx::util {
                 hpx::future<std::shared_ptr<server_component_type>>
                     f_server_ptr;
                 ar >> f_server_ptr;
-                c = hpx::new_<Client>(
+
+                // The client refers to the new instance. It is created from
+                // the future: a client's constructor taking an id_type may
+                // mean something else (e.g. component_storage's creates a new
+                // instance on the given locality).
+                c = Client(hpx::new_<server_component_type>(
                     naming::get_id_from_locality_id(agas::get_locality_id()),
-                    HPX_MOVE(*(f_server_ptr.get())));
+                    HPX_MOVE(*(f_server_ptr.get()))));
             }
         };
     }    // namespace detail
