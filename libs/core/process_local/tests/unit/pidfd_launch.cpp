@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <string>
+#include <vector>
 
 #include <poll.h>
 #include <sys/syscall.h>
@@ -114,6 +116,60 @@ void test_success(bool interrupt = false)
     }
 }
 
+struct launch_hooks : hpx::process::posix::initializers::initializer_base
+{
+    int& fork_errors;
+    int& launch_errors;
+    int& successes;
+    int& observed_error;
+
+    template <typename Executor>
+    void on_fork_error(Executor&) const
+    {
+        observed_error = errno;
+        ++fork_errors;
+    }
+
+    template <typename Executor>
+    void on_launch_error(Executor&) const noexcept
+    {
+        ++launch_errors;
+    }
+
+    template <typename Executor>
+    void on_fork_success(Executor&) const
+    {
+        ++successes;
+    }
+};
+
+void test_execute_failure()
+{
+    int fork_errors = 0;
+    int launch_errors = 0;
+    int successes = 0;
+    int observed_error = 0;
+    poll_error = ENOMEM;
+    injected_calls = 0;
+    auto const child = hpx::process::execute(hpx::process::run_exe("/bin/sh"),
+        hpx::process::set_args(std::vector<std::string>{"sh", "-c", "exit 7"}),
+        launch_hooks{
+            {}, fork_errors, launch_errors, successes, observed_error});
+
+    HPX_TEST_EQ(injected_calls.load(), 1);
+    HPX_TEST_EQ(child.pid, -1);
+    HPX_TEST(!child.handle);
+    HPX_TEST_EQ(fork_errors, 1);
+    HPX_TEST_EQ(launch_errors, 1);
+    HPX_TEST_EQ(successes, 0);
+    HPX_TEST_EQ(observed_error, ENOMEM);
+    if (child.pid > 0)
+        hpx::process::wait_for_exit(child);
+    HPX_TEST_EQ(::waitpid(-1, nullptr, WNOHANG), -1);
+    HPX_TEST_EQ(errno, ECHILD);
+    std::cout << "Public execute: failure hooks once, no success hook.\n";
+}
+
 int main()
 {
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
@@ -129,6 +185,7 @@ int main()
     test_poll_failure(EINVAL);
     test_poll_failure(ENOMEM);
     test_failure_resources();
+    test_execute_failure();
     test_success();
     test_success(true);
 #endif
