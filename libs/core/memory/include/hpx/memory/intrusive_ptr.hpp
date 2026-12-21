@@ -82,7 +82,12 @@ namespace hpx {
                 intrusive_ptr_add_ref(px);
         }
 
-        HPX_FORCEINLINE ~intrusive_ptr() noexcept
+        // constexpr, so that types holding an intrusive_ptr (for instance
+        // hpx::id_type) can be literal types, and their default-constructed
+        // instances constexpr variables. Destroying a null pointer is a
+        // constant expression; intrusive_ptr_release is called only at run
+        // time, for a pointer that is not null.
+        HPX_FORCEINLINE constexpr ~intrusive_ptr() noexcept
         {
             if (px != nullptr)
                 intrusive_ptr_release(px);

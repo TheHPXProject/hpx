@@ -21,6 +21,7 @@ set(component_storage_headers
     hpx/components/component_storage/export_definitions.hpp
     hpx/components/component_storage/migrate_from_storage.hpp
     hpx/components/component_storage/migrate_to_storage.hpp
+    hpx/components/component_storage/stored_distribution_policy.hpp
     hpx/include/component_storage.hpp
 )
 
