@@ -550,6 +550,17 @@ namespace hpx::parcelset {
 
         destination_ptr find_appropriate_destination(
             naming::gid_type const& dest_gid);
+
+        /// As find_appropriate_destination, but a destination locality that
+        /// was disconnected (it left AGAS before the parcel was sent) doesn't
+        /// throw: the parcel is completed through its write handler \a f with
+        /// hpx::error::locality_was_disconnected instead, as it is for a
+        /// destination that goes away once its parcels were queued, and this
+        /// returns nullptr.
+        destination_ptr find_destination_or_complete(
+            naming::gid_type const& dest_gid, parcel const& p,
+            write_handler_type const& f);
+
         static locality find_endpoint(
             endpoints_type const& eps, std::string const& name);
 

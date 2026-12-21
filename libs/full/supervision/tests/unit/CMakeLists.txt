@@ -35,7 +35,9 @@ set(supervision_tidy_remote_shutdown_PARAMETERS
 set(supervision_tidy_teardown_PARAMETERS THREADS_PER_LOCALITY 4)
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-  set(tests ${tests} supervision_observer_force_disconnect)
+  set(tests ${tests} supervision_observer_force_disconnect
+            supervision_observer_killed
+  )
 
   # add executable needed for the supervision_observer_force_disconnect test
   add_hpx_executable(
@@ -58,6 +60,17 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(supervision_observer_force_disconnect_FLAGS
       DEPENDENCIES process_component
   )
+
+  # an observer whose locality is killed, node faults not tolerated
+  set(supervision_observer_killed_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      --launch=$<TARGET_FILE:supervision_observer_force_disconnect_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(supervision_observer_killed_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
 
   # A leaving locality whose observer never answers still leaves
@@ -130,6 +143,10 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   add_hpx_pseudo_dependencies(
     tests.unit.modules.supervision.supervision_observer_force_disconnect
+    supervision_observer_force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.supervision.supervision_observer_killed
     supervision_observer_force_disconnect_worker
   )
 

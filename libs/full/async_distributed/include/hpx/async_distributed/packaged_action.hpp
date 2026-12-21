@@ -40,8 +40,6 @@ namespace hpx::lcos {
 #if defined(HPX_HAVE_NETWORKING)
     namespace detail {
 
-        HPX_CXX_EXPORT HPX_EXPORT bool is_asio_error(std::error_code const& ec);
-
         template <typename Result>
         struct parcel_write_handler
         {
@@ -63,7 +61,11 @@ namespace hpx::lcos {
                 // object
                 if (ec)
                 {
-                    if ((hpx::tolerate_node_faults() && is_asio_error(ec)) ||
+                    // A lost destination is reported as
+                    // locality_was_disconnected (see
+                    // parcelset::is_locality_lost_error()), whatever the
+                    // category of the error the parcel layer passed on.
+                    if (parcelset::is_locality_lost_error(ec) ||
                         hpx::detail::locality_is_disconnected(
                             p.destination_locality_id()))
                     {
@@ -109,7 +111,11 @@ namespace hpx::lcos {
                 // object
                 if (ec)
                 {
-                    if ((hpx::tolerate_node_faults() && is_asio_error(ec)) ||
+                    // A lost destination is reported as
+                    // locality_was_disconnected (see
+                    // parcelset::is_locality_lost_error()), whatever the
+                    // category of the error the parcel layer passed on.
+                    if (parcelset::is_locality_lost_error(ec) ||
                         hpx::detail::locality_is_disconnected(
                             p.destination_locality_id()))
                     {
