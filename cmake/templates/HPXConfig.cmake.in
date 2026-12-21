@@ -57,6 +57,7 @@ endif()
 # Static consumers also need the exported Tracy client at link time.
 if(HPX_WITH_TRACY
    AND "@HPX_TRACY_TARGET_EXPORTED@" STREQUAL "ON"
+   AND (HPX_WITH_STATIC_LINKING OR NOT "@HPX_CONFIG_IS_INSTALL@")
    AND NOT TARGET tracy::tracy
    AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/HPXTracyTarget.cmake"
 )

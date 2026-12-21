@@ -103,8 +103,9 @@ In Debug builds the Tracy client also prints extra diagnostic messages
 before |hpx| is configured, |hpx| uses that target and does not apply the
 settings above.
 
-An |hpx| package may export a ``tracy::tracy`` wrapper target. If a consumer
-supplies its own target with that name, define it before calling
+A build-tree package or static |hpx| installation may export a
+``tracy::tracy`` wrapper target. If a consumer supplies its own target with
+that name, define it before calling
 ``find_package(HPX)`` so the package uses the consumer's target. For static
 |hpx|, a consumer-supplied target must transitively link the Tracy client
 library, whether |hpx| is used from its build tree or an installation. When
