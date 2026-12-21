@@ -24,6 +24,7 @@ set(components_base_headers
     hpx/components_base/pinned_ptr.hpp
     hpx/components_base/server/abstract_component_base.hpp
     hpx/components_base/server/abstract_migration_support.hpp
+    hpx/components_base/server/checkpoint_support.hpp
     hpx/components_base/server/component.hpp
     hpx/components_base/server/component_base.hpp
     hpx/components_base/server/component_heap.hpp
@@ -43,6 +44,7 @@ set(components_base_headers
     hpx/components_base/traits/component_heap_type.hpp
     hpx/components_base/traits/component_pin_support.hpp
     hpx/components_base/traits/component_registered_elsewhere.hpp
+    hpx/components_base/traits/component_supports_checkpoint.hpp
     hpx/components_base/traits/component_supports_migration.hpp
     hpx/components_base/traits/component_target.hpp
     hpx/components_base/traits/component_type_is_compatible.hpp

@@ -1,0 +1,174 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/modules/components.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/serialization.hpp>
+#include <hpx/modules/type_support.hpp>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
+#include <memory>
+#include <optional>
+#include <utility>
+#endif
+
+namespace hpx::components {
+
+    namespace detail {
+
+        // Collects what the given function writes to an archive. The function
+        // is called several times, it has to write the same every time.
+        HPX_CXX_EXPORT HPX_EXPORT serialized_component serialize_component(
+            hpx::function_ref<void(serialization::output_archive&)> save);
+
+        // Serializes the given component the way a migration does: the type can
+        // be re-created by de-serializing a std::shared_ptr<Component>.
+        HPX_CXX_EXPORT template <typename Component>
+        serialized_component serialize_component(
+            std::shared_ptr<Component> const& ptr)
+        {
+            auto const save = [&ptr](serialization::output_archive& archive) {
+                archive << ptr;
+            };
+            return serialize_component(
+                hpx::function_ref<void(serialization::output_archive&)>(save));
+        }
+
+        // Serializes a migratable component while none of its actions is
+        // running. AGAS has to hold back the requests for the component
+        // already, 'addr' is where it lives (on this locality). The result is
+        // empty if a local action has begun to run meanwhile.
+        HPX_CXX_EXPORT template <typename Component>
+        std::optional<serialized_component> save_held_back_component(
+            hpx::id_type const& id, naming::address const& addr)
+        {
+            // Marking the component needs it to be pinned. Afterwards, wait
+            // until it isn't pinned by any action either. This fails if the
+            // component is destroyed meanwhile.
+            std::shared_ptr<Component> pinned =
+                hpx::detail::get_ptr_postproc<Component,
+                    hpx::detail::get_ptr_deleter>(addr, id);
+            hpx::future<void> unpinned = pinned->mark_as_migrated(id);
+            pinned.reset();
+            unpinned.get();
+
+            // This shared_ptr doesn't pin the component. Unmarking it again
+            // doesn't suspend.
+            std::shared_ptr<Component> const ptr =
+                hpx::detail::get_ptr_for_migration<Component>(addr, id);
+            auto const unmark = hpx::experimental::scope_exit(
+                [&ptr, &id]() { ptr->unmark_as_migrated(id); });
+
+            if (ptr->pin_count() != 0)
+            {
+                return std::nullopt;
+            }
+            return serialize_component(ptr);
+        }
+
+        // This starts like a migration (see server::perform_migrate_component):
+        // AGAS holds back the requests for the component, and the running
+        // actions are waited for. Then the component is serialized and
+        // released again, as after a migration that has failed.
+        HPX_CXX_EXPORT template <typename Component>
+        serialized_component save_migratable_component(hpx::id_type const& id)
+        {
+            std::optional<serialized_component> result;
+            while (!result)
+            {
+                // From here on AGAS holds back all requests for the component.
+                // The component must not be pinned yet: another operation that
+                // was faster would wait for it to be unpinned, while this one
+                // would wait for the other one to end.
+                auto const [host, addr] = agas::begin_migration(id).get();
+                if (!host)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "hpx::components::detail::save_migratable_component",
+                        "AGAS can't hold back the requests for the component "
+                        "{}: it couldn't be resolved, or this locality was "
+                        "recorded as lost",
+                        id);
+                }
+
+                // It may have migrated away before AGAS got the request, or to
+                // a component storage: the host is not a locality then.
+                bool const is_here = host.get_gid() ==
+                    naming::get_gid_from_locality_id(agas::get_locality_id());
+
+                std::exception_ptr error;
+                if (is_here)
+                {
+                    try
+                    {
+                        result = save_held_back_component<Component>(id, addr);
+                    }
+                    catch (...)
+                    {
+                        error = std::current_exception();
+                    }
+                }
+
+                // Whatever has happened, the requests have to be released. This
+                // may suspend, which must not be done while handling an
+                // exception: the thread may be resumed by another OS thread.
+                agas::end_migration(id);
+
+                if (error)
+                {
+                    std::rethrow_exception(HPX_MOVE(error));
+                }
+                if (!is_here)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "hpx::components::detail::save_migratable_component",
+                        "the component {} doesn't live on this locality", id);
+                }
+            }
+            return HPX_MOVE(*result);
+        }
+    }    // namespace detail
+
+    namespace server {
+
+        ///////////////////////////////////////////////////////////////////////
+        // Serializes the component with the given id, which has to live on this
+        // locality, using the serialization function of the component. The
+        // component isn't changed and goes on living.
+        //
+        // Actions of a migratable component don't run while it is serialized.
+        // Must not be called from one of them, as this waits for all running
+        // actions. Other components have to make sure themselves that their
+        // serialization function can run together with their actions (see
+        // checkpoint_support).
+        //
+        // This is registered for all types that can be saved to a checkpoint,
+        // see components::saver.
+        HPX_CXX_EXPORT template <typename Component>
+        serialized_component save_component(hpx::id_type const& id)
+        {
+            if constexpr (traits::component_supports_migration<
+                              Component>::call())
+            {
+                return components::detail::save_migratable_component<Component>(
+                    id);
+            }
+            else
+            {
+                return components::detail::serialize_component(
+                    hpx::get_ptr<Component>(id).get());
+            }
+        }
+    }    // namespace server
+}    // namespace hpx::components

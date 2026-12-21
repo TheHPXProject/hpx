@@ -17,11 +17,13 @@
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/components/component_storage/export_definitions.hpp>
+#include <hpx/components/component_storage/server/storage_checkpoint.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -84,6 +86,14 @@ namespace hpx::components::server {
         [[nodiscard]] char const& operator[](std::size_t idx) const
         {
             return bytes_[idx];
+        }
+
+        // For passing the bytes on without copying them. They must not be
+        // changed through this.
+        [[nodiscard]] serialization::serialize_buffer<char> const& buffer()
+            const noexcept
+        {
+            return bytes_;
         }
 
     private:
@@ -228,6 +238,29 @@ namespace hpx::components::server {
         // credits of the data then. The re-creation gives back those of the
         // returned credits that no loaded id owns.
         renewed_credits renew_credits(naming::gid_type const&) const;
+
+        // Returns everything that is needed to re-create the stored
+        // components, also in another run of the application: the components
+        // themselves, and those they refer to, directly or through others.
+        // Nothing changes for any of them, they stay stored or go on living.
+        //
+        // This must not be called from an action of a component that has to be
+        // saved, as it waits for the running actions of living components (see
+        // save_component). Each component is saved consistently, but not all of
+        // them at the same time: if their states have to match, nothing must
+        // change them meanwhile.
+        storage_checkpoint take_checkpoint() const;
+
+        // Used by hpx::util::save_checkpoint, which has to run on the locality
+        // of this storage.
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            static_assert(
+                std::is_same_v<Archive, serialization::output_archive>,
+                "a component_storage can't be restored from a checkpoint yet");
+            ar << take_checkpoint();
+        }
 
         // Return the number of stored components.
         std::size_t size() const;

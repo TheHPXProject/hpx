@@ -4,14 +4,18 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests migrate_component_to_storage stored_info stored_policy)
+set(tests migrate_component_to_storage save_storage stored_info stored_policy)
 
 set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
+set(save_storage_FLAGS DEPENDENCIES component_storage_component)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
 set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
 
 # The storage and the objects' activation locality are on the second locality
 set(stored_policy_PARAMETERS LOCALITIES 2)
+
+# The components it saves are on both localities
+set(save_storage_PARAMETERS LOCALITIES 2)
 
 # Uses a storage on each locality
 set(stored_info_PARAMETERS LOCALITIES 2)
