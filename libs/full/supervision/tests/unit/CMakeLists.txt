@@ -34,6 +34,13 @@ set(supervision_tidy_remote_shutdown_PARAMETERS
 )
 set(supervision_tidy_teardown_PARAMETERS THREADS_PER_LOCALITY 4)
 
+# supervision_stuck_observer needs a second locality, which a build without
+# networking can't run
+if(HPX_WITH_NETWORKING)
+  list(APPEND tests supervision_stuck_observer)
+  set(supervision_stuck_observer_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
+endif()
+
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(tests ${tests} supervision_observer_force_disconnect
             supervision_observer_killed
