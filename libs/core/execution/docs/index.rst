@@ -73,9 +73,17 @@ of a policy, the first that applies:
 The backend is part of the policy type: the mappings of a policy (to its task
 version, ``to_simd``, ``to_non_simd`` and the others) keep it. On the policies
 other than the vectorpack ones (``seq``, ``par``, ...) it decides whether the
-algorithms take their vector kernels: they do where the backend's pack
-operations are fast (``datapar_backend_traits<Backend>::has_fast_pack_operations``).
+algorithms may take their vector kernels: only where the backend's pack
+operations are fast
+(``datapar_backend_traits<Backend>::has_fast_pack_operations``), and only for
+the operations, iterators and value types an algorithm has a kernel for.
+
+The loops the algorithms run on the vectorpack policies use the packs of the
+policy's backend (``hpx::parallel::traits::policy_datapar_packs_t<Policy>``).
+The kernels of the individual algorithms, such as the searches, reductions and
+sorts, still use the packs of the configured backend.
 
 A backend from outside HPX gives its tag a specialization of
-``hpx::parallel::traits::is_datapar_backend`` and of
-``hpx::parallel::traits::datapar_backend_traits``.
+``hpx::parallel::traits::is_datapar_backend``, of
+``hpx::parallel::traits::datapar_backend_traits`` and of
+``hpx::parallel::traits::backend_vector_pack_type``, which names its packs.
