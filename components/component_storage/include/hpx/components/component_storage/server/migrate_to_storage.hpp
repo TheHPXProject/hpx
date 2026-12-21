@@ -23,8 +23,10 @@
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -51,6 +53,10 @@ namespace hpx::components::server {
             // managed id the component refers to. They are given back if the
             // data is discarded instead of being de-serialized.
             std::vector<naming::gid_type> credits;
+
+            // where the data holds global ids (managed or unmanaged), see
+            // serialization::detail::saved_gid_types
+            std::vector<std::uint64_t> id_positions;
         };
 
         // Serialize the given component into a byte stream.
@@ -67,6 +73,7 @@ namespace hpx::components::server {
             using serialization::detail::preprocess_container;
             using serialization::detail::preprocess_futures;
             using serialization::detail::preprocess_gid_types;
+            using serialization::detail::saved_gid_types;
 
             // The preprocessing archive is allocated on its own: the futures
             // it has seen refer to it until they are ready (see below).
@@ -153,8 +160,13 @@ namespace hpx::components::server {
                         .set_split_gids(
                             preprocess_gid_types::split_gids_type(split_gids));
                 }
+
+                // The ids record their positions in the data here. All of it
+                // is written to one buffer, as this archive has no chunks.
+                auto& saved = archive.get_extra_data<saved_gid_types>();
                 archive << ptr;
                 archive.flush();
+                result.id_positions = saved.move_positions();
             }
             catch (...)
             {
@@ -211,8 +223,9 @@ namespace hpx::components::server {
         {
             using action_type = component_storage::store_action;
 
-            return hpx::async<action_type>(
-                storage, HPX_MOVE(s.data), s.credits, id, addr)
+            return hpx::async<action_type>(storage,
+                make_component_data(HPX_MOVE(s.data)), s.credits,
+                std::make_optional(HPX_MOVE(s.id_positions)), id, addr)
                 .then(hpx::launch::sync,
                     [credits = HPX_MOVE(s.credits)](
                         hpx::future<hpx::id_type>&& f) {

@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -46,21 +47,43 @@ namespace hpx::components::server {
         }
     };
 
-    // A copy of the data stored for a component, see
-    // component_storage::get_data. The generation tells this entry apart from
-    // a later one stored for the same id (see component_storage::store).
+    // The serialized state of a component. Copies of the buffer share the
+    // bytes, which never change once they are stored.
+    using component_data = serialization::serialize_buffer<char>;
+
+    // Turns the given bytes into a buffer without copying them. The buffer's
+    // deleter holds the vector: moving a vector doesn't move its bytes, and
+    // they are freed with the deleter once nobody uses the buffer anymore.
+    inline component_data make_component_data(std::vector<char>&& data)
+    {
+        char* const begin = data.data();
+        std::size_t const size = data.size();
+        return component_data(begin, size, component_data::take,
+            [data = HPX_MOVE(data)](char*) noexcept {});
+    }
+
+    // The data stored for a component, see component_storage::get_data. The
+    // generation tells this entry apart from a later one stored for the same id
+    // (see component_storage::store).
     struct stored_data
     {
-        std::vector<char> data;
+        component_data data;
         std::uint64_t generation = 0;
+    };
 
-        template <typename Archive>
-        void serialize(Archive& ar, unsigned)
-        {
-            // clang-format off
-            ar & data & generation;
-            // clang-format on
-        }
+    // Describes the data stored for a component, see
+    // component_storage::get_info.
+    struct stored_info
+    {
+        // The actual type of the component. The number may be a different one
+        // in another run of the application.
+        naming::component_type type =
+            to_int(hpx::components::component_enum_type::invalid);
+
+        // Where the data holds global ids, see
+        // serialization::detail::saved_gid_types. Not known for data that was
+        // stored with migrate_to_here.
+        std::optional<std::vector<std::uint64_t>> id_positions;
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -107,14 +130,18 @@ namespace hpx::components::server {
 
         // Store the given data and make the id refer to this storage. This is
         // the last step of the migration of a component to this storage. The
-        // data owns the given credits.
-        naming::gid_type store(std::vector<char> const&,
-            std::vector<naming::gid_type> const&, hpx::id_type,
-            naming::address const&);
+        // data owns the given credits, and holds global ids at the given
+        // positions (see stored_info). The address is the one the component
+        // had last, with its actual type.
+        naming::gid_type store(component_data data,
+            std::vector<naming::gid_type> credits,
+            std::optional<std::vector<std::uint64_t>> id_positions,
+            hpx::id_type const& id, naming::address const& current_lva);
 
-        // The same, for data which owns no credits (no managed ids)
+        // The same, for data which owns no credits (no managed ids). It is not
+        // known whether the data holds unmanaged ids.
         naming::gid_type migrate_to_here(
-            std::vector<char> const&, hpx::id_type, naming::address const&);
+            std::vector<char> data, hpx::id_type, naming::address const&);
 
         // Return the data stored for the given id and remove it, after the
         // component was re-created from it. The storage gives back the credits
@@ -132,9 +159,12 @@ namespace hpx::components::server {
         void destroy_component(
             naming::gid_type const& gid, naming::address const& addr) override;
 
-        // Return a copy of the data stored for the given id, with the
-        // generation of its entry.
+        // Return the data stored for the given id, with the generation of its
+        // entry.
         stored_data get_data(naming::gid_type const&) const;
+
+        // Describe the data stored for the given id.
+        stored_info get_info(naming::gid_type const&) const;
 
         // Take the credits of the data stored for the given id once more from
         // AGAS, and return them. A re-creation calls this right before it
@@ -155,14 +185,18 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_data)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, get_info)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, renew_credits)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, size)
 
     private:
         struct entry
         {
-            std::vector<char> data;
+            // Immutable and shared: it can be handed out while holding the
+            // lock without copying it.
+            component_data data;
             std::vector<naming::gid_type> credits;    // owned by data
+            stored_info info;                         // describes data
 
             // keeps this storage alive while the component is stored here
             hpx::id_type host;
@@ -196,6 +230,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::get_data_action,
     component_storage_get_data_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::get_info_action,
+    component_storage_get_info_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::renew_credits_action,
     component_storage_renew_credits_action)

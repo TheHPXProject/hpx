@@ -130,7 +130,7 @@ namespace hpx::components::server {
     //    id is bound to it by step 1d only. It returns the new instance's
     //    address.
     template <typename Component>
-    naming::address resurrect_component_here(std::vector<char> const& data,
+    naming::address resurrect_component_here(component_data const& data,
         hpx::id_type const& to_resurrect, hpx::id_type const& storage)
     {
         std::shared_ptr<Component> ptr;
@@ -183,7 +183,7 @@ namespace hpx::components::server {
 
     template <typename Component>
     struct resurrect_component_here_action
-      : ::hpx::actions::action<naming::address (*)(std::vector<char> const&,
+      : ::hpx::actions::action<naming::address (*)(component_data const&,
                                    hpx::id_type const&, hpx::id_type const&),
             &resurrect_component_here<Component>,
             resurrect_component_here_action<Component>>
@@ -244,7 +244,7 @@ namespace hpx::components::server {
 
         stored_data const stored =
             hpx::async<component_storage::get_data_action>(storage, gid).get();
-        std::vector<char> const& data = stored.data;
+        component_data const& data = stored.data;
 
         naming::address const new_addr =
             hpx::async<resurrect_component_here_action<Component>>(
