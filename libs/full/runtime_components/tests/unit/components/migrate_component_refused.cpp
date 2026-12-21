@@ -27,6 +27,8 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading.hpp>
+#include <hpx/modules/timing.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -173,6 +175,10 @@ struct test_client : hpx::components::client_base<test_client, test_server>
 };
 
 ///////////////////////////////////////////////////////////////////////////////
+// How long a call to the object, or its destruction, may take before it is
+// considered hung.
+constexpr std::chrono::seconds call_timeout(60);
+
 void test_refused_migration(hpx::id_type const& target)
 {
     hpx::id_type const here = hpx::find_here();
@@ -220,17 +226,22 @@ void test_refused_migration(hpx::id_type const& target)
     HPX_TEST_EQ(migrated.call(), target_id);
     HPX_TEST_EQ(migrated.get_data(), 42);
 
-    // only now the instance here is gone
-    HPX_TEST_EQ(get_destroyed_instances_action()(here), 1);
+    // Only now the instance here is gone. It is destroyed once the last shared
+    // pointer to it goes out of scope, which may happen shortly after the
+    // migration has finished.
+    hpx::chrono::high_resolution_timer const timer;
+    while (get_destroyed_instances() == 0 &&
+        timer.elapsed() < static_cast<double>(call_timeout.count()))
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    HPX_TEST_EQ(get_destroyed_instances(), 1);
 
     // and the object is still reachable through its original id
     HPX_TEST_EQ(object.call(), target_id);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// How long a call to the object may take before it is considered hung.
-constexpr std::chrono::seconds call_timeout(60);
-
 void test_commit_hook_throws(hpx::id_type const& target)
 {
     hpx::id_type const here = hpx::find_here();
