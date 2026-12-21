@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_DATAPAR)
+#include <hpx/execution/traits/vector_pack_backend.hpp>
 #include <hpx/modules/datastructures.hpp>
 
 #include <cstddef>
@@ -17,20 +18,32 @@
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    // exposition only
+    // The packs of the backend with the tag Backend: its pack of N elements of
+    // type T (N == 0: as many as Abi gives, or the native number if that is
+    // void; N == 1: usually T itself). Each backend specializes this for its
+    // tag, and so does a backend from outside HPX. Not a specialization of
+    // vector_pack_type: that would be ambiguous with the one for tuples.
+    HPX_CXX_CORE_EXPORT template <typename Backend, typename T, std::size_t N,
+        typename Abi>
+    struct backend_vector_pack_type;
+
+    // The pack of N elements of type T of a backend, of the configured one
+    // unless given.
     HPX_CXX_CORE_EXPORT template <typename T, std::size_t N = 0,
-        typename Abi = void>
-    struct vector_pack_type;
+        typename Abi = void, typename Backend = default_datapar_backend_t>
+    struct vector_pack_type : backend_vector_pack_type<Backend, T, N, Abi>
+    {
+    };
 
     HPX_CXX_CORE_EXPORT template <typename T, std::size_t N = 0,
-        typename Abi = void>
-    using vector_pack_type_t = vector_pack_type<T, N, Abi>::type;
+        typename Abi = void, typename Backend = default_datapar_backend_t>
+    using vector_pack_type_t = vector_pack_type<T, N, Abi, Backend>::type;
 
     // handle tuple<> transformations
-    template <typename... T, std::size_t N, typename Abi>
-    struct vector_pack_type<hpx::tuple<T...>, N, Abi>
+    template <typename... T, std::size_t N, typename Abi, typename Backend>
+    struct vector_pack_type<hpx::tuple<T...>, N, Abi, Backend>
     {
-        using type = hpx::tuple<vector_pack_type_t<T, N, Abi>...>;
+        using type = hpx::tuple<vector_pack_type_t<T, N, Abi, Backend>...>;
     };
 
     ///////////////////////////////////////////////////////////////////////////

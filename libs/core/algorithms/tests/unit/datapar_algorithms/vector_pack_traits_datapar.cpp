@@ -14,7 +14,9 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/tuple.hpp>
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -131,6 +133,42 @@ static_assert(!hpx::parallel::traits::datapar_backend_traits<
     backend_traits_test::outside_backend>::has_bitonic_network);
 static_assert(!hpx::parallel::traits::datapar_backend_traits<
     backend_traits_test::outside_backend>::loads_value_type<int>);
+
+///////////////////////////////////////////////////////////////////////////////
+// the pack type takes the backend, the configured one unless given
+template <typename T, std::size_t N, typename Abi>
+struct hpx::parallel::traits::backend_vector_pack_type<
+    backend_traits_test::outside_backend, T, N, Abi>
+{
+    using type = std::array<T, N == 0 ? 8 : N>;
+};
+
+namespace backend_pack_type_test {
+
+    namespace traits = hpx::parallel::traits;
+    using default_backend = traits::default_datapar_backend_t;
+    using backend_traits_test::outside_backend;
+
+    static_assert(std::is_same_v<traits::vector_pack_type_t<float>,
+        traits::vector_pack_type_t<float, 0, void, default_backend>>);
+    static_assert(std::is_same_v<traits::vector_pack_type_t<int, 4>,
+        traits::vector_pack_type_t<int, 4, void, default_backend>>);
+    static_assert(std::is_same_v<
+        traits::vector_pack_type_t<int, 1, void, default_backend>, int>);
+    static_assert(
+        std::is_same_v<traits::vector_pack_type_t<hpx::tuple<int, float>, 4>,
+            hpx::tuple<traits::vector_pack_type_t<int, 4>,
+                traits::vector_pack_type_t<float, 4>>>);
+
+    // a backend from outside HPX brings its own packs, for tuples as well
+    static_assert(std::is_same_v<
+        traits::vector_pack_type_t<float, 0, void, outside_backend>,
+        std::array<float, 8>>);
+    static_assert(
+        std::is_same_v<traits::vector_pack_type_t<hpx::tuple<int, float>, 4,
+                           void, outside_backend>,
+            hpx::tuple<std::array<int, 4>, std::array<float, 4>>>);
+}    // namespace backend_pack_type_test
 
 #if defined(HPX_HAVE_DATAPAR_EVE)
 // EVE translates some element types (with jfalcou/eve#2543 plain char to
