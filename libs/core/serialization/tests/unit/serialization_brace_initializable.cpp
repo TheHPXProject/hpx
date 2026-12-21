@@ -112,6 +112,12 @@ struct empty
 {
 };
 
+// this has a member, but is an empty type nevertheless
+struct empty_member
+{
+    HPX_NO_UNIQUE_ADDRESS empty value;
+};
+
 struct derived_from_a : A
 {
 };
@@ -145,6 +151,9 @@ private:
 static_assert(!hpx::traits::has_single_member<A>());
 static_assert(!hpx::traits::has_single_member<B>());
 static_assert(!hpx::traits::has_single_member<empty>());
+static_assert(!hpx::traits::has_single_member<empty_member>());
+static_assert(hpx::traits::has_struct_serialization<empty>::value);
+static_assert(hpx::traits::has_struct_serialization<empty_member>::value);
 #if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
 static_assert(!hpx::traits::has_single_member<derived_from_a>());
 static_assert(!hpx::traits::has_single_member<derived_from_c>());

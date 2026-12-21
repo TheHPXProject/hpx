@@ -118,7 +118,7 @@ namespace hpx::traits {
     constexpr auto has_single_member() noexcept
     {
         return std::bool_constant<std::is_aggregate_v<T> &&
-            is_brace_constructible<T, 1>() &&
+            !std::is_empty_v<T> && is_brace_constructible<T, 1>() &&
             !is_brace_constructible<T, 2>()>();
     }
 #else
@@ -143,11 +143,14 @@ namespace hpx::traits {
 
     // Whether T is a struct with exactly one member. Other classes that can be
     // created from one argument (e.g. smart pointers) are not aggregates.
+    // An empty struct may have a member as well (if that is empty and marked with
+    // [[no_unique_address]]), but there is nothing to serialize: its arity is 0.
     HPX_CXX_CORE_EXPORT template <typename T>
     constexpr auto has_single_member() noexcept
     {
         return std::bool_constant<std::is_aggregate_v<T> &&
-            is_brace_constructible<T, 1>() && !is_brace_constructible<T, 2>() &&
+            !std::is_empty_v<T> && is_brace_constructible<T, 1>() &&
+            !is_brace_constructible<T, 2>() &&
             std::is_constructible_v<T, detail::member_wildcard<T>>>();
     }
 #endif
