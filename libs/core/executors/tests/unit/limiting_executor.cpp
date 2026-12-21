@@ -455,6 +455,13 @@ void test_rejected_submission()
 
 int hpx_main()
 {
+    {
+        hpx::execution::experimental::limiting_executor<
+            hpx::execution::parallel_executor> const exec(0, 1);
+        HPX_TEST_EQ(
+            hpx::parallel::execution::sync_execute(exec, [] { return 42; }),
+            42);
+    }
     test_rejected_submission();
     test_limit();
     test_bulk();
