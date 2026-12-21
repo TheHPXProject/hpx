@@ -11,7 +11,6 @@
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/collectives.hpp>
-#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "hierarchical_roots.hpp"
@@ -157,50 +156,12 @@ void test_distributed(int arity, std::uint32_t root)
     }
 }
 
-using ragged_rows_type = hpx::collectives::detail::ragged_rows<std::uint32_t>;
-
-ragged_rows_type make_malformed_ragged_rows()
-{
-    std::vector<char> buffer;
-    {
-        hpx::serialization::output_archive archive(buffer);
-        std::vector<std::uint32_t> const data = {10, 20};
-        std::vector<std::size_t> const offsets = {0, 2, 1, 1, 2};
-        archive << data << offsets;
-    }
-
-    ragged_rows_type payload;
-    hpx::serialization::input_archive archive(buffer);
-    archive >> payload;
-    return payload;
-}
-
-ragged_rows_type make_valid_ragged_rows(std::uint32_t site)
-{
-    std::vector<std::uint32_t> data = {
-        site * 100, site * 100 + 1, site * 100 + 10, site * 100 + 11};
-    std::vector<std::size_t> offsets = {0, 1, 2, 3, 4};
-    return ragged_rows_type(std::move(data), std::move(offsets));
-}
-
-hpx::future<ragged_rows_type> submit_ragged_rows(
-    hpx::collectives::communicator comm, std::uint32_t site,
-    std::size_t generation, ragged_rows_type payload)
-{
-    return hpx::collectives::detail::all_to_all(std::move(comm),
-        std::move(payload), this_site_arg(site), generation_arg(generation),
-        hpx::collectives::detail::generation_mode::double_step);
-}
-
-std::string submit_malformed_and_get_error_function(
-    hpx::collectives::communicator comm, std::uint32_t site,
-    ragged_rows_type payload)
+std::string get_all_to_all_error_function(
+    hpx::future<std::vector<std::uint32_t>> result)
 {
     try
     {
-        [[maybe_unused]] auto result =
-            submit_ragged_rows(std::move(comm), site, 1, std::move(payload))
-                .get();
+        result.get();
     }
     catch (hpx::exception const& e)
     {
@@ -209,10 +170,10 @@ std::string submit_malformed_and_get_error_function(
     return {};
 }
 
-void test_ragged_arrival_error_and_recovery(std::uint32_t first_site)
+void test_arrival_error_and_recovery(std::uint32_t first_site)
 {
     std::string const basename =
-        std::string("/test/all_to_all_hierarchical/ragged_arrival/") +
+        std::string("/test/all_to_all_hierarchical/arrival/") +
         std::to_string(first_site) + "/";
     std::uint32_t const second_site = 1 - first_site;
     auto first_comm = create_communicator(
@@ -220,55 +181,39 @@ void test_ragged_arrival_error_and_recovery(std::uint32_t first_site)
     auto second_comm = create_communicator(
         basename.c_str(), num_sites_arg(2), this_site_arg(second_site));
 
-    auto first = hpx::async([=]() mutable {
-        return submit_malformed_and_get_error_function(
-            first_comm, first_site, make_malformed_ragged_rows());
-    });
+    auto submit = [](communicator const& comm, std::uint32_t site,
+                      std::size_t generation, bool malformed) {
+        std::vector<std::uint32_t> values{site * 100, site * 100 + 1};
+        if (malformed)
+            values.pop_back();
+        return hpx::collectives::all_to_all(comm, std::move(values),
+            this_site_arg(site), generation_arg(generation));
+    };
 
-    auto second = hpx::async([=]() mutable {
-        return submit_malformed_and_get_error_function(
-            second_comm, second_site, make_valid_ragged_rows(second_site));
-    });
-
-    // The exception must originate at the communicator arrival step. In the
-    // previous implementation, validation happened in the finalizer instead.
+    // Submit the malformed contribution first in one case and second in the
+    // other. Both participants must receive the validation error.
+    auto first = submit(first_comm, first_site, 1, first_site == 0);
+    auto second = submit(second_comm, second_site, 1, second_site == 0);
     std::string const expected_function = "hpx::collectives::all_to_all";
-    HPX_TEST(first.get() == expected_function);
-    HPX_TEST(second.get() == expected_function);
+    HPX_TEST_EQ(
+        get_all_to_all_error_function(std::move(first)), expected_function);
+    HPX_TEST_EQ(
+        get_all_to_all_error_function(std::move(second)), expected_function);
 
-    // double_step advances the gate to generation 3.
-    auto valid_first = hpx::async([=]() mutable {
-        return submit_ragged_rows(
-            first_comm, first_site, 3, make_valid_ragged_rows(first_site))
-            .get();
-    });
-    auto valid_second = hpx::async([=]() mutable {
-        return submit_ragged_rows(
-            second_comm, second_site, 3, make_valid_ragged_rows(second_site))
-            .get();
-    });
+    auto valid_first = submit(first_comm, first_site, 2, false);
+    auto valid_second = submit(second_comm, second_site, 2, false);
+    auto const first_status = valid_first.wait_for(std::chrono::seconds(30));
+    auto const second_status = valid_second.wait_for(std::chrono::seconds(30));
+    HPX_TEST(first_status == hpx::future_status::ready);
+    HPX_TEST(second_status == hpx::future_status::ready);
 
-    auto const first_valid_status =
-        valid_first.wait_for(std::chrono::seconds(30));
-    auto const second_valid_status =
-        valid_second.wait_for(std::chrono::seconds(30));
-    HPX_TEST(first_valid_status == hpx::future_status::ready);
-    HPX_TEST(second_valid_status == hpx::future_status::ready);
-
-    if (first_valid_status == hpx::future_status::ready &&
-        second_valid_status == hpx::future_status::ready)
+    if (first_status == hpx::future_status::ready &&
+        second_status == hpx::future_status::ready)
     {
-        auto first_result = valid_first.get();
-        auto second_result = valid_second.get();
-        for (std::uint32_t destination : {first_site, second_site})
-        {
-            auto const& result =
-                destination == first_site ? first_result : second_result;
-            std::vector<std::uint32_t> const expected = {destination,
-                10 + destination, 100 + destination, 110 + destination};
-            HPX_TEST(result.offsets() == (std::vector<std::size_t>{0, 2, 4}));
-            HPX_TEST(result.data() == expected);
-        }
+        HPX_TEST(valid_first.get() ==
+            (std::vector<std::uint32_t>{first_site, 100 + first_site}));
+        HPX_TEST(valid_second.get() ==
+            (std::vector<std::uint32_t>{second_site, 100 + second_site}));
     }
 }
 
@@ -284,11 +229,9 @@ int hpx_main()
 
     if (hpx::get_locality_id() == 0)
     {
-        test_ragged_arrival_error_and_recovery(0);
-        test_ragged_arrival_error_and_recovery(1);
+        test_arrival_error_and_recovery(0);
+        test_arrival_error_and_recovery(1);
 
-        // The unbalanced cases below exercise uneven and empty inter-group
-        // segments, including the empty diagonal of each exchange.
         // Balanced cases
         for (int arity : {2, 4})
         {
@@ -300,6 +243,8 @@ int hpx_main()
         }
 
         // Unbalanced cases (num_sites not a power of arity)
+        // The unbalanced cases below exercise uneven and empty inter-group
+        // segments, including the empty diagonal of each exchange.
         for (int arity : {2, 3, 4})
         {
             for (std::uint32_t n : {3, 5, 7, 11})
