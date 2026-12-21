@@ -218,21 +218,28 @@ namespace hpx::agas {
     }
 
     bool addressing_service::register_locality(
-        parcelset::endpoints_type const& endpoints, naming::gid_type& prefix,
+        parcelset::endpoints_type endpoints, naming::gid_type& prefix,
         std::uint32_t const num_threads, bool is_connecting, error_code& ec)
     {
         try
         {
-            prefix = naming::get_gid_from_locality_id(
-                locality_ns_->allocate(endpoints, 0, num_threads, prefix));
+            // The cache entry shares the (immutable) endpoints with the
+            // callers of resolve_locality(): move them into their shared
+            // instance right away instead of copying them into the entry.
+            auto shared_endpoints =
+                std::make_shared<parcelset::endpoints_type const>(
+                    HPX_MOVE(endpoints));
+
+            prefix = naming::get_gid_from_locality_id(locality_ns_->allocate(
+                *shared_endpoints, 0, num_threads, prefix));
 
             {
                 std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
                 resolved_locality_state const state = is_connecting ?
                     resolved_locality_state::connecting :
                     resolved_locality_state::connected;
-                auto const [it, inserted] = resolved_localities_.emplace(
-                    prefix, resolved_locality{endpoints, state});
+                auto const [it, inserted] = resolved_localities_.emplace(prefix,
+                    resolved_locality{HPX_MOVE(shared_endpoints), state});
 
                 if (!inserted)
                 {
@@ -318,13 +325,18 @@ namespace hpx::agas {
             resolved_locality_state::connecting);
     }
 
-    void addressing_service::register_console(
-        parcelset::endpoints_type const& eps)
+    void addressing_service::register_console(parcelset::endpoints_type eps)
     {
+        // create the shared instance outside of the lock, it is never
+        // modified afterwards
+        auto shared_eps =
+            std::make_shared<parcelset::endpoints_type const>(HPX_MOVE(eps));
+
         std::lock_guard<hpx::shared_mutex> l(resolved_localities_mtx_);
         [[maybe_unused]] auto const [it, inserted] =
             resolved_localities_.emplace(naming::get_gid_from_locality_id(0),
-                resolved_locality{eps, resolved_locality_state::connected});
+                resolved_locality{
+                    HPX_MOVE(shared_eps), resolved_locality_state::connected});
         HPX_ASSERT(inserted);
     }
 
@@ -336,29 +348,41 @@ namespace hpx::agas {
     }
 
     void addressing_service::pre_cache_endpoints(
-        std::vector<parcelset::endpoints_type> const& endpoints)
+        std::vector<parcelset::endpoints_type> endpoints)
     {
         std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
         std::uint32_t locality_id = 0;
-        for (parcelset::endpoints_type const& endpoint : endpoints)
+        for (parcelset::endpoints_type& endpoint : endpoints)
         {
+            // An existing entry is kept (emplace doesn't overwrite it), the
+            // endpoints of this one are dropped then.
             resolved_localities_.emplace(
                 naming::get_gid_from_locality_id(locality_id),
                 resolved_locality{
-                    endpoint, resolved_locality_state::connected});
+                    std::make_shared<parcelset::endpoints_type const>(
+                        HPX_MOVE(endpoint)),
+                    resolved_locality_state::connected});
             ++locality_id;
         }
     }
 
-    parcelset::endpoints_type const& addressing_service::resolve_locality(
+    // The endpoints are returned as a shared pointer (copied while the lock
+    // is held: a reference count increment, the map isn't copied). A
+    // reference into the cache entry, as was returned before, could dangle:
+    // remove_resolved_locality() and unregister_locality() erase the entry
+    // when the locality is disconnected, which may happen concurrently with
+    // the caller's use of the endpoints (for instance, while two localities
+    // disconnect at the same time and each sends parcels to the other).
+    std::shared_ptr<parcelset::endpoints_type const>
+    addressing_service::resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         resolved_localities_type::iterator it;
         {
             std::shared_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
             it = resolved_localities_.find(gid);
-            if (it != resolved_localities_.end() &&
-                !it->second.endpoints.empty())
+            if (it != resolved_localities_.end() && it->second.endpoints &&
+                !it->second.endpoints->empty())
             {
                 return it->second.endpoints;
             }
@@ -405,8 +429,7 @@ namespace hpx::agas {
                         "couldn't resolve the given target locality ({})", gid);
                 }
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
         }
 
@@ -416,7 +439,9 @@ namespace hpx::agas {
         {
             if (HPX_UNLIKELY(!util::insert_checked(
                     resolved_localities_.emplace(gid,
-                        resolved_locality{HPX_MOVE(endpoints),
+                        resolved_locality{
+                            std::make_shared<parcelset::endpoints_type const>(
+                                HPX_MOVE(endpoints)),
                             resolved_locality_state::connected}),
                     it)))
             {
@@ -427,13 +452,18 @@ namespace hpx::agas {
                     "resolved locality insertion failed "
                     "due to a locking error or memory corruption");
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
         }
-        else if (it->second.endpoints.empty() && !endpoints.empty())
+        else if ((!it->second.endpoints || it->second.endpoints->empty()) &&
+            !endpoints.empty())
         {
-            it->second.endpoints = HPX_MOVE(endpoints);
+            // An entry that is known without its endpoints gets them now. The
+            // (empty) map it had may still be in use by others, replace it by
+            // a new one instead of modifying it.
+            it->second.endpoints =
+                std::make_shared<parcelset::endpoints_type const>(
+                    HPX_MOVE(endpoints));
         }
         return it->second.endpoints;
     }

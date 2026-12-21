@@ -226,9 +226,11 @@ namespace hpx::parcelset {
             }
 
             hpx::error_code ec1(hpx::throwmode::lightweight);
-            endpoints_type const& dest_endpoints =
+            // null if the locality can't be resolved anymore
+            std::shared_ptr<endpoints_type const> const dest_endpoints =
                 agas::resolve_locality(dest, ec1);
-            if (hpx::tolerate_node_faults() && dest_endpoints.empty())
+            if (hpx::tolerate_node_faults() &&
+                (!dest_endpoints || dest_endpoints->empty()))
             {
                 return true;
             }
@@ -238,7 +240,8 @@ namespace hpx::parcelset {
         }
 
         template <typename F>
-        void reschedule_parcel_send(char const* name, F&& f)
+        void reschedule_parcel_send(
+            char const* name, F&& f, error_code& ec = throws)
         {
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(HPX_FORWARD(F, f)), name,
@@ -246,7 +249,7 @@ namespace hpx::parcelset {
                 threads::thread_schedule_hint(),
                 threads::thread_stacksize::medium,
                 threads::thread_schedule_state::pending, true);
-            threads::register_thread(data);
+            threads::register_thread(data, ec);
         }
     }    // namespace
 
@@ -921,7 +924,16 @@ namespace hpx::parcelset {
             removed = destinations_removed_;
         }
 
-        endpoints_type const& dest_endpoints = agas::resolve_locality(dest_gid);
+        // The endpoints are held through a shared pointer: the AGAS cache
+        // entry they come from may be erased concurrently once the
+        // destination disconnects. resolve_locality throws if the locality
+        // can't be resolved, a null result is treated as no endpoints anyway
+        // (and reported below as no usable parcelport).
+        std::shared_ptr<endpoints_type const> const dest_endpoints_ptr =
+            agas::resolve_locality(dest_gid);
+        static endpoints_type const no_endpoints;
+        endpoints_type const& dest_endpoints =
+            dest_endpoints_ptr ? *dest_endpoints_ptr : no_endpoints;
 
         // what the destination's endpoints can do, for the device conduit
         detail::record_destination_capabilities(id, dest_endpoints);
@@ -966,6 +978,96 @@ namespace hpx::parcelset {
             "The locality gid cannot be resolved to a valid endpoint. "
             "No valid parcelport configured. Detailed information:\n{}",
             strm.str());
+    }
+
+    parcelhandler::destination_ptr parcelhandler::find_destination_or_complete(
+        naming::gid_type const& dest_gid, parcel const& p,
+        write_handler_type const& f)
+    {
+        // hpx::post_cb doesn't throw for a destination that is recorded as
+        // disconnected: it completes the callback with
+        // locality_was_disconnected (see post_cb_impl), and a parcel queued
+        // just before its destination left reaches the write handler with
+        // the same error. A destination that disconnects concurrently (for
+        // instance, two localities that call hpx::disconnect at the same time
+        // and tell each other to drop their connections) may be recorded only
+        // after that check, while this locality resolves it in AGAS: report it
+        // in the same way, instead of throwing an exception the caller doesn't
+        // expect (and that escapes from a broadcast that is meant to ignore
+        // disconnected localities).
+        try
+        {
+            return find_appropriate_destination(dest_gid);
+        }
+        catch (hpx::exception const& e)
+        {
+            // any other error is still reported to the caller as before
+            if (e.get_error() != hpx::error::locality_was_disconnected)
+            {
+                throw;
+            }
+
+            LPT_(debug).format("parcelhandler::put_parcel: destination of {} "
+                               "was disconnected: {}",
+                p.parcel_id(), e.what());
+        }
+
+        // Complete the parcel on a thread of its own, the way a parcelport
+        // completes a send. The write handler runs arbitrary code, which may
+        // throw. Called here, inside put_parcel, its exception would be taken
+        // for a failed send by the callers' recovery code, which would then
+        // call this handler again (and, for a batch, the handlers of the
+        // parcels completed before it).
+        auto complete = [f, p]() {
+            f(make_error_code(hpx::error::locality_was_disconnected,
+                  throwmode::lightweight),
+                p);
+        };
+
+        if (hpx::threads::threadmanager_is(hpx::state::running))
+        {
+            // The runtime may begin to stop after the check above: the
+            // registration fails then, and the parcel is completed here
+            // instead. complete is copied, it is still needed for that.
+            error_code ec(throwmode::lightweight);
+            reschedule_parcel_send(
+                "parcelhandler::complete_disconnected_parcel", complete, ec);
+            if (!ec)
+            {
+                return nullptr;
+            }
+        }
+
+        // No thread can be scheduled: complete the parcel here. An exception
+        // from the handler is reported the way one leaving the thread above
+        // would be (see scheduled_thread_pool::report_error), and not passed
+        // on to the caller, whose recovery code would call the handler again.
+        try
+        {
+            complete();
+        }
+        catch (...)
+        {
+            // The handler that reports the error (the on_error callback of
+            // the runtime) may throw as well. That exception mustn't leave
+            // here either: it would reach the same recovery code. It is
+            // logged instead.
+            std::exception_ptr const handler_error = std::current_exception();
+            try
+            {
+                hpx::report_error(handler_error);
+            }
+            catch (...)
+            {
+                LPT_(error).format(
+                    "parcelhandler::complete_disconnected_parcel: reporting "
+                    "the exception of a write handler failed: {} (the "
+                    "exception was {})",
+                    hpx::get_error_what(std::current_exception()),
+                    hpx::get_error_what(handler_error));
+            }
+        }
+        return nullptr;
     }
 
     locality parcelhandler::find_endpoint(
@@ -1199,7 +1301,11 @@ namespace hpx::parcelset {
             // dispatch to the message handler which is associated with the
             // encapsulated action
             destination_ptr const destination =
-                find_appropriate_destination(addr.locality_);
+                find_destination_or_complete(addr.locality_, p, wrapped_f);
+            if (!destination)
+            {
+                return;    // the parcel was completed already
+            }
             destination_type const& dest = *destination;
 
             if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
@@ -1443,7 +1549,11 @@ namespace hpx::parcelset {
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
                 destination_ptr const destination =
-                    find_appropriate_destination(addr.locality_);
+                    find_destination_or_complete(addr.locality_, p, f);
+                if (!destination)
+                {
+                    continue;    // the parcel was completed already
+                }
                 destination_type const& dest = *destination;
 
                 if (load_message_handlers_)
