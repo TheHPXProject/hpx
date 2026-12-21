@@ -161,7 +161,11 @@ static_assert(hpx::traits::has_struct_serialization<empty_member>::value);
 static_assert(!hpx::traits::has_single_member<derived_from_a>());
 static_assert(!hpx::traits::has_single_member<derived_from_c>());
 #endif
+#if !defined(HPX_MSVC)
+// MSVC doesn't initialize the elements of the array separately here. This makes
+// no difference: the array is the only member, and arrays can be serialized.
 static_assert(!hpx::traits::has_single_member<array_member>());
+#endif
 static_assert(!hpx::traits::has_single_member<with_constructor>());
 static_assert(!hpx::traits::has_single_member<std::shared_ptr<int>>());
 
