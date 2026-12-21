@@ -105,6 +105,33 @@ Registering observers
     exception thrown by ``callback`` itself, is logged; the observer stays
     registered.
 
+    Publishing an event notifies the observers on one locality one after the
+    other, and different localities at the same time. An observer that
+    doesn't return, or whose locality doesn't reply, therefore delays only
+    the observers on its own locality. The heartbeats a locality publishes
+    for itself (see ``hpx::supervision::init``) aren't delivered to a locality
+    that hasn't replied to all earlier events yet, so its observers may see a
+    gap in the sequence numbers. A callback that handles a heartbeat must not
+    call ``publish_event`` for the same target and wait for it: that event is
+    delivered to the observers on the callback's locality only after the
+    callback has returned. The same holds for a callback that handles the
+    state the target had when the observer was registered. If the observers
+    have to be notified, publish the event once the callback has returned. If
+    they don't, and the target lives on the callback's locality, the callback
+    can use ``publish_event_no_notify``, which notifies nobody and is available
+    on the target's locality only.
+
+    A new observer is told the current state of the target right away, without
+    waiting for the other observers on its locality: one that doesn't return
+    must not keep it from learning that state. Its callback may therefore run
+    at the same time as the callback of another observer that is still
+    handling an earlier event. Observers that share data have to protect it.
+
+    Events that are published for one target at the same time, by different
+    threads, may reach an observer in any order. Their epochs and sequence
+    numbers tell the order in which they were applied: compare the epochs
+    first, as the sequence numbers start again with each new epoch.
+
     A failed send is told apart from an exception thrown by ``callback`` by
     the locality the error was raised on: an exception thrown by a remote
     callback carries the callback's locality. The one case this cannot tell

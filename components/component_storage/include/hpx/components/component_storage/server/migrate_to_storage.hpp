@@ -193,6 +193,45 @@ namespace hpx::components::server {
         }
     }    // namespace detail
 
+    namespace detail {
+
+        // Sends the serialized state of an object to a storage, which keeps it
+        // under the object's id and binds the id to itself (see
+        // component_storage::store). Used both by a migration to a storage and
+        // by creating an object directly in a storage (see
+        // stored_distribution_policy).
+        //
+        // The storage owns the credits once it has accepted the data. If it
+        // refuses them, they come back here. An error that doesn't say whether
+        // the storage has the data (e.g. the network) leaves them: a reference
+        // kept too long is better than one given back twice.
+        inline hpx::future<hpx::id_type> store_serialized_component(
+            hpx::id_type const& storage, serialized_component&& s,
+            hpx::id_type const& id, naming::address const& addr)
+        {
+            using action_type = component_storage::store_action;
+
+            return hpx::async<action_type>(
+                storage, HPX_MOVE(s.data), s.credits, id, addr)
+                .then(hpx::launch::sync,
+                    [credits = HPX_MOVE(s.credits)](
+                        hpx::future<hpx::id_type>&& f) {
+                        if (f.has_exception())
+                        {
+                            // look at the error without rethrowing it first
+                            std::exception_ptr const ep = f.get_exception_ptr();
+                            if (hpx::get_error(ep) ==
+                                hpx::error::duplicate_component_address)
+                            {
+                                component_storage::return_credits(credits);
+                            }
+                            std::rethrow_exception(ep);
+                        }
+                        return f.get();
+                    });
+        }
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     // The distribution policy that makes the migration use a storage as its
     // target. It supports nothing else but that.
@@ -228,8 +267,6 @@ namespace hpx::components::server {
             std::shared_ptr<Component> const& ptr,
             hpx::id_type const& to_migrate) const
         {
-            using action_type = component_storage::store_action;
-
             // An error is reported through the future: the migration undoes
             // its changes to the object only then.
             detail::serialized_component s;
@@ -243,33 +280,8 @@ namespace hpx::components::server {
                     std::current_exception());
             }
 
-            // The storage owns the credits once it has accepted the data. If
-            // it refuses them, they come back here. An error that doesn't say
-            // whether the storage has the data (e.g. the network) leaves them:
-            // a reference kept too long is better than one given back twice.
-            return hpx::async<action_type>(storage_, HPX_MOVE(s.data),
-                s.credits, to_migrate, ptr->get_current_address())
-                .then(hpx::launch::sync,
-                    [credits = HPX_MOVE(s.credits)](
-                        hpx::future<hpx::id_type>&& f) {
-                        if (f.has_exception())
-                        {
-                            try
-                            {
-                                f.get();
-                            }
-                            catch (hpx::exception const& e)
-                            {
-                                if (e.get_error() ==
-                                    hpx::error::duplicate_component_address)
-                                {
-                                    component_storage::return_credits(credits);
-                                }
-                                throw;
-                            }
-                        }
-                        return f.get();
-                    });
+            return detail::store_serialized_component(
+                storage_, HPX_MOVE(s), to_migrate, ptr->get_current_address());
         }
 
     private:

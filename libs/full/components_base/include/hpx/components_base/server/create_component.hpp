@@ -46,7 +46,8 @@ namespace hpx::components::server {
         }
         catch (...)
         {
-            component_heap<Component>().free(c, 1);
+            // (c isn't set if the constructor threw)
+            component_heap<Component>().free(storage, 1);
             throw;
         }
 
@@ -92,7 +93,8 @@ namespace hpx::components::server {
         }
         catch (...)
         {
-            component_heap<Component>().free(c, 1);
+            // (c isn't set if the constructor threw)
+            component_heap<Component>().free(storage, 1);
             throw;
         }
 
