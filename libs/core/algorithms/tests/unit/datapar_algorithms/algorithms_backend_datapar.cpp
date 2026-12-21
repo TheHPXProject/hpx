@@ -9,6 +9,12 @@
 // only, the elements themselves, whatever the configured backend is: no
 // function passed to an algorithm may see one of the configured backend's
 // packs, and the results are those of the sequential algorithms.
+//
+// A second backend has no packs at all and doesn't name a type for them, for
+// instance because its executor runs the vectorized code elsewhere: the
+// ordinary policies run their scalar loops for it. (With the vectorpack
+// policies, a backend without packs has to name the elements themselves as its
+// packs, as the first one does for double.)
 
 #include <hpx/algorithm.hpp>
 #include <hpx/datapar.hpp>
@@ -66,6 +72,58 @@ struct hpx::parallel::traits::backend_vector_pack_type<one_lane_backend, T, N,
 {
     using type = T;
 };
+
+///////////////////////////////////////////////////////////////////////////////
+// (backend_vector_pack_type isn't specialized for it)
+struct no_packs_backend
+{
+};
+
+template <>
+struct hpx::parallel::traits::is_datapar_backend<no_packs_backend>
+  : std::true_type
+{
+};
+
+template <>
+struct hpx::parallel::traits::datapar_backend_traits<no_packs_backend>
+{
+    static constexpr bool has_fast_pack_operations = false;
+    static constexpr bool has_fast_interleave = false;
+    static constexpr bool has_bitonic_network = false;
+    static constexpr bool fills_with_memset = false;
+
+    template <typename T>
+    static constexpr bool has_packs_of = false;
+
+    template <typename T>
+    static constexpr bool loads_value_type = false;
+
+    template <typename T>
+    static constexpr bool stores_value_type = false;
+};
+
+// an executor whose work runs on that backend
+struct no_packs_executor : ex::parallel_executor
+{
+    using datapar_backend = no_packs_backend;
+};
+
+template <>
+struct hpx::execution::experimental::is_bulk_one_way_executor<no_packs_executor>
+  : std::true_type
+{
+};
+
+template <>
+struct hpx::execution::experimental::is_bulk_two_way_executor<no_packs_executor>
+  : std::true_type
+{
+};
+
+static_assert(std::is_same_v<
+    traits::policy_datapar_backend_t<decltype(ex::par.on(no_packs_executor{}))>,
+    no_packs_backend>);
 
 ///////////////////////////////////////////////////////////////////////////////
 // the number of calls with packs
@@ -137,6 +195,12 @@ template <typename T>
 struct generate_value
 {
     T value;
+
+    // called by the ordinary policies
+    constexpr T operator()() const
+    {
+        return value;
+    }
 
     template <typename V>
     V operator()() const
@@ -410,6 +474,12 @@ int hpx_main()
 
     // the backend has no packs of double
     test_algorithms<double>(ex::simd.with(one_lane_backend{}));
+    test_algorithms<double>(ex::par_simd.with(one_lane_backend{}));
+
+    // the backend has no packs at all
+    test_algorithms<float>(ex::seq.with(no_packs_backend{}));
+    test_algorithms<float>(ex::par.with(no_packs_backend{}));
+    test_algorithms<int>(ex::par.on(no_packs_executor{}));
 
     return hpx::local::finalize();
 }
