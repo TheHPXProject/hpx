@@ -100,6 +100,8 @@ namespace backend_traits_test {
     // (long long is std::int64_t on some platforms, Windows for one)
     static_assert(std::is_same_v<long long, std::int64_t> ||
         !configured::stores_value_type<long long>);
+    static_assert(std::is_same_v<long long, std::int64_t> ||
+        !configured::loads_value_type<long long>);
 #else
     static_assert(configured::has_bitonic_network);
 #endif

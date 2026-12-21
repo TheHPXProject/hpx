@@ -63,7 +63,13 @@ static_assert(search_n_kernel<par_policy, double, double, std::equal_to<>>);
 static_assert(search_n_kernel<seq_policy, int, int, std::equal_to<int>>);
 
 // values that *it == value converts to the value type
+#if defined(HPX_HAVE_DATAPAR_SVE)
+// (SVE has packs of the fixed width integers only)
+static_assert(search_n_kernel<seq_policy, long long, int> ==
+    std::is_same_v<long long, std::int64_t>);
+#else
 static_assert(search_n_kernel<seq_policy, long long, int>);
+#endif
 static_assert(search_n_kernel<seq_policy, double, float>);
 
 // the other comparisons HPX knows are replaced as well

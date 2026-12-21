@@ -62,7 +62,13 @@ static_assert(find_kernel<seq_policy, int, int, std::identity>);
 static_assert(find_kernel<seq_policy, int, int, hpx::identity, int const*>);
 
 // values that *it == value converts to the value type
+#if defined(HPX_HAVE_DATAPAR_SVE)
+// (SVE has packs of the fixed width integers only)
+static_assert(find_kernel<seq_policy, long long, int> ==
+    std::is_same_v<long long, std::int64_t>);
+#else
 static_assert(find_kernel<seq_policy, long long, int>);
+#endif
 static_assert(find_kernel<seq_policy, unsigned, int>);
 static_assert(find_kernel<seq_policy, double, float>);
 static_assert(find_kernel<seq_policy, double, int>);
