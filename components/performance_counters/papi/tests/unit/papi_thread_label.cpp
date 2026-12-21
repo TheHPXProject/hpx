@@ -45,7 +45,9 @@ int hpx_main()
         prefix + "papi-test-overflow#9223372036854775808",
         prefix + "papi-test-max#9223372036854775807", "papi-test-custom#abc",
         prefix + "papi-test-custom#-1", "papi-test-custom#*",
-        prefix + "papi-test-custom#", "pool#7"};
+        prefix + "papi-test-custom#", "pool#7",
+        prefix + "papi-test-custom/extra", "papi-test-plain/extra#7", "#7",
+        prefix + "bad}name#7", "bad}unindexed"};
     std::vector<std::uint32_t> indices(labels.size());
     std::latch ready(static_cast<std::ptrdiff_t>(labels.size())), release(1);
     std::latch release_qualified(1), qualified_retired(1);
@@ -98,6 +100,36 @@ int hpx_main()
     {
         HPX_TEST(!full.contains(name));
         HPX_TEST(!minimal.contains(name));
+    }
+
+    for (auto const* name : {"papi-test-custom/extra",
+             "papi-test-plain/extra#7", "papi-test-plain/extra#*", "#7", "#*",
+             "bad}name#7", "bad}name#*", "bad}unindexed"})
+    {
+        HPX_TEST(!full.contains(name));
+        HPX_TEST(!minimal.contains(name));
+    }
+
+    // The public parser splits slash-delimited labels and rejects an empty
+    // child name or a closing brace that prematurely ends the instance.
+    pc::counter_path_elements subinstance;
+    HPX_TEST(pc::status_is_valid(get_counter_path_elements(
+        "/papi{" + prefix + "papi-test-custom/extra}/PAPI_TOT_INS",
+        subinstance)));
+    HPX_TEST_EQ(subinstance.instancename_, "papi-test-custom");
+    HPX_TEST_EQ(subinstance.subinstancename_, "extra");
+    std::string resolved_label;
+    HPX_TEST_EQ(
+        papi::get_counter_thread(subinstance, resolved_label), indices[0]);
+    HPX_TEST_EQ(resolved_label, labels[0]);
+
+    for (auto const* name : {"#7", "bad}name#7"})
+    {
+        pc::counter_path_elements invalid;
+        hpx::error_code ec;
+        HPX_TEST(!pc::status_is_valid(get_counter_path_elements(
+            "/papi{" + prefix + name + "}/PAPI_TOT_INS", invalid, ec)));
+        HPX_TEST(bool(ec));
     }
 
     pc::counter_path_elements noncanonical;

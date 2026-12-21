@@ -347,10 +347,16 @@ namespace hpx { namespace performance_counters { namespace papi {
                     }
 
                     auto const index = label.find('#');
+                    auto const kind = std::string_view(label).substr(0, index);
+                    // A thread label must occupy one nonempty child instance.
+                    if (kind.empty() ||
+                        kind.find_first_of("/}") != std::string_view::npos)
+                    {
+                        return true;
+                    }
+
                     if (index != std::string::npos)
                     {
-                        auto const kind =
-                            std::string_view(label).substr(0, index);
                         auto const suffix =
                             std::string_view(label).substr(index + 1);
 
@@ -380,10 +386,7 @@ namespace hpx { namespace performance_counters { namespace papi {
 
                     // Both spellings yield one counter name. Lookup prefers
                     // the registration explicitly qualified for this locality.
-                    if (!label.empty())
-                    {
-                        names.insert(HPX_MOVE(label));
-                    }
+                    names.insert(HPX_MOVE(label));
                     return true;
                 });
             return names;
