@@ -383,6 +383,26 @@ void remove_copy_bad_alloc_test()
     test_remove_copy_bad_alloc<std::forward_iterator_tag>();
 }
 
+void test_remove_copy_mixed_value_type()
+{
+    std::vector<double> const input{1.0, 1.5, 2.0};
+    std::vector<double> const expected{1.5, 2.0};
+    std::vector<double> output(input.size());
+    auto const end =
+        hpx::ranges::remove_copy(hpx::execution::par, input, output.begin(), 1)
+            .out;
+    output.erase(end, output.end());
+    HPX_TEST(output == expected);
+
+    output.assign(input.size(), 0.0);
+    auto const result =
+        hpx::ranges::remove_copy(input.begin(), input.end(), output.begin(), 1);
+    HPX_TEST(result.in == input.end());
+    HPX_TEST(result.out == output.begin() + 2);
+    output.erase(result.out, output.end());
+    HPX_TEST(output == expected);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = std::random_device{}();
@@ -392,15 +412,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::cout << "using seed: " << seed << std::endl;
     gen.seed(seed);
 
-    {
-        std::vector<double> const input{1.0, 1.5, 2.0};
-        std::vector<double> output(input.size());
-        auto const end = hpx::ranges::remove_copy(
-            hpx::execution::par, input, output.begin(), 1)
-                             .out;
-        output.erase(end, output.end());
-        HPX_TEST(output == std::vector<double>({1.5, 2.0}));
-    }
+    test_remove_copy_mixed_value_type();
     remove_copy_test();
     remove_copy_exception_test();
     remove_copy_bad_alloc_test();
