@@ -83,6 +83,33 @@ namespace hpx::supervision {
             });
     }
 
+    publish_result supervision_manager::publish_heartbeat(
+        hpx::id_type const& target, event const ev, std::uint64_t const epoch,
+        hpx::error_code& ec) const
+    {
+        if (!server_)
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "hpx::supervision::supervision_manager::publish_heartbeat",
+                "server is not registered");
+            return publish_result::already_terminal;
+        }
+
+        return hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                auto const result =
+                    server_->publish_heartbeat(target, ev, epoch);
+                if (&ec != &throws)
+                    ec = make_success_code();
+                return result;
+            },
+            [&](std::exception_ptr const& ep) {
+                HPX_RETHROWS_IF(ec, ep,
+                    "hpx::supervision::supervision_manager::publish_heartbeat");
+                return publish_result::already_terminal;
+            });
+    }
+
     publish_result supervision_manager::publish_event_no_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
         hpx::error_code& ec) const

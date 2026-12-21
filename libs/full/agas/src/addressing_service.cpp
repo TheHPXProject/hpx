@@ -2607,7 +2607,10 @@ namespace hpx::agas {
                 requests_by_locality[target].emplace_back(e.second, raw, raw);
             }
 
-            // send requests to all locality
+            // Send requests to all localities. If that fails for one of them,
+            // the others still get theirs, the first error is reported once
+            // all were sent.
+            std::exception_ptr first_error;
             auto const end = requests_by_locality.end();
             for (auto it = requests_by_locality.begin(); it != end; ++it)
             {
@@ -2619,14 +2622,22 @@ namespace hpx::agas {
                         hpx::post(action, it->first, HPX_MOVE(it->second));
                     },
                     [&](hpx::exception const& e) {
-                        if (!ignore_decrement_credit_error(e))
+                        if (!first_error && !ignore_decrement_credit_error(e))
                         {
-                            throw e;
+                            first_error = std::make_exception_ptr(e);
                         }
                     },
                     [&](std::exception_ptr const& ep) {
-                        std::rethrow_exception(ep);
+                        if (!first_error)
+                        {
+                            first_error = ep;
+                        }
                     });
+            }
+
+            if (first_error)
+            {
+                std::rethrow_exception(first_error);
             }
 
             if (&ec != &throws)

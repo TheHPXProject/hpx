@@ -58,8 +58,7 @@ namespace hpx::parallel::traits {
     };
 }    // namespace hpx::parallel::traits
 
-#if !defined(__CUDACC__)
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_counter.hpp>
-#endif
 
 #endif

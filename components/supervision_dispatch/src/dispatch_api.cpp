@@ -271,10 +271,11 @@ namespace {
                 break;
             }
 
-            // Best-effort, like the heartbeat: a failed publication only
-            // misses one pulse.
+            // Published like the heartbeat: an observer that doesn't respond
+            // delays neither the pulses for the others nor the end of this
+            // loop. Best-effort: a failed publication only misses one pulse.
             hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::publish_event(
+            hpx::supervision::get_supervision_manager().publish_heartbeat(
                 here, hpx::supervision::event::started, epoch, ec);
         }
     }
@@ -1586,8 +1587,13 @@ namespace {
             // Best-effort: a transient failure here must never kill the loop -
             // finalize()'s own event::running/completed publish already handles
             // the terminal transition; this is purely a liveness pulse.
+            //
+            // This doesn't wait for the observers: a peer that crashed after
+            // it received a pulse doesn't reply until it is fenced. The other
+            // peers would get no pulses until then, and could fence this
+            // locality although it is alive.
             hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::publish_event(
+            hpx::supervision::get_supervision_manager().publish_heartbeat(
                 hpx::find_here(), hpx::supervision::event::running, epoch, ec);
             return true;
         };
@@ -2198,7 +2204,10 @@ namespace hpx::supervision {
         hpx::wait_all(leaves);
 
         // First make sure the current state has advanced to running as otherwise
-        // the publish_event call below will fail.
+        // the publish_event call below will fail. This is done as well if the
+        // heartbeat has published running already: heartbeats skip localities
+        // that are still busy with an earlier event. An observer that has seen
+        // only started would refuse completed.
         auto const epoch = ds.epoch_.load(std::memory_order_acquire);
 
         std::exception_ptr publish_failure;
@@ -2206,7 +2215,8 @@ namespace hpx::supervision {
             [&]() {
                 auto const here = hpx::find_here();
                 if (auto const state = hpx::supervision::query_state(here);
-                    state.last_event == hpx::supervision::event::started)
+                    state.last_event == hpx::supervision::event::started ||
+                    state.last_event == hpx::supervision::event::running)
                 {
                     hpx::supervision::publish_event(
                         here, hpx::supervision::event::running, epoch);
