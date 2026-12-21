@@ -579,7 +579,7 @@ namespace hpx::parallel::detail {
     // of the executor, or the configured one) has fast pack operations
     // (has_fast_pack_operations): the emulation runs each pack operation as a
     // loop over the lanes, which is slower than the scalar algorithm.
-    template <typename ExPolicy>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr bool datapar_policy_takes_kernel_v =
         hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> ||
         traits::datapar_backend_traits<traits::policy_datapar_backend_t<
