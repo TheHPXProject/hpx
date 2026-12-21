@@ -2009,7 +2009,10 @@ namespace hpx::supervision {
         hpx::wait_all(leaves);
 
         // First make sure the current state has advanced to running as otherwise
-        // the publish_event call below will fail.
+        // the publish_event call below will fail. This is done as well if the
+        // heartbeat has published running already: heartbeats skip localities
+        // that are still busy with an earlier event. An observer that has seen
+        // only started would refuse completed.
         auto const epoch = ds.epoch_.load(std::memory_order_acquire);
 
         std::exception_ptr publish_failure;
@@ -2017,7 +2020,8 @@ namespace hpx::supervision {
             [&]() {
                 auto const here = hpx::find_here();
                 if (auto const state = hpx::supervision::query_state(here);
-                    state.last_event == hpx::supervision::event::started)
+                    state.last_event == hpx::supervision::event::started ||
+                    state.last_event == hpx::supervision::event::running)
                 {
                     hpx::supervision::publish_event(
                         here, hpx::supervision::event::running, epoch);
