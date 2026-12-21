@@ -39,7 +39,8 @@ int hpx_main()
     std::vector<std::string> const labels{prefix + "papi-test-custom",
         "papi-test-plain#6", prefix + "papi-test-shared#7",
         "papi-test-shared#7",
-        "locality#" + std::to_string(locality + 1) + "/papi-test-foreign#8"};
+        "locality#" + std::to_string(locality + 1) + "/papi-test-foreign#8",
+        prefix + "papi-test-custom-thread#7", prefix + "papi-test-leading#007"};
     std::vector<std::uint32_t> indices(labels.size());
     std::latch ready(static_cast<std::ptrdiff_t>(labels.size())), release(1);
     std::vector<std::thread> workers;
@@ -70,7 +71,19 @@ int hpx_main()
     HPX_TEST(!full.contains(retired_name));
     HPX_TEST(!full.contains("papi-test-foreign#8"));
 
-    auto check = [&](std::string const& instance, std::size_t expected) {
+    HPX_TEST(minimal.contains("papi-test-custom-thread#7"));
+    HPX_TEST(!minimal.contains("papi-test-custom-thread#*"));
+    HPX_TEST(!minimal.contains("papi-test-leading#*"));
+    HPX_TEST(!full.contains("papi-test-leading#007"));
+
+    pc::counter_path_elements noncanonical;
+    HPX_TEST(pc::status_is_valid(get_counter_path_elements(
+        "/papi{" + prefix + "papi-test-leading#007}/PAPI_TOT_INS",
+        noncanonical)));
+    HPX_TEST_EQ(noncanonical.instanceindex_, 7);
+
+    auto check_resolution = [&](std::string const& instance,
+                                std::size_t expected) {
         HPX_TEST_EQ(full.count(instance), std::size_t(1));
         pc::counter_path_elements path;
         HPX_TEST(pc::status_is_valid(get_counter_path_elements(
@@ -79,9 +92,10 @@ int hpx_main()
         HPX_TEST_EQ(papi::get_counter_thread(path, label), indices[expected]);
         HPX_TEST_EQ(label, labels[expected]);
     };
-    check("papi-test-custom", 0);
-    check("papi-test-plain#6", 1);
-    check("papi-test-shared#7", 2);
+    check_resolution("papi-test-custom", 0);
+    check_resolution("papi-test-plain#6", 1);
+    check_resolution("papi-test-shared#7", 2);
+    check_resolution("papi-test-custom-thread#7", 5);
 
     release.count_down();
     for (auto& worker : workers)

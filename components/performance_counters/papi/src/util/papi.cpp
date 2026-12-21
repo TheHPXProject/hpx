@@ -23,7 +23,9 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #define NS_STR "hpx::performance_counters::papi::util::"
@@ -342,13 +344,23 @@ namespace hpx { namespace performance_counters { namespace papi {
                         label.erase(0, prefix.size());
                     }
 
-                    if (mode == discover_counters_mode::minimal)
+                    auto const index = label.rfind('#');
+                    if (index != std::string::npos &&
+                        index + 1 < label.size() &&
+                        label.find_first_not_of("0123456789", index + 1) ==
+                            std::string::npos)
                     {
-                        auto const index = label.rfind('#');
-                        if (index != std::string::npos &&
-                            index + 1 < label.size() &&
-                            label.find_first_not_of("0123456789", index + 1) ==
-                                std::string::npos)
+                        // The counter parser stores the suffix as a number.
+                        if (index + 2 < label.size() && label[index + 1] == '0')
+                        {
+                            return true;
+                        }
+
+                        // The registry expands -thread#* using the OS worker
+                        // count, which doesn't describe custom thread indices.
+                        if (mode == discover_counters_mode::minimal &&
+                            !std::string_view(label).substr(0, index).ends_with(
+                                "-thread"))
                         {
                             label.replace(index + 1, std::string::npos, "*");
                         }
