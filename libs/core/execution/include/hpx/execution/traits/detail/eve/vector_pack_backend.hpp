@@ -10,10 +10,8 @@
 
 #if defined(HPX_HAVE_DATAPAR_EVE)
 
-#include <hpx/execution/traits/vector_pack_backend.hpp>
-#if !defined(__CUDACC__)
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
-#endif
+#include <hpx/execution/traits/vector_pack_backend.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <cstring>
@@ -22,14 +20,12 @@
 
 namespace hpx::parallel::traits {
 
-#if !defined(__CUDACC__)
     // the packs of EVE (eve::wide)
     template <typename T>
     struct vector_pack_backend<T, std::enable_if_t<detail::is_eve_pack_v<T>>>
     {
         using type = hpx::execution::datapar_backend::eve_t;
     };
-#endif
 
     // Outside of x86 EVE's loads and stores pass the pointer to intrinsics
     // that take pointers to the fixed width integers, and neither char* nor
@@ -61,7 +57,6 @@ namespace hpx::parallel::traits {
             detail::is_fixed_width_integer_v<T>;
     };
 
-#if !defined(__CUDACC__)
     namespace detail {
 
         // Whether EVE stores packs V itself. Outside x86 it stores the fixed
@@ -80,7 +75,6 @@ namespace hpx::parallel::traits {
             std::memcpy(p, &value, V::size() * sizeof(T));
         }
     }    // namespace detail
-#endif
 }    // namespace hpx::parallel::traits
 
 #endif

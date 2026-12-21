@@ -587,23 +587,27 @@ namespace hpx { namespace parallel { namespace detail {
     };
 }}}    // namespace hpx::parallel::detail
 
-// A call of the loop body of the parallel replace_if and replace_copy_if with
-// a policy whose parts run the datapar kernels (see
-// datapar_replace_iteration_applies_v) handles a pack of the kernel's
-// policy, as the vectorpack policies do (see policy_elements_per_call).
-template <typename ExPolicy, typename Iter, typename Iteration>
-    requires(
-        hpx::parallel::detail::datapar_replace_iteration_applies_v<ExPolicy,
-            Iter, Iteration>)
-struct hpx::parallel::util::detail::elements_per_call<ExPolicy, Iter, Iteration>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        Iteration const&, hpx::threads::task_size const size) noexcept
+namespace hpx::parallel::util::detail {
+
+    // A call of the loop body of the parallel replace_if and replace_copy_if
+    // with a policy whose parts run the datapar kernels (see
+    // datapar_replace_iteration_applies_v) handles a pack of the kernel's
+    // policy, as the vectorpack policies do (see policy_elements_per_call).
+    // (nvcc rejects the specialization outside of its namespace)
+    template <typename ExPolicy, typename Iter, typename Iteration>
+        requires(
+            hpx::parallel::detail::datapar_replace_iteration_applies_v<ExPolicy,
+                Iter, Iteration>)
+    struct elements_per_call<ExPolicy, Iter, Iteration>
     {
-        return hpx::parallel::util::detail::policy_elements_per_call<
-            hpx::parallel::detail::datapar_kernel_policy_t<ExPolicy>,
-            Iter>::call(size);
-    }
-};
+        [[nodiscard]] static constexpr std::size_t call(
+            Iteration const&, hpx::threads::task_size const size) noexcept
+        {
+            return policy_elements_per_call<
+                hpx::parallel::detail::datapar_kernel_policy_t<ExPolicy>,
+                Iter>::call(size);
+        }
+    };
+}    // namespace hpx::parallel::util::detail
 
 #endif

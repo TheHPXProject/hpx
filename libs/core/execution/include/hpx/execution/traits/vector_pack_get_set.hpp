@@ -50,10 +50,9 @@ namespace hpx::parallel::traits {
     }
 }    // namespace hpx::parallel::traits
 
-#if !defined(__CUDACC__)
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/std_simd/vector_pack_get_set.hpp>
-#endif
 
 #endif

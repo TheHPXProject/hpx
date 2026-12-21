@@ -393,7 +393,22 @@ namespace hpx::agas {
         parcelset::endpoints_type endpoints;
         {
             hpx::unlock_guard<std::unique_lock<hpx::shared_mutex>> ul(l);
-            endpoints = locality_ns_->resolve_locality(gid);
+
+            // The request to the locality namespace may fail (e.g. its reply
+            // timed out). Report that through ec, as every other error of
+            // this function, instead of letting it escape a caller that
+            // asked not to throw.
+            try
+            {
+                endpoints = locality_ns_->resolve_locality(gid);
+            }
+            catch (hpx::exception const& e)
+            {
+                HPX_RETHROWS_IF(ec, e, "addressing_service::resolve_locality");
+
+                return nullptr;
+            }
+
             if (endpoints.empty())
             {
                 // A locality removed from AGAS is already recorded as
@@ -2592,7 +2607,10 @@ namespace hpx::agas {
                 requests_by_locality[target].emplace_back(e.second, raw, raw);
             }
 
-            // send requests to all locality
+            // Send requests to all localities. If that fails for one of them,
+            // the others still get theirs, the first error is reported once
+            // all were sent.
+            std::exception_ptr first_error;
             auto const end = requests_by_locality.end();
             for (auto it = requests_by_locality.begin(); it != end; ++it)
             {
@@ -2604,14 +2622,22 @@ namespace hpx::agas {
                         hpx::post(action, it->first, HPX_MOVE(it->second));
                     },
                     [&](hpx::exception const& e) {
-                        if (!ignore_decrement_credit_error(e))
+                        if (!first_error && !ignore_decrement_credit_error(e))
                         {
-                            throw e;
+                            first_error = std::make_exception_ptr(e);
                         }
                     },
                     [&](std::exception_ptr const& ep) {
-                        std::rethrow_exception(ep);
+                        if (!first_error)
+                        {
+                            first_error = ep;
+                        }
                     });
+            }
+
+            if (first_error)
+            {
+                std::rethrow_exception(first_error);
             }
 
             if (&ec != &throws)
@@ -2847,6 +2873,44 @@ namespace hpx::agas {
         return HPX_MOVE(result.second);
     }
 
+    bool addressing_service::mark_as_migrated(naming::gid_type const& gid_,
+        naming::address_type const lva, hpx::move_only_function<bool()>&& f)
+    {
+        if (!gid_)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::mark_as_migrated",
+                "invalid reference gid");
+        }
+
+        HPX_ASSERT(naming::detail::is_migratable(gid_));
+
+        naming::gid_type const gid(naming::detail::get_stripped_gid(gid_));
+
+        // As above, the AGAS lock is acquired before the lock of the object
+        // (by the function). Checking the address and marking the object has to
+        // be done without releasing the lock in between: another instance of
+        // the object may be recorded here at any time.
+        std::unique_lock<mutex_type> lock(migrated_objects_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&lock);
+
+        auto const it = migrated_objects_table_.find(gid);
+        if (it == migrated_objects_table_.end() || it->second != lva || !f())
+        {
+            return false;
+        }
+
+        // A null LVA marks the object as no longer resident on this locality.
+        it->second = nullptr;
+
+        // avoid interactions with the locking in the cache
+        lock.unlock();
+
+        // remove entry from cache
+        remove_cache_entry(gid_);
+        return true;
+    }
+
     void addressing_service::unmark_as_migrated(
         naming::gid_type const& gid, hpx::move_only_function<void()>&& f)
     {
@@ -2896,7 +2960,12 @@ namespace hpx::agas {
             migrated_objects_table_.emplace(gid, lva);
         }
 
-        f();    // call the user code for the component instance to be migrated
+        // call the user code for the component instance to be migrated, if
+        // any (it runs with the lock held)
+        if (f)
+        {
+            f();
+        }
 
         if (remove_from_cache)
         {
@@ -2939,6 +3008,32 @@ namespace hpx::agas {
             naming::detail::get_stripped_gid(id.get_gid()));
 
         return primary_ns_.end_migration(gid);
+    }
+
+    bool addressing_service::end_migration(
+        hpx::id_type const& id, naming::address const& addr)
+    {
+        if (!id || !addr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::end_migration",
+                "invalid reference id or address");
+        }
+
+        HPX_ASSERT(naming::detail::is_migratable(id.get_gid()));
+
+        naming::gid_type const gid(
+            naming::detail::get_stripped_gid(id.get_gid()));
+
+        // the object lives on the locality given by the address
+        gva const g(addr.locality_, addr.type_, 1, addr.address_, 0);
+        return primary_ns_.end_migration(gid, g, addr.locality_);
+    }
+
+    void addressing_service::end_migrations_of_locality(
+        std::uint32_t const locality_id)
+    {
+        primary_ns_.end_migrations_of_locality(locality_id);
     }
 
     bool addressing_service::was_object_migrated_locked(

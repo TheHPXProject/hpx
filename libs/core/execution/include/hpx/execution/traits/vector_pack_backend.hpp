@@ -32,6 +32,8 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
+
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
@@ -205,8 +207,6 @@ namespace hpx::parallel::traits {
     }    // namespace detail
 }    // namespace hpx::parallel::traits
 
-// (visible to nvcc as well, which can't compile the libraries of the backends
-// but the headers that ask for their capabilities; the packs stay hidden)
 #include <hpx/execution/traits/detail/eve/vector_pack_backend.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_backend.hpp>
 #include <hpx/execution/traits/detail/std_simd/vector_pack_backend.hpp>

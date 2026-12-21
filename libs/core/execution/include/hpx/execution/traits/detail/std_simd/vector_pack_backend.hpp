@@ -10,10 +10,8 @@
 
 #if defined(HPX_HAVE_DATAPAR_STD_SIMD)
 
-#include <hpx/execution/traits/vector_pack_backend.hpp>
-#if !defined(__CUDACC__)
 #include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
-#endif
+#include <hpx/execution/traits/vector_pack_backend.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
@@ -21,7 +19,6 @@
 
 namespace hpx::parallel::traits {
 
-#if !defined(__CUDACC__)
     // the packs of std::simd (std::simd::basic_vec)
     template <typename T>
     struct vector_pack_backend<T,
@@ -29,7 +26,6 @@ namespace hpx::parallel::traits {
     {
         using type = hpx::execution::datapar_backend::std_simd_t;
     };
-#endif
 
     // std::simd builds vector_pack_interleave_low with vector_pack_generate
     template <>

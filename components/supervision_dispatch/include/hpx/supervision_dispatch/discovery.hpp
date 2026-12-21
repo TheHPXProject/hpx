@@ -63,6 +63,21 @@ namespace hpx::supervision {
         // dispatch_work() needs to fence a call against this peer, without
         // requiring a separate join() call at the use site.
         std::uint64_t join_epoch = unjoined_epoch;
+
+        // The registry entry the join holds, as returned by that join() call
+        // (joined_peer::generation), so that the join can be left again with
+        // registry::leave() (see joined()). Left at 0, which no entry has,
+        // for peers returned by discover_peers() alone.
+        std::uint64_t generation = 0;
+
+        // \return What the join() of this peer returned, for
+        //         registry::leave() and dispatch_work().
+        [[nodiscard]] joined_peer joined() const
+        {
+            return {.target = locality,
+                .join_epoch = join_epoch,
+                .generation = generation};
+        }
     };
 
     /// The selections a discovery_policy can make, see there.
@@ -101,9 +116,13 @@ namespace hpx::supervision {
     class HPX_SUPERVISION_DISPATCH_EXPORT discovery_policy
     {
     public:
-        /// Constructs a policy discovering every remote locality, the same as
-        /// discovery_policy::all().
-        discovery_policy() = default;
+        // A policy is made by all(), none() or only(). It has no default
+        // constructor, so that an empty braced list can't make one:
+        // discover_peers({}) and discover_and_join(registry, {}) then call
+        // the overloads taking a timeout (a zero one), as before the
+        // overloads taking a policy were added. (An explicit default
+        // constructor isn't enough: copy-list-initialization considers
+        // explicit constructors as well, which made those calls ambiguous.)
 
         /// \return A policy discovering every remote locality (the default).
         [[nodiscard]] static discovery_policy all();
@@ -153,6 +172,11 @@ namespace hpx::supervision {
                 10)) const;
 
     private:
+        explicit discovery_policy(discovery_mode const mode) noexcept
+          : mode_(mode)
+        {
+        }
+
         discovery_mode mode_ = discovery_mode::all;
         std::vector<hpx::id_type> localities_;
     };
@@ -279,7 +303,12 @@ namespace hpx::supervision {
     /// peer locality; repeated invocations simply return the (stable) join
     /// epochs already owned for peers that were previously joined. Joins that
     /// did not complete within \a timeout are retracted once they do (see
-    /// registry::leave()), the same as fan_out_join() does.
+    /// registry::leave()), the same as fan_out_join() does. Whether a lookup
+    /// or join completed within \a timeout is decided when its result is
+    /// handed on, so one that completes just before the deadline may count
+    /// as late if a thread is delayed by the scheduler in between; it is then
+    /// treated as a late one. The result never lists a peer that isn't
+    /// joined.
     ///
     /// \param local_registry The registry to join every discovered peer to.
     /// \param policy         Selects the localities to look at.

@@ -11,6 +11,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
 #include <algorithm>
@@ -464,12 +465,52 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().end_migration(id);
     }
 
+    bool end_migration_with_address(
+        hpx::id_type const& id, naming::address const& addr)
+    {
+        return naming::get_agas_client().end_migration(id, addr);
+    }
+
+    void end_migrations_of_locality(std::uint32_t const locality_id)
+    {
+        if (agas::addressing_service* agas_client =
+                naming::get_agas_client_ptr())
+        {
+            agas_client->end_migrations_of_locality(locality_id);
+        }
+    }
+
+    // Returns the locality the given object lives on, asks the locality
+    // managing its id (the cache may be outdated, the object may have been
+    // migrated). Waits for a migration of the object to end.
+    std::uint32_t get_object_locality(naming::gid_type const& gid)
+    {
+        agas::addressing_service* agas_client = naming::get_agas_client_ptr();
+        if (agas_client == nullptr)
+        {
+            return naming::invalid_locality_id;
+        }
+
+        auto result = agas_client->resolve_full_async(gid);
+        naming::address const addr = result.has_value() ?
+            HPX_MOVE(result).get_value() :
+            HPX_MOVE(result).get_future().get();
+        return naming::get_locality_id_from_gid(addr.locality_);
+    }
+
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating)
     {
         return naming::get_agas_client().mark_as_migrated(
             gid, HPX_MOVE(f), expect_to_be_marked_as_migrating);
+    }
+
+    bool mark_as_migrated_with_lva(naming::gid_type const& gid,
+        naming::address_type lva, hpx::move_only_function<bool()>&& f)
+    {
+        return naming::get_agas_client().mark_as_migrated(
+            gid, lva, HPX_MOVE(f));
     }
 
     std::pair<bool, components::pinned_ptr> was_object_migrated(
@@ -650,7 +691,11 @@ namespace hpx::agas {
 
             detail::begin_migration = &detail::impl::begin_migration;
             detail::end_migration = &detail::impl::end_migration;
+            detail::end_migration_with_address =
+                &detail::impl::end_migration_with_address;
             detail::mark_as_migrated = &detail::impl::mark_as_migrated;
+            detail::mark_as_migrated_with_lva =
+                &detail::impl::mark_as_migrated_with_lva;
             detail::was_object_migrated = &detail::impl::was_object_migrated;
             detail::unmark_as_migrated = &detail::impl::unmark_as_migrated;
             detail::was_object_migrated_with_lva =
@@ -672,6 +717,19 @@ namespace hpx::agas {
             detail::get_symbol_ns_lva = &detail::impl::get_symbol_ns_lva;
             detail::get_runtime_support_lva =
                 &detail::impl::get_runtime_support_lva;
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // A lost locality may have started migrations of objects whose
+            // ids are managed here, nobody would end them anymore. All
+            // requests for these objects would wait forever otherwise.
+            parcelset::detail::add_locality_lost_handler(
+                &detail::impl::end_migrations_of_locality);
+
+            // The calls to objects that can be migrated are abandoned if the
+            // locality their object lives on is lost.
+            parcelset::detail::set_object_locality_resolver(
+                &detail::impl::get_object_locality);
+#endif
         }
     };
 

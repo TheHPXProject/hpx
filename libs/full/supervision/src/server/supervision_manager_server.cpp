@@ -707,6 +707,33 @@ namespace hpx::supervision::server {
                 auto&& result = apply_new_epoch_locked(l, target, ev, epoch);
                 notification = HPX_MOVE(result.notification);
                 to_resolve = HPX_MOVE(result.to_resolve);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                // A locality that failure detection has fenced is recorded as
+                // lost (see parcelset::detail::locality_lost), and only
+                // joining again in a new epoch salvages it. Every new epoch of
+                // a locality's lifecycle, started by a local join or mirrored
+                // from the locality itself, is opened here, so this is where
+                // the record goes. (The state of a fenced locality stays as a
+                // tombstone, also when failure detection evicts it from its
+                // registry: a join continues from its epoch, so the epochs of
+                // a locality only go up. It does nothing for a locality that
+                // isn't recorded as lost.)
+                //
+                // The record is dropped while mtx_ is held: a fence in the
+                // epoch opened here publishes event::failed through this lock
+                // before it records the locality as lost, so it can't be
+                // undone by this. A fence of an earlier epoch that records the
+                // loss only afterwards is ignored, as the epoch opened here is
+                // remembered with the record. The lock of the record is a leaf
+                // lock (locality_lost releases it before invoking its
+                // handlers).
+                if (naming::is_locality(target))
+                {
+                    parcelset::detail::locality_rejoined(
+                        naming::get_locality_id_from_id(target), epoch);
+                }
+#endif
             }
             else if (epoch == current_ep)
             {

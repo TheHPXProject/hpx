@@ -65,6 +65,10 @@ namespace hpx::components::server {
         return gid;
     }
 
+    /// Create the new instance of a migrated object, which is assigned the
+    /// object's global id. The id is not rebound to the new instance here:
+    /// the locality managing the id does that once the migration is
+    /// committed (see trigger_migrate_component).
     HPX_CXX_EXPORT template <typename Component, typename... Ts>
     naming::gid_type create_migrated(
         naming::gid_type const& gid, void** p, Ts&&... ts)
