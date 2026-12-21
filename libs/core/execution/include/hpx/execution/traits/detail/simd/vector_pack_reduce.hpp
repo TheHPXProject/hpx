@@ -17,9 +17,9 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi, typename Reduce>
     HPX_HOST_DEVICE HPX_FORCEINLINE T reduce(
-        Reduce r, datapar::experimental::simd<T, Abi> val) noexcept
+        Reduce r, detail::ts_simd::simd<T, Abi> val) noexcept
     {
-        return datapar::experimental::reduce(val, r);
+        return detail::ts_simd::reduce(val, r);
     }
 }    // namespace hpx::parallel::traits
 

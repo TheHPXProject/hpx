@@ -94,8 +94,7 @@ namespace hpx::parallel::traits {
             // room for all lanes)
             std::array<T, vector_pack_size_v<Vector>> buffer;
             detail::sve_compress(value, mask)
-                .copy_to(
-                    buffer.data(), hpx::datapar::experimental::element_aligned);
+                .copy_to(buffer.data(), detail::ts_simd::element_aligned);
             return std::copy_n(
                 buffer.data(), static_cast<std::size_t>(mask.popcount()), dest);
         }
@@ -134,7 +133,7 @@ namespace hpx::parallel::traits {
                 detail::has_sve_compact_v<Vector, Mask>) )
         {
             detail::sve_compress(value, mask)
-                .copy_to(dest, hpx::datapar::experimental::element_aligned);
+                .copy_to(dest, detail::ts_simd::element_aligned);
             return dest + mask.popcount();
         }
         else

@@ -28,15 +28,22 @@ namespace hpx::parallel::traits::detail {
     inline constexpr bool is_eve_mask_v = eve::logical_value<Mask>;
 }    // namespace hpx::parallel::traits::detail
 
-namespace hpx::datapar::experimental {
+namespace hpx::datapar::eve {
 
-    HPX_CXX_CORE_EXPORT using namespace eve::experimental;
+    HPX_CXX_CORE_EXPORT using namespace ::eve::experimental;
 
     // The largest N of fixed_size_simd<T, N>; as with std::experimental::simd
     // it doesn't depend on the hardware: eve::wide<T, N> spans as many
     // registers as it needs (N must be a power of two, though)
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr int max_fixed_size = 32;
+}    // namespace hpx::datapar::eve
+
+// the names of hpx::datapar::experimental, for the code using HPX: those of
+// the configured backend
+namespace hpx::datapar::experimental {
+
+    HPX_CXX_CORE_EXPORT using namespace hpx::datapar::eve;
 }    // namespace hpx::datapar::experimental
 
 #endif

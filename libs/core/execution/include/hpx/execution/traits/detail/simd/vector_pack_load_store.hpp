@@ -32,15 +32,13 @@ namespace hpx::parallel::traits {
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static V aligned(Iter& iter)
         {
-            return V(
-                std::addressof(*iter), datapar::experimental::vector_aligned);
+            return V(std::addressof(*iter), detail::ts_simd::vector_aligned);
         }
 
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static V unaligned(Iter& iter)
         {
-            return V(
-                std::addressof(*iter), datapar::experimental::element_aligned);
+            return V(std::addressof(*iter), detail::ts_simd::element_aligned);
         }
     };
 
@@ -54,7 +52,7 @@ namespace hpx::parallel::traits {
             V& value, Iter& iter)
         {
             value.copy_to(
-                std::addressof(*iter), datapar::experimental::vector_aligned);
+                std::addressof(*iter), detail::ts_simd::vector_aligned);
         }
 
         template <typename Iter>
@@ -62,7 +60,7 @@ namespace hpx::parallel::traits {
             V& value, Iter& iter)
         {
             value.copy_to(
-                std::addressof(*iter), datapar::experimental::element_aligned);
+                std::addressof(*iter), detail::ts_simd::element_aligned);
         }
     };
 }    // namespace hpx::parallel::traits

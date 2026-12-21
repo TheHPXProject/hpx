@@ -26,16 +26,16 @@ namespace hpx::parallel::traits {
         template <typename T, std::size_t N, typename Abi>
         struct vector_pack_type
         {
-            static_assert(N <= datapar::experimental::max_fixed_size<T>);
+            static_assert(N <= datapar::std_simd::max_fixed_size<T>);
 
-            using type = datapar::experimental::fixed_size_simd<T, N>;
+            using type = datapar::std_simd::fixed_size_simd<T, N>;
         };
 
         template <typename T, typename Abi>
         struct vector_pack_type<T, 0, Abi>
         {
             using abi_type = std::conditional_t<std::is_void_v<Abi>,
-                datapar::experimental::native<T>, Abi>;
+                datapar::std_simd::native<T>, Abi>;
 
             using type = std::simd::basic_vec<T, abi_type>;
         };
@@ -56,7 +56,7 @@ namespace hpx::parallel::traits {
     ////////////////////////////////////////////////////////////////////
     template <typename T>
     struct vector_pack_mask_type<T,
-        std::enable_if_t<datapar::experimental::is_simd_v<T>>>
+        std::enable_if_t<datapar::std_simd::is_simd_v<T>>>
     {
         using type = T::mask_type;
     };

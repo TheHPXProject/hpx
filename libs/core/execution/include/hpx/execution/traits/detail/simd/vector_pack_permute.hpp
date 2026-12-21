@@ -33,7 +33,7 @@ namespace hpx::parallel::traits {
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
         return (std::experimental::min) (lhs, rhs);
 #else
-        return (hpx::datapar::experimental::min) (lhs, rhs);
+        return (detail::ts_simd::min) (lhs, rhs);
 #endif
     }
 
@@ -45,7 +45,7 @@ namespace hpx::parallel::traits {
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
         return (std::experimental::max) (lhs, rhs);
 #else
-        return (hpx::datapar::experimental::max) (lhs, rhs);
+        return (detail::ts_simd::max) (lhs, rhs);
 #endif
     }
 
@@ -67,7 +67,7 @@ namespace hpx::parallel::traits {
         return []<std::size_t... I>(Generator& g, std::index_sequence<I...>) {
             value_type const lanes[] = {static_cast<value_type>(
                 g(std::integral_constant<std::size_t, I>{}))...};
-            return Vector(lanes, hpx::datapar::experimental::element_aligned);
+            return Vector(lanes, detail::ts_simd::element_aligned);
         }(gen, std::make_index_sequence<vector_pack_size_v<Vector>>{});
 #else
         return []<std::size_t... I>(
@@ -100,7 +100,7 @@ namespace hpx::parallel::traits {
             return hpx::parallel::traits::get(v, size - 1 - decltype(i)::value);
         });
 #else
-        return hpx::datapar::experimental::reverse(v);
+        return detail::ts_simd::reverse(v);
 #endif
     }
 
@@ -118,7 +118,7 @@ namespace hpx::parallel::traits {
             return hpx::parallel::traits::get(v, decltype(i)::value ^ Group);
         });
 #else
-        return hpx::datapar::experimental::swap_adjacent<Group>(v);
+        return detail::ts_simd::swap_adjacent<Group>(v);
 #endif
     }
 
@@ -140,7 +140,7 @@ namespace hpx::parallel::traits {
                 return hpx::parallel::traits::get(lhs, decltype(i)::value);
         });
 #else
-        return hpx::datapar::experimental::blend_adjacent<Group>(lhs, rhs);
+        return detail::ts_simd::blend_adjacent<Group>(lhs, rhs);
 #endif
     }
 
@@ -170,7 +170,7 @@ namespace hpx::parallel::traits {
                 return rhs[i / 2];
         });
 #else
-        return hpx::datapar::experimental::lower_half(lhs, rhs);
+        return detail::ts_simd::lower_half(lhs, rhs);
 #endif
     }
 }    // namespace hpx::parallel::traits

@@ -51,7 +51,7 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE auto set(
         Vector& vec, std::size_t index, T val) noexcept
     {
-        hpx::datapar::experimental::set(vec, index, val);
+        detail::ts_simd::set(vec, index, val);
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -64,7 +64,7 @@ namespace hpx::parallel::traits {
         using value_type = typename Vector::value_type;
         return Vector(
             detail::ts_lane_indices<value_type, vector_pack_size_v<Vector>>.data(),
-            hpx::datapar::experimental::element_aligned);
+            detail::ts_simd::element_aligned);
 #elif defined(HPX_HAVE_DATAPAR_RVV)
         // RVV has an instruction for this
         return Vector::iota();

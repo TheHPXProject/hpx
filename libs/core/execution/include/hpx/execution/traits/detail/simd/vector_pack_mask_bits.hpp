@@ -50,7 +50,7 @@ namespace hpx::parallel::traits {
     // have no bitset form: lane by lane.
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::uint64_t vector_pack_mask_to_bits(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
+        detail::ts_simd::simd_mask<T, Abi> const& msk) noexcept
     {
         if constexpr (requires { msk.to_ullong(); })
         {

@@ -25,7 +25,7 @@
 #include <utility>
 #endif
 
-namespace hpx::datapar::experimental {
+namespace hpx::datapar::emulate {
 
     namespace detail {
 
@@ -1106,6 +1106,6 @@ namespace hpx::datapar::experimental {
                 v.set(i, val.get(i));
         }
     }
-}    // namespace hpx::datapar::experimental
+}    // namespace hpx::datapar::emulate
 
 #endif

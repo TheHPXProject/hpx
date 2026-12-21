@@ -19,7 +19,7 @@
 #include <type_traits>
 #endif
 
-namespace hpx::datapar::experimental {
+namespace hpx::datapar::std_simd {
 
     // the ABI tag of the native pack of T
     HPX_CXX_CORE_EXPORT template <typename T>
@@ -55,6 +55,13 @@ namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool is_simd_v = is_simd<T>::value;
+}    // namespace hpx::datapar::std_simd
+
+// the names of hpx::datapar::experimental, for the code using HPX: those of
+// the configured backend
+namespace hpx::datapar::experimental {
+
+    HPX_CXX_CORE_EXPORT using namespace hpx::datapar::std_simd;
 }    // namespace hpx::datapar::experimental
 
 namespace hpx::parallel::traits::detail {

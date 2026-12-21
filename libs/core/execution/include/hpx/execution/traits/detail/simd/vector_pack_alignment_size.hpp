@@ -28,25 +28,24 @@ namespace hpx::parallel::traits {
     // work: libstdc++ declares the N of simd_abi::fixed_size as int, so a
     // std::size_t N is never deduced, and with SVE it is simd<T, sve_abi>.
     template <typename T, typename Abi>
-    struct is_vector_pack<datapar::experimental::simd<T, Abi>> : std::true_type
+    struct is_vector_pack<detail::ts_simd::simd<T, Abi>> : std::true_type
     {
     };
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename T, typename Abi>
-    struct vector_pack_alignment<datapar::experimental::simd<T, Abi>>
+    struct vector_pack_alignment<detail::ts_simd::simd<T, Abi>>
     {
         static constexpr std::size_t value =
-            datapar::experimental::memory_alignment_v<
-                datapar::experimental::simd<T, Abi>>;
+            detail::ts_simd::memory_alignment_v<detail::ts_simd::simd<T, Abi>>;
     };
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename T, typename Abi>
-    struct vector_pack_size<datapar::experimental::simd<T, Abi>>
+    struct vector_pack_size<detail::ts_simd::simd<T, Abi>>
     {
         static constexpr std::size_t value =
-            datapar::experimental::simd<T, Abi>::size();
+            detail::ts_simd::simd<T, Abi>::size();
     };
 }    // namespace hpx::parallel::traits
 
