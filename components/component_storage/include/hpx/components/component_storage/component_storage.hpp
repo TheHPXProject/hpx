@@ -1,4 +1,4 @@
-//  Copyright (c) 2015 Hartmut Kaiser
+//  Copyright (c) 2015-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -15,6 +15,7 @@
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
 #include <cstddef>
+#include <map>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -46,7 +47,25 @@ namespace hpx { namespace components {
 
         future<std::size_t> size() const;
         std::size_t size(launch::sync_policy) const;
+
+        // Gives new ids to the components of this storage, which was created
+        // by hpx::util::restore_checkpoint, and makes them refer to each other
+        // as before. The given ids translate those that aren't part of the
+        // checkpoint, see server::component_storage::bind_restored. Returns
+        // the new ids of the restored components, with the ids they had when
+        // they were saved as the keys. If this fails, the checkpoint has to be
+        // restored again.
+        hpx::future<server::restored_ids> bind_restored(
+            server::restored_ids translations = {}) const;
     };
+
+    // The same for several storages restored together: components may refer
+    // to those of other storages. If a component is part of more than one of
+    // the checkpoints (a living component that was saved with each of them),
+    // it is restored in the first of those storages only.
+    HPX_MIGRATE_TO_STORAGE_EXPORT hpx::future<server::restored_ids>
+    bind_restored(std::vector<component_storage> const& storages,
+        server::restored_ids translations = {});
 }}    // namespace hpx::components
 
 #include <hpx/config/warnings_suffix.hpp>

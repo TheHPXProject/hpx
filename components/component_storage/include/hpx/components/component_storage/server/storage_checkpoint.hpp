@@ -15,6 +15,7 @@
 #include <hpx/components/component_storage/export_definitions.hpp>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,11 @@ namespace hpx::components::server {
         std::vector<external_reference> external;
     };
 
+    // Maps the ids a checkpoint holds (the ids as they were when it was taken,
+    // without credits, see naming::detail::get_stripped_gid) to the ids they
+    // stand for after restoring it. See component_storage::bind_restored.
+    using restored_ids = std::map<naming::gid_type, hpx::id_type>;
+
     ///////////////////////////////////////////////////////////////////////////
     // A component that was serialized on its locality while it goes on living,
     // see save_living_component.
@@ -90,7 +96,8 @@ namespace hpx::components::server {
     HPX_MIGRATE_TO_STORAGE_EXPORT saved_living_component save_living_component(
         naming::gid_type const& id, naming::component_type type);
 
-    HPX_DEFINE_PLAIN_ACTION(save_living_component, save_living_component_action);
+    HPX_DEFINE_PLAIN_ACTION(
+        save_living_component, save_living_component_action);
 }    // namespace hpx::components::server
 
 #include <hpx/config/warnings_suffix.hpp>

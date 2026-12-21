@@ -27,8 +27,8 @@ set(component_storage_headers
 )
 
 set(component_storage_sources
-    server/component_storage_server.cpp server/storage_checkpoint.cpp
-    component_module.cpp component_storage.cpp
+    server/component_storage_server.cpp server/restore_storage.cpp
+    server/storage_checkpoint.cpp component_module.cpp component_storage.cpp
 )
 
 add_hpx_component(

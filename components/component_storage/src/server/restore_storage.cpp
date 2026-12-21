@@ -1,0 +1,456 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <hpx/config.hpp>
+#include <hpx/modules/agas.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/naming.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/serialization.hpp>
+
+#include <hpx/components/component_storage/server/component_storage.hpp>
+#include <hpx/components/component_storage/server/storage_checkpoint.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Restoring a component_storage from a checkpoint, see
+// component_storage::allocate_restored and component_storage::bind_restored.
+namespace hpx::components::server {
+
+    namespace {
+
+        // The type numbers may be different in this run, the checkpoint has
+        // the names (see agas::get_component_type_name): "derived/base" for a
+        // derived type.
+        naming::component_type resolve_type(std::string const& name)
+        {
+            naming::component_type type = to_int(component_enum_type::invalid);
+            if (auto const slash = name.find('/'); slash == std::string::npos)
+            {
+                type = agas::get_component_id(name);
+            }
+            else
+            {
+                type = derived_component_type(
+                    agas::get_component_id(name.substr(0, slash)),
+                    agas::get_component_id(name.substr(slash + 1)));
+            }
+
+            // get_component_id registers names it doesn't know yet, so this
+            // can't tell whether the type exists in this run. A component
+            // can be re-created only on a locality that can create it.
+            if (hpx::get_num_localities(launch::sync, type) == 0)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "component_storage::allocate_restored",
+                    "no locality can create components of the type {}, which "
+                    "the checkpoint holds",
+                    name);
+            }
+            return type;
+        }
+
+        // Where to find an id in the translations, see restored_ids
+        naming::gid_type key_of(naming::gid_type const& gid) noexcept
+        {
+            return naming::detail::get_stripped_gid(gid);
+        }
+
+        // Looks up what the saved id stands for in this run. Returns nullptr
+        // if it isn't known.
+        hpx::id_type const* translate(restored_ids const& translations,
+            std::map<naming::gid_type, external_reference const*> const&
+                external,
+            hpx::id_type const& console, naming::gid_type const& saved)
+        {
+            naming::gid_type const key = key_of(saved);
+            if (auto const it = translations.find(key);
+                it != translations.end())
+            {
+                return &it->second;
+            }
+
+            // The console is the console of this run, also if it is a
+            // different process. The number of any other locality means
+            // nothing in this run.
+            if (auto const it = external.find(key);
+                it != external.end() && it->second->is_console)
+            {
+                return &console;
+            }
+            return nullptr;
+        }
+    }    // namespace
+
+    ///////////////////////////////////////////////////////////////////////////
+    component_storage::component_storage(storage_checkpoint restored)
+    {
+        set_restored(HPX_MOVE(restored));
+    }
+
+    component_storage::component_storage(component_storage&& rhs)
+    {
+        std::unique_lock<mutex_type> l(rhs.mtx_);
+        if (!rhs.data_.empty() || !rhs.pending_.empty())
+        {
+            l.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "component_storage::component_storage",
+                "a component_storage that holds components bound to an id "
+                "can't be moved");
+        }
+
+        // Nobody refers to rhs: it was never bound to an id either, this
+        // instance gets one of its own.
+        restored_ = std::exchange(rhs.restored_, std::nullopt);
+    }
+
+    void component_storage::set_restored(storage_checkpoint&& restored)
+    {
+        if (restored.version != storage_checkpoint::current_version)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "component_storage::set_restored",
+                "the checkpoint has the format version {}, this version of "
+                "HPX supports {} only",
+                restored.version, storage_checkpoint::current_version);
+        }
+
+        std::unique_lock<mutex_type> l(mtx_);
+        if (restored_ || !data_.empty() || !pending_.empty())
+        {
+            l.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "component_storage::set_restored",
+                "a checkpoint can be restored only into an empty "
+                "component_storage");
+        }
+        restored_ = HPX_MOVE(restored);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    restored_ids component_storage::allocate_restored()
+    {
+        // Taken out under the lock: allocating twice would duplicate the
+        // components. If this fails, it is put back, so that it can be tried
+        // again.
+        storage_checkpoint restored;
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+            if (!restored_)
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::allocate_restored",
+                    "this component_storage holds no restored components "
+                    "without ids (anymore)");
+            }
+            restored = HPX_MOVE(*restored_);
+            restored_.reset();
+        }
+
+        restored_ids result;
+        std::exception_ptr error;
+        try
+        {
+            // All types are resolved first: if one of them is unknown,
+            // nothing is bound.
+            std::map<std::string, naming::component_type> types;
+            for (saved_component const& c : restored.components)
+            {
+                if (!types.contains(c.type_name))
+                {
+                    types.emplace(c.type_name, resolve_type(c.type_name));
+                }
+            }
+
+            hpx::id_type const host = this->get_id();
+            naming::gid_type const here = agas::get_locality();
+            for (saved_component const& c : restored.components)
+            {
+                naming::component_type const type = types[c.type_name];
+
+                // With all the credits, like the id of a new component (see
+                // base_component::get_base_gid_dynamic). A stored component
+                // is migratable, and its address must not be cached.
+                naming::gid_type gid = agas::get_next_id(1);
+                naming::detail::set_is_migratable(gid);
+                naming::detail::set_dont_store_in_cache(gid);
+
+                // The address has no instance, but the locality to re-create
+                // the component on by default, as for a stored component (see
+                // store).
+                naming::gid_type const key = key_of(gid);
+                if (!agas::bind(launch::sync, key,
+                        naming::address(here, type, nullptr), this->gid_))
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::duplicate_component_address,
+                        "component_storage::allocate_restored",
+                        "failed to bind the new id {} to storage {}", key,
+                        gid_);
+                }
+
+                // From here on, AGAS asks this storage to delete the component
+                // once nothing refers to it anymore (see destroy_component).
+                {
+                    std::lock_guard<mutex_type> l(mtx_);
+                    pending_.emplace(key,
+                        pending_entry{.saved = c, .type = type, .host = host});
+                }
+
+                // The id has to be released through AGAS: as it has never been
+                // split, it would be deleted directly otherwise, but there is
+                // no instance (see detail::decrement_refcnt).
+                naming::detail::set_credit_split_mask_for_gid(gid);
+                result.emplace(key_of(c.id),
+                    hpx::id_type(gid, hpx::id_type::management_type::managed));
+            }
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+        }
+
+        if (error)
+        {
+            // The components bound so far are deleted once their ids go away,
+            // AGAS asks this storage to do so. This may suspend, which must not
+            // happen in the catch block.
+            result.clear();
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                restored_ = HPX_MOVE(restored);
+            }
+            std::rethrow_exception(error);
+        }
+
+        // needed for translating the references to the console later
+        std::lock_guard<mutex_type> l(mtx_);
+        restored_external_ = HPX_MOVE(restored.external);
+        return result;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    std::vector<external_reference> component_storage::untranslated(
+        restored_ids const& translations) const
+    {
+        std::vector<saved_component> pending;
+        std::vector<external_reference> external;
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            for (auto const& [gid, e] : pending_)
+            {
+                pending.push_back(e.saved);
+            }
+            external = restored_external_;
+        }
+
+        std::map<naming::gid_type, external_reference const*> known;
+        for (external_reference const& e : external)
+        {
+            known.emplace(key_of(e.id), &e);
+        }
+
+        // The console is known to be needed only if it is referred to
+        hpx::id_type const console;
+        std::map<naming::gid_type, external_reference> result;
+        for (saved_component const& c : pending)
+        {
+            std::span<char const> const data(c.data.data(), c.data.size());
+            for (std::uint64_t const position : c.id_positions)
+            {
+                naming::gid_type const saved =
+                    serialization::detail::read_saved_gid(data, position);
+                if (translate(translations, known, console, saved) != nullptr)
+                {
+                    continue;
+                }
+
+                naming::gid_type const key = key_of(saved);
+                if (auto const it = known.find(key); it != known.end())
+                {
+                    result.emplace(key, *it->second);
+                }
+                else
+                {
+                    // Neither part of the checkpoint (of this storage) nor
+                    // reported as external: a component of another storage
+                    // that is restored together with this one.
+                    result.emplace(key, external_reference{.id = key});
+                }
+            }
+        }
+
+        std::vector<external_reference> missing;
+        missing.reserve(result.size());
+        for (auto& [key, e] : result)
+        {
+            missing.push_back(HPX_MOVE(e));
+        }
+        return missing;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    void component_storage::bind_restored(restored_ids const& translations)
+    {
+        // Everything is checked first, nothing changes if something is
+        // missing.
+        if (std::vector<external_reference> const missing =
+                untranslated(translations);
+            !missing.empty())
+        {
+            std::string ids;
+            for (std::size_t i = 0; i != missing.size() && i != 10; ++i)
+            {
+                external_reference const& e = missing[i];
+                ids += hpx::util::format("{}{} ({})", i == 0 ? "" : ", ", e.id,
+                    e.is_locality           ? "a locality" :
+                        e.type_name.empty() ? "unknown" :
+                                              e.type_name);
+            }
+            if (missing.size() > 10)
+            {
+                ids += ", ...";
+            }
+
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "component_storage::bind_restored",
+                "{} id(s) the restored components refer to can't be "
+                "translated: {}",
+                missing.size(), ids);
+        }
+
+        std::vector<std::pair<naming::gid_type, pending_entry>> pending;
+        std::map<naming::gid_type, external_reference const*> known;
+        std::vector<external_reference> external;
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            for (auto const& [gid, e] : pending_)
+            {
+                pending.emplace_back(gid, e);
+            }
+            external = restored_external_;
+        }
+        for (external_reference const& e : external)
+        {
+            known.emplace(key_of(e.id), &e);
+        }
+
+        error_code ec(throwmode::lightweight);
+        hpx::id_type const console = agas::get_console_locality(ec);
+
+        // The new data of each component. If something fails in the middle,
+        // the credits taken so far are given back.
+        std::vector<std::pair<naming::gid_type, entry>> ready;
+        ready.reserve(pending.size());
+        std::exception_ptr error;
+        try
+        {
+            for (auto& [gid, p] : pending)
+            {
+                // The saved bytes may be shared, also with a checkpoint.
+                std::vector<char> data(p.saved.data.data(),
+                    p.saved.data.data() + p.saved.data.size());
+
+                entry e;
+                for (std::uint64_t const position : p.saved.id_positions)
+                {
+                    naming::gid_type const saved =
+                        serialization::detail::read_saved_gid(data, position);
+                    hpx::id_type const* id =
+                        translate(translations, known, console, saved);
+                    if (id == nullptr || !*id)
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                            "component_storage::bind_restored",
+                            "the id {} can't be translated", key_of(saved));
+                    }
+
+                    // A managed id was saved with credits: it owns credits
+                    // of the new id then, which the data owns while the
+                    // component is stored, like that of any stored component.
+                    naming::gid_type replacement = id->get_gid();
+                    if (naming::detail::has_credits(saved))
+                    {
+                        if (id->get_management_type() !=
+                            hpx::id_type::management_type::managed)
+                        {
+                            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                                "component_storage::bind_restored",
+                                "the id {} is translated to an unmanaged id, "
+                                "but the restored component holds a managed "
+                                "one",
+                                key_of(saved));
+                        }
+                        replacement = naming::detail::split_gid_if_needed(
+                            launch::sync, id->get_gid());
+                        e.credits.push_back(replacement);
+                    }
+                    else
+                    {
+                        naming::detail::strip_credits_from_gid(replacement);
+                    }
+                    serialization::detail::replace_saved_gid(
+                        data, position, replacement);
+                }
+
+                e.data = component_data(HPX_MOVE(data));
+                e.info = stored_info{.type = p.type,
+                    .id_positions = HPX_MOVE(p.saved.id_positions)};
+                e.host = HPX_MOVE(p.host);
+                ready.emplace_back(gid, HPX_MOVE(e));
+            }
+        }
+        catch (...)
+        {
+            error = std::current_exception();
+        }
+
+        if (error)
+        {
+            // giving back credits may suspend, which must not happen in the
+            // catch block
+            for (auto& [gid, e] : ready)
+            {
+                return_credits(e.credits);
+            }
+            std::rethrow_exception(error);
+        }
+
+        // A component may have been deleted meanwhile, as nothing referred to
+        // it anymore: its data is dropped.
+        std::vector<entry> dropped;
+        {
+            std::lock_guard<mutex_type> l(mtx_);
+            for (auto& [gid, e] : ready)
+            {
+                if (pending_.erase(gid) == 0)
+                {
+                    dropped.push_back(HPX_MOVE(e));
+                    continue;
+                }
+                e.info.generation = ++last_generation_;
+                data_.emplace(gid, HPX_MOVE(e));
+            }
+        }
+        for (entry& e : dropped)
+        {
+            return_credits(e.credits);
+        }
+    }
+}    // namespace hpx::components::server

@@ -34,6 +34,13 @@ namespace hpx::components::server {
             // to it. This id is not shared with anybody else.
             e.host.make_unmanaged();
         }
+
+        // Restored components that bind_restored hasn't handled. They own
+        // no credits yet.
+        for (auto& [gid, p] : pending_)
+        {
+            p.host.make_unmanaged();
+        }
     }
 
     void component_storage::return_credits(
@@ -211,17 +218,27 @@ namespace hpx::components::server {
     void component_storage::destroy_component(
         naming::gid_type const& gid, naming::address const&)
     {
-        // It may have been re-created and deleted in the meantime.
+        // It may have been re-created and deleted in the meantime. A restored
+        // component may be deleted before bind_restored has handled it (see
+        // allocate_restored), it owns no credits then.
         entry e;
         {
             std::lock_guard<mutex_type> l(mtx_);
-            auto const it = data_.find(naming::detail::get_stripped_gid(gid));
-            if (it == data_.end())
+            naming::gid_type const key = naming::detail::get_stripped_gid(gid);
+            if (auto const it = data_.find(key); it != data_.end())
+            {
+                e = HPX_MOVE(it->second);
+                data_.erase(it);
+            }
+            else if (auto const pit = pending_.find(key); pit != pending_.end())
+            {
+                e.host = HPX_MOVE(pit->second.host);
+                pending_.erase(pit);
+            }
+            else
             {
                 return;
             }
-            e = HPX_MOVE(it->second);
-            data_.erase(it);
         }
         return_credits(e.credits);
 

@@ -182,8 +182,17 @@ namespace hpx::components::server {
 
         component_storage() = default;
 
+        // Holds the components of the given checkpoint (see take_checkpoint),
+        // but none of them is bound to an id yet, see bind_restored.
+        explicit component_storage(storage_checkpoint restored);
+
+        // hpx::util::restore_checkpoint re-creates a storage this way: it
+        // de-serializes the checkpoint into a temporary instance first. Only
+        // such an instance can be moved, it holds nothing that is bound to an
+        // id.
+        component_storage(component_storage&& rhs);
+
         component_storage(component_storage const&) = delete;
-        component_storage(component_storage&&) = delete;
         component_storage& operator=(component_storage const&) = delete;
         component_storage& operator=(component_storage&&) = delete;
 
@@ -252,15 +261,58 @@ namespace hpx::components::server {
         storage_checkpoint take_checkpoint() const;
 
         // Used by hpx::util::save_checkpoint, which has to run on the locality
-        // of this storage.
+        // of this storage, and by hpx::util::restore_checkpoint. A restored
+        // storage holds the saved components, but they don't have ids yet,
+        // see bind_restored.
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            static_assert(
-                std::is_same_v<Archive, serialization::output_archive>,
-                "a component_storage can't be restored from a checkpoint yet");
-            ar << take_checkpoint();
+            if constexpr (std::is_same_v<Archive,
+                              serialization::output_archive>)
+            {
+                ar << take_checkpoint();
+            }
+            else
+            {
+                storage_checkpoint restored;
+                ar >> restored;
+                set_restored(HPX_MOVE(restored));
+            }
         }
+
+        // Restoring a checkpoint takes two steps, so that components that
+        // refer to each other can be restored in several storages at once:
+        // first each storage allocates new ids for the components it has
+        // restored, then each of them replaces the ids in the data of its
+        // components, using the ids of all of them. A storage on its own can
+        // use the client's bind_restored, which does both.
+        //
+        // This is the first step: binds a new id to each restored component,
+        // which is stored here afterwards, but can't be re-created yet. Returns
+        // the new ids, with the ids the components had when they were saved as
+        // the keys. The components live as long as there are references to
+        // them, like any other component: they are deleted once the returned
+        // ids go away, unless other components refer to them by then.
+        restored_ids allocate_restored();
+
+        // Returns the ids the restored components refer to that the given ids
+        // don't translate. bind_restored fails if there are any. The console
+        // is translated to the console of this run, if it isn't given.
+        std::vector<external_reference> untranslated(
+            restored_ids const& translations) const;
+
+        // The second step: replaces the ids in the data of the components
+        // allocate_restored has bound, using the given translations, and
+        // takes credits for the managed ones. Those have to be managed ids
+        // as well. The given ids include those returned by allocate_restored
+        // (of all storages restored together), and those of everything else
+        // the components refer to that isn't part of the checkpoint (see
+        // storage_checkpoint::external), except the console. Each reference
+        // refers to the given id afterwards, nothing refers to the saved ids
+        // anymore. If one of them can't be translated, nothing changes. The
+        // components can be re-created afterwards, e.g. with
+        // migrate_from_storage.
+        void bind_restored(restored_ids const& translations);
 
         // Return the number of stored components.
         std::size_t size() const;
@@ -278,6 +330,9 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_info)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, renew_credits)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, size)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, allocate_restored)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, untranslated)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, bind_restored)
 
     private:
         struct entry
@@ -295,10 +350,29 @@ namespace hpx::components::server {
             hpx::id_type host;
         };
 
+        // A restored component that allocate_restored has bound to an id. Its
+        // data still holds the saved ids.
+        struct pending_entry
+        {
+            saved_component saved;
+            naming::component_type type;
+
+            // keeps this storage alive while the component is stored here
+            hpx::id_type host;
+        };
+
         entry extract(naming::gid_type const& id, char const* function);
+
+        void set_restored(storage_checkpoint&& restored);
 
         mutable mutex_type mtx_;
         std::map<naming::gid_type, entry> data_;
+
+        // What a restored storage holds before and after allocate_restored,
+        // guarded by mtx_. The keys are the new ids, without credits.
+        std::optional<storage_checkpoint> restored_;
+        std::vector<external_reference> restored_external_;
+        std::map<naming::gid_type, pending_entry> pending_;
 
         // The generation of the entry stored last, guarded by mtx_. Starts
         // with 1 for the first entry.
@@ -332,3 +406,12 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::size_action,
     component_storage_size_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::allocate_restored_action,
+    component_storage_allocate_restored_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::untranslated_action,
+    component_storage_untranslated_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::bind_restored_action,
+    component_storage_bind_restored_action)
