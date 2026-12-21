@@ -166,9 +166,13 @@ completed. It holds the pass itself, which returns once all localities are
 joined or its timeout is used up, and with it everything that waits for the
 pass: the failure detection and heartbeat loops of
 :hpx:func:`init() <hpx::supervision::init>` start only once its discovery
-pass returned. A locality whose name has not resolved within the first half
-of the timeout is given up, so that the joins of the others still have the
-second half.
+pass returned. Until then, :hpx:func:`init() <hpx::supervision::init>`
+republishes ``event::started`` at the heartbeat interval: the locality's
+registry name is registered before the pass, so peers may join it and watch
+it with their failure detection meanwhile, and a pass longer than their
+detection window must not look like silence to them. A locality whose name
+has not resolved within the first half of the timeout is given up, so that
+the joins of the others still have the second half.
 
 .. _supervision_dispatch_auto_join:
 
@@ -213,7 +217,11 @@ The join happens in the background. To learn when it has happened, for
 instance to report a new locality as supervised only once it is, call
 :hpx:func:`registry::join() <hpx::supervision::registry::join>` for that locality. A locality that is joined
 already, or is being joined, is not joined again: the call returns the
-``joined_peer`` of that join, with the join epoch an observer needs:
+``joined_peer`` of that join, with the join epoch an observer needs. A join
+that succeeded doesn't guarantee that the locality is still supervised: one
+that reported a terminal event while the join registered its observers may be
+evicted already when the join returns. The observer registered with the join
+epoch learns of that event:
 
 .. code-block:: c++
 
@@ -722,8 +730,12 @@ doesn't rebind it at all. A lost peer has no heartbeat, so its name stays
 removed, while a live one is discoverable again within about one heartbeat
 interval. The same repair
 covers a removal that arrives late, after the peer finalized and initialized
-again. Every locality that evicts a lost peer tries this, all but
-one attempt fail harmlessly, and nothing waits for the outcome. Locality 0,
+again. Every locality that evicts a lost peer tries this, and nothing waits
+for the outcome. The removal goes by name: a late attempt finds the name
+unbound, or, if the peer has registered it again meanwhile, removes the new
+binding, which the peer's next heartbeat restores (a removal conditional on
+the binding needs an AGAS operation that doesn't exist yet, see
+`#8761 <https://github.com/TheHPXProject/hpx/issues/8761>`_). Locality 0,
 which keeps the name, would be the natural single owner of this cleanup, but it
 only learns about the loss if it supervises the peer itself. A peer that completed
 removed its name itself in :hpx:func:`finalize() <hpx::supervision::finalize>`, its name is left alone.

@@ -1156,9 +1156,15 @@ namespace hpx::supervision::server {
         hpx::id_type const& activity_observer,
         bool const preserve_terminal_state)
     {
-        unregister_observers(
-            peer_locality, lifecycle_observer, activity_observer);
-
+        // The part on this locality comes first, and is done once this
+        // returns: a caller that waits for an eviction (finalize() waits for
+        // the leaves of its cycle) knows that the peer's local state is in its
+        // final shape then. That state is shared by all registries on this
+        // locality, so a removal that came later could take away the state of
+        // a join of the same peer by another registry, e.g. by the next init()
+        // cycle. The entry is gone already, so a notification its observers
+        // receive meanwhile isn't mirrored anymore (see register_observers()).
+        //
         // Drop peer_locality's local supervision state now that the peer has
         // been evicted, unless it was last mirrored to a terminal event (see
         // register_observers()): in that case leave it in place as a tombstone
@@ -1182,6 +1188,35 @@ namespace hpx::supervision::server {
                 hpx::supervision::remove_target(peer_locality, ec1);
             }
         }
+
+        // Then unregister the observers on the peer's locality, without
+        // waiting for the replies: a peer that is gone may not answer for a
+        // long time, and nothing here depends on them. (The futures are
+        // dropped, an error, e.g. of a peer that is gone, is of no interest.)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (lifecycle_observer)
+                {
+                    [[maybe_unused]] auto f =
+                        hpx::supervision::unregister_observer(
+                            peer_locality, lifecycle_observer);
+                }
+                if (activity_observer)
+                {
+                    [[maybe_unused]] auto f =
+                        hpx::supervision::unregister_activity_observer(
+                            peer_locality, activity_observer);
+                }
+            },
+            [&](std::exception_ptr const& e) {
+                // Only thrown for invalid arguments, i.e. before anything was
+                // sent.
+                LRT_(debug).format(
+                    "supervision registry: unregistering the observers on "
+                    "locality {} failed: {}",
+                    hpx::naming::get_locality_id_from_id(peer_locality),
+                    hpx::get_error_what(e));
+            });
     }
 }    // namespace hpx::supervision::server
 

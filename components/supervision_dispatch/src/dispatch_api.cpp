@@ -172,6 +172,15 @@ namespace {
             std::pair<hpx::id_type, hpx::future<hpx::supervision::joined_peer>>>
             auto_joins_;
 
+        // The joins of this cycle that completed: those of its discovery
+        // pass, and the automatic joins moved here from auto_joins_ once they
+        // completed. finalize() leaves each of them, so that the cycle takes
+        // back what it joined, and only that: a join of the same peer by
+        // someone else (e.g. the application, through the registry init()
+        // returned) holds a reference of its own, which stays (see
+        // registry::leave()). Guarded by mtx_.
+        std::vector<hpx::supervision::joined_peer> joins_;
+
         // Set once finalize() starts, cleared by the next init(): the
         // registries of this locality join no peers in between, see
         // detail::refuses_joins(). Unlike state_, it stays set once finalize()
@@ -204,6 +213,57 @@ namespace {
         // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new)
         static dispatch_state& state = *new dispatch_state();
         return state;
+    }
+
+    // Publishes event::started for this locality again and again, at the
+    // epoch of the cycle being initialized, until stop is set. Runs while
+    // run_init_sequence() holds for its discovery pass, which may take up to
+    // half of init_params::discovery_timeout if a candidate never registers
+    // its name (see discover_and_join()). The registry name of this locality
+    // is registered before that pass, so peers may join it and watch it with
+    // their failure detection meanwhile. heartbeat_loop() starts only after
+    // the pass, and without this a pass longer than about two detection
+    // windows (poll_timeout doesn't follow discovery_timeout) would look
+    // like silence: the peers would fence this live locality.
+    //
+    // It republishes event::started rather than event::running, the
+    // locality isn't running yet, and started -> started is a valid
+    // transition. Every publication advances the event sequence number,
+    // which is what failure detection on the peers checks (see
+    // probe_peer_silence()). Paced like heartbeat_loop().
+    void pulse_while_initializing(std::atomic<bool> const& stop,
+        hpx::id_type const& here, std::uint64_t const epoch)
+    {
+        constexpr std::chrono::milliseconds stop_check_slice{20};
+
+        // Relaxed: the flag only tells this loop to end, it publishes
+        // nothing. run_init_sequence() waits for this function to return
+        // before it goes on.
+        while (!stop.load(std::memory_order_relaxed))
+        {
+            // Sleep for one heartbeat interval, in slices, so that setting
+            // stop ends the wait soon. pace_consecutive_sweeps() can't be
+            // used, it ends right away while the dispatcher isn't active yet.
+            auto remaining = current_heartbeat_interval();
+            while (
+                !stop.load(std::memory_order_relaxed) && remaining.count() > 0)
+            {
+                auto const slice = (std::min) (remaining, stop_check_slice);
+                hpx::this_thread::sleep_for(slice);
+                remaining -= slice;
+            }
+
+            if (stop.load(std::memory_order_relaxed))
+            {
+                break;
+            }
+
+            // Best-effort, like the heartbeat: a failed publication only
+            // misses one pulse.
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::supervision::publish_event(
+                here, hpx::supervision::event::started, epoch, ec);
+        }
     }
 
     // Builds a ready shared_future carrying a copy of the currently-active
@@ -301,6 +361,11 @@ namespace {
         }
 
         std::vector<hpx::supervision::discovered_peer> joined;
+
+        // The epoch of this cycle, set once event::started was published
+        // under it (0 before): a rollback ends that epoch with a terminal
+        // event, see below.
+        std::uint64_t started_epoch = 0;
         hpx::detail::try_catch_exception_ptr(
             [&]() {
                 // New, strictly increasing epoch for this cycle's event::start
@@ -308,6 +373,7 @@ namespace {
                 std::uint64_t const new_epoch = ++ds.epoch_;
                 hpx::supervision::publish_event(
                     here, hpx::supervision::event::started, new_epoch);
+                started_epoch = new_epoch;
 
                 // Step 3: register symbol name.
                 if (!local_registry.register_name(hpx::launch::sync))
@@ -320,9 +386,28 @@ namespace {
                 run_init_hook();
 
                 // Step 4: single reactive discover_and_join() pass over the
-                // localities the discovery policy selects.
-                joined = discover_and_join(
-                    local_registry, params.discovery, params.discovery_timeout);
+                // localities the discovery policy selects. Peers may join
+                // this locality from here on, keep it from looking silent to
+                // them while the pass runs (see pulse_while_initializing()).
+                // The pulse ends before the pass's result is used, and so
+                // before heartbeat_loop() takes over, also if the pass
+                // throws.
+                {
+                    std::atomic<bool> stop_pulse{false};
+                    hpx::future<void> pulse = hpx::async([&stop_pulse, here,
+                                                             new_epoch]() {
+                        pulse_while_initializing(stop_pulse, here, new_epoch);
+                    });
+                    auto end_pulse =
+                        hpx::experimental::scope_exit([&]() noexcept {
+                            // Relaxed, see pulse_while_initializing().
+                            stop_pulse.store(true, std::memory_order_relaxed);
+                            pulse.wait();
+                        });
+
+                    joined = discover_and_join(local_registry, params.discovery,
+                        params.discovery_timeout);
+                }
 
                 // Success: install the pair for finalize() and is_initialized()
                 // to observe.
@@ -336,7 +421,22 @@ namespace {
                 hpx::error_code ec1(hpx::throwmode::lightweight);
                 local_registry.unregister_name(hpx::launch::sync, ec1);
 
-                // Step 6: refuse new observers and joins again if a finalize()
+                // Step 6: end the epoch of this cycle with event::failed,
+                // best-effort. Peers may have joined this locality while the
+                // discovery pass ran (its name was registered then), and their
+                // observers saw event::started. Without a terminal event they
+                // would only notice that this cycle is over once their failure
+                // detection finds it silent. (The pulse has ended by now, so
+                // no event::started follows this one; a later init() starts a
+                // new, higher epoch.)
+                if (started_epoch != 0)
+                {
+                    hpx::error_code ec2(hpx::throwmode::lightweight);
+                    hpx::supervision::publish_event(here,
+                        hpx::supervision::event::failed, started_epoch, ec2);
+                }
+
+                // Step 7: refuse new observers and joins again if a finalize()
                 // had refused them before, see above: the lifecycle goes back
                 // to uninitialized, where a finalize() is a no-op that
                 // wouldn't close them anymore.
@@ -1370,8 +1470,28 @@ namespace {
             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
             if (ds.auto_join_ && ds.cycle_ == cycle)
             {
-                std::erase_if(ds.auto_joins_,
-                    [](auto const& entry) { return entry.second.is_ready(); });
+                // Move the joins that completed to joins_, for finalize() to
+                // leave them, and drop the ones that failed: they joined
+                // nothing. (get() doesn't suspend, the futures are ready.)
+                auto keep = ds.auto_joins_.begin();
+                for (auto it = ds.auto_joins_.begin();
+                    it != ds.auto_joins_.end(); ++it)
+                {
+                    if (!it->second.is_ready())
+                    {
+                        if (keep != it)
+                        {
+                            *keep = HPX_MOVE(*it);
+                        }
+                        ++keep;
+                    }
+                    else if (it->second.has_value())
+                    {
+                        ds.joins_.push_back(it->second.get());
+                    }
+                }
+                ds.auto_joins_.erase(keep, ds.auto_joins_.end());
+
                 ds.auto_joins_.emplace_back(peer, HPX_MOVE(join));
                 return;
             }
@@ -1634,6 +1754,15 @@ namespace hpx::supervision {
                             announced.swap(ds.announced_while_initializing_);
                             cycle = ds.cycle_;
                             local_registry = ds.registry_;
+
+                            // The joins of the discovery pass, left again by
+                            // finalize().
+                            ds.joins_.clear();
+                            ds.joins_.reserve(joined.size());
+                            for (discovered_peer const& peer : joined)
+                            {
+                                ds.joins_.push_back(peer.joined());
+                            }
                         }
 
                         // Neither of these waits for anything, but sending
@@ -1818,6 +1947,7 @@ namespace hpx::supervision {
         std::vector<
             std::pair<hpx::id_type, hpx::future<hpx::supervision::joined_peer>>>
             auto_joins;
+        std::vector<hpx::supervision::joined_peer> joins;
 
         {
             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
@@ -1831,19 +1961,46 @@ namespace hpx::supervision {
             // No more automatic joins, see auto_join().
             ds.auto_join_ = false;
             auto_joins.swap(ds.auto_joins_);
+            joins.swap(ds.joins_);
         }
 
         HPX_ASSERT(local_registry);    // active implies registry_ was set
 
         // Retract the automatic joins still in flight once they complete,
-        // rather than waiting for them (the peer may be dead).
+        // rather than waiting for them (the peer may be dead). The ones that
+        // completed are left below, with the other joins of this cycle; the
+        // ones that failed joined nothing.
         for (auto& [peer, join] : auto_joins)
         {
             if (!join.is_ready())
             {
                 local_registry.leave(peer, HPX_MOVE(join));
             }
+            else if (join.has_value())
+            {
+                joins.push_back(join.get());
+            }
         }
+
+        // Leave the peers this cycle joined: the discovery pass and the
+        // automatic joins. Each leave releases only the reference its join
+        // holds, so a peer someone else joined as well stays joined (see
+        // registry::leave()).
+        //
+        // The leaves are waited for: a leave removes the peer's local
+        // supervision state, which all registries on this locality share. One
+        // that came after finalize() returned could remove the state of a
+        // join of the same peer by the next init() cycle. The wait doesn't
+        // depend on the peers: a leave does its part on this locality first,
+        // and doesn't wait for the peer's replies (see
+        // server::registry::cleanup_peer()).
+        std::vector<hpx::future<void>> leaves;
+        leaves.reserve(joins.size());
+        for (hpx::supervision::joined_peer const& joined : joins)
+        {
+            leaves.push_back(local_registry.leave(joined.target, joined));
+        }
+        hpx::wait_all(leaves);
 
         // First make sure the current state has advanced to running as otherwise
         // the publish_event call below will fail.
