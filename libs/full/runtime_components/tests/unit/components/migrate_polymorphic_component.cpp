@@ -224,20 +224,26 @@ struct test_server
 
     // An action that is defined by the derived component (not by the abstract
     // base component) has to pin the object as well.
+    //
+    // Failing tests on other localities don't make the overall run fail, so
+    // these actions return a wrong value (-1) to the caller if the object was
+    // not pinned.
     int get_derived_data() const
     {
-        HPX_TEST_NEQ(pin_count(), std::uint32_t(0));
-        return data_;
+        bool const pinned = pin_count() != 0;
+        HPX_TEST(pinned);
+        return pinned ? data_ : -1;
     }
     HPX_DEFINE_COMPONENT_ACTION(
         test_server, get_derived_data, get_derived_data_action)
 
     int derived_busy_work() const
     {
-        HPX_TEST_NEQ(pin_count(), std::uint32_t(0));
+        bool pinned = pin_count() != 0;
         hpx::this_thread::sleep_for(std::chrono::seconds(1));
-        HPX_TEST_NEQ(pin_count(), std::uint32_t(0));
-        return data_;
+        pinned = pinned && pin_count() != 0;
+        HPX_TEST(pinned);
+        return pinned ? data_ : -1;
     }
     HPX_DEFINE_COMPONENT_ACTION(
         test_server, derived_busy_work, derived_busy_work_action)
