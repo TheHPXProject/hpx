@@ -236,7 +236,10 @@ namespace hpx::supervision::server {
 
                 // Announce the mirroring below, unless the entry this observer
                 // was registered for is gone already (see the comment on
-                // register_observers() above).
+                // register_observers() above). The notification's epoch is in
+                // the peer's epoch space; translate it into this locality's
+                // shadow epoch space with the offset join() recorded.
+                std::uint64_t epoch_offset = 0;
                 {
                     std::scoped_lock<hpx::spinlock> l(mtx_);
                     auto const it = peers_.find(peer_locality);
@@ -246,7 +249,10 @@ namespace hpx::supervision::server {
                         return true;
                     }
                     ++it->second.mirrors_in_flight;
+                    epoch_offset = it->second.epoch_offset;
                 }
+                std::uint64_t const shadow_epoch =
+                    notification.epoch + epoch_offset;
 
                 // Record that the mirroring is done, only once its result is
                 // visible to query_state(), see evict_fenced().
@@ -284,13 +290,13 @@ namespace hpx::supervision::server {
                     --entry.mirrors_in_flight;
                     ++entry.mirror_sequence;
 
-                    if (notification.epoch > entry.join_epoch)
+                    if (shadow_epoch > entry.join_epoch)
                     {
-                        entry.join_epoch = notification.epoch;
+                        entry.join_epoch = shadow_epoch;
                     }
 
                     if (hpx::supervision::is_terminal(notification.event) &&
-                        notification.epoch == entry.join_epoch)
+                        shadow_epoch == entry.join_epoch)
                     {
                         evict_epoch = entry.join_epoch;
                     }
@@ -343,16 +349,29 @@ namespace hpx::supervision::server {
                 if (ec ||
                     local_state.last_event ==
                         hpx::supervision::event::unknown ||
-                    local_state.epoch < notification.epoch)
+                    local_state.epoch < shadow_epoch)
                 {
                     hpx::error_code ec1(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, notification.epoch,
-                        ec1);
+                    auto const result =
+                        hpx::supervision::publish_event_no_notify(peer_locality,
+                            hpx::supervision::event::started, shadow_epoch,
+                            ec1);
+                    if (ec1 ||
+                        result != hpx::supervision::publish_result::applied)
+                    {
+                        LRT_(warning).format(
+                            "supervision registry: seeding shadow of locality "
+                            "{} at epoch {} was rejected (result {}, error "
+                            "{})",
+                            hpx::naming::get_locality_id_from_id(peer_locality),
+                            shadow_epoch, static_cast<int>(result),
+                            ec1.value());
+                    }
                 }
 
                 // Mirror the peer's event onto peer_locality's local state at
-                // the same epoch it actually occurred in. This callback itself
+                // the shadow epoch corresponding to the peer's notification
+                // epoch. This callback itself
                 // always runs on L (the dispatching locality that owns this
                 // registry/agent, regardless of where the peer lives - see the
                 // comment on register_observers() above), and the
@@ -364,8 +383,21 @@ namespace hpx::supervision::server {
                 // this very callback).
                 {
                     hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        notification.event, notification.epoch, ec2);
+                    auto const result =
+                        hpx::supervision::publish_event_no_notify(peer_locality,
+                            notification.event, shadow_epoch, ec2);
+                    if (ec2 ||
+                        result != hpx::supervision::publish_result::applied)
+                    {
+                        LRT_(warning).format(
+                            "supervision registry: mirroring event {} for "
+                            "locality {} at shadow epoch {} was rejected "
+                            "(result {}, error {})",
+                            static_cast<int>(notification.event),
+                            hpx::naming::get_locality_id_from_id(peer_locality),
+                            shadow_epoch, static_cast<int>(result),
+                            ec2.value());
+                    }
                 }
 
                 // The mirroring is done, record it, and decide whether it
@@ -516,12 +548,16 @@ namespace hpx::supervision::server {
         hpx::id_type lifecycle_observer;
         hpx::id_type activity_observer;
         std::uint64_t reported_join_epoch = 0;
+        std::uint64_t epoch_offset = 0;
         bool need_publish_started = true;
 
         // Whether this locality already kept a record of peer_locality before
         // this join, e.g. the terminal record of an earlier peer that was
-        // evicted. A failed join must not remove it, see the rollback below.
+        // evicted. A failed join must restore it, see the rollback below.
         bool had_local_record = false;
+        std::uint64_t previous_local_epoch = 0;
+        hpx::supervision::event previous_local_event =
+            hpx::supervision::event::unknown;
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
@@ -552,8 +588,12 @@ namespace hpx::supervision::server {
                         {
                             // Prior occupant of this shadow reached a terminal
                             // state; start a fresh epoch for the newly joining
-                            // peer.
+                            // peer. Remember the previous record so a failed
+                            // join can restore it instead of leaving the seed
+                            // behind.
                             seed_epoch = local_state.epoch + 1;
+                            previous_local_epoch = local_state.epoch;
+                            previous_local_event = local_state.last_event;
                         }
                         else if (local_state.last_event !=
                             hpx::supervision::event::unknown)
@@ -573,31 +613,59 @@ namespace hpx::supervision::server {
                     // reported_join_epoch (returned to callers as
                     // joined_peer::join_epoch / peer_snapshot::join_epoch, and
                     // used by failure_detection_loop() to seed query_failures)
-                    // tracks peer_locality's real dispatch-cycle epoch
-                    // (hpx::supervision::current_epoch(), bumped once per
-                    // successful init() on peer_locality itself) whenever that
-                    // is ahead of the shadow's own epoch space - e.g.
-                    // peer_locality completed init() well before this join()
-                    // call ran, with no query_state()/publish_event() against
-                    // it in between.
-                    //
-                    // seed_epoch itself must NOT be escalated here: it feeds
-                    // publish_event(..., event::started, seed_epoch, ...) below,
-                    // which must stay in the shadow's own epoch numbering so
-                    // that peer_locality's own lifecycle events (which
-                    // legitimately start at epoch 0 for a fresh locality) are
-                    // not rejected as stale against an epoch borrowed from
-                    // peer_locality's unrelated dispatch-cycle counter.
+                    // is the shadow epoch corresponding to peer_locality's
+                    // current dispatch-cycle epoch (hpx::supervision::
+                    // current_epoch(), bumped once per successful init() on
+                    // peer_locality itself). seed_epoch opens the shadow in its
+                    // own epoch numbering; when the peer's epoch is ahead of
+                    // it, e.g. init() completed before this join(), the
+                    // reported epoch tracks the peer's. The offset below
+                    // translates peer notification epochs into the shadow's
+                    // epoch space.
+                    std::uint64_t peer_epoch = 0;
+                    std::uint64_t current_peer_epoch = 0;
+                    bool peer_epoch_known = false;
+                    bool peer_terminal = false;
                     if (peer_locality)
                     {
                         hpx::error_code peer_ec(hpx::throwmode::lightweight);
-                        std::uint64_t const peer_epoch =
-                            hpx::supervision::current_epoch(
-                                hpx::launch::sync, peer_locality, peer_ec);
-                        if (!peer_ec && peer_epoch > reported_join_epoch)
+                        auto const peer_state =
+                            hpx::supervision::query_state(hpx::launch::sync,
+                                peer_locality, peer_locality, peer_ec);
+                        if (!peer_ec)
                         {
-                            reported_join_epoch = peer_epoch;
+                            peer_epoch_known = true;
+                            peer_epoch = peer_state.epoch;
+                            peer_terminal = hpx::supervision::is_terminal(
+                                peer_state.last_event);
                         }
+
+                        hpx::error_code current_ec(hpx::throwmode::lightweight);
+                        std::uint64_t const epoch =
+                            hpx::supervision::current_epoch(
+                                hpx::launch::sync, peer_locality, current_ec);
+                        if (!current_ec)
+                        {
+                            current_peer_epoch = epoch;
+                        }
+                    }
+
+                    // A terminal peer's next lifecycle starts at its next
+                    // epoch; a live peer's notifications stay in its current
+                    // epoch. Translate either into the shadow's epoch space
+                    // with this constant offset.
+                    std::uint64_t const peer_base_epoch =
+                        peer_epoch + (peer_terminal ? 1 : 0);
+                    epoch_offset = seed_epoch > peer_base_epoch ?
+                        seed_epoch - peer_base_epoch :
+                        0;
+                    std::uint64_t const peer_join_epoch =
+                        (std::max) (peer_epoch_known ? peer_epoch : 0,
+                            current_peer_epoch) +
+                        epoch_offset;
+                    if (peer_join_epoch > reported_join_epoch)
+                    {
+                        reported_join_epoch = peer_join_epoch;
                     }
 
                     if (need_publish_started)
@@ -616,6 +684,7 @@ namespace hpx::supervision::server {
                     std::scoped_lock<hpx::spinlock> l(mtx_);
                     peer_entry& entry = peers_.at(peer_locality);
                     entry.join_epoch = reported_join_epoch;
+                    entry.epoch_offset = epoch_offset;
                     generation = entry.generation;
                 }
 
@@ -635,10 +704,28 @@ namespace hpx::supervision::server {
                 // terminal record of an earlier peer, its observers and
                 // waiters), and a peer that refuses the join (it is leaving,
                 // see hpx::supervision::finalize()) must not erase it.
-                if (need_publish_started && !had_local_record)
+                if (need_publish_started)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     hpx::supervision::remove_target(peer_locality, ec);
+                    if (had_local_record)
+                    {
+                        // Restore the terminal record the seed replaced.
+                        hpx::error_code restore_ec(hpx::throwmode::lightweight);
+                        hpx::supervision::publish_event_no_notify(peer_locality,
+                            hpx::supervision::event::started,
+                            previous_local_epoch, restore_ec);
+                        if (previous_local_event ==
+                            hpx::supervision::event::completed)
+                        {
+                            hpx::supervision::publish_event_no_notify(
+                                peer_locality, hpx::supervision::event::running,
+                                previous_local_epoch, restore_ec);
+                        }
+                        hpx::supervision::publish_event_no_notify(peer_locality,
+                            previous_local_event, previous_local_epoch,
+                            restore_ec);
+                    }
                 }
 
                 // Only now release the reservation made by reserve_ownership()

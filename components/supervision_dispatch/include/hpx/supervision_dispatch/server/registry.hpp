@@ -366,6 +366,13 @@ namespace hpx::supervision::server {
             /// eviction refers to.
             std::uint64_t join_epoch = 0;
 
+            /// Offset added to the peer's own lifecycle epoch to obtain the
+            /// epoch in this locality's shadow of the peer: the shadow starts
+            /// at a fresh epoch after a terminal tombstone, while the peer
+            /// keeps its own epoch numbering. Recorded by join() before the
+            /// observers are registered.
+            std::uint64_t epoch_offset = 0;
+
             /// False while a join() call has reserved ownership of this peer's
             /// locality (i.e. is in the process of performing the remote
             /// observer registrations) but has not yet filled in the rest of
