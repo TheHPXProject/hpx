@@ -37,9 +37,9 @@ namespace hpx::parallel::detail {
     // networks (has_bitonic_network) and fast pack operations (the emulation
     // runs each pack operation as a loop over the lanes, which is slower
     // than the scalar sort).
-    // Packs of Lanes lanes, the native pack for 0 (see
-    // traits::vector_pack_type).
-    template <typename T, std::size_t Lanes = 0, typename Enable = void>
+    // Packs are the packs they sort in (see traits::datapar_packs).
+    template <typename T, typename Packs = traits::datapar_packs<>,
+        typename Enable = void>
     struct datapar_sort_int_traits
     {
         static constexpr bool enabled = false;
@@ -48,17 +48,17 @@ namespace hpx::parallel::detail {
     };
 
 #if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK)
-    template <typename T, std::size_t Lanes>
-    struct datapar_sort_int_traits<T, Lanes,
+    template <typename T, typename Packs>
+    struct datapar_sort_int_traits<T, Packs,
         std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool> &&
             (sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8) &&
             // the networks need a power of two lanes, and some backends (EVE)
             // have no packs of other sizes: don't name them
-            (Lanes == 0 || std::has_single_bit(Lanes))>>
+            (Packs::lanes == 0 || std::has_single_bit(Packs::lanes))>>
     {
-        using pack_type = traits::vector_pack_type_t<T, Lanes>;
-        using backend_traits = traits::datapar_backend_traits<
-            traits::vector_pack_backend_t<pack_type>>;
+        using pack_type = traits::datapar_pack_t<Packs, T>;
+        using backend_traits =
+            traits::datapar_backend_traits<typename Packs::backend>;
         static constexpr std::size_t width =
             traits::vector_pack_size_v<pack_type>;
         static constexpr bool enabled = traits::is_vector_pack_v<pack_type> &&
@@ -76,7 +76,7 @@ namespace hpx::parallel::detail {
 
     // Integral keys, and float and double keys mapped to unsigned integers
     // with the same order.
-    template <typename T, std::size_t Lanes = 0>
+    template <typename T, typename Packs = traits::datapar_packs<>>
     struct datapar_sort_key_traits
     {
         static constexpr bool is_floating_point =
@@ -86,11 +86,11 @@ namespace hpx::parallel::detail {
                 std::uint64_t>,
             T>;
         static constexpr bool enabled =
-            datapar_sort_int_traits<key_type, Lanes>::enabled;
+            datapar_sort_int_traits<key_type, Packs>::enabled;
         static constexpr std::size_t max_elems =
-            datapar_sort_int_traits<key_type, Lanes>::max_elems;
+            datapar_sort_int_traits<key_type, Packs>::max_elems;
         static constexpr std::size_t width =
-            datapar_sort_int_traits<key_type, Lanes>::width;
+            datapar_sort_int_traits<key_type, Packs>::width;
     };
 
     namespace datapar_sort {
@@ -227,10 +227,10 @@ namespace hpx::parallel::detail {
         }
 
         // sort n <= max_elems integral elements
-        template <typename T, bool Descending, std::size_t Lanes>
+        template <typename T, bool Descending, typename Packs>
         void sort_small_int(T* a, std::size_t n) noexcept
         {
-            using traits_type = datapar_sort_int_traits<T, Lanes>;
+            using traits_type = datapar_sort_int_traits<T, Packs>;
             using V = typename traits_type::pack_type;
             constexpr std::size_t w = traits_type::width;
 
@@ -253,20 +253,20 @@ namespace hpx::parallel::detail {
 
         // sort n <= 2 * max_elems integral elements: both halves with the
         // networks, then a scalar merge
-        template <typename T, bool Descending, std::size_t Lanes>
+        template <typename T, bool Descending, typename Packs>
         void sort_int(T* a, std::size_t n) noexcept
         {
             constexpr std::size_t max_elems =
-                datapar_sort_int_traits<T, Lanes>::max_elems;
+                datapar_sort_int_traits<T, Packs>::max_elems;
             if (n <= max_elems)
             {
-                sort_small_int<T, Descending, Lanes>(a, n);
+                sort_small_int<T, Descending, Packs>(a, n);
                 return;
             }
 
             std::size_t const mid = n / 2;
-            sort_small_int<T, Descending, Lanes>(a, mid);
-            sort_small_int<T, Descending, Lanes>(a + mid, n - mid);
+            sort_small_int<T, Descending, Packs>(a, mid);
+            sort_small_int<T, Descending, Packs>(a + mid, n - mid);
 
             T merged[2 * max_elems];
             if constexpr (Descending)
@@ -305,13 +305,13 @@ namespace hpx::parallel::detail {
 
 #if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK)
     // Sort a short range of arithmetic elements in ascending (or descending)
-    // order with the vectorized networks of packs of Lanes lanes: up to
+    // order with the vectorized networks of the packs of Packs: up to
     // 2 * max_elems elements (at most 128). Returns false, without touching
     // the range, if it is longer.
-    template <typename T, bool Descending, std::size_t Lanes>
+    template <typename T, bool Descending, typename Packs>
     bool datapar_sort_small_key(T* a, std::size_t n)
     {
-        using key_traits = datapar_sort_key_traits<T, Lanes>;
+        using key_traits = datapar_sort_key_traits<T, Packs>;
         using key_type = typename key_traits::key_type;
         constexpr std::size_t limit = (std::min) (2 * key_traits::max_elems,
             datapar_sort::max_network_elems);
@@ -327,25 +327,24 @@ namespace hpx::parallel::detail {
             std::transform(a, a + n, keys, [](T v) {
                 return datapar_sort::lift_floating_point<T, Descending>(v);
             });
-            datapar_sort::sort_int<key_type, false, Lanes>(keys, n);
+            datapar_sort::sort_int<key_type, false, Packs>(keys, n);
             std::transform(keys, keys + n, a, [](key_type k) {
                 return datapar_sort::unlift_floating_point<T, Descending>(k);
             });
         }
         else
         {
-            datapar_sort::sort_int<T, Descending, Lanes>(a, n);
+            datapar_sort::sort_int<T, Descending, Packs>(a, n);
         }
         return true;
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // The lanes of the packs a policy sorts in: those of the native pack (0)
-    // for simd and par_simd and for the policies that aren't vectorpack ones,
-    // N for (par_)fixed_size_simd<N>.
+    // The packs a policy sorts in: the native ones of its backend for simd and
+    // par_simd and for the policies that aren't vectorpack ones, those of N
+    // lanes for (par_)fixed_size_simd<N>.
     template <typename ExPolicy>
-    inline constexpr std::size_t datapar_sort_lanes_v =
-        hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+    using datapar_sort_packs_t = traits::policy_datapar_packs_t<ExPolicy>;
 
     // Whether the networks sort the short ranges of T in the order of Comp
     // for ExPolicy. They need keys that aren't volatile (they load and store
@@ -365,7 +364,7 @@ namespace hpx::parallel::detail {
             !std::is_volatile_v<T>)
         {
             return datapar_sort_key_traits<std::remove_const_t<T>,
-                       datapar_sort_lanes_v<ExPolicy>>::enabled &&
+                       datapar_sort_packs_t<ExPolicy>>::enabled &&
                 sort_standard_order_v<Comp, T> != sort_order_kind::none;
         }
         else
@@ -389,7 +388,7 @@ namespace hpx::parallel::detail {
             constexpr bool descending =
                 sort_standard_order_v<Comp, T> == sort_order_kind::descending;
             return datapar_sort_small_key<T, descending,
-                datapar_sort_lanes_v<ExPolicy>>(first, n);
+                datapar_sort_packs_t<ExPolicy>>(first, n);
         }
         else
         {
@@ -408,7 +407,7 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_sort_applies<ExPolicy, T, Comp>())
         {
             return datapar_sort_key_traits<T,
-                datapar_sort_lanes_v<ExPolicy>>::max_elems;
+                datapar_sort_packs_t<ExPolicy>>::max_elems;
         }
         else
         {
@@ -428,7 +427,7 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_sort_applies<ExPolicy, T, Comp>())
         {
             return datapar_sort_key_traits<T,
-                datapar_sort_lanes_v<ExPolicy>>::width;
+                datapar_sort_packs_t<ExPolicy>>::width;
         }
         else
         {

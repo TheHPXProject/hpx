@@ -250,10 +250,11 @@ namespace hpx::parallel::detail {
 
     // Whether the backend applies the operation of F to packs of T with vector
     // instructions (see traits::vector_pack_has_fast_operation).
-    template <typename F, typename T>
+    template <typename F, typename T, typename Backend>
     constexpr bool datapar_has_fast_operation() noexcept
     {
-        using pack = traits::vector_pack_type_t<T, 0>;
+        using pack =
+            traits::datapar_pack_t<traits::datapar_packs<0, Backend>, T>;
         if constexpr (hpx::traits::unary_operation_of_v<F, T> ==
             hpx::traits::unary_operation::square)
         {
@@ -376,6 +377,17 @@ namespace hpx::parallel::detail {
         std::decay_t<decltype(hpx::execution::experimental::to_simd(
             std::declval<ExPolicy>()))>;
 
+    // The packs of these kernels.
+    template <typename ExPolicy>
+    using datapar_kernel_packs_t =
+        traits::policy_datapar_packs_t<datapar_kernel_policy_t<ExPolicy>>;
+
+    // The native packs of the policy's backend, whatever number of lanes the
+    // policy asks for.
+    template <typename ExPolicy>
+    using datapar_native_packs_t =
+        traits::datapar_packs<0, traits::policy_datapar_backend_t<ExPolicy>>;
+
     // Whether R, the result of a predicate called with packs of type V, is one
     // the reductions of the backends (all_of, any_of, find_first_of, ...) take:
     // bool or the mask of V. Other results (a type with an explicit
@@ -432,14 +444,13 @@ namespace hpx::parallel::detail {
     // the same value type) is replaced by the operation of
     // hpx::parallel::detail that compares packs lane-wise as it compares
     // elements (comparison). Other predicates are called with the packs
-    // of Lanes lanes (0: native), the ones the kernels run with, if they
-    // accept them and the packs of one lane the single elements at the
-    // ends of the ranges are passed as, otherwise the kernels take the
-    // scalar loop.
+    // of Packs, the ones the kernels run with, if they accept them and the
+    // packs of one lane the single elements at the ends of the ranges are
+    // passed as, otherwise the kernels take the scalar loop.
     // util::invoke_projected (adjacent_find) is unwrapped, its operator()
     // can't be checked.
     template <typename ZipIterator, typename Pred, typename Proj1,
-        typename Proj2, std::size_t Lanes = 0>
+        typename Proj2, typename Packs = traits::datapar_packs<>>
     struct datapar_zip_predicate
     {
         using comparison = void;
@@ -448,9 +459,9 @@ namespace hpx::parallel::detail {
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj1,
-        typename Proj2, std::size_t Lanes>
+        typename Proj2, typename Packs>
     struct datapar_zip_predicate<hpx::util::zip_iterator<Iter1, Iter2>, Pred,
-        Proj1, Proj2, Lanes>
+        Proj1, Proj2, Packs>
     {
         using value_type1 = std::iter_value_t<Iter1>;
         using value_type2 = std::iter_value_t<Iter2>;
@@ -467,18 +478,18 @@ namespace hpx::parallel::detail {
 
         static constexpr bool accepts_packs =
             datapar_zip_accepts_packs<is_known, Pred, Proj1, Proj2,
-                traits::vector_pack_type_t<value_type1, Lanes>,
-                traits::vector_pack_type_t<value_type2, Lanes>,
-                traits::vector_pack_type_t<value_type1, 1>,
-                traits::vector_pack_type_t<value_type2, 1>>();
+                traits::datapar_pack_t<Packs, value_type1>,
+                traits::datapar_pack_t<Packs, value_type2>,
+                traits::datapar_pack_t<Packs, value_type1, 1>,
+                traits::datapar_pack_t<Packs, value_type2, 1>>();
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj,
-        std::size_t Lanes>
+        typename Packs>
     struct datapar_zip_predicate<hpx::util::zip_iterator<Iter1, Iter2>,
-        util::invoke_projected<Pred, Proj>, hpx::identity, hpx::identity, Lanes>
+        util::invoke_projected<Pred, Proj>, hpx::identity, hpx::identity, Packs>
       : datapar_zip_predicate<hpx::util::zip_iterator<Iter1, Iter2>,
-            std::decay_t<Pred>, std::decay_t<Proj>, std::decay_t<Proj>, Lanes>
+            std::decay_t<Pred>, std::decay_t<Proj>, std::decay_t<Proj>, Packs>
     {
     };
 
@@ -492,12 +503,12 @@ namespace hpx::parallel::detail {
         // (nested, the pack types are named only for datapar compatible
         // ranges)
         if constexpr (util::detail::iterator_datapar_compatible_v<
-                          std::decay_t<ZipIterator>>)
+                          std::decay_t<ZipIterator>,
+                          traits::policy_datapar_backend_t<ExPolicy>>)
         {
             using predicate = datapar_zip_predicate<std::decay_t<ZipIterator>,
                 std::decay_t<Pred>, std::decay_t<Proj1>, std::decay_t<Proj2>,
-                hpx::execution::policy_traits<
-                    datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
+                datapar_kernel_packs_t<ExPolicy>>;
             return predicate::is_known || predicate::accepts_packs;
         }
         else
@@ -576,14 +587,14 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The value types whose ranges the policies other than the vectorpack
-    // ones run through the vector kernels: the vectorizable types the backend
-    // loads (loads_value_type; EVE loads plain char only on x86, so other
-    // architectures keep the scalar loop for ranges of char with EVE).
-    template <typename T>
+    // ones run through the vector kernels: the vectorizable types the policy's
+    // backend loads (loads_value_type; EVE loads plain char only on x86, so
+    // other architectures keep the scalar loop for ranges of char with EVE).
+    template <typename T, typename Backend>
     inline constexpr bool datapar_kernel_value_type_v =
-        is_vectorizable_value_type_v<T> &&
-        traits::datapar_backend_traits<traits::default_datapar_backend_t>::
-            loads_value_type<std::remove_cv_t<T>>;
+        is_vectorizable_value_type_v<T, Backend> &&
+        traits::datapar_backend_traits<Backend>::template loads_value_type<
+            std::remove_cv_t<T>>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether comparing ranges of Iter1 and Iter2 with Pred (after Proj1 and
@@ -601,8 +612,9 @@ namespace hpx::parallel::detail {
     // same overload again for the policies to_non_simd leaves unchanged. A
     // marked predicate that takes no packs is an error: falling back to the
     // scalar loop would hide that the mark is wrong.
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2, typename Pred,
-        typename Proj1 = hpx::identity, typename Proj2 = hpx::identity>
+    HPX_CXX_CORE_EXPORT template <typename Backend, typename Iter1,
+        typename Iter2, typename Pred, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
     constexpr bool datapar_equality_ranges() noexcept
     {
         // (nested, since the hpx_invoke overloads of the chunks of a
@@ -612,22 +624,23 @@ namespace hpx::parallel::detail {
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
-                datapar_kernel_value_type_v<T> && datapar_identity_v<Proj1> &&
-                datapar_identity_v<Proj2> &&
+                datapar_kernel_value_type_v<T, Backend> &&
+                datapar_identity_v<Proj1> && datapar_identity_v<Proj2> &&
                 datapar_zip_simd_safe_v<std::decay_t<Pred>, T>)
             {
                 // (nested, the packs of the zipped iterators are named only
                 // for value types the backend puts into packs)
                 using zip_iterator = hpx::util::zip_iterator<Iter1, Iter2>;
-                if constexpr (traits::is_vector_pack_v<
-                                  traits::vector_pack_type_t<T, 0>>)
+                if constexpr (traits::is_vector_pack_v<traits::datapar_pack_t<
+                                  traits::datapar_packs<0, Backend>, T>>)
                 {
                     if constexpr (util::detail::iterator_datapar_compatible_v<
-                                      zip_iterator>)
+                                      zip_iterator, Backend>)
                     {
                         using predicate = datapar_zip_predicate<zip_iterator,
                             std::decay_t<Pred>, std::decay_t<Proj1>,
-                            std::decay_t<Proj2>>;
+                            std::decay_t<Proj2>,
+                            traits::datapar_packs<0, Backend>>;
                         static_assert(
                             predicate::is_known || predicate::accepts_packs,
                             "a predicate marked with hpx::simd_safe must "
@@ -659,7 +672,9 @@ namespace hpx::parallel::detail {
                           std::decay_t<ExPolicy>> &&
             datapar_policy_takes_kernel_v<ExPolicy>)
         {
-            return datapar_equality_ranges<Iter1, Iter2, Pred, Proj1, Proj2>();
+            return datapar_equality_ranges<
+                traits::policy_datapar_backend_t<ExPolicy>, Iter1, Iter2, Pred,
+                Proj1, Proj2>();
         }
         else
         {
@@ -700,24 +715,25 @@ namespace hpx::parallel::detail {
     // (datapar_order_v) and an identity projection. Floating point
     // qualifies: < gives the same answer per lane as per element (false
     // for NaN, -0.0 isn't less than +0.0).
-    HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp,
-        typename Proj = hpx::identity>
+    HPX_CXX_CORE_EXPORT template <typename Backend, typename Iter,
+        typename Comp, typename Proj = hpx::identity>
     constexpr bool datapar_order_range() noexcept
     {
         // (nested, the value type is named only for contiguous iterators)
         if constexpr (hpx::traits::is_contiguous_iterator_v<Iter>)
         {
             using T = std::iter_value_t<Iter>;
-            if constexpr (datapar_kernel_value_type_v<T> &&
+            if constexpr (datapar_kernel_value_type_v<T, Backend> &&
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj>)
             {
                 // (nested, the packs are named only for value types the
                 // backend puts into packs)
-                if constexpr (traits::is_vector_pack_v<
-                                  traits::vector_pack_type_t<T, 0>>)
+                if constexpr (traits::is_vector_pack_v<traits::datapar_pack_t<
+                                  traits::datapar_packs<0, Backend>, T>>)
                 {
-                    return util::detail::iterator_datapar_compatible_v<Iter>;
+                    return util::detail::iterator_datapar_compatible_v<Iter,
+                        Backend>;
                 }
             }
         }
@@ -726,18 +742,19 @@ namespace hpx::parallel::detail {
 
     // The same for two ranges of Iter1 and Iter2 compared with each other
     // (lexicographical_compare): both qualify and have the same value type.
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2, typename Comp,
-        typename Proj1 = hpx::identity, typename Proj2 = hpx::identity>
+    HPX_CXX_CORE_EXPORT template <typename Backend, typename Iter1,
+        typename Iter2, typename Comp, typename Proj1 = hpx::identity,
+        typename Proj2 = hpx::identity>
     constexpr bool datapar_order_ranges() noexcept
     {
-        if constexpr (datapar_order_range<Iter1, Comp, Proj1>() &&
-            datapar_order_range<Iter2, Comp, Proj2>())
+        if constexpr (datapar_order_range<Backend, Iter1, Comp, Proj1>() &&
+            datapar_order_range<Backend, Iter2, Comp, Proj2>())
         {
             if constexpr (std::is_same_v<std::iter_value_t<Iter1>,
                               std::iter_value_t<Iter2>>)
             {
                 return util::detail::iterator_datapar_compatible_v<
-                    hpx::util::zip_iterator<Iter1, Iter2>>;
+                    hpx::util::zip_iterator<Iter1, Iter2>, Backend>;
             }
         }
         return false;
@@ -756,7 +773,8 @@ namespace hpx::parallel::detail {
     {
         return !hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> &&
             datapar_policy_takes_kernel_v<ExPolicy> &&
-            datapar_order_range<Iter, Comp, Proj>();
+            datapar_order_range<traits::policy_datapar_backend_t<ExPolicy>,
+                Iter, Comp, Proj>();
     }
 
     // The same for two ranges of Iter1 and Iter2 (datapar_order_ranges).
@@ -767,7 +785,8 @@ namespace hpx::parallel::detail {
     {
         return !hpx::is_vectorpack_execution_policy_v<std::decay_t<ExPolicy>> &&
             datapar_policy_takes_kernel_v<ExPolicy> &&
-            datapar_order_ranges<Iter1, Iter2, Comp, Proj1, Proj2>();
+            datapar_order_ranges<traits::policy_datapar_backend_t<ExPolicy>,
+                Iter1, Iter2, Comp, Proj1, Proj2>();
     }
 
     // The same for the zip_iterator the parallel algorithms partition.

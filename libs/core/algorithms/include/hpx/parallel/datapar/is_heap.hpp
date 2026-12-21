@@ -35,9 +35,8 @@ namespace hpx::parallel::detail {
     // (the policy itself for the vectorpack policies, to_simd(policy) for the
     // others).
     template <typename ExPolicy, typename T>
-    using datapar_is_heap_pack_t = traits::vector_pack_type_t<T,
-        hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
+    using datapar_is_heap_pack_t =
+        traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>, T>;
 
     // Whether the kernel runs for a call with ExPolicy on a range of Iter
     // ordered by Comp (after Proj): comparators known to order the value
@@ -53,14 +52,16 @@ namespace hpx::parallel::detail {
         typename Comp, typename Proj>
     constexpr bool datapar_is_heap_applies() noexcept
     {
-        if constexpr (datapar_order_range<Iter, Comp, Proj>() &&
+        if constexpr (datapar_order_range<
+                          traits::policy_datapar_backend_t<ExPolicy>, Iter,
+                          Comp, Proj>() &&
             std::random_access_iterator<Iter>)
         {
             using pack_type =
                 datapar_is_heap_pack_t<ExPolicy, std::iter_value_t<Iter>>;
             constexpr std::size_t size = traits::vector_pack_size_v<pack_type>;
             if constexpr (traits::datapar_backend_traits<
-                              traits::vector_pack_backend_t<pack_type>>::
+                              traits::policy_datapar_backend_t<ExPolicy>>::
                               has_fast_interleave &&
                 size > 1 && size % 2 == 0)
             {

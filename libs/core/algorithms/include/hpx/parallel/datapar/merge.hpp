@@ -39,17 +39,16 @@ namespace hpx::parallel::detail {
     // The pack type a policy merges T in: the native pack for simd and
     // par_simd, fixed_size_simd<T, N> for (par_)fixed_size_simd<N>.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
-    using datapar_merge_pack_t = traits::vector_pack_type_t<T,
-        hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
+    using datapar_merge_pack_t =
+        traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>, T>;
 
     // The integer types the backend puts into packs: those whose packs it
     // stores (stores_value_type; SVE, and EVE outside of x86, store the
     // fixed width integers only, not char, long long, ...).
-    template <typename T>
+    template <typename T, typename Backend>
     inline constexpr bool datapar_merge_value_type_v =
         std::is_integral_v<T> && !std::is_same_v<T, bool> &&
-        traits::datapar_backend_traits<
-            traits::default_datapar_backend_t>::stores_value_type<T>;
+        traits::datapar_backend_traits<Backend>::template stores_value_type<T>;
 
     // Whether the vector kernel merges these ranges. It needs contiguous
     // ranges of elements that aren't volatile (it loads and stores whole
@@ -78,14 +77,18 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
             hpx::traits::is_contiguous_iterator_v<OutIter> &&
-            util::detail::iterator_datapar_compatible_v<Iter1> &&
-            util::detail::iterator_datapar_compatible_v<Iter2> &&
-            util::detail::iterator_datapar_compatible_v<OutIter>)
+            util::detail::iterator_datapar_compatible_v<Iter1,
+                traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Iter2,
+                traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<OutIter,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
                 std::is_same_v<T, std::iter_value_t<OutIter>> &&
-                datapar_merge_value_type_v<T> &&
+                datapar_merge_value_type_v<T,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {

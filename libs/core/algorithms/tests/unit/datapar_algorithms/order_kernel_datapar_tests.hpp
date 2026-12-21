@@ -101,10 +101,11 @@ static_assert(std::is_same_v<hpx::parallel::traits::vector_pack_type_t<int>,
                   hpx::parallel::traits::vector_pack_type_t<int, 2>> ||
     !detail::datapar_lexicographical_compare_applies<
         hpx::util::zip_iterator<int*, int*>, order_kernel_tests::native_less,
-        hpx::identity, hpx::identity, 2>::value);
+        hpx::identity, hpx::identity,
+        hpx::parallel::traits::datapar_packs<2>>::value);
 static_assert(detail::datapar_lexicographical_compare_applies<
     hpx::util::zip_iterator<int*, int*>, std::less<int>, hpx::identity,
-    hpx::identity, 2>::value);
+    hpx::identity, hpx::parallel::traits::datapar_packs<2>>::value);
 #elif defined(HPX_HAVE_DATAPAR_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm

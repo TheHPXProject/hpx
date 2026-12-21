@@ -159,8 +159,9 @@ template <typename T, typename F>
 std::size_t min_position(std::vector<T> const& v, F f)
 {
     return static_cast<std::size_t>(
-        detail::datapar_min_max_element<0>::smallest(
-            v.data(), v.size(), f, hpx::identity{}) -
+        detail::datapar_min_max_element<
+            hpx::parallel::traits::datapar_packs<>>::smallest(v.data(),
+            v.size(), f, hpx::identity{}) -
         v.data());
 }
 
@@ -168,8 +169,9 @@ template <typename T, typename F>
 std::size_t max_position(std::vector<T> const& v, F f)
 {
     return static_cast<std::size_t>(
-        detail::datapar_min_max_element<0>::largest(
-            v.data(), v.size(), f, hpx::identity{}) -
+        detail::datapar_min_max_element<
+            hpx::parallel::traits::datapar_packs<>>::largest(v.data(), v.size(),
+            f, hpx::identity{}) -
         v.data());
 }
 
@@ -177,9 +179,9 @@ template <typename T, typename F>
 std::optional<std::pair<std::size_t, std::size_t>> min_max_positions(
     std::vector<T> const& v, F f)
 {
-    auto const result =
-        detail::datapar_min_max_element<0>::smallest_and_largest(
-            v.data(), v.size(), f, hpx::identity{});
+    auto const result = detail::datapar_min_max_element<
+        hpx::parallel::traits::datapar_packs<>>::smallest_and_largest(v.data(),
+        v.size(), f, hpx::identity{});
     if (!result)
     {
         return std::nullopt;

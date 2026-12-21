@@ -78,10 +78,11 @@ operations are fast
 (``datapar_backend_traits<Backend>::has_fast_pack_operations``), and only for
 the operations, iterators and value types an algorithm has a kernel for.
 
-The loops the algorithms run on the vectorpack policies use the packs of the
-policy's backend (``hpx::parallel::traits::policy_datapar_packs_t<Policy>``).
-The kernels of the individual algorithms, such as the searches, reductions and
-sorts, still use the packs of the configured backend.
+The algorithms use the packs of the policy's backend
+(``hpx::parallel::traits::policy_datapar_packs_t<Policy>``), in their loops as
+well as in the kernels of the individual algorithms, such as the searches,
+reductions and sorts. Which value types and iterators they can use packs for is
+the backend's decision, too.
 
 A backend from outside HPX gives its tag a specialization of
 ``hpx::parallel::traits::is_datapar_backend``, of
