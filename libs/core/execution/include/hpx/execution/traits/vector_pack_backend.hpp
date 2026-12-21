@@ -14,14 +14,16 @@
 //       configured backend
 //   hpx::parallel::traits::vector_pack_backend_t<Pack>: the tag of the
 //       backend of a pack (the configured one for scalars)
+//   hpx::parallel::traits::is_datapar_backend<T>: whether T is the tag of a
+//       backend
 //   hpx::parallel::traits::datapar_backend_traits<Backend>: what the backend
 //       with the tag Backend can do
 //
 // The algorithms ask datapar_backend_traits instead of testing the
 // HPX_HAVE_DATAPAR_<backend> macros, and take their scalar path where a
 // capability is missing. A backend from outside HPX specializes
-// datapar_backend_traits for its own tag; asking about a backend that isn't
-// built doesn't compile.
+// is_datapar_backend and datapar_backend_traits for its own tag; asking about
+// a backend that isn't built doesn't compile.
 
 #pragma once
 
@@ -101,6 +103,18 @@ namespace hpx::parallel::traits {
 #else
         hpx::execution::datapar_backend::std_experimental_simd_t;
 #endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether T is the tag of a backend. Each built-in backend specializes
+    // this for its tag (next to its datapar_backend_traits), and so does a
+    // backend from outside HPX.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct is_datapar_backend : std::false_type
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename T>
+    inline constexpr bool is_datapar_backend_v = is_datapar_backend<T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
     // The tag of the backend of Pack. Each backend specializes this for its

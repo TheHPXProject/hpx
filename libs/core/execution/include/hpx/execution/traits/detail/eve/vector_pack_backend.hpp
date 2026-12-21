@@ -31,6 +31,12 @@ namespace hpx::parallel::traits {
     // long long* converts to those (std::int64_t is long on 64-bit Linux).
     // Its loads of the other integer types work there.
     template <>
+    struct is_datapar_backend<hpx::execution::datapar_backend::eve_t>
+      : std::true_type
+    {
+    };
+
+    template <>
     struct datapar_backend_traits<hpx::execution::datapar_backend::eve_t>
     {
         static constexpr bool has_fast_pack_operations = true;

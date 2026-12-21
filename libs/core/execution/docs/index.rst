@@ -48,3 +48,34 @@ A policy can provide these properties in either of two ways.
 
 Fixed-size SIMD policies (for example ``simd_fixed_size<N>``) set
 ``num_lanes = N``. A value of ``0`` selects the native pack width.
+
+.. _policy_datapar_backend:
+
+Choosing the datapar backend of an execution policy
+===================================================
+
+With datapar enabled, an execution policy runs its vector kernels on a datapar
+backend. Each backend has a tag, ``hpx::execution::datapar_backend::eve``,
+``std_simd``, ``std_experimental_simd``, ``sve``, ``rvv`` or ``emulate``; only
+the tags of the backends a build enables exist.
+``hpx::parallel::traits::policy_datapar_backend_t<Policy>`` names the backend
+of a policy, the first that applies:
+
+* the tag passed to ``with()``: the tags are executor parameters, so
+  ``par_simd.with(datapar_backend::eve)`` chooses EVE, and they combine with
+  other parameters, joined (``par_simd.with(datapar_backend::eve,
+  num_cores(4))``) or rebound onto the policy's parameters
+  (``rebind_executor_parameters(policy.parameters(), datapar_backend::eve)``);
+* the backend the policy's executor declares, a member type
+  ``datapar_backend`` (an executor whose work runs on other hardware);
+* the configured backend (``HPX_WITH_DATAPAR_BACKEND``).
+
+The backend is part of the policy type: the mappings of a policy (to its task
+version, ``to_simd``, ``to_non_simd`` and the others) keep it. On the policies
+other than the vectorpack ones (``seq``, ``par``, ...) it decides whether the
+algorithms take their vector kernels: they do where the backend's pack
+operations are fast (``datapar_backend_traits<Backend>::has_fast_pack_operations``).
+
+A backend from outside HPX gives its tag a specialization of
+``hpx::parallel::traits::is_datapar_backend`` and of
+``hpx::parallel::traits::datapar_backend_traits``.

@@ -31,6 +31,12 @@ namespace hpx::parallel::traits {
     };
 
     template <>
+    struct is_datapar_backend<hpx::execution::datapar_backend::emulate_t>
+      : std::true_type
+    {
+    };
+
+    template <>
     struct datapar_backend_traits<hpx::execution::datapar_backend::emulate_t>
     {
         static constexpr bool has_fast_pack_operations = false;
@@ -52,6 +58,12 @@ namespace hpx::parallel::traits {
     struct vector_pack_backend<hpx::datapar::sve::simd<T, Abi>>
     {
         using type = hpx::execution::datapar_backend::sve_t;
+    };
+
+    template <>
+    struct is_datapar_backend<hpx::execution::datapar_backend::sve_t>
+      : std::true_type
+    {
     };
 
     template <>
@@ -79,6 +91,12 @@ namespace hpx::parallel::traits {
     };
 
     template <>
+    struct is_datapar_backend<hpx::execution::datapar_backend::rvv_t>
+      : std::true_type
+    {
+    };
+
+    template <>
     struct datapar_backend_traits<hpx::execution::datapar_backend::rvv_t>
     {
         static constexpr bool has_fast_pack_operations = true;
@@ -99,6 +117,13 @@ namespace hpx::parallel::traits {
     struct vector_pack_backend<hpx::datapar::std_experimental::simd<T, Abi>>
     {
         using type = hpx::execution::datapar_backend::std_experimental_simd_t;
+    };
+
+    template <>
+    struct is_datapar_backend<
+        hpx::execution::datapar_backend::std_experimental_simd_t>
+      : std::true_type
+    {
     };
 
     template <>

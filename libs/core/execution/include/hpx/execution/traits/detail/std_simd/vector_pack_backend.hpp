@@ -29,6 +29,12 @@ namespace hpx::parallel::traits {
 
     // std::simd builds vector_pack_interleave_low with vector_pack_generate
     template <>
+    struct is_datapar_backend<hpx::execution::datapar_backend::std_simd_t>
+      : std::true_type
+    {
+    };
+
+    template <>
     struct datapar_backend_traits<hpx::execution::datapar_backend::std_simd_t>
     {
         static constexpr bool has_fast_pack_operations = true;
