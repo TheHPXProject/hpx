@@ -30,6 +30,10 @@ if [ "$(id -u)" != 0 ] && sudo -n true 2>/dev/null; then
   gdb_cmd=(sudo -n gdb)
 fi
 
+# When killed, let the captures that are running finish first (each one is
+# bounded), so that whoever waits for this script finds complete files.
+trap 'wait; exit 0' TERM
+
 declare -A dumped
 while true; do
   for proc in /proc/[0-9]*; do
@@ -51,6 +55,9 @@ while true; do
     file="$out_dir/backtrace_${name}_${pid}.txt"
     echo "Test process ${name} (pid ${pid}) is running for ${age}s," \
       "writing its backtraces to ${file}"
+    # In the background: a slow attach must not hold up the captures of the
+    # other processes (the other localities of the same test, say), which
+    # CTest may kill soon.
     {
       echo "${name} (pid ${pid}), running for ${age}s:"
       tr '\0' ' ' < "$proc/cmdline"
@@ -58,7 +65,7 @@ while true; do
       timeout 60 "${gdb_cmd[@]}" -p "$pid" -batch -nx \
         -ex 'set pagination off' -ex 'info threads' \
         -ex 'thread apply all bt' 2>&1
-    } > "$file"
+    } > "$file" &
   done
   sleep 5
 done

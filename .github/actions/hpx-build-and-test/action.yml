@@ -249,7 +249,14 @@ runs:
         watchdog=
         if [ "${{ inputs.hang-backtraces }}" = "true" ] &&
            [ "$(uname -s)" = "Linux" ] && command -v gdb > /dev/null; then
-          limit=$(( ${{ inputs.ctest-timeout }} - 20 ))
+          # whole seconds: CTest also takes a timeout like 180.0, Bash
+          # arithmetic doesn't
+          timeout="${{ inputs.ctest-timeout }}"
+          timeout="${timeout%%.*}"
+          if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
+            timeout=180
+          fi
+          limit=$((timeout - 20))
           if [ "$limit" -lt 10 ]; then
             limit=10
           fi
