@@ -21,6 +21,10 @@
 #include <cerrno>
 #include <cstdlib>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
+#endif
+
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>

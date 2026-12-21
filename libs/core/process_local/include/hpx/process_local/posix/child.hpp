@@ -16,7 +16,7 @@
 #if !defined(HPX_WINDOWS)
 #include <sys/types.h>
 
-#if defined(__linux__) && defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #endif
 

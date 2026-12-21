@@ -31,6 +31,8 @@ namespace hpx::process::posix {
         // The groups whose child runs. A SIGINT (Ctrl-C at the terminal),
         // SIGTERM or SIGHUP that ends this process is passed on to them, as
         // they would get it without a group of their own.
+        // Each occupied slot holds a positive process group id or, on Linux
+        // with pidfd group signaling, a descriptor encoded as -1 - fd.
         constexpr std::size_t max_running_groups = 64;
         std::atomic<pid_t> running_groups[max_running_groups] = {};
         static_assert(std::atomic<pid_t>::is_always_lock_free);
@@ -97,16 +99,7 @@ namespace hpx::process::posix {
 
     process_group::~process_group()
     {
-        if (slot_ != nullptr)
-        {
-            slot_->store(0);
-#if defined(__linux__)
-            // A handler may already have loaded this fd. Keep it open until
-            // the syscall finishes, so descriptor reuse cannot retarget it.
-            while (target_ < 0 && handlers.load() != 0)
-                std::this_thread::yield();
-#endif
-        }
+        abandon();
     }
 
     // The child leads a group of its own (set by both the child and the
@@ -163,11 +156,19 @@ namespace hpx::process::posix {
     {
         if (slot_ != nullptr)
         {
-            // relaxed: the slot only holds the id, it publishes no other data
-            slot_->store(0, std::memory_order_relaxed);
+            slot_->store(0);
             slot_ = nullptr;
+#if defined(__linux__)
+            // A handler may already have loaded this fd. Keep it open until
+            // the syscall finishes, so descriptor reuse cannot retarget it.
+            while (target_ < 0 && handlers.load() != 0)
+                std::this_thread::yield();
+#endif
         }
-        pgid_ = -1;
+        target_ = 0;
+#if defined(__linux__)
+        handle_.reset();
+#endif
     }
 
     // The group's id is the child's pid: neither can be another process's

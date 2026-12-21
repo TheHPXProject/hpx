@@ -16,6 +16,7 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#include <memory>
 #endif
 
 #include <sys/types.h>
