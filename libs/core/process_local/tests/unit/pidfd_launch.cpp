@@ -68,10 +68,14 @@ void test_poll_failure(int expected_error)
     }
 
     int status = 0;
-    HPX_TEST_EQ(::waitpid(-1, &status, WNOHANG), -1);
-    HPX_TEST_EQ(errno, ECHILD);
+    pid_t const remaining = ::waitpid(-1, &status, WNOHANG);
+    int const wait_error = errno;
+    HPX_TEST_EQ(remaining, -1);
+    HPX_TEST_EQ(wait_error, ECHILD);
     std::cout << "Handshake error " << expected_error << ": launch=" << pid
-              << ", errno=" << error << ", no unreaped child.\n";
+              << ", errno=" << error << ", waitpid=" << remaining
+              << ", wait errno=" << wait_error << ", test cleanup=" << (pid > 0)
+              << ".\n";
 }
 
 void test_failure_resources()
@@ -88,8 +92,8 @@ void test_failure_resources()
         test_poll_failure(ENOMEM);
         HPX_TEST_EQ(descriptor_count(), before);
     }
-    std::cout << "Repeated launch failures: descriptor count unchanged at "
-              << before << ".\n";
+    std::cout << "Repeated launch failures: descriptors before=" << before
+              << ", after=" << descriptor_count() << ".\n";
 }
 
 void test_success(bool interrupt = false)
@@ -167,7 +171,10 @@ void test_execute_failure()
         hpx::process::wait_for_exit(child);
     HPX_TEST_EQ(::waitpid(-1, nullptr, WNOHANG), -1);
     HPX_TEST_EQ(errno, ECHILD);
-    std::cout << "Public execute: failure hooks once, no success hook.\n";
+    std::cout << "Public execute: pid=" << child.pid
+              << ", fork errors=" << fork_errors
+              << ", launch errors=" << launch_errors
+              << ", successes=" << successes << ".\n";
 }
 
 int main()
