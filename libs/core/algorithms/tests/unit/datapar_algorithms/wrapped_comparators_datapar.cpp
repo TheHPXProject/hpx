@@ -168,7 +168,7 @@ void test_equal(ExPolicy const& policy)
     // the ordinary policies take the kernel for ranges of int, except with
     // the emulation, whose pack operations are slower than the scalar loop
     // (the vectorpack policies replace the predicate, see below)
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
     constexpr bool takes_kernel = false;
 #else
     constexpr bool takes_kernel =

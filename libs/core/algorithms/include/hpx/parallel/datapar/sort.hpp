@@ -54,7 +54,13 @@ namespace hpx::parallel::detail {
             (sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8) &&
             // the networks need a power of two lanes, and some backends (EVE)
             // have no packs of other sizes: don't name them
-            (Packs::lanes == 0 || std::has_single_bit(Packs::lanes))>>
+            (Packs::lanes == 0 || std::has_single_bit(Packs::lanes)) &&
+            // (nor name the packs of a backend that has none of T, or that
+            // can't run the networks)
+            traits::datapar_backend_traits<
+                typename Packs::backend>::has_bitonic_network &&
+            traits::datapar_backend_traits<
+                typename Packs::backend>::template has_packs_of<T>>>
     {
         using pack_type = traits::datapar_pack_t<Packs, T>;
         using backend_traits =
@@ -62,7 +68,6 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t width =
             traits::vector_pack_size_v<pack_type>;
         static constexpr bool enabled = traits::is_vector_pack_v<pack_type> &&
-            backend_traits::has_bitonic_network &&
             backend_traits::has_fast_pack_operations && width >= 4 &&
             std::has_single_bit(width);
 

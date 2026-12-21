@@ -52,9 +52,10 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
-    defined(HPX_HAVE_DATAPAR_RVV)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(find_kernel<seq_policy, int>);
 static_assert(find_kernel<par_policy, double>);
 static_assert(find_kernel<par_unseq_policy, std::uint8_t>);
@@ -62,7 +63,7 @@ static_assert(find_kernel<seq_policy, int, int, std::identity>);
 static_assert(find_kernel<seq_policy, int, int, hpx::identity, int const*>);
 
 // values that *it == value converts to the value type
-#if defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
 // (SVE has packs of the fixed width integers only)
 static_assert(find_kernel<seq_policy, long long, int> ==
     std::is_same_v<long long, std::int64_t>);
@@ -80,7 +81,7 @@ static_assert(find_end_kernel<seq_policy, int, std::ranges::equal_to>);
 
 // the other comparisons HPX knows are replaced as well
 static_assert(find_end_kernel<seq_policy, int, std::not_equal_to<>>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm
 static_assert(!find_kernel<seq_policy, int>);

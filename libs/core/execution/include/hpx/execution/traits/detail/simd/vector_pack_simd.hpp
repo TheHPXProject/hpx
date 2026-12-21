@@ -169,13 +169,13 @@ namespace hpx::parallel::traits::detail {
 // the configured backend
 namespace hpx::datapar::experimental {
 
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::emulate;
-#elif defined(HPX_HAVE_DATAPAR_SVE)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::sve;
-#elif defined(HPX_HAVE_DATAPAR_RVV)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::rvv;
-#else
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD)
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::std_experimental;
 #endif
 }    // namespace hpx::datapar::experimental

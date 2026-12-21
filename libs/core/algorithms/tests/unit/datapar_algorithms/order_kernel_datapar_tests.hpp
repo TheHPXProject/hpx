@@ -55,9 +55,11 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD) || defined(HPX_HAVE_DATAPAR_RVV)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD) ||                              \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(compare_kernel<seq_policy, int>);
 static_assert(compare_kernel<par_policy, double>);
 static_assert(compare_kernel<par_unseq_policy, std::uint8_t>);
@@ -106,7 +108,7 @@ static_assert(std::is_same_v<hpx::parallel::traits::vector_pack_type_t<int>,
 static_assert(detail::datapar_lexicographical_compare_applies<
     hpx::util::zip_iterator<int*, int*>, std::less<int>, hpx::identity,
     hpx::identity, hpx::parallel::traits::datapar_packs<2>>::value);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm
 static_assert(!compare_kernel<seq_policy, int>);
@@ -115,8 +117,9 @@ static_assert(!compare_kernel<seq_policy, int>);
 // the heap kernel needs a shuffle that doubles the parents
 // (has_fast_interleave), which EVE, SVE, RVV and the emulation have
 // (std::experimental::simd and std::simd build it lane by lane)
-#if defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
-    defined(HPX_HAVE_DATAPAR_RVV)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(heap_kernel<seq_policy, int>);
 static_assert(heap_kernel<par_policy, double>);
 static_assert(heap_kernel<seq_policy, std::uint8_t, std::less<std::uint8_t>>);
@@ -125,7 +128,7 @@ static_assert(heap_kernel<par_unseq_policy, std::int64_t, std::ranges::less>);
 static_assert(heap_kernel<seq_policy, int, std::less<>, hpx::identity, int*>);
 static_assert(heap_kernel<simd_policy, int, std::less<int>>);
 static_assert(heap_kernel<simd_policy, int>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // only the vectorpack policies take kernels under the emulation
 static_assert(!heap_kernel<seq_policy, int>);
 static_assert(heap_kernel<simd_policy, int>);

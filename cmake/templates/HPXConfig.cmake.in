@@ -125,11 +125,14 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_OPENSHMEM)
   hpx_setup_openshmem()
 endif()
 
+# the datapar backends HPX was built with
+set(HPX_DATAPAR_BACKENDS @HPX_DATAPAR_BACKENDS@)
+
 # Eve can be installed by HPX or externally installed. In the first case we use
 # exported targets, in the second we find Eve again using find_package (also
 # where HPX_WITH_FETCH_EVE was set but a parent project defined eve::eve, which
 # HPX then took instead of fetching EVE: the code using HPX doesn't fetch it).
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_EVE_TARGET_EXPORTED)
     include("${CMAKE_CURRENT_LIST_DIR}/HPXEveTarget.cmake")
   else()
@@ -142,7 +145,7 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   endif()
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
+if("SVE" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_FETCH_SVE)
     include("${CMAKE_CURRENT_LIST_DIR}/HPXSVETarget.cmake")
   else()
@@ -151,7 +154,7 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
   endif()
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_FETCH_RVV)
     include("${CMAKE_CURRENT_LIST_DIR}/HPXRVVTarget.cmake")
   else()

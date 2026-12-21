@@ -39,11 +39,13 @@ namespace hpx::datapar::eve {
     inline constexpr int max_fixed_size = 32;
 }    // namespace hpx::datapar::eve
 
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
 // the names of hpx::datapar::experimental, for the code using HPX: those of
 // the configured backend
 namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::eve;
 }    // namespace hpx::datapar::experimental
+#endif
 
 #endif

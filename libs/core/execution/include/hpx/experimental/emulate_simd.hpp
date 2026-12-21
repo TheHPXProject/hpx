@@ -1108,6 +1108,7 @@ namespace hpx::datapar::emulate {
     }
 }    // namespace hpx::datapar::emulate
 
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the names of hpx::datapar::experimental, for the code that includes this
 // header alone (detail/simd/vector_pack_simd.hpp adds the same using-directive
 // for the configured backend)
@@ -1115,5 +1116,6 @@ namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::emulate;
 }    // namespace hpx::datapar::experimental
+#endif
 
 #endif

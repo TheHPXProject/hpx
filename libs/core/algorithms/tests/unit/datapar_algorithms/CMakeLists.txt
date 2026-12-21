@@ -61,6 +61,7 @@ if(HPX_WITH_DATAPAR)
       min_max_element_kernel_datapar
       mismatch_binary_datapar
       mismatch_datapar
+      multiple_backends_datapar
       none_of_datapar
       order_kernel_datapar
       order_kernel_datapar_double

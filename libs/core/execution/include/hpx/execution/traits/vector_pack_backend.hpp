@@ -8,10 +8,11 @@
 //
 //   hpx::execution::datapar_backend::eve, std_simd, std_experimental_simd,
 //       sve, rvv, emulate: the tags of the built-in backends (objects of the
-//       types eve_t, ...), one per value of HPX_WITH_DATAPAR_BACKEND; only
-//       the tag of the configured backend exists
+//       types eve_t, ...); only the tags of the backends of this build exist
+//       (HPX_WITH_DATAPAR_BACKEND and HPX_WITH_DATAPAR_BACKENDS)
 //   hpx::parallel::traits::default_datapar_backend_t: the tag of the
-//       configured backend
+//       configured backend (HPX_WITH_DATAPAR_BACKEND), which the policies use
+//       that don't name one
 //   hpx::parallel::traits::vector_pack_backend_t<Pack>: the tag of the
 //       backend of a pack (the configured one for scalars)
 //   hpx::parallel::traits::is_datapar_backend<T>: whether T is the tag of a
@@ -38,8 +39,7 @@
 
 namespace hpx::execution::datapar_backend {
 
-    // the tags of the built-in backends; only that of the configured backend
-    // exists in a build
+    // the tags of the built-in backends, those of this build
 #if defined(HPX_HAVE_DATAPAR_EVE)
     HPX_CXX_CORE_EXPORT struct eve_t
     {
@@ -90,15 +90,15 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////////
     // the tag of the configured backend (HPX_WITH_DATAPAR_BACKEND)
     HPX_CXX_CORE_EXPORT using default_datapar_backend_t =
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
         hpx::execution::datapar_backend::eve_t;
-#elif defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
         hpx::execution::datapar_backend::std_simd_t;
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
         hpx::execution::datapar_backend::emulate_t;
-#elif defined(HPX_HAVE_DATAPAR_SVE)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
         hpx::execution::datapar_backend::sve_t;
-#elif defined(HPX_HAVE_DATAPAR_RVV)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
         hpx::execution::datapar_backend::rvv_t;
 #else
         hpx::execution::datapar_backend::std_experimental_simd_t;

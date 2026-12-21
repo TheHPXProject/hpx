@@ -270,6 +270,24 @@ used CMake options.
    algorithms. It runs each operation on a pack as a loop over the lanes, so the data-parallel
    algorithms are usually slower with it than with the ``seq`` and ``par`` policies.
 
+.. option:: HPX_WITH_DATAPAR_BACKENDS
+
+   A list of vectorization libraries to build the data-parallel algorithms for in addition to
+   :option:`HPX_WITH_DATAPAR_BACKEND`, for instance
+   ``-DHPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD "-DHPX_WITH_DATAPAR_BACKENDS=EVE"``. The default
+   is empty. The policies use ``HPX_WITH_DATAPAR_BACKEND`` unless they name another backend:
+
+   .. code-block:: c++
+
+      namespace ex = hpx::execution;
+      hpx::transform(ex::par_simd.with(ex::datapar_backend::eve), ...);
+
+   The names are ``eve``, ``std_simd``, ``std_experimental_simd``, ``sve``, ``rvv`` and ``emulate``.
+   Naming a backend |hpx| wasn't built with is a compile error. Only one of
+   ``STD_EXPERIMENTAL_SIMD``, ``SVE``, ``RVV`` and ``EMULATE`` can be used in a build,
+   ``HPX_WITH_DATAPAR_BACKEND`` included; ``EVE`` and ``STD_SIMD`` can be combined with each of them and
+   with each other. ``HPX_WITH_DATAPAR_BACKEND`` can't be ``NONE`` when this option is set.
+
 .. option:: HPX_WITH_DATAPAR_ARCH
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width

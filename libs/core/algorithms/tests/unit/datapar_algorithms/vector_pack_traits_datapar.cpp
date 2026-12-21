@@ -29,8 +29,7 @@
 
 // the std::experimental::simd based backends (std, emulation, SVE) and the
 // C++26 std::simd backend; EVE maps the packs to its own types
-#if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD) ||                             \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if !defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
 using hpx::parallel::traits::is_scalar_vector_pack_v;
 using hpx::parallel::traits::is_vector_pack_v;
 using hpx::parallel::traits::vector_pack_type_t;
@@ -71,15 +70,15 @@ namespace backend_traits_test {
     static_assert(
         std::is_same_v<traits::vector_pack_backend_t<int>, default_backend>);
 
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     static_assert(std::is_same_v<default_backend, backends::eve_t>);
-#elif defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     static_assert(std::is_same_v<default_backend, backends::std_simd_t>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
     static_assert(std::is_same_v<default_backend, backends::emulate_t>);
-#elif defined(HPX_HAVE_DATAPAR_SVE)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
     static_assert(std::is_same_v<default_backend, backends::sve_t>);
-#elif defined(HPX_HAVE_DATAPAR_RVV)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
     static_assert(std::is_same_v<default_backend, backends::rvv_t>);
 #else
     static_assert(
@@ -87,22 +86,22 @@ namespace backend_traits_test {
 #endif
 
     // the capabilities of the configured backend (the gaps the algorithms
-    // used to test with the backend macros); only the configured backend's
-    // traits exist
+    // used to test with the backend macros); only the traits of the
+    // backends of this build exist
     using configured = traits::datapar_backend_traits<default_backend>;
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
     static_assert(!configured::has_fast_pack_operations);
 #else
     static_assert(configured::has_fast_pack_operations);
 #endif
     static_assert(traits::datapar_fills_with_memset<default_backend>());
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     static_assert(!configured::has_fast_interleave);
 #else
     static_assert(configured::has_fast_interleave);
 #endif
-#if defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
     static_assert(!configured::has_bitonic_network);
     static_assert(configured::stores_value_type<std::int64_t>);
     // (long long is std::int64_t on some platforms, Windows for one)
@@ -186,7 +185,7 @@ namespace backend_pack_type_test {
             hpx::tuple<std::array<int, 4>, std::array<float, 4>>>);
 }    // namespace backend_pack_type_test
 
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
 // EVE translates some element types (with jfalcou/eve#2543 plain char to
 // std::int8_t or std::uint8_t), and comparing packs of them gives a mask of
 // the translated type: choose and mask_assign take a mask of any element type
@@ -375,7 +374,7 @@ void test_reduce_type()
 
 int hpx_main()
 {
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     test_mask_element_type();
 #endif
     test_iota_type<std::int8_t>();

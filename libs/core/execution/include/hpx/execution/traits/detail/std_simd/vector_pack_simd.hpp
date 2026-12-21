@@ -57,12 +57,14 @@ namespace hpx::datapar::std_simd {
     inline constexpr bool is_simd_v = is_simd<T>::value;
 }    // namespace hpx::datapar::std_simd
 
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
 // the names of hpx::datapar::experimental, for the code using HPX: those of
 // the configured backend
 namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT using namespace hpx::datapar::std_simd;
 }    // namespace hpx::datapar::experimental
+#endif
 
 namespace hpx::parallel::traits::detail {
 

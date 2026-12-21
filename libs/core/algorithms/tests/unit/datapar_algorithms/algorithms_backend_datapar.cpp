@@ -395,7 +395,7 @@ int hpx_main()
     test_algorithms<int>(ex::simd);
     test_algorithms<float>(ex::par_simd);
 
-#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if !defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     // not std::int64_t everywhere: some backends have no packs of it or can't
     // store them (std::simd: GCC 16 warns about uninitialized packs in the
     // sort networks of this type)

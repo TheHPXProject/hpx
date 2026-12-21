@@ -35,7 +35,7 @@ static_assert(
 static_assert(
     merge_elements_per_step<hpx::execution::par_simd_policy, std::uint16_t,
         std::greater<>> == native_lanes<std::uint16_t>);
-#if !defined(HPX_HAVE_DATAPAR_EMULATION)
+#if !defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 static_assert(
     merge_elements_per_step<hpx::execution::parallel_policy, std::int32_t> ==
     native_lanes<std::int32_t>);
