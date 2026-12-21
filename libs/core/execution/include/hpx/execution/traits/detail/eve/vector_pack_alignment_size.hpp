@@ -25,13 +25,13 @@
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
+    template <typename T, eve::width_type Width>
     struct is_vector_pack<eve::wide<T, Width>> : std::true_type
     {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
+    template <typename T, eve::width_type Width>
     struct vector_pack_alignment<eve::wide<T, Width>>
     {
         static constexpr std::size_t const value =
@@ -39,7 +39,7 @@ namespace hpx::parallel::traits {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
+    template <typename T, eve::width_type Width>
     struct vector_pack_size<eve::wide<T, Width>>
     {
         static constexpr std::size_t const value =

@@ -26,7 +26,7 @@ namespace hpx::parallel::traits {
     // of one lane, see vector_pack_type<T, 1>) take the primary templates.
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType>
+    template <typename V, typename ValueType>
     struct vector_pack_load<V, ValueType,
         std::enable_if_t<detail::is_std_simd_pack_v<V>>>
     {
@@ -46,7 +46,7 @@ namespace hpx::parallel::traits {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType>
+    template <typename V, typename ValueType>
     struct vector_pack_store<V, ValueType,
         std::enable_if_t<detail::is_std_simd_pack_v<V>>>
     {

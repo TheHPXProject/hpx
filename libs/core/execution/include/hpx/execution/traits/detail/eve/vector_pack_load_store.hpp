@@ -26,7 +26,7 @@
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType>
+    template <typename V, typename ValueType>
     struct vector_pack_load<V, ValueType,
         std::enable_if_t<detail::is_eve_pack_v<V>>>
     {
@@ -45,7 +45,7 @@ namespace hpx::parallel::traits {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType>
+    template <typename V, typename ValueType>
     struct vector_pack_store<V, ValueType,
         std::enable_if_t<detail::is_eve_pack_v<V>>>
     {

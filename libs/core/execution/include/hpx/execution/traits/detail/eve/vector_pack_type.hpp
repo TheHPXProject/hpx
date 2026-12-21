@@ -59,7 +59,7 @@ namespace hpx::parallel::traits {
     };
 
     ////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T>
+    template <typename T>
     struct vector_pack_mask_type<T,
         typename std::enable_if_t<eve::is_simd_value<T>{}>>
     {
