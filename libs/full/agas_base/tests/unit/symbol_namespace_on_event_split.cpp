@@ -176,7 +176,7 @@ void test_on_event_exhausted_credits(hpx::id_type const& remote)
     // future can't be ready yet, as the split of the credit is still in
     // flight.
     double const elapsed = timer.elapsed();
-    HPX_TEST_LT(elapsed, (block_duration_ms / 2) / 1000.0);
+    HPX_TEST_LT(elapsed, block_duration_ms / 2000.0);
     HPX_TEST(!f.is_ready());
 
     // Once locality 1 has answered, the subscription is satisfied with a gid
@@ -224,7 +224,7 @@ void test_register_exhausted_credits_bounded(hpx::id_type const& remote)
 
     double const elapsed = timer.elapsed();
     HPX_TEST(ec.value() == static_cast<int>(hpx::error::future_wait_timed_out));
-    HPX_TEST_LT(elapsed, (block_duration_ms / 2) / 1000.0);
+    HPX_TEST_LT(elapsed, block_duration_ms / 2000.0);
 
     blocked.get();
     hpx::agas::set_rpc_timeout(old_timeout);
