@@ -23,7 +23,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <map>
-#include <tuple>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -49,18 +49,28 @@ namespace hpx::supervision {
 
         /// \brief The epoch at which this peer was joined.
         ///
-        /// Recorded by \c registry::join() and used to identify which
-        /// registry entry a later \c registry::leave() call refers to - so
-        /// that a racing re-join of the same peer locality (which mints a
-        /// fresh \c join_epoch of its own) cannot be mistaken for the join
-        /// this \c joined_peer was returned from.
+        /// Recorded by \c registry::join(), and needed by
+        /// hpx::supervision::register_observer() and dispatch_work(). The
+        /// peer's epoch can move on while it stays joined (a peer that
+        /// starts a new lifecycle keeps its registry entry), so it doesn't
+        /// identify the join: \c generation does.
         std::uint64_t join_epoch = 0;
+
+        /// \brief The registry entry this join holds a reference to, see
+        ///        server::peer_snapshot::generation.
+        ///
+        /// A later \c registry::leave() releases the reference on this very
+        /// entry, whatever epoch the peer is at by then. A peer that was left
+        /// and joined again has a new entry, so a leave() left over from an
+        /// earlier join can't release a reference of the new one.
+        std::uint64_t generation = 0;
     };
 
     inline bool operator==(
         joined_peer const& lhs, joined_peer const& rhs) noexcept
     {
-        return lhs.target == rhs.target && lhs.join_epoch == rhs.join_epoch;
+        return lhs.target == rhs.target && lhs.join_epoch == rhs.join_epoch &&
+            lhs.generation == rhs.generation;
     }
     inline bool operator!=(
         joined_peer const& lhs, joined_peer const& rhs) noexcept
@@ -104,6 +114,19 @@ namespace hpx::supervision::server {
         /// Joins a peer locality and creates or reuses its local supervision
         /// state.
         ///
+        /// A peer that is joined already, by an earlier join(), by the
+        /// discovery pass of hpx::supervision::init(), or by
+        /// init_params::auto_join, is not joined again: the call returns the
+        /// joined_peer of that join, with its join epoch. A join of the peer
+        /// still in progress is waited for. So a caller that starts a locality
+        /// while the application runs can call join() to learn when that
+        /// locality is supervised, and to get the join epoch it needs for
+        /// hpx::supervision::register_observer(), also if auto_join joins it
+        /// as well.
+        ///
+        /// Every join() holds a reference to the peer's entry, which the
+        /// caller releases with leave() (see leave()).
+        ///
         /// \param peer_locality The peer locality to observe.
         joined_peer join(hpx::id_type const& peer_locality);
 
@@ -139,13 +162,23 @@ namespace hpx::supervision::server {
 
         /// Removes a previously joined peer.
         ///
+        /// Every join() that returned the peer's entry holds a reference to
+        /// it, and each leave() releases one: the entry is removed only when
+        /// the last of them leaves. Two parties that join the same peer
+        /// independently, e.g. discovery and init_params::auto_join, therefore
+        /// can't remove each other's join. A terminal notification and
+        /// evict_fenced() remove the entry regardless of its references.
+        ///
+        /// The entry is identified by its generation, not by the join epoch:
+        /// a peer that started a new lifecycle since it was joined keeps its
+        /// entry, at a newer epoch, and its joins still hold it.
+        ///
         /// \param peer_locality The peer locality to leave.
-        /// \param join_epoch Must match the join epoch currently recorded for
-        ///        \p peer_locality (i.e. the epoch returned by the
-        ///        corresponding join()). If \p peer_locality has since been
-        ///        re-joined (fresh epoch) or already evicted, this call is a
-        ///        no-op.
-        void leave(hpx::id_type const& peer_locality, std::uint64_t join_epoch);
+        /// \param generation The joined_peer::generation the corresponding
+        ///        join() returned. If \p peer_locality has since been evicted,
+        ///        or left and joined again (which creates a new entry), this
+        ///        call is a no-op.
+        void leave(hpx::id_type const& peer_locality, std::uint64_t generation);
 
         /// \cond NOINTERNAL
         struct leave_action
@@ -236,12 +269,13 @@ namespace hpx::supervision::server {
         /// \endcond
 
     protected:
-        // Returns {stored_peer_locality, stored_join_epoch, true} if
-        // peer_locality is already fully joined (stored_peer_locality being
-        // necessarily the one passed to the current call), or {hpx::id_type(),
-        // 0, false} once this call has reserved a fresh entry for it and the
-        // caller is responsible for completing the join.
-        std::tuple<hpx::id_type, std::uint64_t, bool> reserve_ownership(
+        // Returns the joined_peer of the existing entry if peer_locality is
+        // already fully joined (its target being the peer_locality the join
+        // that created the entry was given), having taken a reference to it
+        // for the calling join() (see peer_entry::joins). Returns nothing
+        // once this call has reserved a fresh entry for it, and the caller is
+        // responsible for completing the join.
+        std::optional<joined_peer> reserve_ownership(
             hpx::id_type const& peer_locality);
 
         // `generation` is the peer_entry::generation of the entry the
@@ -261,25 +295,23 @@ namespace hpx::supervision::server {
         // inline in that callback (see the comment on register_observers() for
         // why the callback itself must not take mtx_).
         //
-        // `join_epoch` and `generation` identify which entry to evict: if
-        // peer_locality has since been re-joined (new generation, possibly at
-        // the same join_epoch), moved on to a newer epoch, or already been
-        // evicted by a racing terminal notification, this is a no-op.
-        // `generation` is any_generation for a caller that only knows the
-        // join_epoch (leave()). Waits for the lifecycle notifications being
-        // mirrored for the entry to finish before evicting it, since one of
-        // them may move it on to a newer epoch.
+        // `generation` identifies which entry to evict: if peer_locality has
+        // since been re-joined (a new entry, possibly at the same join_epoch)
+        // or already been evicted by a racing terminal notification, this is
+        // a no-op. A terminal notification passes the `join_epoch` it was
+        // published for, and backs off if the entry moved on to a newer
+        // epoch; it waits for the lifecycle notifications being mirrored for
+        // the entry to finish before evicting it, since one of them may move
+        // it on. leave() passes no `join_epoch`: it releases the reference of
+        // its join, whatever epoch the entry is at, and only the last
+        // reference removes the entry (see peer_entry::joins).
         //
         // `preserve_terminal_state` is true for terminal-notification-driven
         // evictions (leaving the peer's last published event in place as a
         // tombstone, see cleanup_peer()) and false for an explicit leave().
         void evict_peer(hpx::id_type const& peer_locality,
-            std::uint64_t join_epoch, std::uint64_t generation,
+            std::optional<std::uint64_t> join_epoch, std::uint64_t generation,
             hpx::id_type keep_alive, bool preserve_terminal_state);
-
-        // Passed to evict_peer() as `generation` to match an entry of any
-        // generation. Never a peer_entry::generation, which starts at 1.
-        static constexpr std::uint64_t any_generation = 0;
 
         /// Unregisters a peer's observers and, unless
         ///  \p preserve_terminal_state is set, removes its locally tracked
@@ -380,6 +412,14 @@ namespace hpx::supervision::server {
             /// dropped, and lets snapshot_peers() exclude a peer that is
             /// already tearing down.
             bool evict_pending = false;
+
+            /// The number of join() calls that returned this entry and haven't
+            /// left it yet, guarded by mtx_. Set to 1 when the join that
+            /// created the entry completes, incremented for every later join()
+            /// that finds it ready (see reserve_ownership()). leave() only
+            /// removes the entry once this would drop to zero (see
+            /// evict_peer()).
+            std::size_t joins = 0;
 
             /// Unique for each entry this registry creates, surfaced via
             /// peer_snapshot::generation. Lets evict_fenced() tell the entry

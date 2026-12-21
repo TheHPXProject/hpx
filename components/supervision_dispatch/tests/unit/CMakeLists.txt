@@ -8,6 +8,7 @@ set(tests
     symbol_name_registration
     discover_and_join
     discover_peers
+    discovery_policy
     dispatch_api
     failure_detection
     failure_detection_join
@@ -68,6 +69,34 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(registry_name_lost_locality_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
 
+  # the worker launched by the discovery_auto_join and discovery_lost_locality
+  # tests
+  list(APPEND tests discovery_auto_join discovery_lost_locality)
+
+  add_hpx_executable(
+    discovery_worker INTERNAL_FLAGS
+    SOURCES discovery_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  foreach(test discovery_auto_join discovery_lost_locality)
+    # cmake-format: off
+    set(${test}_PARAMETERS
+        RUN_SERIAL
+        THREADS_PER_LOCALITY 4
+        TIMEOUT 300
+        --launch=$<TARGET_FILE:discovery_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(${test}_FLAGS DEPENDENCIES process_component)
+    # cmake-format: on
+  endforeach()
+
   # A probe that never finishes does not stop the detection for other peers,
   # uses the worker of failure_detection_lost_results
   list(APPEND tests failure_detection_stuck_probe)
@@ -91,6 +120,9 @@ set(discover_and_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(discover_peers_PARAMETERS LOCALITIES 2)
 set(discover_peers_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+set(discovery_policy_PARAMETERS LOCALITIES 2)
+set(discovery_policy_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(failure_detection_PARAMETERS LOCALITIES 2)
 set(failure_detection_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
@@ -261,6 +293,21 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     tests.unit.components.supervision_dispatch.registry_name_lost_locality
     failure_detection_lost_results_worker
   )
+
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      discovery_worker PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+
+  foreach(test discovery_auto_join discovery_lost_locality)
+    add_hpx_pseudo_dependencies(
+      tests.unit.components.supervision_dispatch.${test} discovery_worker
+    )
+  endforeach()
 
   add_hpx_pseudo_dependencies(
     tests.unit.components.supervision_dispatch.failure_detection_stuck_probe
