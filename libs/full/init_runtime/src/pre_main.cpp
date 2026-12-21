@@ -194,6 +194,13 @@ namespace hpx::detail {
     // Implements second and third stage bootstrapping.
     int pre_main(runtime_mode mode)
     {
+        // The termination detection reads its settings only when the
+        // application shuts down. Reject invalid ones now, before this
+        // locality takes part in anything (see
+        // runtime_support::check_termination_detection_settings()).
+        components::server::runtime_support::
+            check_termination_detection_settings();
+
         // Register pre-shutdown and shutdown functions to flush pending
         // reference counting operations.
         register_pre_shutdown_function(&garbage_collect_non_blocking);

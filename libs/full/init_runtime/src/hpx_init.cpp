@@ -1285,7 +1285,14 @@ namespace hpx {
             return -1;
         }
 
-        if (!is_running())
+        // A locality may also be removed from a pre-shutdown function. These
+        // run between the two rounds of termination detection of
+        // hpx::finalize(), and each of the following steps asks for the
+        // localities that exist by then. Later, the localities are being
+        // shut down already, and a removal would race with that.
+        if (runtime const* rt = get_runtime_ptr(); rt == nullptr ||
+            (rt->get_state() != hpx::state::running &&
+                rt->get_state() != hpx::state::pre_shutdown))
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "hpx::force_disconnect",
