@@ -57,13 +57,16 @@ namespace {
     std::string advertised_address(hpx::id_type const& id)
     {
         hpx::error_code ec;
-        auto const& endpoints =
+        auto const endpoints =
             hpx::naming::get_agas_client().resolve_locality(id.get_gid(), ec);
         HPX_TEST(!ec);
+        HPX_TEST(endpoints);
+        if (!endpoints)
+            return {};
 
-        auto const it = endpoints.find("tcp");
-        HPX_TEST(it != endpoints.end());
-        if (it == endpoints.end())
+        auto const it = endpoints->find("tcp");
+        HPX_TEST(it != endpoints->end());
+        if (it == endpoints->end())
             return {};
 
         std::ostringstream os;

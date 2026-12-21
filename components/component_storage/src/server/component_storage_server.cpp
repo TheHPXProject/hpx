@@ -9,6 +9,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
@@ -94,7 +95,7 @@ namespace hpx::components::server {
             // the data and pass the error on as it is. The caller keeps the
             // credits then, see component_storage_policy.
             if (e.get_error() == hpx::error::network_error ||
-                e.get_error() == hpx::error::locality_was_disconnected)
+                parcelset::is_locality_lost_error(e))
             {
                 throw;
             }

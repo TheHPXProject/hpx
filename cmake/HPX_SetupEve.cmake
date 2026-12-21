@@ -141,7 +141,8 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
     else()
       list(TRANSFORM _hpx_eve_definitions PREPEND "-D")
       hpx_check_eve_supported(
-        _hpx_eve_default_supported INCLUDE_DIRECTORIES ${_hpx_eve_includes}
+        _hpx_eve_default_supported
+        INCLUDE_DIRECTORIES ${_hpx_eve_includes}
         COMPILE_DEFINITIONS ${_hpx_eve_definitions}
       )
     endif()

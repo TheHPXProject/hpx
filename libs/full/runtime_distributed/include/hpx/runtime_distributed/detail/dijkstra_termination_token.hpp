@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -217,33 +218,6 @@ namespace hpx::components::server::detail {
         return was_black || !destination_gone;
     }
 
-    /// \brief Whether the error a send completed with is
-    ///        hpx::error::locality_was_disconnected, as an HPX error code of
-    ///        any throw mode.
-    ///
-    /// The parcel layer reports a destination that went away like this
-    /// (including the errors of a connection whose peer went away).
-    ///
-    /// \note The parcel layer has the same check internally. If more code
-    ///       has to tell this error from the others, the check should become
-    ///       part of the public parcelset (or errors) API instead of being
-    ///       repeated.
-    HPX_CXX_EXPORT inline bool dijkstra_is_disconnected_error(
-        std::error_code const& ec) noexcept
-    {
-        if (ec.value() !=
-            static_cast<int>(hpx::error::locality_was_disconnected))
-        {
-            return false;
-        }
-
-        std::error_category const& category = ec.category();
-        return category == hpx::get_hpx_category() ||
-            category == hpx::get_lightweight_hpx_category() ||
-            category == hpx::get_hpx_rethrow_category() ||
-            category == hpx::get_lightweight_hpx_rethrow_category();
-    }
-
     /// \brief Whether a token send that completed with the given error
     ///        skipped a destination that is gone (see
     ///        dijkstra_color_after_failed_send()).
@@ -267,7 +241,7 @@ namespace hpx::components::server::detail {
     bool dijkstra_destination_gone(
         std::error_code const& ec, KnownGone&& known_gone)
     {
-        return dijkstra_is_disconnected_error(ec) &&
+        return hpx::parcelset::is_locality_lost_error(ec) &&
             HPX_FORWARD(KnownGone, known_gone)();
     }
 

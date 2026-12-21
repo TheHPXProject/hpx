@@ -218,21 +218,28 @@ namespace hpx::agas {
     }
 
     bool addressing_service::register_locality(
-        parcelset::endpoints_type const& endpoints, naming::gid_type& prefix,
+        parcelset::endpoints_type endpoints, naming::gid_type& prefix,
         std::uint32_t const num_threads, bool is_connecting, error_code& ec)
     {
         try
         {
-            prefix = naming::get_gid_from_locality_id(
-                locality_ns_->allocate(endpoints, 0, num_threads, prefix));
+            // The cache entry shares the (immutable) endpoints with the
+            // callers of resolve_locality(): move them into their shared
+            // instance right away instead of copying them into the entry.
+            auto shared_endpoints =
+                std::make_shared<parcelset::endpoints_type const>(
+                    HPX_MOVE(endpoints));
+
+            prefix = naming::get_gid_from_locality_id(locality_ns_->allocate(
+                *shared_endpoints, 0, num_threads, prefix));
 
             {
                 std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
                 resolved_locality_state const state = is_connecting ?
                     resolved_locality_state::connecting :
                     resolved_locality_state::connected;
-                auto const [it, inserted] = resolved_localities_.emplace(
-                    prefix, resolved_locality{endpoints, state});
+                auto const [it, inserted] = resolved_localities_.emplace(prefix,
+                    resolved_locality{HPX_MOVE(shared_endpoints), state});
 
                 if (!inserted)
                 {
@@ -318,13 +325,18 @@ namespace hpx::agas {
             resolved_locality_state::connecting);
     }
 
-    void addressing_service::register_console(
-        parcelset::endpoints_type const& eps)
+    void addressing_service::register_console(parcelset::endpoints_type eps)
     {
+        // create the shared instance outside of the lock, it is never
+        // modified afterwards
+        auto shared_eps =
+            std::make_shared<parcelset::endpoints_type const>(HPX_MOVE(eps));
+
         std::lock_guard<hpx::shared_mutex> l(resolved_localities_mtx_);
         [[maybe_unused]] auto const [it, inserted] =
             resolved_localities_.emplace(naming::get_gid_from_locality_id(0),
-                resolved_locality{eps, resolved_locality_state::connected});
+                resolved_locality{
+                    HPX_MOVE(shared_eps), resolved_locality_state::connected});
         HPX_ASSERT(inserted);
     }
 
@@ -336,29 +348,41 @@ namespace hpx::agas {
     }
 
     void addressing_service::pre_cache_endpoints(
-        std::vector<parcelset::endpoints_type> const& endpoints)
+        std::vector<parcelset::endpoints_type> endpoints)
     {
         std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
         std::uint32_t locality_id = 0;
-        for (parcelset::endpoints_type const& endpoint : endpoints)
+        for (parcelset::endpoints_type& endpoint : endpoints)
         {
+            // An existing entry is kept (emplace doesn't overwrite it), the
+            // endpoints of this one are dropped then.
             resolved_localities_.emplace(
                 naming::get_gid_from_locality_id(locality_id),
                 resolved_locality{
-                    endpoint, resolved_locality_state::connected});
+                    std::make_shared<parcelset::endpoints_type const>(
+                        HPX_MOVE(endpoint)),
+                    resolved_locality_state::connected});
             ++locality_id;
         }
     }
 
-    parcelset::endpoints_type const& addressing_service::resolve_locality(
+    // The endpoints are returned as a shared pointer (copied while the lock
+    // is held: a reference count increment, the map isn't copied). A
+    // reference into the cache entry, as was returned before, could dangle:
+    // remove_resolved_locality() and unregister_locality() erase the entry
+    // when the locality is disconnected, which may happen concurrently with
+    // the caller's use of the endpoints (for instance, while two localities
+    // disconnect at the same time and each sends parcels to the other).
+    std::shared_ptr<parcelset::endpoints_type const>
+    addressing_service::resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         resolved_localities_type::iterator it;
         {
             std::shared_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
             it = resolved_localities_.find(gid);
-            if (it != resolved_localities_.end() &&
-                !it->second.endpoints.empty())
+            if (it != resolved_localities_.end() && it->second.endpoints &&
+                !it->second.endpoints->empty())
             {
                 return it->second.endpoints;
             }
@@ -382,8 +406,7 @@ namespace hpx::agas {
             {
                 HPX_RETHROWS_IF(ec, e, "addressing_service::resolve_locality");
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
 
             if (endpoints.empty())
@@ -421,8 +444,7 @@ namespace hpx::agas {
                         "couldn't resolve the given target locality ({})", gid);
                 }
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
         }
 
@@ -432,7 +454,9 @@ namespace hpx::agas {
         {
             if (HPX_UNLIKELY(!util::insert_checked(
                     resolved_localities_.emplace(gid,
-                        resolved_locality{HPX_MOVE(endpoints),
+                        resolved_locality{
+                            std::make_shared<parcelset::endpoints_type const>(
+                                HPX_MOVE(endpoints)),
                             resolved_locality_state::connected}),
                     it)))
             {
@@ -443,13 +467,18 @@ namespace hpx::agas {
                     "resolved locality insertion failed "
                     "due to a locking error or memory corruption");
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
         }
-        else if (it->second.endpoints.empty() && !endpoints.empty())
+        else if ((!it->second.endpoints || it->second.endpoints->empty()) &&
+            !endpoints.empty())
         {
-            it->second.endpoints = HPX_MOVE(endpoints);
+            // An entry that is known without its endpoints gets them now. The
+            // (empty) map it had may still be in use by others, replace it by
+            // a new one instead of modifying it.
+            it->second.endpoints =
+                std::make_shared<parcelset::endpoints_type const>(
+                    HPX_MOVE(endpoints));
         }
         return it->second.endpoints;
     }
@@ -1695,14 +1724,30 @@ namespace hpx::agas {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    static bool correct_credit_on_failure(future<bool> f, hpx::id_type id,
-        std::int64_t const mutable_gid_credit,
-        std::int64_t const new_gid_credit)
+    // Releases credits that were split off an id for a bind that didn't take
+    // them over. They aren't added back to the id: another split of the same
+    // id may have changed its credits meanwhile, and the sum of the two need
+    // not be a power of two, which is all a gid can hold. The id keeps the
+    // credits it has now, the next split that needs more asks for them.
+    static void release_split_credits(
+        hpx::id_type const& id, std::int64_t const credits)
     {
-        // Return the credit to the GID if the operation failed
-        if ((f.has_exception() && mutable_gid_credit != 0) || !f.get())
+        agas::decref(naming::detail::get_stripped_gid(id.get_gid()), credits);
+    }
+
+    static bool correct_credit_on_failure(
+        future<bool> f, hpx::id_type id, std::int64_t const new_gid_credit)
+    {
+        // Release the credit handed over only if the name wasn't bound. An
+        // error doesn't tell whether the symbol namespace has taken the
+        // credits over (see bind_name_splitting_credits): they are kept then.
+        if (f.has_exception())
         {
-            naming::detail::add_credit_to_gid(id.get_gid(), new_gid_credit);
+            return false;
+        }
+        if (!f.get())
+        {
+            release_split_credits(id, new_gid_credit);
             return false;
         }
         return true;
@@ -1722,27 +1767,154 @@ namespace hpx::agas {
         return false;
     }
 
+    namespace {
+
+        // Binds name to id in the symbol namespace, handing over a part of the
+        // id's credits (if it is managed). Splitting the credits may have to
+        // ask the id's owner for new ones (an incref round trip): the split is
+        // asynchronous, so that the caller can bound its wait for all of it,
+        // see addressing_service::register_name. The split updates the id's
+        // gid in place once new credits have arrived, the continuation holds
+        // the id to keep that gid alive. The symbol namespace is a member of
+        // the addressing service, which outlives every AGAS request.
+        //
+        // The credits handed over are released once the bind has completed
+        // without binding the name, never earlier: a caller that stops
+        // waiting doesn't know whether the bind has taken them over (see
+        // release_split_credits). They are released only if the bind
+        // returned false. An error doesn't tell whether the symbol namespace
+        // has taken them over: it inserts the name before it notifies the
+        // subscribers to it, which may fail, and the reply of a remote bind
+        // may be lost after the bind. Releasing credits the namespace owns
+        // could destroy the object while it is still bound; keeping credits
+        // nobody owns only keeps it alive longer. With report_errors, an
+        // error of the bind is passed on, otherwise it is reported as the
+        // name not having been bound, also for an id without credits.
+        hpx::future<bool> bind_name_splitting_credits(
+            symbol_namespace const& symbol_ns, std::string const& name,
+            hpx::id_type const& id, bool const report_errors)
+        {
+            auto bind = [&symbol_ns, name, id, report_errors](
+                            naming::gid_type const& new_gid) {
+                std::int64_t const new_credit =
+                    naming::detail::get_credit_from_gid(new_gid);
+
+                // A name handled locally is bound right here, which may throw
+                // (the credits are kept then, see above).
+                hpx::future<bool> f;
+                try
+                {
+                    f = symbol_ns.bind_async(name, new_gid);
+                }
+                catch (...)
+                {
+                    if (report_errors)
+                    {
+                        throw;
+                    }
+                    return hpx::make_ready_future(false);
+                }
+
+                if (new_credit == 0)
+                {
+                    if (report_errors)
+                    {
+                        return f;
+                    }
+
+                    // no credits to release, only the error to hide
+                    return f.then(hpx::launch::sync,
+                        [](hpx::future<bool>&& result) -> bool {
+                            return !result.has_exception() && result.get();
+                        });
+                }
+
+                if (!report_errors)
+                {
+                    return f.then(hpx::launch::sync,
+                        util::one_shot(hpx::bind_back(
+                            &correct_credit_on_failure, id, new_credit)));
+                }
+
+                return f.then(hpx::launch::sync,
+                    [id, new_credit](hpx::future<bool>&& result) -> bool {
+                        if (result.has_exception())
+                        {
+                            // (the credits are kept, see above)
+                            return result.get();    // rethrows
+                        }
+
+                        bool const bound = result.get();
+                        if (!bound)
+                        {
+                            release_split_credits(id, new_credit);
+                        }
+                        return bound;
+                    });
+            };
+
+            // We need to modify the reference count.
+            naming::gid_type& mutable_gid =
+                const_cast<hpx::id_type&>(id).get_gid();
+            hpx::future_or_value<naming::gid_type> split =
+                naming::detail::split_gid_if_needed(mutable_gid);
+
+            if (split.has_value())
+            {
+                return bind(split.get_value());
+            }
+
+            // The credits are not handed over if the split fails, its error
+            // is passed on (or reported as the name not having been bound).
+            return hpx::future<bool>(HPX_MOVE(split).get_future().then(
+                hpx::launch::sync,
+                [bind = HPX_MOVE(bind), report_errors](
+                    hpx::future<naming::gid_type>&& f) -> hpx::future<bool> {
+                    if (!report_errors && f.has_exception())
+                    {
+                        return hpx::make_ready_future(false);
+                    }
+                    return bind(f.get());
+                }));
+        }
+    }    // namespace
+
     bool addressing_service::register_name(
         std::string const& name, hpx::id_type const& id, error_code& ec) const
     {
-        // We need to modify the reference count.
-        naming::gid_type& mutable_gid = const_cast<hpx::id_type&>(id).get_gid();
-        naming::gid_type const new_gid =
-            naming::detail::split_gid_if_needed(hpx::launch::sync, mutable_gid);
-
-        std::int64_t const new_credit =
-            naming::detail::get_credit_from_gid(new_gid);
-
+        // Don't wait for the credit split and the (possibly remote) symbol
+        // namespace together for longer than the AGAS RPC timeout. Both are
+        // done right away if the id has credits to hand over and the name is
+        // handled locally.
         try
         {
-            return symbol_ns_.bind(name, new_gid);
+            // (a name handled locally is bound right here, which may throw)
+            hpx::future<bool> f =
+                bind_name_splitting_credits(symbol_ns_, name, id, true);
+
+            if (f.wait_for(get_rpc_timeout()) == hpx::future_status::timeout)
+            {
+                // The bind may still complete, it then takes over the credits
+                // or returns them to the id (see bind_name_splitting_credits).
+                HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out,
+                    "addressing_service::register_name",
+                    "timed out waiting for the symbol namespace to bind name: "
+                    "{}",
+                    name);
+                return false;
+            }
+
+            // also false for a name that is bound already, which isn't an
+            // error: clear one a reused ec may still hold
+            bool const bound = f.get();
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return bound;
         }
         catch (hpx::exception const& e)
         {
-            if (new_credit != 0)
-            {
-                naming::detail::add_credit_to_gid(mutable_gid, new_credit);
-            }
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_name");
         }
         return false;
@@ -1751,23 +1923,7 @@ namespace hpx::agas {
     hpx::future<bool> addressing_service::register_name_async(
         std::string const& name, hpx::id_type const& id) const
     {
-        // We need to modify the reference count.
-        naming::gid_type& mutable_gid = const_cast<hpx::id_type&>(id).get_gid();
-        naming::gid_type const new_gid =
-            naming::detail::split_gid_if_needed(hpx::launch::sync, mutable_gid);
-
-        std::int64_t new_credit = naming::detail::get_credit_from_gid(new_gid);
-
-        future<bool> f = symbol_ns_.bind_async(name, new_gid);
-
-        if (new_credit != 0)
-        {
-            return f.then(hpx::launch::sync,
-                util::one_shot(hpx::bind_back(&correct_credit_on_failure, id,
-                    HPX_GLOBALCREDIT_INITIAL, new_credit)));
-        }
-
-        return f;
+        return bind_name_splitting_credits(symbol_ns_, name, id, false);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -2381,9 +2537,8 @@ namespace hpx::agas {
         // future_wait_timed_out is dropped as well.
         bool ignore_decrement_credit_error(hpx::exception const& e) noexcept
         {
-            auto const err = hpx::get_error(e);
-            return err == hpx::error::locality_was_disconnected ||
-                (err == hpx::error::future_wait_timed_out &&
+            return parcelset::is_locality_lost_error(e) ||
+                (hpx::get_error(e) == hpx::error::future_wait_timed_out &&
                     shutdown_has_started());
         }
     }    // namespace

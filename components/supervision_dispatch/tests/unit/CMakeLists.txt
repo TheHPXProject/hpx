@@ -8,6 +8,7 @@ set(tests
     symbol_name_registration
     discover_and_join
     discover_peers
+    discovery_policy
     dispatch_api
     failure_detection
     failure_detection_join
@@ -68,6 +69,34 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(registry_name_lost_locality_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
 
+  # the worker launched by the discovery_auto_join and discovery_lost_locality
+  # tests
+  list(APPEND tests discovery_auto_join discovery_lost_locality)
+
+  add_hpx_executable(
+    discovery_worker INTERNAL_FLAGS
+    SOURCES discovery_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  foreach(test discovery_auto_join discovery_lost_locality)
+    # cmake-format: off
+    set(${test}_PARAMETERS
+        RUN_SERIAL
+        THREADS_PER_LOCALITY 4
+        TIMEOUT 300
+        --launch=$<TARGET_FILE:discovery_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(${test}_FLAGS DEPENDENCIES process_component)
+    # cmake-format: on
+  endforeach()
+
   # A probe that never finishes does not stop the detection for other peers,
   # uses the worker of failure_detection_lost_results
   list(APPEND tests failure_detection_stuck_probe)
@@ -92,6 +121,9 @@ set(discover_and_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 set(discover_peers_PARAMETERS LOCALITIES 2)
 set(discover_peers_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
+set(discovery_policy_PARAMETERS LOCALITIES 2)
+set(discovery_policy_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
 set(failure_detection_PARAMETERS LOCALITIES 2)
 set(failure_detection_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
@@ -114,6 +146,103 @@ set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(registry_name_repair_PARAMETERS LOCALITIES 2)
 set(registry_name_repair_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+# The root_locality_failed test runs one executable (locality 0) for each of its
+# scenarios (see root_locality_failed.cpp), with a worker it launches as a
+# connecting locality.
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  add_hpx_executable(
+    root_locality_failed_worker INTERNAL_FLAGS
+    SOURCES root_locality_failed_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  add_hpx_executable(
+    root_locality_failed_test INTERNAL_FLAGS
+    SOURCES root_locality_failed.cpp
+    DEPENDENCIES process_component
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    COMPONENT_DEPENDENCIES supervision_dispatch
+    FOLDER "Tests/Unit/Components/Supervision"
+  )
+
+  # MSVC before V1944 was not tested compiling this in C++20 module mode
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      root_locality_failed_worker PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+    target_compile_definitions(
+      root_locality_failed_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+
+  set(root_locality_failed_scenarios
+      handler
+      handler_before_init
+      handler_returns
+      default
+      default_flushes
+      leave
+      finalize_supervision
+      finalize_application
+      crash
+  )
+
+  foreach(scenario ${root_locality_failed_scenarios})
+    set(test root_locality_failed_${scenario})
+
+    # cmake-format: off
+    add_hpx_unit_test(
+      "components.supervision_dispatch" ${test}
+      EXECUTABLE root_locality_failed
+      PSEUDO_DEPS_NAME root_locality_failed
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 300
+      --launch=$<TARGET_FILE:root_locality_failed_worker>
+      --scenario=${scenario}
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    # cmake-format: on
+
+    add_hpx_pseudo_dependencies(
+      tests.unit.components.supervision_dispatch.${test}
+      root_locality_failed_worker
+    )
+  endforeach()
+
+  # The scenario crash with its value given as a separate argument: main() has
+  # to see the same scenario as hpx_main() (see find_option())
+  # cmake-format: off
+  add_hpx_unit_test(
+    "components.supervision_dispatch" root_locality_failed_crash_separate_value
+    EXECUTABLE root_locality_failed
+    PSEUDO_DEPS_NAME root_locality_failed
+    RUN_SERIAL
+    THREADS_PER_LOCALITY 4
+    TIMEOUT 300
+    --launch=$<TARGET_FILE:root_locality_failed_worker>
+    --scenario crash
+    # Force use of the TCP parcelport
+    --hpx:ini=hpx.parcel.tcp.priority=1000
+    --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  # cmake-format: on
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.root_locality_failed_crash_separate_value
+    root_locality_failed_worker
+  )
+endif()
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
@@ -164,6 +293,21 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     tests.unit.components.supervision_dispatch.registry_name_lost_locality
     failure_detection_lost_results_worker
   )
+
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      discovery_worker PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+
+  foreach(test discovery_auto_join discovery_lost_locality)
+    add_hpx_pseudo_dependencies(
+      tests.unit.components.supervision_dispatch.${test} discovery_worker
+    )
+  endforeach()
 
   add_hpx_pseudo_dependencies(
     tests.unit.components.supervision_dispatch.failure_detection_stuck_probe
