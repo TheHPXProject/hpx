@@ -18,6 +18,24 @@ if(HPX_WITH_NETWORKING)
   )
 endif()
 
+# This test launches itself as a worker locality which it kills and
+# force-disconnects while an object is re-created there from a storage.
+if(HPX_WITH_SUPERVISION
+   AND HPX_WITH_NETWORKING
+   AND HPX_WITH_PARCELPORT_TCP
+)
+  set(tests ${tests} migrate_from_storage_lost_target)
+
+  set(migrate_from_storage_lost_target_FLAGS
+      DEPENDENCIES component_storage_component process_component
+  )
+  set(migrate_from_storage_lost_target_PARAMETERS
+      THREADS_PER_LOCALITY 2 TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

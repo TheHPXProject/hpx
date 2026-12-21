@@ -1328,6 +1328,17 @@ namespace hpx::agas {
             hpx::id_type const& id);
         bool end_migration(hpx::id_type const& id);
 
+        /// Commit the migration of an object: rebind its id to the new
+        /// address and end the migration, atomically. Returns false if the
+        /// id is not being migrated (anymore), if the address' locality is
+        /// known to be lost, or if the address can't be bound. Throws
+        /// hpx::error::bad_parameter for an invalid id or address.
+        bool end_migration(hpx::id_type const& id, naming::address const& addr);
+
+        /// End the migrations started by the given (lost) locality of the
+        /// objects whose ids are managed by this locality.
+        void end_migrations_of_locality(std::uint32_t locality_id);
+
         /// Check whether an object is marked as having migrated away.
         std::pair<bool, components::pinned_ptr> was_object_migrated(
             naming::gid_type const& gid,
@@ -1344,11 +1355,23 @@ namespace hpx::agas {
             hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
             bool expect_to_be_marked_as_migrating);
 
+        /// Mark the given object as migrated away from this locality, if
+        /// \p lva is the address of its current instance here, and if \p f
+        /// returns true. Returns whether the object was marked.
+        ///
+        /// \p f is called while the migration state is locked: it must not
+        /// suspend. It isn't called for any other instance.
+        bool mark_as_migrated(naming::gid_type const& gid,
+            naming::address_type lva, hpx::move_only_function<bool()>&& f);
+
         /// Remove an object's migration record when its LVA is unavailable.
         void unmark_as_migrated(
             naming::gid_type const& gid, hpx::move_only_function<void()>&& f);
 
         /// Record the current LVA of an object which is resident again.
+        ///
+        /// \p f, if not empty, is called while the migration state is
+        /// locked: it must not suspend.
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 

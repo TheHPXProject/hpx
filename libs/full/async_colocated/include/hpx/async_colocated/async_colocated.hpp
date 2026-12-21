@@ -23,6 +23,7 @@
 #include <hpx/async_colocated/functional/colocated_helpers.hpp>
 #include <hpx/async_colocated/macros.hpp>
 
+#include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
@@ -46,6 +47,87 @@ namespace hpx::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    // The promise of a call colocated with an object: the call is executed on
+    // the locality the object lives on. The reply comes from there, so the
+    // call is tracked as a call to that locality, or as a call to the object
+    // if it can be migrated (see parcelset::detail::outstanding_call). The
+    // call doesn't pin the object, so the object may migrate while the call
+    // runs, and the call is then tracked on the object's new locality
+    // instead of the one it runs on (see #8815).
+    HPX_CXX_EXPORT template <typename Result, typename RemoteResult>
+    class colocated_promise
+      : public hpx::distributed::promise<Result, RemoteResult>
+    {
+    public:
+        // Invoke f, which sends the parcel of the call. Let the loss of the
+        // locality the object lives on complete the call if no result
+        // arrives.
+        template <typename F>
+        void send([[maybe_unused]] naming::gid_type const& object, F&& f)
+        {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            auto& shared_state = *this->shared_state_;
+
+            // this has to happen before the parcel is sent
+            if (naming::detail::is_migratable(object))
+            {
+                shared_state.track_object(object);
+            }
+            else if (std::uint32_t const locality =
+                         naming::get_locality_id_from_gid(object);
+                locality != agas::get_locality_id())
+            {
+                // the object lives on the locality managing its id
+                shared_state.track(locality);
+            }
+
+            try
+            {
+                HPX_FORWARD(F, f)();
+            }
+            catch (...)
+            {
+                // the caller stores the exception in the shared state, unless
+                // the call was completed already
+                if (shared_state.claim_completion())
+                {
+                    throw;
+                }
+            }
+#else
+            HPX_FORWARD(F, f)();
+#endif
+        }
+    };
+
+    // As async_continue_r, for a call colocated with the given object.
+    HPX_CXX_EXPORT template <typename Action, typename RemoteResult,
+        typename Cont>
+    hpx::future<typename traits::promise_local_result<
+        typename result_of_async_continue<Action, Cont>::type>::type>
+    async_colocated_r(Cont&& cont, hpx::id_type const& service_target,
+        naming::gid_type const& object)
+    {
+        using result_type = traits::promise_local_result<
+            typename result_of_async_continue<Action, Cont>::type>::type;
+
+        using continuation_result_type =
+            hpx::traits::extract_action<Action>::remote_result_type;
+
+        colocated_promise<result_type, RemoteResult> p;
+        auto f = p.get_future();
+
+        p.send(object, [&]() {
+            hpx::post<Action>(hpx::actions::typed_continuation<result_type,
+                                  continuation_result_type>(
+                                  p.get_id(), HPX_FORWARD(Cont, cont)),
+                service_target, object);
+        });
+
+        return f;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT template <typename Action, typename... Ts>
     hpx::future<traits::promise_local_result_t<
         typename hpx::traits::extract_action<Action>::remote_result_type>>
@@ -62,7 +144,7 @@ namespace hpx::detail {
         using action_type = agas::server::primary_namespace::colocate_action;
 
         using placeholders::_2;
-        return detail::async_continue_r<action_type, remote_result_type>(
+        return detail::async_colocated_r<action_type, remote_result_type>(
             util::functional::async_continuation(hpx::bind<Action>(
                 hpx::bind(util::functional::extract_locality(), _2, id),
                 HPX_FORWARD(Ts, vs)...)),
@@ -99,7 +181,7 @@ namespace hpx::detail {
         using action_type = agas::server::primary_namespace::colocate_action;
 
         using placeholders::_2;
-        return detail::async_continue_r<action_type, remote_result_type>(
+        return detail::async_colocated_r<action_type, remote_result_type>(
             util::functional::async_continuation(
                 hpx::bind<Action>(
                     hpx::bind(util::functional::extract_locality(), _2, id),
