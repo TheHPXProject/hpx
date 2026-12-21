@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -36,9 +37,11 @@ namespace hpx::agas::detail::impl {
 
     ///////////////////////////////////////////////////////////////////////////
     bool register_name(
-        std::string const& name, naming::gid_type const& gid, error_code&)
+        std::string const& name, naming::gid_type const& gid, error_code& ec)
     {
-        return naming::get_agas_client().register_name(name, gid);
+        // report errors (for instance, a timed out request to a remote
+        // symbol namespace) through ec, if given
+        return naming::get_agas_client().register_name(name, gid, ec);
     }
 
     future<bool> register_name_async(
@@ -50,11 +53,10 @@ namespace hpx::agas::detail::impl {
     bool register_name_id(
         std::string const& name, hpx::id_type const& id, error_code& ec)
     {
-        if (&ec == &throws)
-        {
-            return naming::get_agas_client().register_name(name, id);
-        }
-        return register_name_async(name, id).get(ec);
+        // Doesn't wait for the credit split and the (possibly remote) symbol
+        // namespace for longer than the AGAS RPC timeout, and reports all
+        // errors through ec, if given.
+        return naming::get_agas_client().register_name(name, id, ec);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -364,7 +366,7 @@ namespace hpx::agas::detail::impl {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    parcelset::endpoints_type const& resolve_locality(
+    std::shared_ptr<parcelset::endpoints_type const> resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         return naming::get_agas_client().resolve_locality(gid, ec);

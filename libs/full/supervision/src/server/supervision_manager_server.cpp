@@ -13,6 +13,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/lock_registration.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -95,6 +96,25 @@ namespace hpx::supervision::testing {
 
 namespace hpx::supervision::server {
 
+    namespace {
+
+        // Events are published on the locality that tracks the target, and
+        // only redistributed to the observers through their callbacks. A
+        // delivery that fails is therefore the observer's problem, not the
+        // target's: its callback threw, or its locality can't be reached.
+        // The target keeps its state. An observer whose locality is lost is
+        // dropped (see fire_event()), any other failure is logged here.
+        void log_failed_delivery(hpx::id_type const& target,
+            std::uint64_t const event_sequence_number,
+            std::exception_ptr const& e)
+        {
+            LRT_(warning).format(
+                "supervision_manager: delivering event {} of target {} to an "
+                "observer failed, the target's state is kept: {}",
+                event_sequence_number, target, hpx::get_error_what(e));
+        }
+    }    // namespace
+
     supervision_manager::supervision_manager()
       : base_type(supervision::detail::supervision_manager_msb,
             supervision::detail::supervision_manager_lsb)
@@ -128,53 +148,6 @@ namespace hpx::supervision::server {
         {
             shutdown_cv_.wait(l);
         }
-    }
-
-    void supervision_manager::record_error(hpx::id_type const& target,
-        std::uint64_t const expected_epoch,
-        std::uint64_t const expected_sequence_number, hpx::error_code const& ec)
-    {
-        lifecycle_event_notification notification;
-        waiters_t to_resolve;
-
-        {
-            std::unique_lock<hpx::spinlock> l(mtx_);
-
-            // Only apply the failure if the state that was being delivered when
-            // the failure occurred is still the current state for this target.
-            // Otherwise, a newer publish_event may have already superseded it,
-            // and recording the (now stale) failure would incorrectly stomp
-            // that newer state. The epoch has to match as well: a new epoch
-            // starts with sequence number 1 again.
-            if (auto const it = states_.find(target); it != states_.end() &&
-                it->second.epoch == expected_epoch &&
-                it->second.event_sequence_number == expected_sequence_number)
-            {
-                it->second.last_event = supervision::event::failed;
-                it->second.timestamp = std::chrono::steady_clock::now();
-                it->second.event_sequence_number =
-                    it->second.event_sequence_number + 1;
-                it->second.ec = ec;
-
-                // The target just transitioned to a terminal failed state as a
-                // result of observer delivery failing; resolve any
-                // await_terminal() waiters registered for this (target, epoch)
-                // accordingly.
-                to_resolve = drain_terminal_waiters_locked(
-                    l, target, it->second.epoch, it->second.last_event);
-
-                notification = lifecycle_event_notification{.actor = target,
-                    .event = it->second.last_event,
-                    .event_time = it->second.timestamp,
-                    .event_sequence_number = it->second.event_sequence_number,
-                    .epoch = it->second.epoch,
-                    .ec = it->second.ec};
-            }
-        }
-
-        // always call resolve_terminal_waiters(), it returns right away if the
-        // to_resolve list is empty
-        resolve_terminal_waiters(notification, to_resolve);
     }
 
     // Drains any await_terminal() waiters registered for this exact (target,
@@ -823,9 +796,8 @@ namespace hpx::supervision::server {
         auto f = fire_events(target, notification);
         hpx::detail::try_catch_exception_ptr([&]() { f.get(); },
             [&](std::exception_ptr const& e) {
-                record_error(target, notification.epoch,
-                    notification.event_sequence_number,
-                    hpx::make_error_code(e));
+                log_failed_delivery(
+                    target, notification.event_sequence_number, e);
             });
 
         // Delivery ordering: per-target register_observer callbacks (above)
@@ -930,15 +902,14 @@ namespace hpx::supervision::server {
             if (f.valid())
             {
                 f = f.then(
-                    [this, target, agent, notification, fire_event_in_order,
+                    [target, agent, notification, fire_event_in_order,
                         initial_notification = HPX_MOVE(initial_notification)](
                         hpx::future<void>&& prev_f) {
                         hpx::detail::try_catch_exception_ptr(
                             [&]() { prev_f.get(); },
                             [&](std::exception_ptr const& e) {
-                                record_error(target, notification.epoch,
-                                    notification.event_sequence_number,
-                                    hpx::make_error_code(e));
+                                log_failed_delivery(target,
+                                    notification.event_sequence_number, e);
                             });
                         return fire_event_in_order(agent, initial_notification);
                     });
@@ -1007,8 +978,8 @@ namespace hpx::supervision::server {
                     std::uint32_t const here = agas::get_locality_id();
                     std::uint32_t const agent_locality =
                         naming::get_locality_id_from_gid(agent.get_gid());
-                    bool const send_failed = hpx::get_error(e) ==
-                            hpx::error::locality_was_disconnected &&
+                    bool const send_failed =
+                        parcelset::is_locality_lost_error(e) &&
                         hpx::get_error_locality_id(e) == here;
 
                     if (agent_locality != here &&
@@ -1263,12 +1234,8 @@ namespace hpx::supervision::server {
         // waiting thread would keep this locality from stopping.
         if (initial_notification)
         {
-            // Capture the epoch and sequence number before the notification
-            // is moved out below, so record_error() can still compare them
-            // against the (possibly since-updated) state for target. The
-            // epoch may have changed by the time the delivery fails: the
-            // caller may already have started a new one.
-            auto const initial_epoch = initial_notification->epoch;
+            // Capture the sequence number before the notification is moved out
+            // below, for the log entry of a failed delivery.
             auto const initial_sequence =
                 initial_notification->event_sequence_number;
 
@@ -1281,19 +1248,17 @@ namespace hpx::supervision::server {
                     return hpx::make_exceptional_future<void>(e);
                 });
 
-            // Runs where the delivery completes: record_error() and the
-            // bookkeeping below only take mtx_ briefly, and the events that
+            // Runs where the delivery completes: the bookkeeping below only
+            // takes mtx_ briefly, and the events that
             // wait for this delivery are sent without waiting for them.
             f.then(hpx::launch::sync,
-                [this, target, agent, initial_epoch, initial_sequence,
-                    initial_delivery_id,
+                [this, target, agent, initial_sequence, initial_delivery_id,
                     delivered = HPX_MOVE(*initial_delivered)](
                     hpx::future<void>&& result) mutable {
                     hpx::detail::try_catch_exception_ptr(
                         [&]() { result.get(); },
                         [&](std::exception_ptr const& e) {
-                            record_error(target, initial_epoch,
-                                initial_sequence, hpx::make_error_code(e));
+                            log_failed_delivery(target, initial_sequence, e);
                         });
 
                     {
@@ -1616,9 +1581,9 @@ namespace hpx::supervision::server {
                 [&]() { fire_activity_event(observer, notification).get(); },
                 [&](std::exception_ptr const&) {
                     // Best effort: one activity observer's failure must not
-                    // prevent delivery to the remaining activity observers, and
-                    // there is no per-target latch to record this failure into
-                    // (unlike record_error() for per-target observers).
+                    // prevent delivery to the remaining activity observers,
+                    // and it doesn't change the state of the target, as for
+                    // the per-target observers (see log_failed_delivery()).
                 });
         }
 
@@ -2256,7 +2221,7 @@ namespace hpx::supervision::server {
     // with hpx::launch::async would fail to register its thread.
     //
     // Other paths extracting waiters under mtx_ and resolving them after
-    // releasing it (publish_event(), record_error(), remove_target() and the
+    // releasing it (publish_event(), remove_target() and the
     // opportunistic sweeps) are not waited for here: they all run on HPX
     // threads, and the runtime stops only after all HPX threads have finished,
     // so whatever they extracted is resolved while registering a thread still

@@ -429,7 +429,9 @@ namespace hpx::supervision::server {
         // with locality_was_disconnected, or its locality was disconnected,
         // the observer is unregistered and the returned future does not
         // become exceptional. Any other failure (e.g. the callback threw,
-        // whatever the error) does, so the caller can record_error() it.
+        // whatever the error) does, and the caller logs it. A failed delivery
+        // never changes the state of `target`: the event was published on
+        // this locality, only its redistribution to the observer failed.
         hpx::future<void> fire_event(hpx::id_type const& target,
             hpx::id_type const& agent,
             lifecycle_event_notification notification);
@@ -521,17 +523,6 @@ namespace hpx::supervision::server {
         // invoked.
         hpx::future<void> fire_activity_event(
             hpx::id_type const& agent, activity_notification notification);
-
-        // Records `target` as failed because delivering the notification with
-        // `expected_epoch` and `expected_sequence_number` to one of its
-        // observers failed, unless target's state has moved on since. Both
-        // are compared, as every epoch starts with sequence number 1 again,
-        // and a delivery may fail after a later epoch was opened (see
-        // register_observer()). Not called for an observer whose locality
-        // went away, see fire_event().
-        void record_error(hpx::id_type const& target,
-            std::uint64_t expected_epoch,
-            std::uint64_t expected_sequence_number, hpx::error_code const& ec);
 
         // Returns true if this removed the last remaining per-target observer
         // for `target` (i.e. its per-target observer count just transitioned

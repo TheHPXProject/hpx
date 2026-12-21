@@ -118,7 +118,6 @@ set(async_sources
     component_host.cpp
     continuation.cpp
     locality_disconnected.cpp
-    packaged_action.cpp
     promise.cpp
     trigger_lco.cpp
 )
