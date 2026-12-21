@@ -1247,8 +1247,13 @@ namespace {
             // Best-effort: a transient failure here must never kill the loop -
             // finalize()'s own event::running/completed publish already handles
             // the terminal transition; this is purely a liveness pulse.
+            //
+            // This doesn't wait for the observers: a peer that crashed after
+            // it received a pulse doesn't reply until it is fenced. The other
+            // peers would get no pulses until then, and could fence this
+            // locality although it is alive.
             hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::publish_event(
+            hpx::supervision::get_supervision_manager().publish_heartbeat(
                 hpx::find_here(), hpx::supervision::event::running, epoch, ec);
             return true;
         };

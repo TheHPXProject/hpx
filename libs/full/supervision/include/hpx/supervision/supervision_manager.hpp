@@ -48,6 +48,24 @@ namespace hpx::supervision {
         publish_result publish_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch = 0, hpx::error_code& ec = throws) const;
 
+        /// \brief Publishes a non-terminal event as a sign of life of
+        ///        target, without waiting for its observers.
+        ///
+        /// Does the same as publish_event() otherwise. An observer that
+        /// hasn't replied to an earlier notification yet is skipped (its
+        /// locality may have crashed), so \p ev must be published again and
+        /// again.
+        ///
+        /// \param target Target whose supervision state is updated. Must
+        ///               live on this locality.
+        /// \param ev Lifecycle event to apply, must not be terminal.
+        /// \param epoch Epoch associated with \p ev.
+        /// \param ec Error code receiving the operation result.
+        ///
+        /// \returns The result of applying \p ev to target's state.
+        publish_result publish_heartbeat(hpx::id_type const& target, event ev,
+            std::uint64_t epoch, hpx::error_code& ec = throws) const;
+
         /// \brief Mutates target's supervision state the same way
         ///        publish_event() does, resolving any pending
         ///        await_terminal() waiters affected by the transition,

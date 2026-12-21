@@ -119,6 +119,33 @@ namespace hpx::supervision::server {
         /// \endcond
 
         /// \cond NOINTERNAL
+        /// \brief Publishes a non-terminal event as a sign of life of
+        ///        \p target. Does the same as publish_event(), but doesn't
+        ///        wait for the observers.
+        ///
+        /// An observer that hasn't replied to an earlier notification yet is
+        /// skipped: one whose locality crashed may not reply until failure
+        /// detection has fenced it, and must delay neither the heartbeats
+        /// for the other observers nor the next heartbeat. It gets the next
+        /// one, so \p ev must be published again and again. Events published
+        /// later are still delivered after this one, and publish_event()
+        /// waits for that: as for the notification of the current state (see
+        /// register_observer()), a callback handling a heartbeat must not
+        /// publish an event for \p target with publish_event() (use
+        /// publish_event_no_notify()). Not exposed as an action, like
+        /// publish_event_no_notify().
+        ///
+        /// \param target Target whose supervision state is updated. Must
+        ///               live on this locality.
+        /// \param ev Lifecycle event to apply, must not be terminal.
+        /// \param epoch Epoch associated with \p ev.
+        ///
+        /// \returns The result of applying \p ev to target's state.
+        publish_result publish_heartbeat(
+            hpx::id_type const& target, event ev, std::uint64_t epoch);
+        /// \endcond
+
+        /// \cond NOINTERNAL
         /// \brief Applies the same epoch/terminal-latch state-mutation
         ///        rules as publish_event() and resolves any
         ///        await_terminal() waiters affected by the transition, but
@@ -382,8 +409,32 @@ namespace hpx::supervision::server {
             hpx::id_type const& target, std::uint64_t epoch = 0) const noexcept;
 
     protected:
-        hpx::future<void> fire_events(hpx::id_type const& target,
-            lifecycle_event_notification const& notification);
+        // How the observers of a target are notified of an event.
+        enum class delivery_mode : std::uint8_t
+        {
+            wait,        // see publish_event()
+            heartbeat    // see publish_heartbeat()
+        };
+
+        // Shared implementation of publish_event() and publish_heartbeat().
+        publish_result publish_and_notify(hpx::id_type const& target, event ev,
+            std::uint64_t epoch, delivery_mode mode);
+
+        // Sends `notification` to all observers of `target`, and returns one
+        // future for each locality that has some of them. The observers on
+        // the same locality are notified one after the other, different
+        // localities at the same time. Each observer gets the notification
+        // after the one in pending_notifications_, if any. For a heartbeat,
+        // an observer with such a notification is skipped instead, and the
+        // heartbeat itself is recorded there for the others.
+        std::vector<hpx::future<void>> fire_events(hpx::id_type const& target,
+            lifecycle_event_notification const& notification,
+            delivery_mode mode);
+
+        // Removes the entry with the given id from pending_notifications_,
+        // unless a later one has replaced it already.
+        void remove_pending_notification(hpx::id_type const& target,
+            hpx::id_type const& agent, std::uint64_t id);
 
         // Delivers `notification` to the single per-target observer `agent`,
         // if it is still registered. If sending to a remote observer fails
@@ -696,20 +747,22 @@ namespace hpx::supervision::server {
         std::map<hpx::id_type, std::chrono::steady_clock::time_point>
             activated_at_;
 
-        // A notification register_observer() sent without waiting for it to
-        // be delivered (see there). id tells an entry apart from a later one
-        // for the same key.
+        // A notification that was sent without waiting for it to be
+        // delivered (see register_observer() and publish_heartbeat()). id
+        // tells an entry apart from a later one for the same key.
         struct pending_delivery
         {
             std::uint64_t id = 0;
             hpx::shared_future<void> delivered;
         };
 
-        // Notifications of the current state of a target sent by
-        // register_observer() and not delivered yet, by (target, agent).
-        // fire_events() delivers an event to agent only after it.
+        // The last notification sent to an observer without waiting for it,
+        // and not delivered yet, by (target, agent): of the current state of
+        // the target (see register_observer()), or a heartbeat (see
+        // publish_heartbeat()). fire_events() delivers an event to agent only
+        // after it.
         std::map<std::pair<hpx::id_type, hpx::id_type>, pending_delivery>
-            pending_initial_notifications_;
+            pending_notifications_;
 
         // The last asynchronously delivered activity notification reserved
         // for a target and not delivered yet, see
