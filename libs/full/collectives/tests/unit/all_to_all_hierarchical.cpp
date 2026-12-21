@@ -225,14 +225,15 @@ void test_ragged_arrival_error_and_recovery(std::uint32_t first_site)
     if (first_status == hpx::future_status::ready &&
         second_status == hpx::future_status::ready)
     {
-        auto check = [](ragged_rows_type const& result, std::uint32_t site) {
+        auto check_recovered_result = [](ragged_rows_type const& result,
+                                          std::uint32_t site) {
             HPX_TEST(result.offsets() == (std::vector<std::size_t>{0, 2, 4}));
             HPX_TEST(result.data() ==
                 (std::vector<std::uint32_t>{
                     site, 10 + site, 100 + site, 110 + site}));
         };
-        check(valid_first.get(), first_site);
-        check(valid_second.get(), second_site);
+        check_recovered_result(valid_first.get(), first_site);
+        check_recovered_result(valid_second.get(), second_site);
     }
 }
 
