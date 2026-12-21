@@ -790,6 +790,10 @@ namespace hpx::threads::detail {
                         scheduler.SchedulingPolicy::get_queue_length(
                             num_thread) == 0)
                     {
+                        // A worker that suspends gives up any idle sentinel
+                        // role it kept while polling background work, so an
+                        // active worker can take over the sentinel.
+                        scheduler.release_idle_sentinel(num_thread);
                         hpx::tracing::os_thread_sleep(num_thread);
                         scheduler.SchedulingPolicy::suspend(num_thread);
                     }
