@@ -258,10 +258,11 @@ namespace {
                 break;
             }
 
-            // Best-effort, like the heartbeat: a failed publication only
-            // misses one pulse.
+            // Published like the heartbeat: an observer that doesn't respond
+            // delays neither the pulses for the others nor the end of this
+            // loop. Best-effort: a failed publication only misses one pulse.
             hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::publish_event(
+            hpx::supervision::get_supervision_manager().publish_heartbeat(
                 here, hpx::supervision::event::started, epoch, ec);
         }
     }
