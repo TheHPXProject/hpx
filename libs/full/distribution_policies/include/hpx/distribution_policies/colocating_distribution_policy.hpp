@@ -316,8 +316,7 @@ namespace hpx::components {
     /// A predefined instance of the co-locating \a distribution_policy. It
     /// will represent the local locality and will place all items to create
     /// here.
-    HPX_CXX_EXPORT HPX_EXPORT extern colocating_distribution_policy const
-        colocated;
+    HPX_CXX_EXPORT inline constexpr colocating_distribution_policy colocated{};
 }    // namespace hpx::components
 
 /// \cond NOINTERNAL
