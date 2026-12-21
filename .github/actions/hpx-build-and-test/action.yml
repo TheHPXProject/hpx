@@ -250,13 +250,14 @@ runs:
         if [ "${{ inputs.hang-backtraces }}" = "true" ] &&
            [ "$(uname -s)" = "Linux" ] && command -v gdb > /dev/null; then
           # whole seconds: CTest also takes a timeout like 180.0, Bash
-          # arithmetic doesn't
+          # arithmetic doesn't (and 10# keeps a leading zero from making it
+          # octal)
           timeout="${{ inputs.ctest-timeout }}"
           timeout="${timeout%%.*}"
           if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
             timeout=180
           fi
-          limit=$((timeout - 20))
+          limit=$((10#$timeout - 20))
           if [ "$limit" -lt 10 ]; then
             limit=10
           fi
