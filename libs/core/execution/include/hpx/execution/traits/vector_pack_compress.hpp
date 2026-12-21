@@ -21,6 +21,10 @@
 // (HPX_HAVE_DATAPAR_SVE, with compress() of the SVE library, or compact() of
 // older versions for elements of 4 and 8 bytes) compress with their pack
 // operations; the other backends store the lanes one at a time.
+//
+//   hpx::parallel::traits::vector_pack_compresses_v<Vector>
+//
+// is true for the packs that are compressed with pack operations.
 
 #pragma once
 

@@ -1,0 +1,336 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/config.hpp>
+#include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/functional.hpp>
+#include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/thread_support.hpp>
+#include <hpx/parallel/algorithms/detail/count.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
+#include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <type_traits>
+#include <utility>
+
+namespace hpx::parallel::detail {
+
+    // Whether partition_copy copies the elements of a range of Iter in blocks
+    // (see below): small elements that are contiguous and can be copied
+    // without side effects.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    constexpr bool partition_copy_in_blocks() noexcept
+    {
+        // (nested, the value type is named only for contiguous iterators)
+        if constexpr (hpx::traits::is_contiguous_iterator_v<Iter>)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            return !std::is_volatile_v<
+                       std::remove_reference_t<std::iter_reference_t<Iter>>> &&
+                std::is_trivially_copyable_v<value_type> &&
+                std::is_trivially_default_constructible_v<value_type> &&
+                sizeof(value_type) <= 16;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    inline constexpr std::size_t partition_copy_block_size = 64;
+
+    // Copies the count elements starting at first (not more than a block):
+    // element i to dest_true if is_true(i, first[i]), else to dest_false.
+    // Each element is written to both buffers and advances the end of one, a
+    // branch would be mispredicted for every second element of unordered data.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename OutIter1,
+        typename OutIter2, typename F>
+    HPX_FORCEINLINE void partition_copy_block(Iter first,
+        std::size_t const count, OutIter1& dest_true, OutIter2& dest_false,
+        F&& is_true)
+    {
+        using value_type = std::iter_value_t<Iter>;
+        std::array<value_type, partition_copy_block_size> buffer_true;
+        std::array<value_type, partition_copy_block_size> buffer_false;
+
+        std::size_t true_count = 0;
+        for (std::size_t i = 0; i != count; ++i)
+        {
+            bool const result = is_true(i, first[i]);
+            buffer_true[true_count] = first[i];
+            buffer_false[i - true_count] = first[i];
+            true_count += result;
+        }
+        dest_true = std::copy(
+            buffer_true.data(), buffer_true.data() + true_count, dest_true);
+        dest_false = std::copy(buffer_false.data(),
+            buffer_false.data() + (count - true_count), dest_false);
+    }
+
+    // The results for a whole block as the bits of an integer, element i as
+    // bit i.
+    HPX_FORCEINLINE std::uint64_t partition_copy_result_bits(
+        std::array<bool, partition_copy_block_size> const& results) noexcept
+    {
+        std::uint64_t bits = 0;
+        if constexpr (sizeof(bool) == 1 &&
+            std::endian::native == std::endian::little)
+        {
+            // collect the bits of eight results at a time with a
+            // multiplication
+            for (std::size_t i = 0; i != partition_copy_block_size; i += 8)
+            {
+                std::uint64_t bytes;
+                std::memcpy(&bytes, results.data() + i, sizeof(bytes));
+                bits |= ((bytes * 0x0102040810204080ull) >> 56) << i;
+            }
+        }
+        else
+        {
+            for (std::size_t i = 0; i != partition_copy_block_size; ++i)
+            {
+                bits |= static_cast<std::uint64_t>(results[i]) << i;
+            }
+        }
+        return bits;
+    }
+
+    // Copies a whole block: the runs of elements to major, the few elements
+    // between them, given by the bits set in rare, to minor.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename OutIter1,
+        typename OutIter2>
+    HPX_FORCEINLINE void partition_copy_runs(
+        Iter first, std::uint64_t rare, OutIter1& major, OutIter2& minor)
+    {
+        std::size_t begin = 0;
+        for (/**/; rare != 0; rare &= rare - 1)
+        {
+            auto const i = static_cast<std::size_t>(std::countr_zero(rare));
+            major = std::copy(first + begin, first + i, major);
+            *minor++ = first[i];
+            begin = i + 1;
+        }
+        major =
+            std::copy(first + begin, first + partition_copy_block_size, major);
+    }
+
+    // Copies a whole block with true_count true results if all but max_rare of
+    // the results are equal, returns false otherwise. bits() returns the
+    // results (see partition_copy_result_bits). On data whose results are
+    // easy to predict most blocks are like that, and a loop with a branch would
+    // be faster for them than one without (partition_copy_block).
+    HPX_CXX_CORE_EXPORT template <std::size_t max_rare, typename Iter,
+        typename OutIter1, typename OutIter2, typename Bits>
+    HPX_FORCEINLINE bool partition_copy_even_block(Iter first,
+        std::size_t const true_count, OutIter1& dest_true, OutIter2& dest_false,
+        Bits&& bits)
+    {
+        constexpr std::size_t size = partition_copy_block_size;
+        if (true_count == size)
+        {
+            dest_true = std::copy(first, first + size, dest_true);
+        }
+        else if (true_count == 0)
+        {
+            dest_false = std::copy(first, first + size, dest_false);
+        }
+        else if (true_count >= size - max_rare)
+        {
+            partition_copy_runs(first, ~bits(), dest_true, dest_false);
+        }
+        else if (true_count <= max_rare)
+        {
+            partition_copy_runs(first, bits(), dest_false, dest_true);
+        }
+        else
+        {
+            return false;
+        }
+        return true;
+    }
+
+    // Copies the count elements starting at first, element i to dest_true if
+    // is_true(i, first[i]), else to dest_false. is_true is called once for each
+    // element, in order.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename OutIter1,
+        typename OutIter2, typename F>
+    constexpr std::pair<OutIter1, OutIter2> partition_copy_n(Iter first,
+        std::size_t const count, OutIter1 dest_true, OutIter2 dest_false,
+        F&& is_true)
+    {
+        std::size_t done = 0;
+        if constexpr (partition_copy_in_blocks<Iter>())
+        {
+            if (!std::is_constant_evaluated())
+            {
+                constexpr std::size_t size = partition_copy_block_size;
+                for (/**/; count - done >= size; done += size)
+                {
+                    // (compilers vectorize this loop for simple predicates)
+                    std::array<bool, size> results;
+                    std::size_t true_count = 0;
+                    Iter const block = first + done;
+                    for (std::size_t i = 0; i != size; ++i)
+                    {
+                        bool const result = is_true(done + i, block[i]);
+                        results[i] = result;
+                        true_count += result;
+                    }
+                    if (!partition_copy_even_block<4>(block, true_count,
+                            dest_true, dest_false, [&results]() {
+                                return partition_copy_result_bits(results);
+                            }))
+                    {
+                        partition_copy_block(block, size, dest_true, dest_false,
+                            [&results](std::size_t const i, auto const&) {
+                                return results[i];
+                            });
+                    }
+                }
+
+                // (a few elements aren't worth the buffers)
+                if (count - done >= 8)
+                {
+                    partition_copy_block(first + done, count - done, dest_true,
+                        dest_false,
+                        [&is_true, done](std::size_t const i, auto&& value) {
+                            return static_cast<bool>(is_true(done + i, value));
+                        });
+                    done = count;
+                }
+                first += done;
+            }
+        }
+
+        for (/**/; done != count; ++done, ++first)
+        {
+            if (is_true(done, *first))
+            {
+                *dest_true++ = *first;
+            }
+            else
+            {
+                *dest_false++ = *first;
+            }
+        }
+        return {HPX_MOVE(dest_true), HPX_MOVE(dest_false)};
+    }
+
+    // The sequential dispatch point of partition_copy, a template on the kind
+    // of the policy only (see policy_kind_t). The first form copies the
+    // elements of a range the predicate holds for to dest_true and the others
+    // to dest_false. The others are step 1 of the parallel partition_copy:
+    // they count the elements of a part the predicate holds for, the third
+    // form also stores its results.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    struct sequential_partition_copy_t final
+      : hpx::detail::tag_dispatch<sequential_partition_copy_t<ExPolicy>,
+            hpx::detail::no_base>
+    {
+        template <typename InIter, typename OutIter1, typename OutIter2,
+            typename Pred, typename Proj>
+        static constexpr hpx::tuple<InIter, OutIter1, OutIter2> invoke_default(
+            InIter first, InIter last, OutIter1 dest_true, OutIter2 dest_false,
+            Pred&& pred, Proj&& proj)
+        {
+            if constexpr (partition_copy_in_blocks<InIter>())
+            {
+                auto result = partition_copy_n(first,
+                    static_cast<std::size_t>(last - first), HPX_MOVE(dest_true),
+                    HPX_MOVE(dest_false),
+                    [&](std::size_t, auto&& value) -> bool {
+                        return HPX_INVOKE(pred, HPX_INVOKE(proj, value));
+                    });
+                return hpx::make_tuple(HPX_MOVE(last), HPX_MOVE(result.first),
+                    HPX_MOVE(result.second));
+            }
+            else
+            {
+                while (first != last)
+                {
+                    if (HPX_INVOKE(pred, HPX_INVOKE(proj, *first)))
+                    {
+                        *dest_true++ = *first;
+                    }
+                    else
+                    {
+                        *dest_false++ = *first;
+                    }
+                    ++first;
+                }
+                return hpx::make_tuple(
+                    HPX_MOVE(last), HPX_MOVE(dest_true), HPX_MOVE(dest_false));
+            }
+        }
+
+        template <typename FwdIter, typename Pred, typename Proj>
+        static constexpr std::size_t invoke_default(
+            FwdIter part_begin, std::size_t part_size, Pred& pred, Proj& proj)
+        {
+            return static_cast<std::size_t>(
+                sequential_count<ExPolicy>(part_begin, part_size, pred, proj));
+        }
+
+        template <typename FwdIter, typename Pred, typename Proj>
+        static constexpr std::size_t invoke_default(FwdIter part_begin,
+            std::size_t part_size, bool* results, Pred& pred, Proj& proj)
+        {
+            std::size_t true_count = 0;
+            for (std::size_t i = 0; i != part_size; ++i, ++part_begin)
+            {
+                bool const result =
+                    HPX_INVOKE(pred, HPX_INVOKE(proj, *part_begin));
+                results[i] = result;
+                true_count += result;
+            }
+            return true_count;
+        }
+    };
+
+    // The kind keeps the unsequenced policies apart: sequential_count has
+    // unsequenced loops.
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    inline constexpr sequential_partition_copy_t<policy_kind_t<ExPolicy>>
+        sequential_partition_copy =
+            sequential_partition_copy_t<policy_kind_t<ExPolicy>>{};
+#else
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto sequential_partition_copy(
+        Args&&... args)
+    {
+        return sequential_partition_copy_t<policy_kind_t<ExPolicy>>{}(
+            HPX_FORWARD(Args, args)...);
+    }
+#endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether the parallel partition_copy may call the predicate twice for
+    // each element of type T: step 1 counts the elements it holds for, step 3
+    // calls it again as it copies them. That needs no flags. It is done only
+    // for predicates whose result doesn't depend on how often they are called:
+    // the ones marked with hpx::simd_safe, which promises that, and
+    // comparisons of builtin elements with a value; and for projections
+    // without side effects (identities and data members). Any other predicate
+    // is called once for each element, and step 1 stores its results.
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename Proj, typename T>
+    inline constexpr bool partition_copy_calls_twice_v =
+        (hpx::traits::is_simd_safe_v<Pred, T> ||
+            (std::is_arithmetic_v<T> &&
+                hpx::traits::is_memory_bound_builtin_operation<
+                    std::decay_t<Pred>>::value)) &&
+        (hpx::traits::is_identity_projection_v<Proj> ||
+            std::is_member_object_pointer_v<std::decay_t<Proj>>);
+}    // namespace hpx::parallel::detail

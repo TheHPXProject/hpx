@@ -17,6 +17,9 @@
 
 namespace hpx::parallel::traits {
 
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+    inline constexpr bool vector_pack_compresses_v = is_vector_pack_v<Vector>;
+
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
         requires(is_vector_pack_v<Vector>)

@@ -78,6 +78,21 @@ namespace hpx::parallel::traits {
         }
     }    // namespace detail
 
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+    inline constexpr bool vector_pack_compresses_v = false;
+
+#if defined(HPX_HAVE_DATAPAR_SVE)
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector> && vector_pack_size_v<Vector> != 1)
+    inline constexpr bool vector_pack_compresses_v<Vector> =
+        detail::has_sve_compress_v<Vector, typename Vector::mask_type> ||
+        detail::has_sve_compact_v<Vector, typename Vector::mask_type>;
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(is_vector_pack_v<Vector>)
+    inline constexpr bool vector_pack_compresses_v<Vector> = true;
+#endif
+
     // SVE and RVV compress the pack (see above), the other backends have no
     // pack operation for this; they store the lanes one at a time.
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
