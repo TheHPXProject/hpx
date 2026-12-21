@@ -2691,6 +2691,44 @@ namespace hpx::agas {
         return HPX_MOVE(result.second);
     }
 
+    bool addressing_service::mark_as_migrated(naming::gid_type const& gid_,
+        naming::address_type const lva, hpx::move_only_function<bool()>&& f)
+    {
+        if (!gid_)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::mark_as_migrated",
+                "invalid reference gid");
+        }
+
+        HPX_ASSERT(naming::detail::is_migratable(gid_));
+
+        naming::gid_type const gid(naming::detail::get_stripped_gid(gid_));
+
+        // As above, the AGAS lock is acquired before the lock of the object
+        // (by the function). Checking the address and marking the object has to
+        // be done without releasing the lock in between: another instance of
+        // the object may be recorded here at any time.
+        std::unique_lock<mutex_type> lock(migrated_objects_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&lock);
+
+        auto const it = migrated_objects_table_.find(gid);
+        if (it == migrated_objects_table_.end() || it->second != lva || !f())
+        {
+            return false;
+        }
+
+        // A null LVA marks the object as no longer resident on this locality.
+        it->second = nullptr;
+
+        // avoid interactions with the locking in the cache
+        lock.unlock();
+
+        // remove entry from cache
+        remove_cache_entry(gid_);
+        return true;
+    }
+
     void addressing_service::unmark_as_migrated(
         naming::gid_type const& gid, hpx::move_only_function<void()>&& f)
     {
