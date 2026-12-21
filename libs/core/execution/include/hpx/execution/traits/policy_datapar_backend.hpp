@@ -30,10 +30,13 @@
 
 #include <hpx/execution/executors/execution_parameters.hpp>
 #include <hpx/execution/executors/rebind_executor_parameters.hpp>
+#include <hpx/execution/traits/policy_traits.hpp>
 #include <hpx/execution/traits/vector_pack_backend.hpp>
+#include <hpx/execution/traits/vector_pack_type.hpp>
 #include <hpx/modules/execution_base.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <cstddef>
 #include <functional>
 #include <type_traits>
 #endif
@@ -175,6 +178,31 @@ namespace hpx::parallel::traits {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     using policy_datapar_backend_t =
         policy_datapar_backend<std::decay_t<ExPolicy>>::type;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The packs an algorithm uses: those of the backend Backend with N lanes
+    // (N == 0: the native number). The datapar loops and kernels take this as
+    // one template parameter.
+    HPX_CXX_CORE_EXPORT template <std::size_t N = 0,
+        typename Backend = default_datapar_backend_t>
+    struct datapar_packs
+    {
+        static constexpr std::size_t lanes = N;
+        using backend = Backend;
+    };
+
+    // The pack of elements of type T, with N lanes instead if given (N == 1:
+    // the pack for the elements before and after the whole packs).
+    HPX_CXX_CORE_EXPORT template <typename Packs, typename T,
+        std::size_t N = Packs::lanes>
+    using datapar_pack_t =
+        vector_pack_type_t<T, N, void, typename Packs::backend>;
+
+    // The packs of an execution policy.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    using policy_datapar_packs_t = datapar_packs<
+        hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes,
+        policy_datapar_backend_t<ExPolicy>>;
 }    // namespace hpx::parallel::traits
 
 #endif

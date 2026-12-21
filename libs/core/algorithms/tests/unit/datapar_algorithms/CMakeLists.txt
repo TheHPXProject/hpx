@@ -28,6 +28,7 @@ if(HPX_WITH_DATAPAR)
       equal_mismatch_kernel_datapar
       fill_datapar
       fill_kernel_datapar
+      loops_backend_datapar
       policy_datapar_backend_datapar
       filln_datapar
       find_datapar

@@ -30,39 +30,45 @@ namespace hpx::parallel::detail {
     // types except bool and long double (which not all backends support), of
     // which the backend has packs (has_packs_of; SVE has packs of the fixed
     // width integers only).
-    HPX_CXX_CORE_EXPORT template <typename T>
+    HPX_CXX_CORE_EXPORT template <typename T,
+        typename Backend = traits::default_datapar_backend_t>
     inline constexpr bool is_vectorizable_value_type_v =
         std::is_arithmetic_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool> &&
         !std::is_same_v<std::remove_cv_t<T>, long double> &&
-        traits::datapar_backend_traits<traits::default_datapar_backend_t>::
-            has_packs_of<std::remove_cv_t<T>>;
+        traits::datapar_backend_traits<Backend>::template has_packs_of<
+            std::remove_cv_t<T>>;
 
     // The value types that have packs: the vectorizable ones and tuples of
     // them (the value types of zip_iterators).
-    HPX_CXX_CORE_EXPORT template <typename T>
-    struct has_vector_pack : std::bool_constant<is_vectorizable_value_type_v<T>>
+    HPX_CXX_CORE_EXPORT template <typename T,
+        typename Backend = traits::default_datapar_backend_t>
+    struct has_vector_pack
+      : std::bool_constant<is_vectorizable_value_type_v<T, Backend>>
     {
     };
 
-    template <typename... T>
-    struct has_vector_pack<hpx::tuple<T...>>
-      : std::bool_constant<(has_vector_pack<T>::value && ...)>
+    template <typename... T, typename Backend>
+    struct has_vector_pack<hpx::tuple<T...>, Backend>
+      : std::bool_constant<(has_vector_pack<T, Backend>::value && ...)>
     {
     };
 
-    HPX_CXX_CORE_EXPORT template <typename T>
-    inline constexpr bool has_vector_pack_v = has_vector_pack<T>::value;
+    HPX_CXX_CORE_EXPORT template <typename T,
+        typename Backend = traits::default_datapar_backend_t>
+    inline constexpr bool has_vector_pack_v =
+        has_vector_pack<T, Backend>::value;
 
-    // Whether the packs of N elements of both types have the same number of
-    // lanes; true if one of the types has no packs (the scalar loops run).
-    template <typename T1, typename T2, std::size_t N>
+    // Whether the packs of both types have the same number of lanes; true if
+    // one of the types has no packs (the scalar loops run).
+    template <typename T1, typename T2, typename Packs>
     constexpr bool datapar_same_pack_size() noexcept
     {
-        if constexpr (has_vector_pack_v<T1> && has_vector_pack_v<T2>)
+        if constexpr (has_vector_pack_v<T1, typename Packs::backend> &&
+            has_vector_pack_v<T2, typename Packs::backend>)
         {
             return traits::vector_pack_size_v<
-                       traits::vector_pack_type_t<T1, N>> ==
-                traits::vector_pack_size_v<traits::vector_pack_type_t<T2, N>>;
+                       traits::datapar_pack_t<Packs, T1>> ==
+                traits::vector_pack_size_v<traits::datapar_pack_t<Packs, T2>>;
         }
         else
         {
@@ -128,11 +134,11 @@ namespace hpx::parallel::util::detail {
     // The packs are formed only for value types that have them (see
     // has_vector_pack; std::simd::vec<long double>, for one, is a disabled
     // type without a size), the others take the scalar loops.
-    template <typename Value1, typename Value2>
+    template <typename Value1, typename Value2, typename Packs>
     struct datapar_packs_compatible
     {
-        using pack1_type = traits::vector_pack_type_t<Value1>;
-        using pack2_type = traits::vector_pack_type_t<Value2>;
+        using pack1_type = traits::datapar_pack_t<Packs, Value1>;
+        using pack2_type = traits::datapar_pack_t<Packs, Value2>;
 
         using type = std::integral_constant<bool,
             traits::vector_pack_size_v<pack1_type> ==
@@ -141,7 +147,8 @@ namespace hpx::parallel::util::detail {
                     traits::vector_pack_alignment_v<pack2_type>>;
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+        typename Backend>
     struct iterators_datapar_compatible_impl
     {
         using iterator1_type = std::decay_t<Iter1>;
@@ -151,57 +158,62 @@ namespace hpx::parallel::util::detail {
         using value2_type = std::iterator_traits<iterator2_type>::value_type;
 
         using type = std::conditional_t<
-            hpx::parallel::detail::has_vector_pack_v<value1_type> &&
-                hpx::parallel::detail::has_vector_pack_v<value2_type>,
-            datapar_packs_compatible<value1_type, value2_type>,
+            hpx::parallel::detail::has_vector_pack_v<value1_type, Backend> &&
+                hpx::parallel::detail::has_vector_pack_v<value2_type, Backend>,
+            datapar_packs_compatible<value1_type, value2_type,
+                traits::datapar_packs<0, Backend>>,
             std::type_identity<std::false_type>>::type;
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+        typename Backend = traits::default_datapar_backend_t>
     struct iterators_datapar_compatible
-      : iterators_datapar_compatible_impl<Iter1, Iter2>::type
+      : iterators_datapar_compatible_impl<Iter1, Iter2, Backend>::type
     {
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+        typename Backend = traits::default_datapar_backend_t>
     inline constexpr bool iterators_datapar_compatible_v =
-        iterators_datapar_compatible<Iter1, Iter2>::value;
+        iterators_datapar_compatible<Iter1, Iter2, Backend>::value;
 
     ///////////////////////////////////////////////////////////////////////////
     // Pack loads and stores cannot access volatile elements.
-    HPX_CXX_CORE_EXPORT template <typename Iter, typename Enable = void>
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Backend>
     struct iterator_datapar_compatible_impl
       : std::bool_constant<
             hpx::parallel::detail::is_vectorizable_value_type_v<
-                typename std::iterator_traits<Iter>::value_type> &&
+                typename std::iterator_traits<Iter>::value_type, Backend> &&
             !std::is_volatile_v<
                 std::remove_reference_t<std::iter_reference_t<Iter>>>>
     {
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter, typename Enable = void>
+    HPX_CXX_CORE_EXPORT template <typename Iter,
+        typename Backend = traits::default_datapar_backend_t,
+        typename Enable = void>
     struct iterator_datapar_compatible : std::false_type
     {
     };
 
     // (zip_iterators are handled below)
-    template <typename Iter>
-    struct iterator_datapar_compatible<Iter,
+    template <typename Iter, typename Backend>
+    struct iterator_datapar_compatible<Iter, Backend,
         std::enable_if_t<std::random_access_iterator<Iter> &&
             !hpx::traits::is_zip_iterator_v<Iter>>>
-      : iterator_datapar_compatible_impl<std::decay_t<Iter>>::type
+      : iterator_datapar_compatible_impl<std::decay_t<Iter>, Backend>::type
     {
     };
 
     // The native packs of the value types of all iterators have the same
     // number of lanes (the loops advance a zip_iterator by the lanes of the
     // first pack).
-    template <typename Iter, typename... Iters>
+    template <typename Packs, typename Iter, typename... Iters>
     struct datapar_same_lanes
     {
         template <typename It>
         static constexpr std::size_t lanes = traits::vector_pack_size_v<
-            traits::vector_pack_type_t<std::iter_value_t<It>>>;
+            traits::datapar_pack_t<Packs, std::iter_value_t<It>>>;
 
         static constexpr bool value =
             (true && ... && (lanes<Iters> == lanes<Iter>) );
@@ -212,17 +224,19 @@ namespace hpx::parallel::util::detail {
     // datapar compatible if each of its iterators is, if they are contiguous
     // (the loops can't assemble the tuple of packs of a zip_iterator element
     // by element), and if their packs have the same number of lanes.
-    template <typename... Iter>
-    struct iterator_datapar_compatible<hpx::util::zip_iterator<Iter...>>
-      : std::conjunction<iterator_datapar_compatible<Iter>...,
+    template <typename... Iter, typename Backend>
+    struct iterator_datapar_compatible<hpx::util::zip_iterator<Iter...>,
+        Backend>
+      : std::conjunction<iterator_datapar_compatible<Iter, Backend>...,
             hpx::traits::is_contiguous_iterator<Iter>...,
-            datapar_same_lanes<Iter...>>
+            datapar_same_lanes<traits::datapar_packs<0, Backend>, Iter...>>
     {
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter>
+    HPX_CXX_CORE_EXPORT template <typename Iter,
+        typename Backend = traits::default_datapar_backend_t>
     inline constexpr bool iterator_datapar_compatible_v =
-        iterator_datapar_compatible<Iter>::value;
+        iterator_datapar_compatible<Iter, Backend>::value;
 
     // Iterators the datapar loops load whole packs from (aligned or
     // unaligned): contiguous iterators, and zip_iterators of them. The loops
@@ -300,14 +314,14 @@ namespace hpx::parallel::util::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs,
         bool IsConst = false, typename Enable = void>
     struct datapar_loop_step
     {
         using value_type = std::iterator_traits<Iter>::value_type;
 
-        using V1 = traits::vector_pack_type_t<value_type, 1>;
-        using V = traits::vector_pack_type_t<value_type, N>;
+        using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
+        using V = traits::datapar_pack_t<Packs, value_type>;
 
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void call1(
@@ -402,12 +416,12 @@ namespace hpx::parallel::util::detail {
         }
     };
 
-    template <typename I, std::size_t N, bool IsConst>
-    struct datapar_loop_step<I, N, IsConst,
+    template <typename I, typename Packs, bool IsConst>
+    struct datapar_loop_step<I, Packs, IsConst,
         std::enable_if_t<std::is_integral_v<I>>>
     {
-        using V1 = traits::vector_pack_type_t<I, 1>;
-        using V = traits::vector_pack_type_t<I, N>;
+        using V1 = traits::datapar_pack_t<Packs, I, 1>;
+        using V = traits::datapar_pack_t<Packs, I>;
 
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void call1(F&& f, I& i)
@@ -435,14 +449,14 @@ namespace hpx::parallel::util::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs,
         typename Enable = void>
     struct datapar_loop_pred_step
     {
         using value_type = std::iterator_traits<Iter>::value_type;
 
-        using V1 = traits::vector_pack_type_t<value_type, 1>;
-        using V = traits::vector_pack_type_t<value_type, N>;
+        using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
+        using V = traits::datapar_pack_t<Packs, value_type>;
 
         // Return -1 if the element does not satisfy predicate.
         // Return 0 if predicate satisfies.
@@ -492,14 +506,14 @@ namespace hpx::parallel::util::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs,
         typename Enable = void>
     struct datapar_loop_step_ind
     {
         using value_type = std::iterator_traits<Iter>::value_type;
 
-        using V1 = traits::vector_pack_type_t<value_type, 1>;
-        using V = traits::vector_pack_type_t<value_type, N>;
+        using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
+        using V = traits::datapar_pack_t<Packs, value_type>;
 
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void call1(
@@ -569,14 +583,14 @@ namespace hpx::parallel::util::detail {
     // algorithms that only read the elements use them, so that parts of a
     // partitioned call that share elements (adjacent_find, overlapping
     // ranges) don't write to the same element concurrently.
-    HPX_CXX_CORE_EXPORT template <typename Iter, std::size_t N,
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs,
         bool IsConst = false>
     struct datapar_loop_idx_step
     {
         using value_type = std::iterator_traits<Iter>::value_type;
 
-        using V1 = traits::vector_pack_type_t<value_type, 1>;
-        using V = traits::vector_pack_type_t<value_type, N>;
+        using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
+        using V = traits::datapar_pack_t<Packs, value_type>;
 
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void call1(
@@ -727,17 +741,18 @@ namespace hpx::parallel::util::detail {
         }
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2, std::size_t N>
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+        typename Packs>
     struct datapar_loop_step2
     {
         using value1_type = std::iterator_traits<Iter1>::value_type;
         using value2_type = std::iterator_traits<Iter2>::value_type;
 
-        using V11 = traits::vector_pack_type_t<value1_type, 1>;
-        using V12 = traits::vector_pack_type_t<value2_type, 1>;
+        using V11 = traits::datapar_pack_t<Packs, value1_type, 1>;
+        using V12 = traits::datapar_pack_t<Packs, value2_type, 1>;
 
-        using V1 = traits::vector_pack_type_t<value1_type, N>;
-        using V2 = traits::vector_pack_type_t<value2_type, N>;
+        using V1 = traits::datapar_pack_t<Packs, value1_type>;
+        using V2 = traits::datapar_pack_t<Packs, value2_type>;
 
         template <typename F>
         HPX_HOST_DEVICE
@@ -761,17 +776,18 @@ namespace hpx::parallel::util::detail {
         }
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2, std::size_t N>
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+        typename Packs>
     struct datapar_loop_step2_ind
     {
         using value1_type = std::iterator_traits<Iter1>::value_type;
         using value2_type = std::iterator_traits<Iter2>::value_type;
 
-        using V11 = traits::vector_pack_type_t<value1_type, 1>;
-        using V12 = traits::vector_pack_type_t<value2_type, 1>;
+        using V11 = traits::datapar_pack_t<Packs, value1_type, 1>;
+        using V12 = traits::datapar_pack_t<Packs, value2_type, 1>;
 
-        using V1 = traits::vector_pack_type_t<value1_type, N>;
-        using V2 = traits::vector_pack_type_t<value2_type, N>;
+        using V1 = traits::datapar_pack_t<Packs, value1_type>;
+        using V2 = traits::datapar_pack_t<Packs, value2_type>;
 
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr auto call1(
@@ -983,7 +999,7 @@ namespace hpx::parallel::util::detail {
         }
     };
 
-    HPX_CXX_CORE_EXPORT template <std::size_t N>
+    HPX_CXX_CORE_EXPORT template <typename Packs>
     struct datapar_transform_loop_step
     {
         template <typename F, typename InIter, typename OutIter>
@@ -992,7 +1008,7 @@ namespace hpx::parallel::util::detail {
         {
             using value_type = std::iterator_traits<InIter>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value_type, 1>;
+            using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
 
             invoke_vectorized_inout1<V1>::call_unaligned(
                 HPX_FORWARD(F, f), it, dest);
@@ -1006,8 +1022,8 @@ namespace hpx::parallel::util::detail {
             using value_type1 = std::iterator_traits<InIter1>::value_type;
             using value_type2 = std::iterator_traits<InIter2>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value_type1, 1>;
-            using V2 = traits::vector_pack_type_t<value_type2, 1>;
+            using V1 = traits::datapar_pack_t<Packs, value_type1, 1>;
+            using V2 = traits::datapar_pack_t<Packs, value_type2, 1>;
 
             invoke_vectorized_inout2<V1, V2>::call_unaligned(
                 HPX_FORWARD(F, f), it1, it2, dest);
@@ -1020,7 +1036,7 @@ namespace hpx::parallel::util::detail {
         {
             using value_type = std::iterator_traits<InIter>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             HPX_ASSERT(is_pack_aligned<V>(it) && is_pack_aligned<V>(dest));
             invoke_vectorized_inout1<V>::call_aligned(
@@ -1035,8 +1051,8 @@ namespace hpx::parallel::util::detail {
             using value1_type = std::iterator_traits<InIter1>::value_type;
             using value2_type = std::iterator_traits<InIter2>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value1_type, N>;
-            using V2 = traits::vector_pack_type_t<value2_type, N>;
+            using V1 = traits::datapar_pack_t<Packs, value1_type>;
+            using V2 = traits::datapar_pack_t<Packs, value2_type>;
 
             HPX_ASSERT(is_pack_aligned<V1>(it1) && is_pack_aligned<V2>(it2) &&
                 is_pack_aligned<V1>(dest));
@@ -1045,7 +1061,7 @@ namespace hpx::parallel::util::detail {
         }
     };
 
-    HPX_CXX_CORE_EXPORT template <std::size_t N>
+    HPX_CXX_CORE_EXPORT template <typename Packs>
     struct datapar_transform_loop_step_ind
     {
         template <typename F, typename InIter, typename OutIter>
@@ -1054,7 +1070,7 @@ namespace hpx::parallel::util::detail {
         {
             using value_type = std::iterator_traits<InIter>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value_type, 1>;
+            using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
 
             invoke_vectorized_inout1_ind<V1>::call_unaligned(
                 HPX_FORWARD(F, f), it, dest);
@@ -1068,8 +1084,8 @@ namespace hpx::parallel::util::detail {
             using value_type1 = std::iterator_traits<InIter1>::value_type;
             using value_type2 = std::iterator_traits<InIter2>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value_type1, 1>;
-            using V2 = traits::vector_pack_type_t<value_type2, 1>;
+            using V1 = traits::datapar_pack_t<Packs, value_type1, 1>;
+            using V2 = traits::datapar_pack_t<Packs, value_type2, 1>;
 
             invoke_vectorized_inout2_ind<V1, V2>::call_unaligned(
                 HPX_FORWARD(F, f), it1, it2, dest);
@@ -1082,7 +1098,7 @@ namespace hpx::parallel::util::detail {
         {
             using value_type = std::iterator_traits<InIter>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             HPX_ASSERT(is_pack_aligned<V>(it) && is_pack_aligned<V>(dest));
             invoke_vectorized_inout1_ind<V>::call_aligned(
@@ -1097,8 +1113,8 @@ namespace hpx::parallel::util::detail {
             using value1_type = std::iterator_traits<InIter1>::value_type;
             using value2_type = std::iterator_traits<InIter2>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value1_type, N>;
-            using V2 = traits::vector_pack_type_t<value2_type, N>;
+            using V1 = traits::datapar_pack_t<Packs, value1_type>;
+            using V2 = traits::datapar_pack_t<Packs, value2_type>;
 
             HPX_ASSERT(is_pack_aligned<V1>(it1) && is_pack_aligned<V2>(it2) &&
                 is_pack_aligned<V1>(dest));
