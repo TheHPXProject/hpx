@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <ostream>
@@ -28,6 +29,55 @@
 namespace hpx::execution::experimental {
 
     namespace detail {
+
+        struct parallel_bulk_partition
+        {
+            std::size_t chunk_size;
+            std::size_t num_chunks;
+
+            static constexpr parallel_bulk_partition make(
+                std::size_t count, std::size_t workers) noexcept
+            {
+                if (count == 0)
+                {
+                    return {0, 0};
+                }
+
+                // A pool can temporarily report zero active workers. Retain
+                // one chunk and let the scheduler handle the submission.
+                workers = (std::max) (workers, std::size_t{1});
+                auto const chunk_size =
+                    count / workers + (count % workers != 0);
+                return {
+                    chunk_size, count / chunk_size + (count % chunk_size != 0)};
+            }
+
+            constexpr std::size_t end(
+                std::size_t begin, std::size_t count) const noexcept
+            {
+                return begin + (std::min) (chunk_size, count - begin);
+            }
+        };
+
+        // Both backends share this arithmetic. Test the unchunked boundary
+        // without executing a callback for every item of the shape.
+        constexpr auto max_bulk_count =
+            (std::numeric_limits<std::size_t>::max)();
+        static_assert(parallel_bulk_partition::make(0, 0).num_chunks == 0);
+        static_assert(
+            parallel_bulk_partition::make(max_bulk_count, 0).chunk_size ==
+            max_bulk_count);
+        static_assert(
+            parallel_bulk_partition::make(max_bulk_count, 0).num_chunks == 1);
+        constexpr auto last_bulk_partition =
+            parallel_bulk_partition::make(max_bulk_count, 2);
+        static_assert(last_bulk_partition.num_chunks == 2 &&
+            last_bulk_partition.end(last_bulk_partition.chunk_size,
+                max_bulk_count) == max_bulk_count);
+        static_assert(std::numeric_limits<std::size_t>::digits <= 32 ||
+            parallel_bulk_partition::make(
+                static_cast<std::size_t>(std::uint64_t{1} << 32), 1)
+                    .chunk_size == (std::uint64_t{1} << 32));
 
         // Default HPX backend: wraps the existing thread_pool_policy_scheduler.
         // This is the backend returned by query_parallel_scheduler_backend()
@@ -76,11 +126,9 @@ namespace hpx::execution::experimental {
                             processing_units_count(
                                 hpx::execution::experimental::null_parameters,
                                 scheduler_, hpx::chrono::null_duration, 0);
-                        HPX_ASSERT(num_threads != 0);
-                        auto const chunk_size =
-                            count / num_threads + (count % num_threads != 0);
-                        auto const n_chunks =
-                            count / chunk_size + (count % chunk_size != 0);
+                        auto const partition =
+                            parallel_bulk_partition::make(count, num_threads);
+                        auto const [chunk_size, n_chunks] = partition;
 
                         auto sync = std::make_shared<bulk_sync_state>(n_chunks);
                         std::size_t chunks_posted = 0;
@@ -88,8 +136,7 @@ namespace hpx::execution::experimental {
                         for (std::size_t c = 0; c < n_chunks; ++c)
                         {
                             auto const begin = c * chunk_size;
-                            auto const end =
-                                begin + (std::min) (chunk_size, count - begin);
+                            auto const end = partition.end(begin, count);
 
                             bool post_ok = true;
                             hpx::detail::try_catch_exception_ptr(
@@ -140,20 +187,13 @@ namespace hpx::execution::experimental {
                             return;
                         }
 
-                        auto const num_threads = static_cast<std::uint32_t>(
-                            hpx::execution::experimental::
-                                processing_units_count(
-                                    hpx::execution::experimental::
-                                        null_parameters,
-                                    scheduler_, hpx::chrono::null_duration, 0));
-                        // Reuse the chunked helper: ceil(count / num_threads)
-                        // elements per task, giving roughly one task per thread.
-                        auto const chunk_size = static_cast<std::size_t>(
-                            hpx::execution::experimental::detail::
-                                get_bulk_scheduler_chunk_size_chunked(
-                                    num_threads, count));
-                        auto const n_chunks =
-                            (count + chunk_size - 1) / chunk_size;
+                        auto const num_threads = hpx::execution::experimental::
+                            processing_units_count(
+                                hpx::execution::experimental::null_parameters,
+                                scheduler_, hpx::chrono::null_duration, 0);
+                        auto const partition =
+                            parallel_bulk_partition::make(count, num_threads);
+                        auto const [chunk_size, n_chunks] = partition;
 
                         auto sync = std::make_shared<bulk_sync_state>(n_chunks);
                         std::size_t chunks_posted = 0;
@@ -161,8 +201,7 @@ namespace hpx::execution::experimental {
                         for (std::size_t c = 0; c < n_chunks; ++c)
                         {
                             auto const begin = c * chunk_size;
-                            auto const end =
-                                (std::min) (begin + chunk_size, count);
+                            auto const end = partition.end(begin, count);
 
                             bool post_ok = true;
                             hpx::detail::try_catch_exception_ptr(
