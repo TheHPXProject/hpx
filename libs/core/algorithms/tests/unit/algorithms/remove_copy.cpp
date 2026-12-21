@@ -401,6 +401,25 @@ void test_remove_copy_mixed_value_type()
     HPX_TEST(result.out == output.begin() + 2);
     output.erase(result.out, output.end());
     HPX_TEST(output == expected);
+
+    struct projected_proxy
+    {
+        double value;
+
+        operator double() &&
+        {
+            return value;
+        }
+    };
+
+    output.assign(input.size(), 0.0);
+    auto const projected_result =
+        hpx::ranges::remove_copy(input.begin(), input.end(), output.begin(), 1,
+            [](double value) { return projected_proxy{value}; });
+    HPX_TEST(projected_result.in == input.end());
+    HPX_TEST(projected_result.out == output.begin() + 2);
+    output.erase(projected_result.out, output.end());
+    HPX_TEST(output == expected);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
