@@ -1,0 +1,111 @@
+//  Copyright (c) 2026 Arpet
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <hpx/modules/process_local.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <ctime>
+#include <iostream>
+
+#include <poll.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace {
+    std::atomic<int> poll_error{0};
+    std::atomic<int> injected_calls{0};
+}    // namespace
+
+// Interpose only the launch handshake; all other polls reach the kernel.
+extern "C" HPX_CORE_EXPORT int poll(pollfd* fds, nfds_t count, int timeout)
+{
+    if (count == 2 && timeout == -1)
+    {
+        if (int const error = poll_error.exchange(0); error != 0)
+        {
+            ++injected_calls;
+            errno = error;
+            return -1;
+        }
+    }
+    timespec const duration{timeout / 1000, (timeout % 1000) * 1000000L};
+    return ::ppoll(fds, count, timeout < 0 ? nullptr : &duration, nullptr);
+}
+
+void test_poll_failure(int expected_error)
+{
+    hpx::process::process_handle::pid_handle handle;
+    poll_error = expected_error;
+    injected_calls = 0;
+    pid_t const pid = handle.fork_child();
+    int const error = errno;
+    if (pid == 0)
+    {
+        ::pause();
+        ::_exit(0);
+    }
+
+    HPX_TEST_EQ(injected_calls.load(), 1);
+    HPX_TEST_EQ(pid, -1);
+    HPX_TEST_EQ(error, expected_error);
+    if (pid > 0)
+    {
+        ::kill(pid, SIGKILL);
+        while (::waitpid(pid, nullptr, 0) == -1 && errno == EINTR)
+        {
+        }
+    }
+
+    int status = 0;
+    HPX_TEST_EQ(::waitpid(-1, &status, WNOHANG), -1);
+    HPX_TEST_EQ(errno, ECHILD);
+    std::cout << "Handshake error " << expected_error << ": launch=" << pid
+              << ", errno=" << error << ", no unreaped child.\n";
+}
+
+void test_success()
+{
+    hpx::process::process_handle::pid_handle handle;
+    pid_t const pid = handle.fork_child();
+    if (pid == 0)
+        ::_exit(7);
+    HPX_TEST(pid > 0);
+    if (pid > 0)
+    {
+        int status = 0;
+        pid_t collected;
+        do
+        {
+            collected = ::waitpid(pid, &status, 0);
+        } while (collected == -1 && errno == EINTR);
+        HPX_TEST_EQ(collected, pid);
+        HPX_TEST(WIFEXITED(status));
+        HPX_TEST_EQ(WEXITSTATUS(status), 7);
+    }
+}
+
+int main()
+{
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+    int const descriptor =
+        static_cast<int>(::syscall(SYS_pidfd_open, ::getpid(), 0U));
+    if (descriptor == -1)
+    {
+        HPX_TEST_EQ(errno, ENOSYS);
+        return hpx::util::report_errors();
+    }
+    ::close(descriptor);
+
+    test_poll_failure(EINVAL);
+    test_poll_failure(ENOMEM);
+    test_success();
+#endif
+    return hpx::util::report_errors();
+}

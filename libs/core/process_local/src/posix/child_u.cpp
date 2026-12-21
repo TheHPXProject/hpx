@@ -38,7 +38,7 @@ namespace hpx::process::posix {
             return n == 1;
         }
 
-        bool await_acknowledgement(int socket, int pidfd) noexcept
+        int await_acknowledgement(int socket, int pidfd) noexcept
         {
             // Another fork can inherit the socket and keep it open after
             // this child dies. The pidfd becomes readable on child exit.
@@ -49,9 +49,14 @@ namespace hpx::process::posix {
                 ready = ::poll(fds, 2, -1);
             } while (ready == -1 && errno == EINTR);
 
+            if (ready == -1)
+                return errno;
+
             char ack = 0;
             return ready > 0 && (fds[0].revents & POLLIN) != 0 &&
-                exchange_byte(socket, ack, false) && ack == 1;
+                    exchange_byte(socket, ack, false) && ack == 1 ?
+                0 :
+                ESRCH;
         }
     }    // namespace
 #endif
@@ -77,7 +82,8 @@ namespace hpx::process::posix {
             ::close(pair[0]);
             char ack = 0;
             if (!exchange_byte(pair[1], ack, false) ||
-                (ack != 0 && !exchange_byte(pair[1], ack, true)))
+                (ack != 0 && !exchange_byte(pair[1], ack, true)) ||
+                !exchange_byte(pair[1], ack, false) || ack != 1)
                 ::_exit(1);
             ::close(pair[1]);
             return 0;
@@ -101,13 +107,27 @@ namespace hpx::process::posix {
         // The acknowledgement proves the original child was still alive
         // after pidfd_open, even when another thread reaps children.
         char ack = fd_ >= 0 ? 1 : 0;
-        if (!exchange_byte(pair[0], ack, true) ||
-            (fd_ >= 0 && !await_acknowledgement(pair[0], fd_)))
+        int error = !exchange_byte(pair[0], ack, true) ? EPIPE :
+            fd_ >= 0 ? await_acknowledgement(pair[0], fd_) :
+                       0;
+        ack = 1;
+        if (error == 0 && !exchange_byte(pair[0], ack, true))
+            error = EPIPE;
+        if (error != 0)
         {
+            // No user setup runs before the final byte. Closing the channel
+            // aborts the child without signalling an unconfirmed pidfd.
+            ::shutdown(pair[0], SHUT_RDWR);
+            ::close(pair[0]);
+            while (::waitpid(pid, nullptr, 0) == -1 && errno == EINTR)
+            {
+            }
             if (fd_ >= 0)
                 ::close(fd_);
             fd_ = -1;
-            error_ = ESRCH;
+            error_ = error;
+            errno = error;
+            return -1;
         }
         ::close(pair[0]);
         return pid;
