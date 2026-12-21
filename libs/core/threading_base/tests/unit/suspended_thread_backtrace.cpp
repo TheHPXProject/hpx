@@ -46,8 +46,16 @@ int hpx_main()
         hpx::threads::get_thread_id_data(id)->backtrace();
 
     // The contents depend on the platform and on the available symbols. Any
-    // frame needs more than one character, though.
-    HPX_TEST_LT(static_cast<std::string::size_type>(1), backtrace.size());
+    // frame needs more than one character, though. Nothing is recorded if HPX
+    // was configured with HPX_WITH_THREAD_BACKTRACE_DEPTH=0.
+    if constexpr (HPX_HAVE_THREAD_BACKTRACE_DEPTH != 0)
+    {
+        HPX_TEST_LT(static_cast<std::string::size_type>(1), backtrace.size());
+    }
+    else
+    {
+        HPX_TEST(backtrace.empty());
+    }
 
 #if defined(HPX_HAVE_THREAD_FULLBACKTRACE_ON_SUSPENSION)
     // The recorded text has to be returned unchanged.
