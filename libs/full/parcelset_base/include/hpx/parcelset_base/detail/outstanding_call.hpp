@@ -90,7 +90,8 @@ namespace hpx::parcelset::detail {
     // Complete all calls waiting for a reply from any other locality with
     // hpx::error::locality_was_disconnected, as abandon_outstanding_calls()
     // does for one locality. For a locality that has left all others (see
-    // hpx::disconnect): no reply can reach it anymore. Calls tracked after
+    // hpx::disconnect) or was removed (see hpx::force_disconnect): no reply
+    // can be expected to reach it anymore. Calls tracked after
     // this was called are completed the same way right away, until
     // resume_outstanding_calls() is called. A reply still on its way when
     // this is called is dropped: the remote action may or may not have run.

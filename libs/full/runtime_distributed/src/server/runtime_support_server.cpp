@@ -881,6 +881,19 @@ namespace hpx::components::server {
                     timeout = 0.0;
                 }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                // The locality that called hpx::force_disconnect() makes all
+                // others drop this one right after it told it to stop: replies
+                // to the calls this locality made may not arrive anymore. The
+                // wait for the threads below must not wait for them. Complete
+                // these calls, and the ones made from now on, with
+                // locality_was_disconnected. The calls are still sent.
+                if (force_disconnect)
+                {
+                    parcelset::detail::abandon_all_outstanding_calls();
+                }
+#endif
+
                 auto const duration_timeout = hpx::chrono::steady_duration(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
                         std::chrono::duration<double>(timeout)));
