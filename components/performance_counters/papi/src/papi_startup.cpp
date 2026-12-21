@@ -168,7 +168,7 @@ namespace hpx { namespace performance_counters { namespace papi {
             cpe.objectname_ = p.objectname_;
             // The mapper and PAPI event list describe only this locality.
             cpe.parentinstancename_ = "locality";
-            cpe.parentinstanceindex_ = static_cast<std::int32_t>(locality);
+            cpe.parentinstanceindex_ = locality;
             cpe.instanceindex_ = -1;
 
             // enumerate PAPI presets
@@ -227,6 +227,22 @@ namespace hpx { namespace performance_counters { namespace papi {
         return true;
     }
 
+    // PAPI has no aggregate total instance. The worker skeleton remains a
+    // portable template, independent of which locality runs discovery.
+    static bool discover_worker_template(counter_path_elements path,
+        counter_info info, discover_counter_func const& f, hpx::error_code& ec)
+    {
+        if (path.parentinstancename_.empty())
+        {
+            path.parentinstancename_ = "locality#*";
+            path.parentinstanceindex_ = -1;
+        }
+        path.instancename_ = "worker-thread#*";
+        path.instanceindex_ = -1;
+        return status_is_valid(get_counter_name(path, info.fullname_, ec)) &&
+            f(info, ec) && !ec;
+    }
+
     // wrap the actual discoverer allowing HPX to expand all wildcards it knows about
     bool discover_papi_counters(
         hpx::performance_counters::counter_info const& info,
@@ -239,7 +255,19 @@ namespace hpx { namespace performance_counters { namespace papi {
                 get_counter_path_elements(info.fullname_, path, ec)))
             return false;
         if (is_bare_papi_query(path))
+        {
+            if (mode == discover_counters_mode::minimal &&
+                !discover_worker_template(path, info, f, ec))
+            {
+                return false;
+            }
             return discover_papi_counters_helper(info, ec, f, mode);
+        }
+
+        if (path.instancename_.empty())
+        {
+            return discover_worker_template(HPX_MOVE(path), info, f, ec);
+        }
 
         return performance_counters::locality_thread_counter_discoverer(info,
             hpx::bind_back(&discover_papi_counters_helper, f, mode), mode, ec);

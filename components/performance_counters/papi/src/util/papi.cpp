@@ -20,12 +20,14 @@
 #endif
 #include <asio/ip/host_name.hpp>
 
+#include <charconv>
 #include <cstdint>
 #include <iostream>
 #include <map>
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #define NS_STR "hpx::performance_counters::papi::util::"
@@ -326,7 +328,7 @@ namespace hpx { namespace performance_counters { namespace papi {
             std::set<std::string> names;
             get_runtime().get_thread_mapper().enumerate_os_threads(
                 [&](hpx::os_thread_data const& thread) {
-                    // Older mappers retain entries for unregistered threads.
+                    // Only discover records with a live native handle.
                     if (thread.native_handle_ ==
                         hpx::util::thread_mapper::invalid_tid)
                     {
@@ -350,17 +352,25 @@ namespace hpx { namespace performance_counters { namespace papi {
                         label.find_first_not_of("0123456789", index + 1) ==
                             std::string::npos)
                     {
-                        // The counter parser stores the suffix as a number.
-                        if (index + 2 < label.size() && label[index + 1] == '0')
+                        // The parser reads the index as a signed decimal
+                        // integer. Only emit spellings that round-trip.
+                        auto const* first = label.data() + index + 1;
+                        auto const* last = label.data() + label.size();
+                        std::int64_t instance_index;
+                        if ((first + 1 != last && *first == '0') ||
+                            std::from_chars(first, last, instance_index).ec !=
+                                std::errc{})
                         {
                             return true;
                         }
 
-                        // The registry expands -thread#* using the OS worker
-                        // count, which doesn't describe custom thread indices.
+                        // Registry wildcards for these kinds expand topology
+                        // indices, which need not match registered labels.
+                        auto const kind =
+                            std::string_view(label).substr(0, index);
                         if (mode == discover_counters_mode::minimal &&
-                            !std::string_view(label).substr(0, index).ends_with(
-                                "-thread"))
+                            !kind.ends_with("-thread") &&
+                            !kind.ends_with("-node") && !kind.ends_with("pool"))
                         {
                             label.replace(index + 1, std::string::npos, "*");
                         }

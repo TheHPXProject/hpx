@@ -1,8 +1,8 @@
 //  Copyright (c) 2026 Pray Karia
 //
-// SPDX-License-Identifier: BSL-1.0
-// Distributed under the Boost Software License, Version 1.0. (See accompanying
-// file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/components/performance_counters/papi/util/papi.hpp>
 #include <hpx/hpx_init.hpp>
@@ -40,7 +40,10 @@ int hpx_main()
         "papi-test-plain#6", prefix + "papi-test-shared#7",
         "papi-test-shared#7",
         "locality#" + std::to_string(locality + 1) + "/papi-test-foreign#8",
-        prefix + "papi-test-custom-thread#7", prefix + "papi-test-leading#007"};
+        prefix + "papi-test-custom-thread#7", prefix + "papi-test-leading#007",
+        prefix + "papi-test-custom-node#7", "papi-test-custom-pool#7",
+        prefix + "papi-test-overflow#9223372036854775808",
+        prefix + "papi-test-max#9223372036854775807"};
     std::vector<std::uint32_t> indices(labels.size());
     std::latch ready(static_cast<std::ptrdiff_t>(labels.size())), release(1);
     std::vector<std::thread> workers;
@@ -76,6 +79,13 @@ int hpx_main()
     HPX_TEST(!minimal.contains("papi-test-leading#*"));
     HPX_TEST(!full.contains("papi-test-leading#007"));
 
+    HPX_TEST(minimal.contains("papi-test-custom-node#7"));
+    HPX_TEST(minimal.contains("papi-test-custom-pool#7"));
+    HPX_TEST(!minimal.contains("papi-test-custom-node#*"));
+    HPX_TEST(!minimal.contains("papi-test-custom-pool#*"));
+    HPX_TEST(!minimal.contains("papi-test-overflow#*"));
+    HPX_TEST(!full.contains("papi-test-overflow#9223372036854775808"));
+
     pc::counter_path_elements noncanonical;
     HPX_TEST(pc::status_is_valid(get_counter_path_elements(
         "/papi{" + prefix + "papi-test-leading#007}/PAPI_TOT_INS",
@@ -96,6 +106,30 @@ int hpx_main()
     check_resolution("papi-test-plain#6", 1);
     check_resolution("papi-test-shared#7", 2);
     check_resolution("papi-test-custom-thread#7", 5);
+
+    check_resolution("papi-test-custom-node#7", 7);
+    check_resolution("papi-test-custom-pool#7", 8);
+    check_resolution("papi-test-max#9223372036854775807", 10);
+
+    // An event-only query keeps the portable worker template and does not
+    // advertise an aggregate that the PAPI creator cannot instantiate.
+    pc::counter_info query;
+    query.fullname_ = "/papi/PAPI_TOT_INS";
+    for (auto mode :
+        {pc::discover_counters_mode::minimal, pc::discover_counters_mode::full})
+    {
+        std::vector<std::string> advertised;
+        HPX_TEST(pc::papi::discover_papi_counters(
+            query,
+            [&](pc::counter_info const& info, hpx::error_code&) {
+                advertised.push_back(info.fullname_);
+                return true;
+            },
+            mode, hpx::throws));
+        HPX_TEST(advertised ==
+            (std::vector<std::string>{
+                "/papi{locality#*/worker-thread#*}/PAPI_TOT_INS"}));
+    }
 
     release.count_down();
     for (auto& worker : workers)
