@@ -39,7 +39,7 @@ namespace hpx::serialization::detail {
             if (data.size() < saved_gid_size ||
                 position > data.size() - saved_gid_size ||
                 static_cast<fundamental_types>(data[position + half_size]) !=
-                    fundamental_type_v<std::uint64_t>)
+                    fundamental_types::uint64)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "serialization::detail::check_position",
