@@ -1,5 +1,5 @@
 //  Copyright (c) 2019 Maximilian Bremer
-//  Copyright (c) 2019-2025 Hartmut Kaiser
+//  Copyright (c) 2019-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -222,6 +222,26 @@ struct test_server
         });
     }
 
+    // An action that is defined by the derived component (not by the abstract
+    // base component) has to pin the object as well.
+    int get_derived_data() const
+    {
+        HPX_TEST_NEQ(pin_count(), std::uint32_t(0));
+        return data_;
+    }
+    HPX_DEFINE_COMPONENT_ACTION(
+        test_server, get_derived_data, get_derived_data_action)
+
+    int derived_busy_work() const
+    {
+        HPX_TEST_NEQ(pin_count(), std::uint32_t(0));
+        hpx::this_thread::sleep_for(std::chrono::seconds(1));
+        HPX_TEST_NEQ(pin_count(), std::uint32_t(0));
+        return data_;
+    }
+    HPX_DEFINE_COMPONENT_ACTION(
+        test_server, derived_busy_work, derived_busy_work_action)
+
     // Components that should be migrated using hpx::migrate<> need to
     // be Serializable and CopyConstructable. Components can be
     // MoveConstructable in which case the serialized data is moved into the
@@ -263,6 +283,14 @@ private:
 typedef hpx::components::component<test_server> server_type;
 HPX_REGISTER_DERIVED_COMPONENT_FACTORY(
     server_type, test_server, "test_server_base")
+
+using get_derived_data_action = test_server::get_derived_data_action;
+HPX_REGISTER_ACTION_DECLARATION(get_derived_data_action)
+HPX_REGISTER_ACTION(get_derived_data_action)
+
+using derived_busy_work_action = test_server::derived_busy_work_action;
+HPX_REGISTER_ACTION_DECLARATION(derived_busy_work_action)
+HPX_REGISTER_ACTION(derived_busy_work_action)
 
 ///////////////////////////////////////////////////////////////////////////////
 struct test_client : hpx::components::client_base<test_client, test_server_base>
@@ -318,6 +346,16 @@ struct test_client : hpx::components::client_base<test_client, test_server_base>
     int lazy_get_base_data() const
     {
         return lazy_get_base_data_action()(this->get_id()).get();
+    }
+
+    int get_derived_data() const
+    {
+        return get_derived_data_action()(this->get_id());
+    }
+
+    hpx::future<int> derived_busy_work() const
+    {
+        return hpx::async<derived_busy_work_action>(this->get_id());
     }
 };
 
@@ -420,6 +458,42 @@ bool test_migrate_polymorphic_component(
         return false;
     }
 
+    return true;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Invoke actions that are defined by the derived component, before, during, and
+// after the migration.
+bool test_migrate_polymorphic_component_derived_actions(
+    hpx::id_type const& source, hpx::id_type const& target)
+{
+    test_client const t1(hpx::new_<test_server>(source, 7, 42));
+    HPX_TEST_EQ(t1.call(), source);
+    HPX_TEST_EQ(t1.get_derived_data(), 42);
+
+    // the migration has to wait for this action to finish
+    hpx::future<int> busy_work = t1.derived_busy_work();
+
+    try
+    {
+        test_client const t2(hpx::components::migrate<test_server>(t1, target));
+
+        HPX_TEST_EQ(t1.get_derived_data(), 42);
+
+        // wait for migration to be done
+        HPX_TEST_EQ(t1.get_id(), t2.get_id());
+
+        HPX_TEST_EQ(t2.call(), target);
+        HPX_TEST_EQ(t2.get_derived_data(), 42);
+        HPX_TEST_EQ(t2.derived_busy_work().get(), 42);
+    }
+    catch (hpx::exception const& e)
+    {
+        hpx::cout << hpx::get_error_what(e) << std::endl;
+        return false;
+    }
+
+    HPX_TEST_EQ(busy_work.get(), 42);
     return true;
 }
 
@@ -818,6 +892,15 @@ int main()
         hpx::cout << "test migrate polymorphic component: <-" << id
                   << std::endl;
         HPX_TEST(test_migrate_polymorphic_component(id, hpx::find_here()));
+
+        hpx::cout << "test migrate polymorphic component, derived actions: ->"
+                  << id << std::endl;
+        HPX_TEST(test_migrate_polymorphic_component_derived_actions(
+            hpx::find_here(), id));
+        hpx::cout << "test migrate polymorphic component, derived actions: <-"
+                  << id << std::endl;
+        HPX_TEST(test_migrate_polymorphic_component_derived_actions(
+            id, hpx::find_here()));
 
         hpx::cout << "test migrate lazy polymorphic component: ->" << id
                   << std::endl;
