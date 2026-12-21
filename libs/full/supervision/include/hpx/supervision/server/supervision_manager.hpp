@@ -136,6 +136,11 @@ namespace hpx::supervision::server {
         /// publish_event_no_notify()). Not exposed as an action, like
         /// publish_event_no_notify().
         ///
+        /// If this is the first event of \p target, the activity observers
+        /// are notified asynchronously. Later activity notifications for
+        /// \p target are delivered after that, so they may be asynchronous
+        /// as well, e.g. the one remove_target() causes.
+        ///
         /// \param target Target whose supervision state is updated. Must
         ///               live on this locality.
         /// \param ev Lifecycle event to apply, must not be terminal.

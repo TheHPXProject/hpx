@@ -54,7 +54,9 @@ namespace hpx::supervision {
         /// Does the same as publish_event() otherwise. The observers on a
         /// locality that hasn't replied to all earlier events of target yet
         /// are skipped (it may have crashed), so \p ev must be published
-        /// again and again.
+        /// again and again. If this is the first event of target, the
+        /// activity observers are notified asynchronously. Later activity
+        /// notifications for target may be asynchronous as well then.
         ///
         /// \param target Target whose supervision state is updated. Must
         ///               live on this locality.

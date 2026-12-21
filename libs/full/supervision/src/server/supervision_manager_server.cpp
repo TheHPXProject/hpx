@@ -934,18 +934,12 @@ namespace hpx::supervision::server {
             {
                 for (observer_entry const& entry : it->second)
                 {
-                    // An observer scoped to a specific epoch does not get
-                    // notified of events published under any other epoch.
-                    if (entry.epoch_filter != static_cast<std::uint64_t>(-1) &&
-                        entry.epoch_filter != notification.epoch)
-                    {
-                        continue;
-                    }
-
                     locality_delivery& delivery =
                         localities[naming::get_locality_id_from_gid(
                             entry.agent.get_gid())];
 
+                    // Checked for observers of other epochs as well: their
+                    // callbacks keep the locality busy, too.
                     observer_to_notify o{
                         .agent = entry.agent, .initial_notification = {}};
                     if (auto const pending_it =
@@ -956,6 +950,14 @@ namespace hpx::supervision::server {
                     {
                         o.initial_notification = pending_it->second.delivered;
                         delivery.initial_pending = true;
+                    }
+
+                    // An observer scoped to a specific epoch does not get
+                    // notified of events published under any other epoch.
+                    if (entry.epoch_filter != static_cast<std::uint64_t>(-1) &&
+                        entry.epoch_filter != notification.epoch)
+                    {
+                        continue;
                     }
                     delivery.observers.push_back(HPX_MOVE(o));
                 }
@@ -968,6 +970,13 @@ namespace hpx::supervision::server {
             for (auto it = localities.begin(); it != localities.end(); /**/)
             {
                 auto& [locality, delivery] = *it;
+
+                // all observers there are scoped to other epochs
+                if (delivery.observers.empty())
+                {
+                    it = localities.erase(it);
+                    continue;
+                }
 
                 // Don't queue up heartbeats for a locality that is still busy
                 // with an earlier notification, the next one tells it the
