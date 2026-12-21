@@ -10,6 +10,10 @@
 // the caller's side rejects already). The commit returns false then, the
 // migration stays in progress until the caller ends it, and the object keeps
 // its binding: it still answers where it was.
+//
+// It also checks that a migration can be committed if a request that has waited
+// for the previous migration of the same object resumes only after this one has
+// begun.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -21,6 +25,8 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
+#include <cstddef>
 #include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -84,6 +90,49 @@ bool commit_broken_address(hpx::id_type const& id, Break&& break_address)
     return committed;
 }
 
+// A request for the object waits for the end of a first migration. A second
+// migration begins before the request runs again: the request must not make
+// AGAS forget about the second migration, which could not be committed then.
+// The order is certain only if this locality runs a single worker thread (the
+// default for tests): nothing else runs between two calls that don't suspend.
+void test_late_waiter(hpx::id_type const& id)
+{
+    // let all other threads run until they wait or have finished
+    auto const run_others = [] {
+        for (std::size_t i = 0; i != 100; ++i)
+        {
+            hpx::this_thread::yield();
+        }
+    };
+
+    hpx::agas::begin_migration(id).get();
+
+    std::atomic<bool> started{false};
+    hpx::future<hpx::id_type> request = hpx::async([&] {
+        // relaxed: nothing else is published through this flag
+        started.store(true, std::memory_order_relaxed);
+        return hpx::agas::get_colocation_id(hpx::launch::sync, id);
+    });
+
+    while (!started.load(std::memory_order_relaxed))
+    {
+        hpx::this_thread::yield();
+    }
+    run_others();
+    HPX_TEST(!request.is_ready());
+
+    // This wakes up the request, the next migration begins before it runs.
+    hpx::agas::end_migration(id);
+    auto const [bound_to, addr] = hpx::agas::begin_migration(id).get();
+    HPX_TEST_EQ(bound_to, hpx::find_here());
+
+    // The request runs now, the second migration is still in progress.
+    run_others();
+    HPX_TEST(hpx::agas::end_migration(id, addr));
+
+    HPX_TEST_EQ(request.get(), hpx::find_here());
+}
+
 int main()
 {
     hpx::id_type const id = hpx::new_<test_server>(hpx::find_here(), 42).get();
@@ -125,6 +174,9 @@ int main()
 
     // A commit to a valid address (here the current one) still succeeds.
     HPX_TEST(commit_broken_address(id, [](hpx::naming::address&) {}));
+    HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
+
+    test_late_waiter(id);
     HPX_TEST_EQ(hpx::async<get_data_action>(id).get(), 42);
 
     return hpx::util::report_errors();

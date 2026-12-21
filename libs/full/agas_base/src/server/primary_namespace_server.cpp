@@ -362,23 +362,25 @@ namespace hpx::agas::server {
         if (auto const it = migrating_objects_.find(id);
             it != migrating_objects_.end())
         {
-            if (get<0>(it->second))
-            {
-                ++get<1>(it->second);
+            // The entry isn't removed while requests are counted as waiting,
+            // so the iterator stays valid.
+            ++get<1>(it->second);
 
+            // The object may be migrated again after this request was woken
+            // up, but before it runs: the next migration reuses the entry.
+            // Wait for that one as well. Otherwise the entry would be removed
+            // below while the migration is in progress, which could not be
+            // committed anymore then (see commit_migration).
+            while (get<0>(it->second) && !ec)
+            {
                 get<2>(it->second).wait(l, ec);
-
-                if (--get<1>(it->second) == 0)    //-V516
-                {
-                    migrating_objects_.erase(it);
-                }
             }
-            else
+
+            // The last request removes the entry, unless waiting has failed
+            // while the migration is still in progress.
+            if (--get<1>(it->second) == 0 && !get<0>(it->second))    //-V516
             {
-                if (get<1>(it->second) == 0)
-                {
-                    migrating_objects_.erase(it);
-                }
+                migrating_objects_.erase(it);
             }
         }
     }
