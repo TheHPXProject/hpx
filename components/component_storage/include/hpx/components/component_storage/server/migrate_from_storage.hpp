@@ -273,7 +273,7 @@ namespace hpx::components::server {
         // the storage then (see step 1e above).
         try
         {
-            hpx::async<component_storage::migrate_from_here_action>(
+            hpx::async<component_storage::remove_data_action>(
                 storage, gid, stored.generation)
                 .get();
         }

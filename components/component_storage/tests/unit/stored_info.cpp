@@ -107,6 +107,9 @@ std::vector<hpx::naming::gid_type> stored_ids(
     HPX_TEST_EQ(info.type, hpx::components::get_component_type<test_server>());
     HPX_TEST(info.id_positions.has_value());
 
+    // the positions belong to these bytes
+    HPX_TEST_EQ(info.generation, stored.generation);
+
     std::vector<hpx::naming::gid_type> result;
     for (std::uint64_t const position : *info.id_positions)
     {
@@ -231,6 +234,54 @@ void test_created_in_storage(hpx::components::component_storage const& storage)
     HPX_TEST(stored_ids(storage.get_id(), object) == expected);
 }
 
+// Taking the data out of the storage returns the stored bytes and removes the
+// entry. The object can be re-created once the same bytes are stored again.
+void test_take_out(hpx::components::component_storage storage)
+{
+    hpx::id_type const object = hpx::new_<test_server>(
+        hpx::find_here(), std::string("taken"), std::vector<hpx::id_type>{})
+                                    .get();
+    hpx::components::migrate_to_storage<test_server>(object, storage.get_id())
+        .get();
+
+    auto const stored = hpx::async<storage_server::get_data_action>(
+        storage.get_id(), stripped(object))
+                            .get();
+    std::size_t const size = storage.size(hpx::launch::sync);
+
+    std::vector<char> const data =
+        storage.migrate_from_here(hpx::launch::sync, stripped(object));
+    HPX_TEST(data ==
+        std::vector<char>(
+            stored.data.data(), stored.data.data() + stored.data.size()));
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), size - 1);
+
+    // there is nothing left to take out
+    bool caught = false;
+    try
+    {
+        storage.migrate_from_here(hpx::launch::sync, stripped(object));
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::bad_parameter;
+    }
+    HPX_TEST(caught);
+
+    storage.migrate_to_here(hpx::launch::sync, data, object,
+        hpx::naming::address(hpx::find_here().get_gid(),
+            hpx::components::get_component_type<test_server>(), nullptr));
+
+    // data stored this way doesn't say where it holds ids
+    HPX_TEST(!hpx::async<storage_server::get_info_action>(
+        storage.get_id(), stripped(object))
+            .get()
+            .id_positions.has_value());
+
+    hpx::components::migrate_from_storage<test_server>(object).get();
+    HPX_TEST(get_ids_action()(object).empty());
+}
+
 int main()
 {
     test_replace();
@@ -243,6 +294,7 @@ int main()
         test_positions(storage, where);
         test_no_ids(storage);
         test_created_in_storage(storage);
+        test_take_out(storage);
     }
     return hpx::util::report_errors();
 }

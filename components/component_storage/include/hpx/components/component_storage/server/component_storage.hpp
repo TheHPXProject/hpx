@@ -47,20 +47,58 @@ namespace hpx::components::server {
         }
     };
 
-    // The serialized state of a component. Copies of the buffer share the
-    // bytes, which never change once they are stored.
-    using component_data = serialization::serialize_buffer<char>;
-
-    // Turns the given bytes into a buffer without copying them. The buffer's
-    // deleter holds the vector: moving a vector doesn't move its bytes, and
-    // they are freed with the deleter once nobody uses the buffer anymore.
-    inline component_data make_component_data(std::vector<char>&& data)
+    // The serialized state of a component. Copies share the bytes, also with
+    // the storage if it is on the same locality. So there is only read access
+    // to them: nobody can change the state of a stored component this way.
+    class component_data
     {
-        char* const begin = data.data();
-        std::size_t const size = data.size();
-        return component_data(begin, size, component_data::take,
-            [data = HPX_MOVE(data)](char*) noexcept {});
-    }
+        using buffer_type = serialization::serialize_buffer<char>;
+
+    public:
+        using value_type = char;
+
+        component_data() = default;
+
+        // Takes over the given bytes without copying them. The buffer's
+        // deleter holds the vector: moving a vector doesn't move its bytes,
+        // and they are freed with the deleter once nobody uses them anymore.
+        explicit component_data(std::vector<char>&& data)
+        {
+            char* const begin = data.data();
+            std::size_t const size = data.size();
+            bytes_ = buffer_type(begin, size, buffer_type::take,
+                [data = HPX_MOVE(data)](char*) noexcept {});
+        }
+
+        [[nodiscard]] char const* data() const noexcept
+        {
+            return bytes_.data();
+        }
+
+        [[nodiscard]] std::size_t size() const noexcept
+        {
+            return bytes_.size();
+        }
+
+        // needed for reading the bytes with an input_archive
+        [[nodiscard]] char const& operator[](std::size_t idx) const
+        {
+            return bytes_[idx];
+        }
+
+    private:
+        friend class hpx::serialization::access;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & bytes_;
+            // clang-format on
+        }
+
+        buffer_type bytes_;
+    };
 
     // The data stored for a component, see component_storage::get_data. The
     // generation tells this entry apart from a later one stored for the same id
@@ -84,6 +122,11 @@ namespace hpx::components::server {
         // serialization::detail::saved_gid_types. Not known for data that was
         // stored with migrate_to_here.
         std::optional<std::vector<std::uint64_t>> id_positions;
+
+        // The generation of the entry. The component may be re-created and
+        // stored again at any time: this describes the bytes returned by
+        // get_data only if both have the same generation.
+        std::uint64_t generation = 0;
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -143,15 +186,18 @@ namespace hpx::components::server {
         naming::gid_type migrate_to_here(
             std::vector<char> data, hpx::id_type, naming::address const&);
 
-        // Return the data stored for the given id and remove it, after the
-        // component was re-created from it. The storage gives back the credits
-        // of the data, which it has renewed before (see renew_credits). A
-        // non-zero generation removes the data only if it is still the entry
-        // of that generation (see get_data): the re-created component may have
-        // been stored here again meanwhile, and that entry has to stay. Returns
-        // nothing then.
-        std::vector<char> migrate_from_here(
-            naming::gid_type const&, std::uint64_t generation);
+        // Return the data stored for the given id and remove it. The storage
+        // gives back the credits of the data. If this fails, the data is still
+        // stored here.
+        std::vector<char> migrate_from_here(naming::gid_type const&);
+
+        // Remove the data stored for the given id, after the component was
+        // re-created from it. The storage gives back the credits of the data,
+        // which it has renewed before (see renew_credits). This removes only
+        // the entry of the given generation (see get_data): the re-created
+        // component may have been stored here again meanwhile, and that entry
+        // has to stay. Returns whether the entry was removed.
+        bool remove_data(naming::gid_type const&, std::uint64_t generation);
 
         // Delete a stored component without re-creating it. The references
         // owned by its data are given back. AGAS invokes this once there are
@@ -184,6 +230,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, store)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, remove_data)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_data)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, get_info)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, renew_credits)
@@ -196,13 +243,13 @@ namespace hpx::components::server {
             // lock without copying it.
             component_data data;
             std::vector<naming::gid_type> credits;    // owned by data
-            stored_info info;                         // describes data
+
+            // Describes data. The generation tells this entry apart from a
+            // later one for the same id.
+            stored_info info;
 
             // keeps this storage alive while the component is stored here
             hpx::id_type host;
-
-            // tells this entry apart from a later one for the same id
-            std::uint64_t generation = 0;
         };
 
         entry extract(naming::gid_type const& id, char const* function);
@@ -211,7 +258,7 @@ namespace hpx::components::server {
         std::map<naming::gid_type, entry> data_;
 
         // The generation of the entry stored last, guarded by mtx_. Starts
-        // with 1 for the first entry, 0 means 'any' (see migrate_from_here).
+        // with 1 for the first entry.
         std::uint64_t last_generation_ = 0;
     };
 }    // namespace hpx::components::server
@@ -227,6 +274,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::migrate_from_here_action,
     component_storage_migrate_component_from_here_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::remove_data_action,
+    component_storage_remove_data_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::get_data_action,
     component_storage_get_data_action)

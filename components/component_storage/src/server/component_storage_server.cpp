@@ -75,7 +75,7 @@ namespace hpx::components::server {
         entry replaced;
         {
             std::lock_guard<mutex_type> l(mtx_);
-            added.generation = ++last_generation_;
+            added.info.generation = ++last_generation_;
             entry& e = data_[gid];
             replaced = std::exchange(e, HPX_MOVE(added));
         }
@@ -130,8 +130,8 @@ namespace hpx::components::server {
     naming::gid_type component_storage::migrate_to_here(std::vector<char> data,
         hpx::id_type id, naming::address const& current_lva)
     {
-        return store(make_component_data(HPX_MOVE(data)), {}, std::nullopt, id,
-            current_lva);
+        return store(
+            component_data(HPX_MOVE(data)), {}, std::nullopt, id, current_lva);
     }
 
     // Any reference held by the returned entry is released by the caller, i.e.
@@ -155,25 +155,35 @@ namespace hpx::components::server {
     }
 
     std::vector<char> component_storage::migrate_from_here(
+        naming::gid_type const& id)
+    {
+        while (true)
+        {
+            // Copy the bytes before anything is removed: if this fails, the
+            // data is still stored here. This can't be done while holding the
+            // lock, and the bytes can't be moved out, as somebody else may
+            // share them.
+            stored_data const stored = get_data(id);
+            std::vector<char> result(
+                stored.data.data(), stored.data.data() + stored.data.size());
+
+            // This may delete the storage, so nothing may touch it afterwards.
+            if (remove_data(id, stored.generation))
+            {
+                return result;
+            }
+
+            // The component was stored here again meanwhile, or its data was
+            // removed (get_data throws then).
+        }
+    }
+
+    bool component_storage::remove_data(
         naming::gid_type const& id, std::uint64_t const generation)
     {
         entry e;
         {
-            std::unique_lock<mutex_type> l(mtx_);
-
-            auto const it = data_.find(naming::detail::get_stripped_gid(id));
-            if (it == data_.end())
-            {
-                if (generation != 0)
-                {
-                    return {};    // removed already, see below
-                }
-
-                l.unlock();
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "component_storage::migrate_from_here",
-                    "no component with the id {} is stored here", id);
-            }
+            std::lock_guard<mutex_type> l(mtx_);
 
             // The re-created component may have been stored here again
             // before the re-creation got here to remove its data (it is in
@@ -181,23 +191,21 @@ namespace hpx::components::server {
             // replaced the one the component was re-created from, and must
             // stay. Checked under the same lock as the removal, so that no
             // store can come in between.
-            if (generation != 0 && it->second.generation != generation)
+            auto const it = data_.find(naming::detail::get_stripped_gid(id));
+            if (it == data_.end() || it->second.info.generation != generation)
             {
-                return {};
+                return false;
             }
 
             e = HPX_MOVE(it->second);
             data_.erase(it);
         }
 
-        // The re-created component owns the credits of its managed ids, the
-        // storage renewed those of the data before (see renew_credits), and
-        // gives them back now. The entry's reference to this storage is
-        // released last, after the data has been copied. This may delete the
-        // storage, so nothing may touch it afterwards. The data can't be moved
-        // out, somebody else may still share it.
+        // The entry's reference to this storage is released last, when leaving
+        // this function. This may delete the storage, so nothing may touch it
+        // afterwards.
         return_credits(e.credits);
-        return std::vector<char>(e.data.data(), e.data.data() + e.data.size());
+        return true;
     }
 
     void component_storage::destroy_component(
@@ -267,7 +275,7 @@ namespace hpx::components::server {
                 "component_storage::get_data",
                 "no component with the id {} is stored here", id);
         }
-        return stored_data{it->second.data, it->second.generation};
+        return stored_data{it->second.data, it->second.info.generation};
     }
 
     stored_info component_storage::get_info(naming::gid_type const& id) const
