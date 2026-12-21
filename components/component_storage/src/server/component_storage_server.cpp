@@ -26,6 +26,16 @@ namespace hpx::components::server {
 
     component_storage::~component_storage()
     {
+        // After a migration to another locality, the new instance owns the
+        // credits of the data, and the references to the storage are released
+        // as usual: the storage lives on. A migrated instance stays pinned
+        // for good (see migration_support::mark_as_migrated and the deleter
+        // of get_ptr_for_migration).
+        if (this->pin_count() == ~0x0u)
+        {
+            return;
+        }
+
         for (auto& [gid, e] : data_)
         {
             return_credits(e.credits);
@@ -40,6 +50,88 @@ namespace hpx::components::server {
         for (auto& [gid, p] : pending_)
         {
             p.host.make_unmanaged();
+        }
+    }
+
+    void component_storage::on_migrated()
+    {
+        // The references to the old instance were left behind with it, or
+        // were moved here if it was on the same locality.
+        hpx::id_type const host = this->get_id();
+
+        std::lock_guard<mutex_type> l(mtx_);
+        for (auto& [gid, e] : data_)
+        {
+            e.host = host;
+        }
+        for (auto& [gid, p] : pending_)
+        {
+            p.host = host;
+        }
+    }
+
+    void component_storage::save_migrated(
+        serialization::output_archive& ar) const
+    {
+        // The bytes are shared, this doesn't copy them. Nothing can change
+        // while a migration serializes this storage, as its actions are held
+        // back, but AGAS may still delete a component (see destroy_component).
+        struct saved
+        {
+            naming::gid_type gid;
+            component_data data;
+            std::vector<naming::gid_type> credits;
+            stored_info info;
+        };
+        std::vector<saved> entries;
+        std::uint64_t last_generation = 0;
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+            if (restored_ || !pending_.empty())
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::save_migrated",
+                    "a component_storage can't be migrated while it holds "
+                    "restored components that aren't bound yet (see "
+                    "bind_restored)");
+            }
+
+            last_generation = last_generation_;
+            entries.reserve(data_.size());
+            for (auto const& [gid, e] : data_)
+            {
+                entries.push_back({gid, e.data, e.credits, e.info});
+            }
+        }
+
+        // The credits are written as plain gids: they are handed over to the
+        // new instance, nothing is split. See the destructor. The generations
+        // stay as they are: a component may be re-created from this storage
+        // while it migrates (see stored_info::generation).
+        ar << last_generation << static_cast<std::uint64_t>(entries.size());
+        for (saved const& e : entries)
+        {
+            ar << e.gid << e.data << e.credits << e.info;
+        }
+    }
+
+    void component_storage::load_migrated(serialization::input_archive& ar)
+    {
+        std::uint64_t last_generation = 0;
+        std::uint64_t size = 0;
+        ar >> last_generation >> size;
+
+        std::lock_guard<mutex_type> l(mtx_);
+        last_generation_ = last_generation;
+        for (std::uint64_t i = 0; i != size; ++i)
+        {
+            naming::gid_type gid;
+            entry e;
+            ar >> gid >> e.data >> e.credits >> e.info;
+
+            // the host is set once this instance has its id, see on_migrated
+            data_.emplace(gid, HPX_MOVE(e));
         }
     }
 

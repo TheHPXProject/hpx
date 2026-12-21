@@ -19,23 +19,27 @@ namespace hpx::traits {
 
     ///////////////////////////////////////////////////////////////////////////
     /// Whether instances of the given component type can be saved to a
-    /// checkpoint without knowing their type (see
-    /// hpx::components::checkpoint_support).
+    /// checkpoint without knowing their type: they are serialized like for a
+    /// migration, while their actions are held back, but go on living (see
+    /// hpx::components::server::save_component).
     ///
-    /// A component decides this with a static member function
-    /// supports_checkpoint(). Without one, all components that support
-    /// migration and that have a serialization function can be saved: a
-    /// migration needs the same.
+    /// This holds for all components that support migration and that have a
+    /// serialization function. A migratable component can opt out with a
+    /// static member function supports_checkpoint() that returns false.
     HPX_CXX_EXPORT template <typename Component, typename Enable = void>
     struct component_supports_checkpoint
     {
         static constexpr bool call() noexcept
         {
-            if constexpr (requires { Component::supports_checkpoint(); })
+            if constexpr (!component_supports_migration<Component>::call())
+            {
+                return false;
+            }
+            else if constexpr (requires { Component::supports_checkpoint(); })
             {
                 return Component::supports_checkpoint();
             }
-            else if constexpr (component_supports_migration<Component>::call())
+            else
             {
                 // Migratable components that are never migrated don't need a
                 // serialization function, such a type must still compile.
@@ -43,10 +47,6 @@ namespace hpx::traits {
                     has_serialize_adl_v<Component> ||
                     is_intrusive_polymorphic_v<Component> ||
                     is_nonintrusive_polymorphic_v<Component>;
-            }
-            else
-            {
-                return false;
             }
         }
     };

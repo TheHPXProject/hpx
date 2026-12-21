@@ -103,21 +103,16 @@ namespace hpx::components::server {
         set_restored(HPX_MOVE(restored));
     }
 
+    // The base classes aren't moved: this is a new instance, which gets its
+    // id from whoever creates it (a migration gives it the id of the old one).
     component_storage::component_storage(component_storage&& rhs)
     {
-        std::unique_lock<mutex_type> l(rhs.mtx_);
-        if (!rhs.data_.empty() || !rhs.pending_.empty())
-        {
-            l.unlock();
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "component_storage::component_storage",
-                "a component_storage that holds components bound to an id "
-                "can't be moved");
-        }
-
-        // Nobody refers to rhs: it was never bound to an id either, this
-        // instance gets one of its own.
+        std::lock_guard<mutex_type> l(rhs.mtx_);
+        data_ = std::exchange(rhs.data_, {});
         restored_ = std::exchange(rhs.restored_, std::nullopt);
+        restored_external_ = std::exchange(rhs.restored_external_, {});
+        pending_ = std::exchange(rhs.pending_, {});
+        last_generation_ = rhs.last_generation_;
     }
 
     void component_storage::set_restored(storage_checkpoint&& restored)

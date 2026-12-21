@@ -114,10 +114,9 @@ using update_action = node_server::update_action;
 HPX_REGISTER_ACTION_DECLARATION(update_action)
 HPX_REGISTER_ACTION(update_action)
 
-// Can't be migrated, but wants to be part of a checkpoint
-struct config_server
-  : hpx::components::checkpoint_support<
-        hpx::components::component_base<config_server>>
+// Can be serialized, but can't be migrated: it can't be saved either, its
+// actions could change it while it is serialized.
+struct config_server : hpx::components::component_base<config_server>
 {
     config_server() = default;
     explicit config_server(int value)
@@ -179,7 +178,8 @@ constexpr bool supports_checkpoint =
     hpx::traits::component_supports_checkpoint<T>::call();
 
 static_assert(supports_checkpoint<node_server>);
-static_assert(supports_checkpoint<config_server>);
+static_assert(!supports_checkpoint<config_server>);
+static_assert(!supports_checkpoint<hpx::components::server::component_storage>);
 static_assert(!supports_checkpoint<plain_server>);
 static_assert(!supports_checkpoint<no_serialize_server>);
 static_assert(!supports_checkpoint<opted_out_server>);
@@ -310,7 +310,7 @@ void test_save(hpx::id_type const& here, hpx::id_type const& there)
     {
         storage_checkpoint const c = take_checkpoint(storage);
         HPX_TEST_EQ(c.version, storage_checkpoint::current_version);
-        HPX_TEST_EQ(c.components.size(), std::size_t(7));
+        HPX_TEST_EQ(c.components.size(), std::size_t(6));
 
         check(c, a, "stored-a",
             {b, direct, other, config, plain, no_serialize, here});
@@ -320,22 +320,11 @@ void test_save(hpx::id_type const& here, hpx::id_type const& there)
         check(c, indirect, "indirect", {cycle});
         check(c, cycle, "cycle", {direct, cycle});
         HPX_TEST(find(c, unrelated) == nullptr);
-
-        saved_component const* s = find(c, config);
-        HPX_TEST(s != nullptr);
-        if (s != nullptr)
-        {
-            HPX_TEST(s->type_name.find("config_server") != std::string::npos);
-
-            hpx::serialization::input_archive ar(s->data, s->data.size());
-            std::shared_ptr<config_server> p;
-            ar >> p;
-            HPX_TEST_EQ(p->value_, 42);
-        }
+        HPX_TEST(find(c, config) == nullptr);
 
         // Everything else is reported
-        HPX_TEST_EQ(c.external.size(), std::size_t(here == there ? 3 : 4));
-        for (hpx::id_type const& id : {plain, no_serialize})
+        HPX_TEST_EQ(c.external.size(), std::size_t(here == there ? 4 : 5));
+        for (hpx::id_type const& id : {config, plain, no_serialize})
         {
             external_reference const* e = find_external(c, id);
             HPX_TEST(e != nullptr);

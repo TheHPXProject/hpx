@@ -147,28 +147,19 @@ namespace hpx::components {
         // locality, using the serialization function of the component. The
         // component isn't changed and goes on living.
         //
-        // Actions of a migratable component don't run while it is serialized.
-        // Must not be called from one of them, as this waits for all running
-        // actions. Other components have to make sure themselves that their
-        // serialization function can run together with their actions (see
-        // checkpoint_support).
+        // The component has to be migratable: its actions don't run while it
+        // is serialized. Must not be called from one of them, as this waits
+        // for all running actions.
         //
         // This is registered for all types that can be saved to a checkpoint,
-        // see components::saver.
+        // see components::saver and traits::component_supports_checkpoint.
         HPX_CXX_EXPORT template <typename Component>
         serialized_component save_component(hpx::id_type const& id)
         {
-            if constexpr (traits::component_supports_migration<
-                              Component>::call())
-            {
-                return components::detail::save_migratable_component<Component>(
-                    id);
-            }
-            else
-            {
-                return components::detail::serialize_component(
-                    hpx::get_ptr<Component>(id).get());
-            }
+            static_assert(
+                traits::component_supports_migration<Component>::call(),
+                "only migratable components can be saved this way");
+            return components::detail::save_migratable_component<Component>(id);
         }
     }    // namespace server
 }    // namespace hpx::components

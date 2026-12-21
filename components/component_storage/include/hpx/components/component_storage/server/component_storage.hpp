@@ -10,6 +10,7 @@
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -151,8 +152,9 @@ namespace hpx::components::server {
 
     ///////////////////////////////////////////////////////////////////////////
     // Holds the serialized state of components. All of it is kept on the
-    // locality this storage was created on, so it doesn't depend on any other
-    // locality.
+    // locality the storage lives on, so it doesn't depend on any other
+    // locality. A storage is migratable itself: it can be moved to another
+    // locality with all it holds, the stored components stay bound to it.
     //
     // For AGAS, a storage takes the place of a locality: a stored component is
     // bound to the storage (see component_host). It lives as long as there are
@@ -171,12 +173,13 @@ namespace hpx::components::server {
     // The host has to be the first base class, see component_host.
     class HPX_MIGRATE_TO_STORAGE_EXPORT component_storage
       : public component_host
-      , public component_base<component_storage>
+      , public migration_support<component_base<component_storage>>
     {
         using mutex_type = hpx::spinlock;
+        using base_type = migration_support<component_base<component_storage>>;
 
     public:
-        using wrapping_type = component_base<component_storage>::wrapping_type;
+        using wrapping_type = base_type::wrapping_type;
         using type_holder = component_storage;
         using base_type_holder = component_host;
 
@@ -186,10 +189,9 @@ namespace hpx::components::server {
         // but none of them is bound to an id yet, see bind_restored.
         explicit component_storage(storage_checkpoint restored);
 
-        // hpx::util::restore_checkpoint re-creates a storage this way: it
-        // de-serializes the checkpoint into a temporary instance first. Only
-        // such an instance can be moved, it holds nothing that is bound to an
-        // id.
+        // A migration and hpx::util::restore_checkpoint create the new
+        // instance this way, from a temporary one they have de-serialized (or
+        // from the old instance, for a migration on the same locality).
         component_storage(component_storage&& rhs);
 
         component_storage(component_storage const&) = delete;
@@ -197,8 +199,42 @@ namespace hpx::components::server {
         component_storage& operator=(component_storage&&) = delete;
 
         // Gives back the references held by the data still stored here. This
-        // only happens at shutdown, as stored components keep it alive.
+        // only happens at shutdown, as stored components keep it alive, or
+        // after a migration: then the new instance owns them.
         ~component_storage();
+
+        // A storage is saved with a checkpoint of its own (see
+        // take_checkpoint), not as a part of the checkpoint of another one:
+        // the ids in the data of its entries aren't found by saving it like
+        // any other component.
+        static constexpr bool supports_checkpoint() noexcept
+        {
+            return false;
+        }
+
+        // After a migration: the stored components keep the new instance
+        // alive (see entry::host).
+        void on_migrated();
+
+        // Both bases have these: AGAS calls the storage as a component_host
+        // (see component_host::pin), it is pinned as a migratable component.
+        // The hooks of the actions are those of a migratable component, too.
+        bool pin() override
+        {
+            return base_type::pin();
+        }
+        bool unpin() override
+        {
+            return base_type::unpin();
+        }
+        [[nodiscard]] std::uint32_t pin_count() const override
+        {
+            return base_type::pin_count();
+        }
+        using base_type::decorate_action;
+        using base_type::decorates_action;
+        using base_type::supports_migration;
+        using base_type::was_object_migrated;
 
         // Store the given data and make the id refer to this storage. This is
         // the last step of the migration of a component to this storage. The
@@ -260,23 +296,43 @@ namespace hpx::components::server {
         // change them meanwhile.
         storage_checkpoint take_checkpoint() const;
 
-        // Used by hpx::util::save_checkpoint, which has to run on the locality
-        // of this storage, and by hpx::util::restore_checkpoint. A restored
-        // storage holds the saved components, but they don't have ids yet,
-        // see bind_restored.
+        // A checkpoint and a migration save different things. For
+        // hpx::util::save_checkpoint (which has to run on the locality of this
+        // storage) and hpx::util::restore_checkpoint, it is what
+        // take_checkpoint returns: no credits, but also the components the
+        // stored ones refer to. A restored storage holds the saved components
+        // without ids, see bind_restored. For a migration, it is everything
+        // this storage holds, as it is, with the credits.
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
+            bool const checkpoint =
+                ar.template try_get_extra_data<util::checkpointing_tag>() !=
+                nullptr;
             if constexpr (std::is_same_v<Archive,
                               serialization::output_archive>)
             {
-                ar << take_checkpoint();
+                if (checkpoint)
+                {
+                    ar << take_checkpoint();
+                }
+                else
+                {
+                    save_migrated(ar);
+                }
             }
             else
             {
-                storage_checkpoint restored;
-                ar >> restored;
-                set_restored(HPX_MOVE(restored));
+                if (checkpoint)
+                {
+                    storage_checkpoint restored;
+                    ar >> restored;
+                    set_restored(HPX_MOVE(restored));
+                }
+                else
+                {
+                    load_migrated(ar);
+                }
             }
         }
 
@@ -364,6 +420,10 @@ namespace hpx::components::server {
         entry extract(naming::gid_type const& id, char const* function);
 
         void set_restored(storage_checkpoint&& restored);
+
+        // the state of this storage, for a migration
+        void save_migrated(serialization::output_archive& ar) const;
+        void load_migrated(serialization::input_archive& ar);
 
         mutable mutex_type mtx_;
         std::map<naming::gid_type, entry> data_;
