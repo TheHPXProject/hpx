@@ -152,13 +152,13 @@ namespace hpx::resource::detail {
     [[noreturn]] static void throw_runtime_error(
         std::string const& func, std::string const& message)
     {
-        HPX_THROW_EXCEPTION(hpx::error::invalid_status, func, message);
+        HPX_THROW_EXCEPTION(hpx::error::invalid_status, func, "{}", message);
     }
 
     [[noreturn]] static void throw_invalid_argument(
         std::string const& func, std::string const& message)
     {
-        HPX_THROW_EXCEPTION(hpx::error::bad_parameter, func, message);
+        HPX_THROW_EXCEPTION(hpx::error::bad_parameter, func, "{}", message);
     }
 
     ///////////////////////////////////////////////////////////////////////////

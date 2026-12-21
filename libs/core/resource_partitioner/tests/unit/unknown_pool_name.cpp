@@ -15,6 +15,10 @@
 
 #include <string>
 
+// the braces check that the name is put into the message as it is and not
+// used as a format string
+constexpr char const* misspelled = "custm{}";
+
 template <typename F>
 void test_unknown_pool(F&& f)
 {
@@ -29,7 +33,8 @@ void test_unknown_pool(F&& f)
         HPX_TEST_EQ(e.get_error(), hpx::error::bad_parameter);
 
         std::string const what = e.what();
-        HPX_TEST_NEQ(what.find("named 'custm'"), std::string::npos);
+        HPX_TEST_NEQ(what.find(std::string("named '") + misspelled + "'"),
+            std::string::npos);
         HPX_TEST_NEQ(what.find("(existing pools: 'default', 'custom')"),
             std::string::npos);
     }
@@ -39,11 +44,11 @@ void test_unknown_pool(F&& f)
 int hpx_main()
 {
     // the partitioner
-    test_unknown_pool([] { hpx::resource::get_pool_index("custm"); });
-    test_unknown_pool([] { hpx::resource::get_num_threads("custm"); });
+    test_unknown_pool([] { hpx::resource::get_pool_index(misspelled); });
+    test_unknown_pool([] { hpx::resource::get_num_threads(misspelled); });
 
     // the thread manager
-    test_unknown_pool([] { hpx::resource::get_thread_pool("custm"); });
+    test_unknown_pool([] { hpx::resource::get_thread_pool(misspelled); });
 
     return hpx::local::finalize();
 }
@@ -57,7 +62,7 @@ int main(int argc, char* argv[])
             "custom", hpx::resource::scheduling_policy::local_priority_fifo);
 
         hpx::resource::pu const& p = rp.numa_domains()[0].cores()[0].pus()[0];
-        test_unknown_pool([&] { rp.add_resource(p, "custm"); });
+        test_unknown_pool([&] { rp.add_resource(p, misspelled); });
         rp.add_resource(p, "custom");
     };
 
