@@ -330,6 +330,18 @@ namespace hpx { namespace performance_counters { namespace papi {
                 label = hpx::util::format(
                     "{}#{}", cpe.instancename_, cpe.instanceindex_);
             }
+            if (cpe.parentinstancename_ == "locality" &&
+                cpe.parentinstanceindex_ >= 0)
+            {
+                auto prefixed_label = hpx::util::format(
+                    "locality#{}/{}", cpe.parentinstanceindex_, label);
+                auto const index = tm.get_thread_index(prefixed_label);
+                if (index != tm.invalid_index)
+                {
+                    label = HPX_MOVE(prefixed_label);
+                    return index;
+                }
+            }
             return tm.get_thread_index(label);
         }
 
