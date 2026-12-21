@@ -22,11 +22,16 @@ set(tests
     registry_snapshot
 )
 
-# discovery_init_liveness, discovery_policy and registry_name_repair need a
-# second locality, which a build without networking can't run
+# these tests need a second locality, which a build without networking can't run
 if(HPX_WITH_NETWORKING)
-  list(APPEND tests discovery_init_liveness discovery_policy
-       register_fenced_action registry_name_repair
+  list(
+    APPEND
+    tests
+    discovery_init_liveness
+    discovery_policy
+    migrate_component_fenced_rejoin
+    register_fenced_action
+    registry_name_repair
   )
 endif()
 
@@ -114,6 +119,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
   set(failure_detection_stuck_probe_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
+
+  # launches itself as a worker locality which it kills while that locality
+  # migrates an object
+  list(APPEND tests migrate_component_fenced_source)
+
+  # cmake-format: off
+  set(migrate_component_fenced_source_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 2
+      TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(migrate_component_fenced_source_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
 endif()
 
 set(discover_and_join_PARAMETERS LOCALITIES 2)
@@ -143,6 +164,8 @@ set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 set(finalize_refuses_observers_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+set(migrate_component_fenced_rejoin_PARAMETERS LOCALITIES 2)
 
 set(register_fenced_action_PARAMETERS LOCALITIES 2)
 

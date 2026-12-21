@@ -77,6 +77,7 @@ namespace hpx::actions {
         primary_namespace_begin_migration_action_id,
         primary_namespace_bind_gid_action_id,
         primary_namespace_colocate_action_id,
+        primary_namespace_commit_migration_action_id,
         primary_namespace_decrement_credit_action_id,
         primary_namespace_end_migration_action_id,
         primary_namespace_increment_credit_action_id,
