@@ -44,27 +44,22 @@ namespace hpx::parallel::detail {
 
     // The integer types the backend puts into packs. SVE has packs of the
     // fixed width integers only (not of char, long long, char8_t, ...), and
-    // so has EVE on SVE (its stores pass the pointer to intrinsics that take
-    // pointers to the fixed width integers: long long* doesn't convert to
-    // the long* of std::int64_t on 64-bit Linux). Otherwise, EVE loads plain
-    // char only on x86 (elsewhere its loads pass a char* to intrinsics that
-    // take std::int8_t* or std::uint8_t*).
+    // so has EVE outside of x86 (on SVE and NEON alike): its loads and
+    // stores pass the pointer to intrinsics that take pointers to the fixed
+    // width integers, and neither char* nor long long* converts to those
+    // (std::int64_t is long on 64-bit Linux).
     template <typename T>
     inline constexpr bool datapar_merge_value_type_v =
 #if defined(HPX_HAVE_DATAPAR_SVE) ||                                           \
-    (defined(HPX_HAVE_DATAPAR_EVE) && defined(__ARM_FEATURE_SVE))
+    (defined(HPX_HAVE_DATAPAR_EVE) &&                                          \
+        !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||       \
+            defined(_M_IX86)))
         std::is_same_v<T, std::int8_t> || std::is_same_v<T, std::uint8_t> ||
         std::is_same_v<T, std::int16_t> || std::is_same_v<T, std::uint16_t> ||
         std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::uint32_t> ||
         std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint64_t>;
 #else
-        std::is_integral_v<T> && !std::is_same_v<T, bool>
-#if defined(HPX_HAVE_DATAPAR_EVE) &&                                           \
-    !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||           \
-        defined(_M_IX86))
-        && !std::is_same_v<T, char>
-#endif
-        ;
+        std::is_integral_v<T> && !std::is_same_v<T, bool>;
 #endif
 
     // Whether the vector kernel merges these ranges. It needs contiguous
