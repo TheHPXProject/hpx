@@ -1536,6 +1536,37 @@ namespace hpx::parallel {
                 // (each job copies its step, f4 keeps the flags alive)
                 bool* const flags = flags_owner.get();
 
+                // The parts of inputs that aren't random access carry the
+                // position of their flags along: finding it from first would
+                // walk the input from its beginning for each part.
+                constexpr bool carries_flags =
+                    !calls_twice && !std::random_access_iterator<FwdIter1>;
+                using part_iterator = std::conditional_t<carries_flags,
+                    hpx::util::zip_iterator<FwdIter1, bool*>, FwdIter1>;
+                auto const input_of = [](part_iterator const& part) {
+                    if constexpr (carries_flags)
+                    {
+                        return hpx::get<0>(part.get_iterator_tuple());
+                    }
+                    else
+                    {
+                        return part;
+                    }
+                };
+                auto const flags_of = [first, flags](
+                                          part_iterator const& part) -> bool* {
+                    if constexpr (carries_flags)
+                    {
+                        HPX_UNUSED(first);
+                        HPX_UNUSED(flags);
+                        return hpx::get<1>(part.get_iterator_tuple());
+                    }
+                    else
+                    {
+                        return flags + std::distance(first, part);
+                    }
+                };
+
                 // copies a part to its place in the outputs, returns the
                 // number of elements copied to dest_true
                 auto const copy_part =
@@ -1549,10 +1580,12 @@ namespace hpx::parallel {
                         std::distance(part_true, hpx::get<1>(result)));
                 };
 
-                auto f1 = [first, dest_true, dest_false, flags, copy_part, pred,
-                              proj](FwdIter1 part_begin, std::size_t part_size,
+                auto f1 = [first, dest_true, dest_false, copy_part, input_of,
+                              flags_of, pred, proj](part_iterator const& part,
+                              std::size_t part_size,
                               auto const&... start) mutable
                     -> output_iterator_offset {
+                    FwdIter1 const part_begin = input_of(part);
                     std::size_t true_count = 0;
                     // with a start value (a loop of a single chunk, see
                     // scan_partitioner) the elements are copied to their
@@ -1560,7 +1593,7 @@ namespace hpx::parallel {
                     if constexpr (sizeof...(start) != 0)
                     {
                         HPX_UNUSED(first);
-                        HPX_UNUSED(flags);
+                        HPX_UNUSED(flags_of);
                         output_iterator_offset const offset(start...);
                         true_count = copy_part(part_begin, part_size,
                             std::next(dest_true, offset.first),
@@ -1573,7 +1606,7 @@ namespace hpx::parallel {
                         HPX_UNUSED(first);
                         HPX_UNUSED(dest_true);
                         HPX_UNUSED(dest_false);
-                        HPX_UNUSED(flags);
+                        HPX_UNUSED(flags_of);
                         HPX_UNUSED(copy_part);
                         true_count = sequential_partition_copy<policy_type>(
                             part_begin, part_size, pred, proj);
@@ -1587,9 +1620,7 @@ namespace hpx::parallel {
                     else
                     {
                         true_count = sequential_partition_copy<policy_type>(
-                            part_begin, part_size,
-                            flags + std::distance(first, part_begin), pred,
-                            proj);
+                            part_begin, part_size, flags_of(part), pred, proj);
                     }
                     return output_iterator_offset(
                         true_count, part_size - true_count);
@@ -1603,17 +1634,18 @@ namespace hpx::parallel {
                 };
 
                 auto f3 =
-                    [first, dest_true, dest_false, flags,
+                    [first, dest_true, dest_false, input_of, flags_of,
                         pred = HPX_FORWARD(Pred, pred),
-                        proj = HPX_FORWARD(Proj, proj)](FwdIter1 part_begin,
-                        std::size_t part_size,
+                        proj = HPX_FORWARD(Proj, proj)](
+                        part_iterator const& part, std::size_t part_size,
                         output_iterator_offset const& offset) mutable -> void {
+                    FwdIter1 const part_begin = input_of(part);
                     std::advance(dest_true, offset.first);
                     std::advance(dest_false, offset.second);
                     if constexpr (calls_twice)
                     {
                         HPX_UNUSED(first);
-                        HPX_UNUSED(flags);
+                        HPX_UNUSED(flags_of);
                         sequential_partition_copy<policy_type>(part_begin,
                             std::next(part_begin, part_size), dest_true,
                             dest_false, pred, proj);
@@ -1626,8 +1658,7 @@ namespace hpx::parallel {
                         {
                             return;    // copied in step 1
                         }
-                        bool const* flag =
-                            flags + std::distance(first, part_begin);
+                        bool const* flag = flags_of(part);
                         partition_copy_n(part_begin, part_size, dest_true,
                             dest_false,
                             [flag](std::size_t const i, auto const&) {
@@ -1647,8 +1678,19 @@ namespace hpx::parallel {
                     return hpx::make_tuple(last_iter, dest_true, dest_false);
                 };
 
+                part_iterator part_first = [&] {
+                    if constexpr (carries_flags)
+                    {
+                        return part_iterator(first, flags);
+                    }
+                    else
+                    {
+                        return first;
+                    }
+                }();
+
                 return scan_partitioner_type::call(
-                    HPX_FORWARD(ExPolicy, policy), first, count, init,
+                    HPX_FORWARD(ExPolicy, policy), part_first, count, init,
                     // step 1 performs first part of scan algorithm
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size1),
                     // step 2 propagates the partition results from left

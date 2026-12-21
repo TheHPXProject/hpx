@@ -393,6 +393,19 @@ void test_reference_outputs()
     });
 }
 
+// inputs that aren't random access, with a predicate that is called once
+// (the parts carry their flags along) and one that is called twice
+void test_list()
+{
+    std::vector<int> const keys = make_values<int>(10007);
+    std::list<int> const values(keys.begin(), keys.end());
+    with_policies([&](auto const& policy) {
+        test_call<int>(
+            policy, values, [](int const value) { return value < 3; });
+        test_call<int>(policy, values, hpx::bind_back(std::less<>(), 3));
+    });
+}
+
 // a predicate result that converts to bool only explicitly
 struct explicit_bool
 {
@@ -511,6 +524,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_rare<double>();
     test_calls();
     test_reference_outputs();
+    test_list();
     test_explicit_bool();
     test_not_assignable();
     test_marked_for_elements();

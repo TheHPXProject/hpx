@@ -69,8 +69,8 @@ namespace hpx::parallel::detail {
 
     // Whether partition_copy copies the elements of a range of Iter to OutIter1
     // and OutIter2 in blocks (see below): small elements that are contiguous
-    // and can be copied through buffers without side effects, to outputs that
-    // take their values.
+    // and can be copied through buffers without side effects (trivially), to
+    // outputs that take their values.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename OutIter1,
         typename OutIter2>
     constexpr bool partition_copy_in_blocks() noexcept
@@ -83,7 +83,7 @@ namespace hpx::parallel::detail {
                        std::remove_reference_t<std::iter_reference_t<Iter>>> &&
                 std::is_trivially_copyable_v<value_type> &&
                 std::is_trivially_default_constructible_v<value_type> &&
-                std::is_copy_assignable_v<value_type> &&
+                std::is_trivially_copy_assignable_v<value_type> &&
                 sizeof(value_type) <= 16 &&
                 partition_copy_output_takes_values<value_type, OutIter1>() &&
                 partition_copy_output_takes_values<value_type, OutIter2>();
@@ -114,8 +114,11 @@ namespace hpx::parallel::detail {
         for (std::size_t i = 0; i != count; ++i)
         {
             bool const result = is_true(i, first[i]);
-            buffer_true[true_count] = first[i];
-            buffer_false[i - true_count] = first[i];
+            // (assigned from a const reference: the trivial copy assignment,
+            // not an assignment template a mutable reference might select)
+            value_type const& value = first[i];
+            buffer_true[true_count] = value;
+            buffer_false[i - true_count] = value;
             true_count += result;
         }
         auto const* const trues = buffer_true.data();
