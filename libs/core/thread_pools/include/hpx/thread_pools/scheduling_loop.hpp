@@ -309,6 +309,7 @@ namespace hpx::threads::detail {
                 policies::scheduler_mode::do_background_work, num_thread) &&
             num_thread < params.max_background_threads_ &&
             !params.background_.empty();
+        scheduler.set_has_background_work(num_thread, do_background_work);
 
         if (do_background_work)
         {

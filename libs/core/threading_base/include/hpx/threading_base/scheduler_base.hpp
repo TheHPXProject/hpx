@@ -342,7 +342,35 @@ namespace hpx::threads::policies {
             {
                 count.store(0, std::memory_order_relaxed);
             }
+
+            // A worker that kept the sentinel role while it polled
+            // background work gives it up once it has work again.
+            auto& sentinel_worker = sentinel_.data_.worker;
+            if (sentinel_worker.load(std::memory_order_relaxed) ==
+                num_thread + 1)
+            {
+                sentinel_worker.store(0, std::memory_order_relaxed);
+            }
 #endif
+        }
+
+        /// Called by a worker before it enters its scheduling loop: whether
+        /// this worker has background work to run when it is idle (see
+        /// scheduling_callbacks::background_). A worker with background work
+        /// returns to its scheduling loop instead of spinning through a
+        /// backoff period, so that the background work (the parcelports)
+        /// runs during the idle period.
+        void set_has_background_work(
+            std::size_t num_thread, bool enabled) noexcept
+        {
+            background_work_[num_thread] = enabled ? 1 : 0;
+        }
+
+        /// Whether the given worker has background work to run when idle.
+        [[nodiscard]] bool has_background_work(
+            std::size_t num_thread) const noexcept
+        {
+            return background_work_[num_thread] != 0;
         }
 
         /// This function gets called by the thread-manager whenever new work
@@ -849,6 +877,11 @@ namespace hpx::threads::policies {
         threads::thread_pool_base* parent_pool_;
 
         std::atomic<std::int64_t> background_thread_count_;
+
+        // whether a worker runs background work when idle (see
+        // set_has_background_work), one entry per worker, written by the
+        // worker before it enters its scheduling loop
+        std::vector<unsigned char> background_work_;
 
         // see leave_scheduling_loop and begin_outside_creation: the workers
         // in the scheduling loop in the low 32 bits, the creations from
