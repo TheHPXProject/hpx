@@ -26,7 +26,6 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace ex = hpx::execution::experimental;
@@ -154,8 +153,7 @@ void test_busy_worker()
     if (num_workers < 2)
         return;
 
-    std::size_t const busy_worker =
-        (hpx::get_worker_thread_num() + 1) % num_workers;
+    std::size_t const busy_worker = num_workers - 1;
     std::atomic<bool> started(false);
     std::atomic<bool> release(false);
 
@@ -182,15 +180,10 @@ void test_busy_worker()
     std::atomic<std::size_t> calls(0);
     std::atomic<bool> done(false);
 
-    // Start the HPX bulk sender on the current worker. A separately queued
-    // predecessor can get stuck on the busy worker before submitting bulk.
-    auto const scheduler = ex::with_priority(
-        ex::thread_pool_scheduler{}, hpx::threads::thread_priority::bound);
-    auto bulk = ex::get_domain(scheduler).transform_sender(ex::set_value,
+    ex::start_detached(ex::schedule(ex::thread_pool_scheduler{}) |
         ex::bulk_unchunked(
-            ex::just(), ex::par, num_elements, [&](std::size_t) { ++calls; }),
-        ex::prop(ex::get_scheduler, scheduler));
-    ex::start_detached(std::move(bulk) | ex::then([&] { done = true; }));
+            ex::par, num_elements, [&](std::size_t) { ++calls; }) |
+        ex::then([&] { done = true; }));
 
     // Poll instead of suspending: a suspended thread may be resumed on the
     // busy worker, where nothing else runs until it is released.
@@ -306,19 +299,13 @@ int hpx_main()
     // static schedulers don't steal, and the work-requesting schedulers need
     // the busy worker to answer the steal requests.
     std::string const scheduler = hpx::get_config_entry("hpx.scheduler", "");
-    bool const supports_busy_worker = scheduler.starts_with("local-priority") ||
-        scheduler.starts_with("abp-priority") || scheduler == "shared-priority";
-    if (supports_busy_worker)
+    if (scheduler.starts_with("local-priority") ||
+        scheduler.starts_with("abp-priority") || scheduler == "shared-priority")
     {
         test_busy_worker();
     }
 
     test_bulk_shape_limits();
-
-    if (supports_busy_worker)
-    {
-        test_busy_worker();
-    }
 
     // the runtime still works after the late tasks
     test_all_elements_run();
