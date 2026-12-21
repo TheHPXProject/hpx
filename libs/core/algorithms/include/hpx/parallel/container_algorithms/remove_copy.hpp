@@ -741,7 +741,9 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 first, last, dest,
-                [value](auto const& a) -> bool { return a == value; },
+                [value](auto&& a) -> bool {
+                    return HPX_FORWARD(decltype(a), a) == value;
+                },
                 HPX_MOVE(proj));
         }
 
@@ -762,7 +764,9 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(Rng, rng), dest,
-                [value](auto const& a) -> bool { return a == value; },
+                [value](auto&& a) -> bool {
+                    return HPX_FORWARD(decltype(a), a) == value;
+                },
                 HPX_MOVE(proj));
         }
 
@@ -787,7 +791,9 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                [value](auto const& a) -> bool { return a == value; },
+                [value](auto&& a) -> bool {
+                    return HPX_FORWARD(decltype(a), a) == value;
+                },
                 HPX_MOVE(proj));
         }
 
@@ -810,7 +816,9 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(Rng, rng), dest,
-                [value](auto const& a) -> bool { return a == value; },
+                [value](auto&& a) -> bool {
+                    return HPX_FORWARD(decltype(a), a) == value;
+                },
                 HPX_MOVE(proj));
         }
 
