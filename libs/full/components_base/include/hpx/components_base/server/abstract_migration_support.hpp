@@ -70,6 +70,12 @@ namespace hpx::components {
         virtual std::pair<bool, components::pinned_ptr> was_object_migrated_v(
             hpx::naming::gid_type const& id, naming::address_type lva) = 0;
 
+        // see migration_support::was_migrated
+        [[nodiscard]] bool was_migrated() const
+        {
+            return pin_count() == ~0x0u;
+        }
+
         static std::pair<bool, components::pinned_ptr> was_object_migrated(
             hpx::naming::gid_type const& id, naming::address_type lva)
         {
@@ -177,6 +183,9 @@ namespace hpx::components {
         {
             return this->base_type::pin_count();
         }
+
+        // Both bases have this one
+        using base_type::was_migrated;
 
         bool pin() override
         {

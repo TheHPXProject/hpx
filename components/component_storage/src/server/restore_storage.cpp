@@ -113,6 +113,7 @@ namespace hpx::components::server {
         restored_external_ = std::exchange(rhs.restored_external_, {});
         pending_ = std::exchange(rhs.pending_, {});
         last_generation_ = rhs.last_generation_;
+        owns_credits_ = std::exchange(rhs.owns_credits_, true);
     }
 
     void component_storage::set_restored(storage_checkpoint&& restored)

@@ -28,10 +28,12 @@ namespace hpx::components::server {
     {
         // After a migration to another locality, the new instance owns the
         // credits of the data, and the references to the storage are released
-        // as usual: the storage lives on. A migrated instance stays pinned
-        // for good (see migration_support::mark_as_migrated and the deleter
-        // of get_ptr_for_migration).
-        if (this->pin_count() == ~0x0u)
+        // as usual: the storage lives on. The same holds if a migration fails:
+        // a new instance that is discarded is marked as migrated as well (see
+        // runtime_support's discard_uncommitted_migration). One that hasn't
+        // got to on_migrated doesn't own the credits yet, the old instance
+        // goes on with them.
+        if (this->was_migrated() || !owns_credits_)
         {
             return;
         }
@@ -60,6 +62,11 @@ namespace hpx::components::server {
         hpx::id_type const host = this->get_id();
 
         std::lock_guard<mutex_type> l(mtx_);
+
+        // From now on, the credits are given back by this instance, unless the
+        // migration fails: then it is marked as migrated before it is
+        // destroyed, see the destructor.
+        owns_credits_ = true;
         for (auto& [gid, e] : data_)
         {
             e.host = host;
@@ -124,6 +131,10 @@ namespace hpx::components::server {
 
         std::lock_guard<mutex_type> l(mtx_);
         last_generation_ = last_generation;
+
+        // The credits read below are still owned by the instance this one is
+        // migrated from, see on_migrated. Set first: reading may throw.
+        owns_credits_ = false;
         for (std::uint64_t i = 0; i != size; ++i)
         {
             naming::gid_type gid;

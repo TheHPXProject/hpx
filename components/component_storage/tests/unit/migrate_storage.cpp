@@ -6,7 +6,8 @@
 
 // Verify that a component storage can be migrated with the components stored
 // in it: they stay bound to it, can be re-created from it afterwards, and the
-// components they refer to stay alive.
+// components they refer to stay alive. A migration that fails before it is
+// committed leaves the storage as it was.
 
 #include <hpx/config.hpp>
 
@@ -14,6 +15,8 @@
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/component_storage.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
@@ -208,12 +211,77 @@ void test_migrate(hpx::id_type const& here, hpx::id_type const& there)
     check(a, b, living);
 }
 
+// The migration fails after the target locality has created the new instance
+// of the storage, right before it is committed (see
+// hpx::components::testing::set_migration_commit_hook). The new instance is
+// discarded, the old one goes on with the stored components and the credits
+// of their data: none of them may be given back twice, AGAS would find a
+// negative reference count.
+void test_rolled_back(hpx::id_type const& here, hpx::id_type const& there)
+{
+    component_storage const storage(here);
+
+    hpx::id_type const a = make_node(here, "a");
+    hpx::id_type const b = make_node(there, "b");
+    {
+        hpx::id_type const living = make_node(there, "living");
+        refer_to_action()(a, std::vector<hpx::id_type>{b, living});
+    }
+    refer_to_action()(b, std::vector<hpx::id_type>{a});
+
+    store(a, storage);
+    store(b, storage);
+
+    // The hook runs on the locality the storage is migrated from, i.e. here
+    hpx::id_type const id = storage.get_id();
+    hpx::components::testing::set_migration_commit_hook(
+        [id](hpx::id_type const& migrated) {
+            if (migrated == id)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_request, "test_rolled_back",
+                    "the migration fails before it is committed");
+            }
+        });
+
+    bool caught_exception = false;
+    try
+    {
+        hpx::components::migrate<storage_server>(id, there).get();
+    }
+    catch (hpx::exception const&)
+    {
+        caught_exception = true;
+    }
+    HPX_TEST(caught_exception);
+
+    hpx::components::testing::set_migration_commit_hook({});
+
+    // Nothing has changed
+    HPX_TEST_EQ(hpx::get_colocation_id(hpx::launch::sync, id), here);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(2));
+
+    // and the storage can still be migrated
+    migrate(storage, there);
+    migrate(storage, here);
+
+    recreate(a);
+    recreate(b);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
+    check(a, b, refs_action()(a).at(1));
+}
+
 int main()
 {
     hpx::id_type const here = hpx::find_here();
     for (hpx::id_type const& there : hpx::find_all_localities())
     {
         test_migrate(here, there);
+
+        // A migration to the same locality does nothing, it can't fail
+        if (there != here)
+        {
+            test_rolled_back(here, there);
+        }
     }
     return hpx::util::report_errors();
 }

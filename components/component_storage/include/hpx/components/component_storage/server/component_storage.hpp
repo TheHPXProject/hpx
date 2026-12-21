@@ -437,6 +437,12 @@ namespace hpx::components::server {
         // The generation of the entry stored last, guarded by mtx_. Starts
         // with 1 for the first entry.
         std::uint64_t last_generation_ = 0;
+
+        // Whether the credits in data_ belong to this instance. Not yet for
+        // one that a migration has de-serialized: the old instance owns them
+        // until on_migrated, and keeps them if the migration fails before
+        // (see the destructor).
+        bool owns_credits_ = true;
     };
 }    // namespace hpx::components::server
 

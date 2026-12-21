@@ -82,9 +82,12 @@ namespace hpx {
                 // delete the object once the shared_ptr goes out of scope
                 if (migrated_)
                 {
-                    HPX_ASSERT(
-                        traits::component_pin_support<Component>::pin_count(
-                            p) == ~0x0u);
+                    // only a migratable component is marked as migrated
+                    if constexpr (traits::component_supports_migration<
+                                      Component>::call())
+                    {
+                        HPX_ASSERT(p->was_migrated());
+                    }
 
                     components::component_type const type =
                         components::get_component_type<Component>();
