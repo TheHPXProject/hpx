@@ -1,4 +1,4 @@
-# Copyright (c) 2023-2025 The STE||AR-Group
+# Copyright (c) 2023-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -10,6 +10,10 @@ set(tests atomic_ref atomic_thread_fence extra_data relocate relocate_at
 
 if(HPX_WITH_CXX20_COROUTINES)
   set(tests ${tests} generator)
+endif()
+
+if(HPX_WITH_CXX26_REFLECTION)
+  set(tests ${tests} qualified_name_of)
 endif()
 
 foreach(test ${tests})

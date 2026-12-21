@@ -15,6 +15,11 @@ The supervision module provides lifecycle event publication, state querying,
 and observer registration for actors/components running on local or remote
 localities.
 
+Failure detection (heartbeats, time limits, fencing of silent peers) is
+built on top of it by the :ref:`supervision dispatch <modules_supervision_dispatch>` component, which also
+lets a locality react to the root locality (locality 0) failing, see
+:hpx:func:`hpx::supervision::set_root_locality_failed_handler`.
+
 Overview
 ========
 
@@ -89,14 +94,16 @@ Registering observers
     at registration time) whose epoch matches; by default the observer
     receives notifications for every epoch.
 
-    If ``callback`` lives on a locality other than the one tracking
-    ``target``, and sending a notification to it fails with
-    ``hpx::error::locality_was_disconnected`` (for instance, because that
-    locality was killed), the observer is unregistered. Such a failure does
-    not change the lifecycle state recorded for ``target``, and so does not
-    fence dispatch to it. Any other failure to deliver a notification,
-    including an exception thrown by ``callback`` itself, is recorded as
-    ``target`` having failed; the observer stays registered.
+    Events are published on the locality that tracks ``target`` and only
+    redistributed to the observers through their callbacks, so a failure to
+    deliver a notification never changes the lifecycle state recorded for
+    ``target``, and never fences dispatch to it. If ``callback`` lives on a
+    locality other than the one tracking ``target``, and sending a
+    notification to it fails because that locality is lost (see
+    ``hpx::parcelset::is_locality_lost_error``; for instance, it was
+    killed), the observer is unregistered. Any other failure, including an
+    exception thrown by ``callback`` itself, is logged; the observer stays
+    registered.
 
     A failed send is told apart from an exception thrown by ``callback`` by
     the locality the error was raised on: an exception thrown by a remote
