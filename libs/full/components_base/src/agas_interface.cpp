@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -300,7 +301,7 @@ namespace hpx::agas {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    parcelset::endpoints_type const& resolve_locality(
+    std::shared_ptr<parcelset::endpoints_type const> resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         return detail::resolve_locality(gid, ec);

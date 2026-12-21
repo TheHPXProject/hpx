@@ -85,6 +85,30 @@ namespace hpx::supervision {
         /// this registry as an observer of the peer's lifecycle/activity
         /// events.
         ///
+        /// A peer that is joined already, or being joined, by another join(),
+        /// by discovery or by init_params::auto_join, is not joined again: the
+        /// future becomes ready with the joined_peer of that join. This is how
+        /// an application that starts a locality while it runs learns when
+        /// the locality has been joined, and gets the join epoch
+        /// hpx::supervision::register_observer() needs. A join that succeeded
+        /// doesn't tell that the peer is still supervised, though: a peer that
+        /// reported a terminal event while the join registered its observers
+        /// may be evicted already when the future becomes ready (it isn't
+        /// listed by snapshot_peers() then). The observer registered with the
+        /// join epoch learns of that event:
+        ///
+        /// \code
+        ///     hpx::supervision::joined_peer const joined =
+        ///         registry.join(new_locality).get();
+        ///     // registered on new_locality itself, where its lifecycle
+        ///     // events are published; blocks until it is registered
+        ///     hpx::supervision::register_observer(hpx::launch::sync,
+        ///         new_locality, new_locality, callback, joined.join_epoch);
+        /// \endcode
+        ///
+        /// Every join() holds a reference to the peer's entry; leave() releases
+        /// it, and the peer is left once the last reference is released.
+        ///
         /// The join completes once the observers are registered. The peer's
         /// lifecycle state at that time is mirrored when its notification
         /// arrives (see hpx::supervision::register_observer()), which may be
@@ -143,6 +167,24 @@ namespace hpx::supervision {
         /// \param f The pending join() future to watch and, on success, undo.
         void leave(hpx::id_type const& peer_locality,
             hpx::future<joined_peer>&& f) const;
+
+        /// Releases the reference to the peer's entry that a join() took (see
+        /// join()). The peer is left once the last reference is released: its
+        /// local supervision state is forgotten, and this registry no longer
+        /// observes it. A peer that was evicted meanwhile (failure detection
+        /// fenced it), or that was left and joined again since (it has a new
+        /// entry, see joined_peer::generation), isn't affected: there is
+        /// nothing of this join left to release. A peer that only started a
+        /// new lifecycle since keeps its entry, at a newer join epoch, and
+        /// the reference is released all the same.
+        ///
+        /// \param peer_locality The peer locality to leave.
+        /// \param joined What the join() returned.
+        ///
+        /// \return A future that becomes ready once the reference has been
+        ///         released (and the peer left, if it was the last one).
+        hpx::future<void> leave(
+            hpx::id_type const& peer_locality, joined_peer const& joined) const;
 
         /// Removes a joined peer whose local supervision state has latched a
         /// terminal event without the peer reporting one, i.e. one that

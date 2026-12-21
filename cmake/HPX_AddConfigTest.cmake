@@ -549,8 +549,9 @@ endfunction()
 # ##############################################################################
 function(hpx_check_for_cxx20_experimental_simd_packs result flags)
   hpx_check_for_all_configurations(
-    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS "${flags}" SOURCE
-    cmake/tests/cxx20_experimental_simd_packs.cpp FILE
+    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS "${flags}"
+    SOURCE cmake/tests/cxx20_experimental_simd_packs.cpp
+    FILE
   )
   set(${result}
       ${_supported}
@@ -562,8 +563,9 @@ endfunction()
 # (HPX_WITH_CXX20_EXPERIMENTAL_SIMD is the result without the instruction set)
 function(hpx_check_for_cxx20_experimental_simd_arch result flags)
   hpx_check_for_all_configurations(
-    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_ARCH "${flags}" SOURCE
-    cmake/tests/cxx20_experimental_simd.cpp FILE
+    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_ARCH "${flags}"
+    SOURCE cmake/tests/cxx20_experimental_simd.cpp
+    FILE
   )
   set(${result}
       ${_supported}

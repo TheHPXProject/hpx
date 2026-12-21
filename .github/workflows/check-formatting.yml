@@ -95,6 +95,15 @@ jobs:
         name: modified-cmake-format-files
         path: /tmp/modified_cmake_format_files.txt
 
+    # cmake-format formats a function's keywords only if .cmake-format.py
+    # lists them: all of HPX's functions have to be there
+    - name: Check the CMake Functions in .cmake-format.py
+      if: success() || failure()
+      shell: bash
+      run: |
+        git config --global --add safe.directory /__w/hpx/hpx
+        python3 tools/cmake_format_commands.py --check
+
   spell-check:
     runs-on: ubuntu-latest
     container: stellargroup/build_env:17
