@@ -353,9 +353,10 @@ void test_modifying(ExPolicy const& policy, std::size_t count, Wrap wrap)
 template <typename T, typename ExPolicy>
 void test_algorithms(ExPolicy const& policy)
 {
-    constexpr bool configured =
-        std::is_same_v<traits::policy_datapar_backend_t<ExPolicy>,
-            traits::default_datapar_backend_t>;
+    using backend = traits::policy_datapar_backend_t<ExPolicy>;
+    constexpr bool expect_packs =
+        std::is_same_v<backend, traits::default_datapar_backend_t> &&
+        traits::datapar_backend_traits<backend>::template has_packs_of<T>;
 
     auto const run = [&](auto wrap) {
         for (std::size_t const count : {31, 1007})
@@ -370,7 +371,7 @@ void test_algorithms(ExPolicy const& policy)
     run(as_is{});
     run(with_record{});
 
-    if constexpr (configured)
+    if constexpr (expect_packs)
     {
         HPX_TEST_LT(std::size_t(0), pack_calls.load());
     }
@@ -384,6 +385,14 @@ int hpx_main()
 {
     test_algorithms<int>(ex::simd);
     test_algorithms<float>(ex::par_simd);
+
+#if !defined(HPX_HAVE_DATAPAR_STD_SIMD)
+    // not std::int64_t everywhere: some backends have no packs of it or can't
+    // store them (std::simd: GCC 16 warns about uninitialized packs in the
+    // sort networks of this type)
+    test_algorithms<long long>(ex::simd);
+    test_algorithms<long long>(ex::par_simd);
+#endif
 
     test_algorithms<int>(ex::simd.with(one_lane_backend{}));
     test_algorithms<float>(ex::simd.with(one_lane_backend{}));

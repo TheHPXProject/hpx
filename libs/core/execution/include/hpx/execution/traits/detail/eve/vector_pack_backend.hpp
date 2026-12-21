@@ -16,6 +16,7 @@
 #endif
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <cstring>
 #include <type_traits>
 #endif
 
@@ -59,6 +60,27 @@ namespace hpx::parallel::traits {
             detail::datapar_target_is_x86 || !std::is_integral_v<T> ||
             detail::is_fixed_width_integer_v<T>;
     };
+
+#if !defined(__CUDACC__)
+    namespace detail {
+
+        // Whether EVE stores packs V itself. Outside x86 it stores the fixed
+        // width integers only, although it has packs of the other ones (long
+        // long where std::int64_t is long) and loads them.
+        template <typename V>
+        inline constexpr bool eve_stores_v =
+            datapar_backend_traits<hpx::execution::datapar_backend::eve_t>::
+                template stores_value_type<typename V::value_type>;
+
+        // Stores the lanes of the packs EVE doesn't store, which compiles to
+        // the same store instruction.
+        template <typename V, typename T>
+        HPX_FORCEINLINE void eve_store_lanes(V const& value, T* p) noexcept
+        {
+            std::memcpy(p, &value, V::size() * sizeof(T));
+        }
+    }    // namespace detail
+#endif
 }    // namespace hpx::parallel::traits
 
 #endif

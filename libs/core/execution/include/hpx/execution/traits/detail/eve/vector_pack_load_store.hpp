@@ -10,6 +10,7 @@
 
 #if defined(HPX_HAVE_DATAPAR_EVE)
 
+#include <hpx/execution/traits/detail/eve/vector_pack_backend.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_load_store.hpp>
 
@@ -53,15 +54,30 @@ namespace hpx::parallel::traits {
         HPX_HOST_DEVICE HPX_FORCEINLINE static void aligned(
             V& value, Iter& iter)
         {
-            eve::store(value,
-                eve::as_aligned(std::addressof(*iter), eve::lanes<V::size()>));
+            if constexpr (detail::eve_stores_v<V>)
+            {
+                eve::store(value,
+                    eve::as_aligned(
+                        std::addressof(*iter), eve::lanes<V::size()>));
+            }
+            else
+            {
+                detail::eve_store_lanes(value, std::addressof(*iter));
+            }
         }
 
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void unaligned(
             V& value, Iter& iter)
         {
-            eve::store(value, std::addressof(*iter));
+            if constexpr (detail::eve_stores_v<V>)
+            {
+                eve::store(value, std::addressof(*iter));
+            }
+            else
+            {
+                detail::eve_store_lanes(value, std::addressof(*iter));
+            }
         }
     };
 }    // namespace hpx::parallel::traits
