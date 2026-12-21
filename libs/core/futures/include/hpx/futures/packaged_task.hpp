@@ -122,7 +122,7 @@ namespace hpx {
                     "this packaged_task has no valid shared state");
                 return hpx::future<R>();
             }
-            return promise_.get_future();
+            return promise_.get_future(ec);
         }
 
         bool valid() const noexcept
