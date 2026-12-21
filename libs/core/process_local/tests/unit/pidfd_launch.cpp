@@ -11,7 +11,9 @@
 #include <cerrno>
 #include <csignal>
 #include <ctime>
+#include <filesystem>
 #include <iostream>
+#include <iterator>
 
 #include <poll.h>
 #include <sys/syscall.h>
@@ -70,6 +72,24 @@ void test_poll_failure(int expected_error)
               << ", errno=" << error << ", no unreaped child.\n";
 }
 
+void test_failure_resources()
+{
+    auto const descriptor_count = [] {
+        return std::distance(
+            std::filesystem::directory_iterator("/proc/self/fd"),
+            std::filesystem::directory_iterator());
+    };
+    auto const before = descriptor_count();
+    for (int i = 0; i != 8; ++i)
+    {
+        test_poll_failure(EINVAL);
+        test_poll_failure(ENOMEM);
+        HPX_TEST_EQ(descriptor_count(), before);
+    }
+    std::cout << "Repeated launch failures: descriptor count unchanged at "
+              << before << ".\n";
+}
+
 void test_success(bool interrupt = false)
 {
     hpx::process::process_handle::pid_handle handle;
@@ -108,6 +128,7 @@ int main()
 
     test_poll_failure(EINVAL);
     test_poll_failure(ENOMEM);
+    test_failure_resources();
     test_success();
     test_success(true);
 #endif
