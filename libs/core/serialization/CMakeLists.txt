@@ -121,7 +121,6 @@ set(serialization_headers
     hpx/serialization/detail/receive_device.hpp
     hpx/serialization/detail/serialize_collection.hpp
     hpx/serialization/detail/to_size.hpp
-    hpx/serialization/detail/refl_qualified_name_of.hpp
     hpx/serialization/detail/refl_serialize_impl.hpp
     hpx/serialization/array.hpp
     hpx/serialization/bitset.hpp

@@ -41,13 +41,25 @@ namespace hpx::serialization::detail {
                 "Cannot register a factory with an empty name");
         }
 
+        // A type may register more than once (from several translation units
+        // or libraries). Another type with the same name would be loaded as
+        // the first one, though: names that only differ in integer types of
+        // the same size, which qualified_name_of names alike, for instance.
+        auto const jt = typeinfo_map_.find(typeinfo.name());
         if (auto const it = map_.find(class_name); it == map_.end())
         {
             map_[class_name] = bunch;
         }
+        else if (jt == typeinfo_map_.end() || jt->second != class_name)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                "polymorphic_nonintrusive_factory::register_class",
+                "Two types have the serialization name {}, give one of them "
+                "another name (HPX_SERIALIZATION_REGISTER_CLASS_NAME)",
+                class_name);
+        }
 
-        if (auto const jt = typeinfo_map_.find(typeinfo.name());
-            jt == typeinfo_map_.end())
+        if (jt == typeinfo_map_.end())
         {
             typeinfo_map_[typeinfo.name()] = class_name;
         }
