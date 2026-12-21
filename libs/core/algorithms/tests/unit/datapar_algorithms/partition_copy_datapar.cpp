@@ -112,6 +112,33 @@ static_assert(
 static_assert(
     !detail::partition_copy_calls_twice_v<less_than, std::negate<>, int>);
 
+// elements that convert to int but can't be assigned
+struct not_assignable
+{
+    int value;
+
+    not_assignable& operator=(not_assignable const&) = delete;
+
+    // NOLINTNEXTLINE(google-explicit-constructor)
+    operator int() const noexcept
+    {
+        return value;
+    }
+};
+
+// the elements are copied through buffers only where they can be assigned and
+// the outputs take their values
+static_assert(detail::partition_copy_in_blocks<int*, int*, long*>());
+static_assert(detail::partition_copy_in_blocks<int*,
+    std::back_insert_iterator<std::vector<int>>, int*>());
+static_assert(!detail::partition_copy_in_blocks<int*,
+    std::reference_wrapper<int const>*, int*>());
+static_assert(!detail::partition_copy_in_blocks<int*, int*,
+    std::back_insert_iterator<std::vector<std::reference_wrapper<int>>>>());
+static_assert(!detail::partition_copy_in_blocks<not_assignable*, int*, int*>());
+static_assert(!detail::datapar_partition_copy_writes<simd_policy, int*,
+    std::reference_wrapper<int const>*, int*, less_than, hpx::identity>());
+
 ///////////////////////////////////////////////////////////////////////////////
 unsigned int seed = std::random_device{}();
 
@@ -157,11 +184,11 @@ void test_call(
     std::size_t const size = values.size();
     std::vector<Out> expected_true(size, untouched<Out>);
     std::vector<Out> expected_false(size, untouched<Out>);
-    auto const expected =
-        std::partition_copy(values.begin(), values.end(), expected_true.begin(),
-            expected_false.begin(), [&](auto const& value) -> bool {
-                return HPX_INVOKE(pred, HPX_INVOKE(proj, value));
-            });
+    auto const expected = std::partition_copy(values.begin(), values.end(),
+        expected_true.begin(), expected_false.begin(),
+        [&](auto const& value) -> bool {
+            return static_cast<bool>(HPX_INVOKE(pred, HPX_INVOKE(proj, value)));
+        });
 
     std::vector<Out> dest_true(size, untouched<Out>);
     std::vector<Out> dest_false(size, untouched<Out>);
@@ -261,10 +288,9 @@ void test_member_projection()
 {
     std::vector<int> const keys = make_values<int>(1007);
     std::vector<element> values;
-    for (int const key : keys)
-    {
-        values.push_back(element{key, values.size()});
-    }
+    std::transform(keys.begin(), keys.end(), std::back_inserter(values),
+        [index = std::size_t(0)](
+            int const key) mutable { return element{key, index++}; });
 
     auto const pred = hpx::bind_back(std::less<>(), 3);
     std::vector<element> expected_true, expected_false;
@@ -331,6 +357,108 @@ void test_rare()
     }
 }
 
+// outputs that bind to the elements refer to the elements of the input
+void test_reference_outputs()
+{
+    std::vector<int> const values = make_values<int>(1007);
+    std::vector<int const*> addresses;
+    std::transform(values.begin(), values.end(), std::back_inserter(addresses),
+        [](int const& value) { return &value; });
+    std::vector<int const*> expected_true, expected_false;
+    std::partition_copy(addresses.begin(), addresses.end(),
+        std::back_inserter(expected_true), std::back_inserter(expected_false),
+        [](int const* p) { return *p < 3; });
+
+    with_policies([&](auto const& policy) {
+        using ref = std::reference_wrapper<int const>;
+        std::vector<ref> dest_true(values.size(), std::cref(values.front()));
+        std::vector<ref> dest_false(values.size(), std::cref(values.front()));
+        auto result = hpx::partition_copy(policy, values.begin(), values.end(),
+            dest_true.begin(), dest_false.begin(),
+            hpx::bind_back(std::less<>(), 3));
+        if constexpr (hpx::is_async_execution_policy_v<
+                          std::decay_t<decltype(policy)>>)
+        {
+            result.wait();
+        }
+        auto const same = [](ref const& r, int const* p) {
+            return &r.get() == p;
+        };
+        HPX_TEST(std::equal(expected_true.begin(), expected_true.end(),
+            dest_true.begin(),
+            [&](int const* p, ref const& r) { return same(r, p); }));
+        HPX_TEST(std::equal(expected_false.begin(), expected_false.end(),
+            dest_false.begin(),
+            [&](int const* p, ref const& r) { return same(r, p); }));
+    });
+}
+
+// a predicate result that converts to bool only explicitly
+struct explicit_bool
+{
+    bool value;
+
+    explicit operator bool() const noexcept
+    {
+        return value;
+    }
+};
+
+void test_explicit_bool()
+{
+    std::vector<int> const values = make_values<int>(1007);
+    with_policies([&](auto const& policy) {
+        test_call<int>(policy, values,
+            [](int const value) { return explicit_bool{value < 3}; });
+    });
+}
+
+// elements that can't be assigned are copied one by one
+void test_not_assignable()
+{
+    std::vector<int> const keys = make_values<int>(1007);
+    std::vector<not_assignable> values;
+    std::transform(keys.begin(), keys.end(), std::back_inserter(values),
+        [](int const key) { return not_assignable{key}; });
+    with_policies([&](auto const& policy) {
+        test_call<int>(
+            policy, values, [](int const value) { return value < 3; });
+    });
+}
+
+// a predicate marked for the elements, but called with the projected values,
+// is called once for each element
+struct counted_less
+{
+    std::atomic<std::size_t>* calls;
+
+    bool operator()(int const value) const
+    {
+        ++*calls;
+        return value < 3;
+    }
+};
+
+template <>
+struct hpx::traits::is_simd_safe<counted_less, element> : std::true_type
+{
+};
+
+void test_marked_for_elements()
+{
+    std::vector<int> const keys = make_values<int>(10007);
+    std::vector<element> values;
+    std::transform(keys.begin(), keys.end(), std::back_inserter(values),
+        [](int const key) { return element{key, 0}; });
+    std::vector<element> dest_true(values.size()), dest_false(values.size());
+    std::atomic<std::size_t> calls(0);
+    hpx::execution::experimental::static_chunk_size const chunks(97);
+    hpx::ranges::partition_copy(hpx::execution::par.with(chunks), values,
+        dest_true.begin(), dest_false.begin(), counted_less{&calls},
+        &element::key);
+    HPX_TEST_EQ(calls.load(), values.size());
+}
+
 // a predicate that may have side effects is called once for each element
 void test_calls()
 {
@@ -382,6 +510,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_rare<int>();
     test_rare<double>();
     test_calls();
+    test_reference_outputs();
+    test_explicit_bool();
+    test_not_assignable();
+    test_marked_for_elements();
 
     return hpx::local::finalize();
 }

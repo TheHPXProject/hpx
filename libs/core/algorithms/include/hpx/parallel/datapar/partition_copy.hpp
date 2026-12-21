@@ -20,6 +20,7 @@
 #include <hpx/parallel/datapar/count.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
+#include <hpx/parallel/util/transfer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -155,7 +156,7 @@ namespace hpx::parallel::detail {
 
         // the predicate for single elements
         auto const is_true = [&](std::size_t, T const& value) -> bool {
-            return HPX_INVOKE(pred, HPX_INVOKE(proj, value));
+            return static_cast<bool>(HPX_INVOKE(pred, HPX_INVOKE(proj, value)));
         };
 
         if constexpr (!datapar_partition_copy_compresses_v<Pack> &&
@@ -229,8 +230,9 @@ namespace hpx::parallel::detail {
                                      lanes_begin),
                             masks[i / lanes]);
                     }
-                    dest_true = std::copy(begin_true, end_true, dest_true);
-                    dest_false = std::copy(begin_false, end_false, dest_false);
+                    dest_true = util::copy(begin_true, end_true, dest_true).out;
+                    dest_false =
+                        util::copy(begin_false, end_false, dest_false).out;
                 }
             }
             end_true = begin_true;
@@ -245,19 +247,38 @@ namespace hpx::parallel::detail {
 
             if (end_true >= begin_true + buffer_size)
             {
-                dest_true = std::copy(begin_true, end_true, dest_true);
+                dest_true = util::copy(begin_true, end_true, dest_true).out;
                 end_true = begin_true;
             }
             if (end_false >= begin_false + buffer_size)
             {
-                dest_false = std::copy(begin_false, end_false, dest_false);
+                dest_false = util::copy(begin_false, end_false, dest_false).out;
                 end_false = begin_false;
             }
         }
-        dest_true = std::copy(begin_true, end_true, dest_true);
-        dest_false = std::copy(begin_false, end_false, dest_false);
+        dest_true = util::copy(begin_true, end_true, dest_true).out;
+        dest_false = util::copy(begin_false, end_false, dest_false).out;
 
         return partition_copy_n(first, count, dest_true, dest_false, is_true);
+    }
+
+    // Whether the kernel copies from Iter to OutIter1 and OutIter2: it applies,
+    // and the outputs take the values it copies through buffers.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename OutIter1, typename OutIter2, typename Pred, typename Proj>
+    constexpr bool datapar_partition_copy_writes() noexcept
+    {
+        if constexpr (datapar_partition_copy_applies<ExPolicy, Iter, Pred,
+                          Proj>())
+        {
+            using value_type = std::iter_value_t<Iter>;
+            return partition_copy_output_takes_values<value_type, OutIter1>() &&
+                partition_copy_output_takes_values<value_type, OutIter2>();
+        }
+        else
+        {
+            return false;
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -266,14 +287,14 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename OutIter1, typename OutIter2, typename Pred, typename Proj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_partition_copy_applies<ExPolicy, InIter, std::decay_t<Pred>,
-                std::decay_t<Proj>>())
+            datapar_partition_copy_writes<ExPolicy, InIter, OutIter1, OutIter2,
+                std::decay_t<Pred>, std::decay_t<Proj>>())
     hpx::tuple<InIter, OutIter1, OutIter2> hpx_invoke(
         sequential_partition_copy_t<ExPolicy>, InIter first, InIter last,
         OutIter1 dest_true, OutIter2 dest_false, Pred&& pred, Proj&& proj)
     {
-        if constexpr (datapar_partition_copy_applies<ExPolicy, InIter,
-                          std::decay_t<Pred>, std::decay_t<Proj>>())
+        if constexpr (datapar_partition_copy_writes<ExPolicy, InIter, OutIter1,
+                          OutIter2, std::decay_t<Pred>, std::decay_t<Proj>>())
         {
             using value_type = std::iter_value_t<InIter>;
             auto [end_true, end_false] = datapar_partition_copy_kernel<

@@ -1523,8 +1523,11 @@ namespace hpx::parallel {
                 // stores its results, step 3 copies by these flags, and the
                 // first part is copied in step 1 (see
                 // partition_copy_calls_twice_v).
-                constexpr bool calls_twice = partition_copy_calls_twice_v<Pred,
-                    Proj, std::iter_value_t<FwdIter1>>;
+                using projected_type =
+                    std::remove_cvref_t<std::invoke_result_t<Proj&,
+                        std::iter_reference_t<FwdIter1>>>;
+                constexpr bool calls_twice =
+                    partition_copy_calls_twice_v<Pred, Proj, projected_type>;
                 std::shared_ptr<bool[]> flags_owner;
                 if constexpr (!calls_twice)
                 {

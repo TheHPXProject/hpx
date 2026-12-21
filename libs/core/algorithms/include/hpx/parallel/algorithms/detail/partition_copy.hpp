@@ -14,6 +14,7 @@
 #include <hpx/parallel/algorithms/detail/count.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/util/transfer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -27,10 +28,51 @@
 
 namespace hpx::parallel::detail {
 
-    // Whether partition_copy copies the elements of a range of Iter in blocks
-    // (see below): small elements that are contiguous and can be copied
-    // without side effects.
-    HPX_CXX_CORE_EXPORT template <typename Iter>
+    // The type of the elements an output iterator writes (that of the
+    // container of an insert iterator), void if it doesn't say.
+    HPX_CXX_CORE_EXPORT template <typename OutIter>
+    constexpr auto partition_copy_output_value() noexcept
+    {
+        if constexpr (requires {
+                          typename OutIter::container_type::value_type;
+                      })
+        {
+            return std::type_identity<
+                typename OutIter::container_type::value_type>{};
+        }
+        else if constexpr (requires {
+                               typename std::iterator_traits<
+                                   OutIter>::value_type;
+                           })
+        {
+            return std::type_identity<
+                typename std::iterator_traits<OutIter>::value_type>{};
+        }
+        else
+        {
+            return std::type_identity<void>{};
+        }
+    }
+
+    // Whether writing a copy of an element of type T to OutIter gives the same
+    // result as writing the element itself: the output takes values of type T
+    // or arithmetic values (an output that binds to what it is given, as one
+    // of std::reference_wrapper does, would refer to the copy).
+    HPX_CXX_CORE_EXPORT template <typename T, typename OutIter>
+    constexpr bool partition_copy_output_takes_values() noexcept
+    {
+        using output_value =
+            typename decltype(partition_copy_output_value<OutIter>())::type;
+        return std::is_same_v<std::remove_cv_t<output_value>, T> ||
+            (std::is_arithmetic_v<T> && std::is_arithmetic_v<output_value>);
+    }
+
+    // Whether partition_copy copies the elements of a range of Iter to OutIter1
+    // and OutIter2 in blocks (see below): small elements that are contiguous
+    // and can be copied through buffers without side effects, to outputs that
+    // take their values.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename OutIter1,
+        typename OutIter2>
     constexpr bool partition_copy_in_blocks() noexcept
     {
         // (nested, the value type is named only for contiguous iterators)
@@ -41,7 +83,10 @@ namespace hpx::parallel::detail {
                        std::remove_reference_t<std::iter_reference_t<Iter>>> &&
                 std::is_trivially_copyable_v<value_type> &&
                 std::is_trivially_default_constructible_v<value_type> &&
-                sizeof(value_type) <= 16;
+                std::is_copy_assignable_v<value_type> &&
+                sizeof(value_type) <= 16 &&
+                partition_copy_output_takes_values<value_type, OutIter1>() &&
+                partition_copy_output_takes_values<value_type, OutIter2>();
         }
         else
         {
@@ -73,10 +118,11 @@ namespace hpx::parallel::detail {
             buffer_false[i - true_count] = first[i];
             true_count += result;
         }
-        dest_true = std::copy(
-            buffer_true.data(), buffer_true.data() + true_count, dest_true);
-        dest_false = std::copy(buffer_false.data(),
-            buffer_false.data() + (count - true_count), dest_false);
+        auto const* const trues = buffer_true.data();
+        auto const* const falses = buffer_false.data();
+        dest_true = util::copy(trues, trues + true_count, dest_true).out;
+        dest_false =
+            util::copy(falses, falses + (count - true_count), dest_false).out;
     }
 
     // The results for a whole block as the bits of an integer, element i as
@@ -118,12 +164,12 @@ namespace hpx::parallel::detail {
         for (/**/; rare != 0; rare &= rare - 1)
         {
             auto const i = static_cast<std::size_t>(std::countr_zero(rare));
-            major = std::copy(first + begin, first + i, major);
+            major = util::copy(first + begin, first + i, major).out;
             *minor++ = first[i];
             begin = i + 1;
         }
-        major =
-            std::copy(first + begin, first + partition_copy_block_size, major);
+        auto const block_end = first + partition_copy_block_size;
+        major = util::copy(first + begin, block_end, major).out;
     }
 
     // Copies a whole block with true_count true results if all but max_rare of
@@ -140,11 +186,11 @@ namespace hpx::parallel::detail {
         constexpr std::size_t size = partition_copy_block_size;
         if (true_count == size)
         {
-            dest_true = std::copy(first, first + size, dest_true);
+            dest_true = util::copy(first, first + size, dest_true).out;
         }
         else if (true_count == 0)
         {
-            dest_false = std::copy(first, first + size, dest_false);
+            dest_false = util::copy(first, first + size, dest_false).out;
         }
         else if (true_count >= size - max_rare)
         {
@@ -171,7 +217,7 @@ namespace hpx::parallel::detail {
         F&& is_true)
     {
         std::size_t done = 0;
-        if constexpr (partition_copy_in_blocks<Iter>())
+        if constexpr (partition_copy_in_blocks<Iter, OutIter1, OutIter2>())
         {
             if (!std::is_constant_evaluated())
             {
@@ -245,13 +291,15 @@ namespace hpx::parallel::detail {
             InIter first, InIter last, OutIter1 dest_true, OutIter2 dest_false,
             Pred&& pred, Proj&& proj)
         {
-            if constexpr (partition_copy_in_blocks<InIter>())
+            if constexpr (partition_copy_in_blocks<InIter, OutIter1,
+                              OutIter2>())
             {
                 auto result = partition_copy_n(first,
                     static_cast<std::size_t>(last - first), HPX_MOVE(dest_true),
                     HPX_MOVE(dest_false),
                     [&](std::size_t, auto&& value) -> bool {
-                        return HPX_INVOKE(pred, HPX_INVOKE(proj, value));
+                        return static_cast<bool>(
+                            HPX_INVOKE(pred, HPX_INVOKE(proj, value)));
                     });
                 return hpx::make_tuple(HPX_MOVE(last), HPX_MOVE(result.first),
                     HPX_MOVE(result.second));
@@ -290,8 +338,8 @@ namespace hpx::parallel::detail {
             std::size_t true_count = 0;
             for (std::size_t i = 0; i != part_size; ++i, ++part_begin)
             {
-                bool const result =
-                    HPX_INVOKE(pred, HPX_INVOKE(proj, *part_begin));
+                bool const result = static_cast<bool>(
+                    HPX_INVOKE(pred, HPX_INVOKE(proj, *part_begin)));
                 results[i] = result;
                 true_count += result;
             }
@@ -299,8 +347,8 @@ namespace hpx::parallel::detail {
         }
     };
 
-    // The kind keeps the unsequenced policies apart: sequential_count has
-    // unsequenced loops.
+// The kind keeps the unsequenced policies apart: sequential_count has
+// unsequenced loops.
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_partition_copy_t<policy_kind_t<ExPolicy>>
@@ -318,7 +366,8 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether the parallel partition_copy may call the predicate twice for
-    // each element of type T: step 1 counts the elements it holds for, step 3
+    // each element (T is the type the predicate is called with, the projected
+    // element type): step 1 counts the elements it holds for, step 3
     // calls it again as it copies them. That needs no flags. It is done only
     // for predicates whose result doesn't depend on how often they are called:
     // the ones marked with hpx::simd_safe, which promises that, and
