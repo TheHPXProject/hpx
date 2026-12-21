@@ -9,7 +9,9 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <ctime>
 #include <filesystem>
 #include <iostream>
@@ -17,7 +19,10 @@
 #include <string>
 #include <vector>
 
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -177,6 +182,68 @@ void test_execute_failure()
               << ", successes=" << successes << ".\n";
 }
 
+void test_group_probe_failure(int expected_error)
+{
+#if defined(SYS_pidfd_send_signal)
+    std::cout.flush();
+    std::cerr.flush();
+    pid_t const worker = ::fork();
+    HPX_TEST(worker >= 0);
+    if (worker == 0)
+    {
+        sock_filter filters[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_send_signal, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K,
+                SECCOMP_RET_ERRNO | static_cast<unsigned>(expected_error)),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+        sock_fprog const program{4, filters};
+        HPX_TEST_EQ(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        int const installed =
+            ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
+        HPX_TEST_EQ(installed, 0);
+        if (installed != 0)
+            ::_exit(hpx::util::report_errors());
+
+        HPX_TEST_EQ(::syscall(SYS_pidfd_send_signal, -1, 0, nullptr, 4U), -1);
+        HPX_TEST_EQ(errno, expected_error);
+        hpx::process::process_group group;
+        auto const child =
+            hpx::process::execute(hpx::process::run_exe("/bin/sleep"),
+                hpx::process::set_args(std::vector<std::string>{"sleep", "60"}),
+                hpx::process::start_in_group(group),
+                hpx::process::throw_on_error());
+        HPX_TEST_EQ(child.handle->group_target(child.pid), child.pid);
+        group.kill();
+        auto const exited =
+            hpx::process::wait_for_exit_for(child, std::chrono::seconds(2));
+        HPX_TEST(exited.has_value());
+        if (!exited)
+        {
+            ::kill(child.pid, SIGKILL);
+            while (::waitpid(child.pid, nullptr, 0) == -1 && errno == EINTR)
+            {
+            }
+        }
+        ::_exit(hpx::util::report_errors());
+    }
+    if (worker > 0)
+    {
+        int status = 0;
+        pid_t collected;
+        do
+        {
+            collected = ::waitpid(worker, &status, 0);
+        } while (collected == -1 && errno == EINTR);
+        HPX_TEST_EQ(collected, worker);
+        HPX_TEST(WIFEXITED(status));
+        HPX_TEST_EQ(WEXITSTATUS(status), 0);
+        std::cout << "Group probe error " << expected_error
+                  << ": isolated test exit=" << WEXITSTATUS(status) << ".\n";
+    }
+#endif
+}
+
 int main()
 {
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
@@ -195,6 +262,9 @@ int main()
     test_execute_failure();
     test_success();
     test_success(true);
+    test_group_probe_failure(EPERM);
+    test_group_probe_failure(ENOSYS);
+    test_group_probe_failure(EINVAL);
 #endif
     return hpx::util::report_errors();
 }

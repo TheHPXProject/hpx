@@ -143,8 +143,7 @@ namespace hpx::process::posix {
         {
             // PIDFD_SIGNAL_PROCESS_GROUP (Linux 6.9). Probe the running
             // kernel, including when built with older UAPI headers.
-            if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1 &&
-                errno == EINVAL)
+            if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1)
                 return pid;
             return -1 - fd_;
         }
