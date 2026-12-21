@@ -23,6 +23,7 @@
 #include <memory>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 struct A
@@ -112,7 +113,8 @@ struct empty
 {
 };
 
-// this has a member, but is an empty type nevertheless
+// This has a member, but is an empty type nevertheless (unless the attribute is
+// disabled or not supported).
 struct empty_member
 {
     HPX_NO_UNIQUE_ADDRESS empty value;
@@ -151,7 +153,8 @@ private:
 static_assert(!hpx::traits::has_single_member<A>());
 static_assert(!hpx::traits::has_single_member<B>());
 static_assert(!hpx::traits::has_single_member<empty>());
-static_assert(!hpx::traits::has_single_member<empty_member>());
+static_assert(hpx::traits::has_single_member<empty_member>() ==
+    !std::is_empty_v<empty_member>);
 static_assert(hpx::traits::has_struct_serialization<empty>::value);
 static_assert(hpx::traits::has_struct_serialization<empty_member>::value);
 #if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
