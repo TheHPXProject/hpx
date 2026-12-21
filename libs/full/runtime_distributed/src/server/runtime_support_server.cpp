@@ -1390,7 +1390,15 @@ namespace hpx::components::server {
         auto watch = std::make_shared<locality_watch>();
         start_watch(*watch, locality_id,
             "runtime_support::create_named_component_at_home");
-        return watch;
+
+        // A tracked watch keeps itself alive. End it with the last reference
+        // to the returned pointer, in case nobody asks whether the locality was
+        // lost because the creation has failed before that.
+        auto* const ptr = watch.get();
+        return std::shared_ptr<locality_watch>(
+            ptr, [watch = HPX_MOVE(watch)](locality_watch*) {
+                (void) watch->claim_lost();
+            });
     }
 
     bool runtime_support::was_lost(std::shared_ptr<locality_watch> const& watch)
