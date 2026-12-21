@@ -420,6 +420,35 @@ void test_remove_copy_mixed_value_type()
     HPX_TEST(projected_result.out == output.begin() + 2);
     output.erase(projected_result.out, output.end());
     HPX_TEST(output == expected);
+
+    struct equality_result
+    {
+        bool matches;
+
+        explicit operator bool() const
+        {
+            return matches;
+        }
+    };
+
+    struct explicitly_comparable
+    {
+        double value;
+
+        equality_result operator==(int other) const
+        {
+            return {value == other};
+        }
+    };
+
+    output.assign(input.size(), 0.0);
+    auto const explicit_result =
+        hpx::ranges::remove_copy(input.begin(), input.end(), output.begin(), 1,
+            [](double value) { return explicitly_comparable{value}; });
+    HPX_TEST(explicit_result.in == input.end());
+    HPX_TEST(explicit_result.out == output.begin() + 2);
+    output.erase(explicit_result.out, output.end());
+    HPX_TEST(output == expected);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
