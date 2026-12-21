@@ -236,8 +236,12 @@ void test_created_in_storage(hpx::components::component_storage const& storage)
 
 // Taking the data out of the storage returns the stored bytes and removes the
 // entry. The object can be re-created once the same bytes are stored again.
-void test_take_out(hpx::components::component_storage storage)
+void test_take_out(hpx::id_type const& where)
 {
+    // This uses a storage of its own: objects from the other tests may still be
+    // deleted from theirs, which changes its size.
+    hpx::components::component_storage storage(where);
+
     hpx::id_type const object = hpx::new_<test_server>(
         hpx::find_here(), std::string("taken"), std::vector<hpx::id_type>{})
                                     .get();
@@ -247,14 +251,14 @@ void test_take_out(hpx::components::component_storage storage)
     auto const stored = hpx::async<storage_server::get_data_action>(
         storage.get_id(), stripped(object))
                             .get();
-    std::size_t const size = storage.size(hpx::launch::sync);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
 
     std::vector<char> const data =
         storage.migrate_from_here(hpx::launch::sync, stripped(object));
     HPX_TEST(data ==
         std::vector<char>(
             stored.data.data(), stored.data.data() + stored.data.size()));
-    HPX_TEST_EQ(storage.size(hpx::launch::sync), size - 1);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
 
     // there is nothing left to take out
     bool caught = false;
@@ -294,7 +298,7 @@ int main()
         test_positions(storage, where);
         test_no_ids(storage);
         test_created_in_storage(storage);
-        test_take_out(storage);
+        test_take_out(where);
     }
     return hpx::util::report_errors();
 }
