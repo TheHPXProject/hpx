@@ -145,7 +145,8 @@ namespace {
         // Whether this locality joins the peers announcing themselves (see
         // init_params::auto_join and announce_to_peers()). Set by an init()
         // asked to when it starts, cleared if that init() fails, and by
-        // finalize() before it tears down registry_. Guarded by mtx_.
+        // finalize() and release_at_runtime_shutdown() before they tear down
+        // registry_. Guarded by mtx_.
         bool auto_join_ = false;
 
         // Counts the init() calls that started a cycle, i.e. that won the
@@ -180,6 +181,18 @@ namespace {
         // returned) holds a reference of its own, which stays (see
         // registry::leave()). Guarded by mtx_.
         std::vector<hpx::supervision::joined_peer> joins_;
+
+        // The runtime release_at_runtime_shutdown() has been registered with
+        // as a shutdown function, if any. This state outlives the runtime (it
+        // is process-static), so the function is registered once per
+        // runtime: by the first init() of a runtime, and again by the first
+        // init() of the next runtime in this process. The function clears
+        // this when it runs; comparing with the current runtime covers a
+        // runtime that ended without running its shutdown functions (e.g.
+        // after hpx::stop()). Only ever accessed with relaxed ordering: it
+        // publishes no other data, and only the single winner of the
+        // uninitialized -> initializing transition (see init()) registers.
+        std::atomic<hpx::runtime const*> shutdown_function_runtime_{nullptr};
 
         // Set once finalize() starts, cleared by the next init(): the
         // registries of this locality join no peers in between, see
@@ -312,6 +325,202 @@ namespace {
         }
     }
 
+    // Signals both background loops to stop and waits for them to end. Used
+    // by every path that stops the loops: finalize(), the release of the
+    // dispatcher state at runtime shutdown, and the testing helper
+    // stop_background_loops(). The futures are taken out under the lock, the
+    // waiting happens without it.
+    void join_background_loops(dispatch_state& ds)
+    {
+        // Release, so a loop that observes a flag with an acquire load (see
+        // needs_stopping()) also observes everything done before the stop
+        // was requested; the loops' relaxed checks only need to see the flag
+        // eventually.
+        ds.stop_failure_detection_.store(true, std::memory_order_release);
+        ds.stop_heartbeat_.store(true, std::memory_order_release);
+
+        hpx::future<void> local_heartbeat_task;
+        hpx::future<void> local_failure_detection_task;
+        {
+            std::scoped_lock<hpx::spinlock> l(ds.mtx_);
+            local_heartbeat_task = HPX_MOVE(ds.heartbeat_task_);
+            local_failure_detection_task = HPX_MOVE(ds.failure_detection_task_);
+        }
+        if (local_heartbeat_task.valid())
+        {
+            local_heartbeat_task.wait();
+        }
+        if (local_failure_detection_task.valid())
+        {
+            local_failure_detection_task.wait();
+        }
+    }
+
+    // Registered as a shutdown function of the runtime by the first init() of
+    // a runtime (see run_init_sequence()). The dispatcher state is
+    // process-static, but the registry it holds and the background loops it
+    // tracks belong to one runtime. An application doesn't have to call
+    // finalize() for the runtime to shut down (the loops end on their own,
+    // see runtime_is_shutting_down()), so without this the state would stay
+    // active past the runtime's end: a later runtime in the same process
+    // would get the registry of the old one back from init(), and no
+    // background loops would run for it.
+    //
+    // This only resets this locality's dispatcher state and removes its
+    // registry. Unlike finalize() it doesn't publish event::completed: a
+    // locality that leaves without finalizing supervision is not a graceful
+    // departure as far as supervision is concerned (a worker simulating a
+    // crash relies on that, see testing::stop_background_loops()). It does
+    // unregister the registry name, as finalize() does: the registry ends
+    // with this runtime, and a name left behind would point a locality
+    // discovering its peers later to a registry that is gone (it would wait
+    // for it until its discovery timeout). Peers don't take the name going
+    // away as a graceful departure, they go by the published events. It runs as
+    // a shutdown function, after all pre-shutdown functions, so that a
+    // finalize() called from a pre-shutdown function still does its full
+    // work; this function finds the dispatcher uninitialized then.
+    void release_at_runtime_shutdown()
+    {
+        dispatch_state& ds = get_dispatch_state();
+
+        // The function lists of this runtime are gone after it shut down, the
+        // first init() of the next runtime registers this function again.
+        ds.shutdown_function_runtime_.store(nullptr, std::memory_order_relaxed);
+
+        // An init() still in flight would make the dispatcher active after
+        // this function returned. Usually none can be: termination detection
+        // waits for all HPX threads, init() included. A locality that
+        // disconnects while another of its threads initializes is the
+        // exception, so wait for that init() to settle. Acquire pairs with the
+        // state transitions of init(), so the in-flight future (or the
+        // registry) is visible once the state says so.
+        while (ds.state_.load(std::memory_order_acquire) ==
+            dispatcher_lifecycle_state::initializing)
+        {
+            hpx::shared_future<hpx::supervision::registry> in_flight;
+            {
+                std::scoped_lock<hpx::spinlock> l(ds.mtx_);
+                in_flight = ds.in_flight_init_;
+            }
+            if (in_flight.valid())
+            {
+                // Becomes ready only after the state left 'initializing'.
+                in_flight.wait();
+                break;
+            }
+
+            // The winner of the transition hasn't published its future yet,
+            // see the same window in init().
+            hpx::this_thread::yield();
+        }
+
+        // Only an active dispatcher has anything to release. If finalize()
+        // runs concurrently, it wins the transition and releases everything
+        // itself. Acquire-release on success: the registry and the tasks
+        // installed by init() have to be visible here, and the transition has
+        // to be visible to everyone checking is_initialized().
+        if (auto expected = dispatcher_lifecycle_state::active;
+            !ds.state_.compare_exchange_strong(expected,
+                dispatcher_lifecycle_state::finalizing,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            return;
+        }
+
+        // The loops have ended already (or end now) because the runtime is
+        // shutting down, see needs_stopping().
+        join_background_loops(ds);
+
+        // Release this locality's reference to the registry while the runtime
+        // still exists, a reference held past the runtime's end would be
+        // released only during static destruction.
+        //
+        // Drop the joins of this cycle as well: they belong to this runtime,
+        // and neither the automatic joins still in flight nor the completed
+        // ones may show up in the next runtime's cycle. Unlike finalize(),
+        // this doesn't leave the peers joined: what a leave cleans up on this
+        // locality ends with the runtime. They are moved out under the lock,
+        // but released without holding it.
+        hpx::supervision::registry local_registry;
+        std::vector<
+            std::pair<hpx::id_type, hpx::future<hpx::supervision::joined_peer>>>
+            auto_joins;
+        std::vector<hpx::supervision::joined_peer> joins;
+        {
+            std::scoped_lock<hpx::spinlock> l(ds.mtx_);
+            local_registry = HPX_MOVE(ds.registry_);
+            ds.in_flight_init_ =
+                hpx::shared_future<hpx::supervision::registry>();
+
+            // No more automatic joins, see auto_join().
+            ds.auto_join_ = false;
+            ds.announced_while_initializing_.clear();
+            auto_joins.swap(ds.auto_joins_);
+            joins.swap(ds.joins_);
+        }
+
+        // Unregister the name explicitly (best-effort, as finalize() does).
+        // Dropping the last copy of the registry would unregister it as well
+        // (it was registered with client_base's default
+        // manage_lifetime=true), but the application may still hold a copy
+        // returned by init(), which would keep the name registered until
+        // that copy goes away, possibly after the runtime has ended.
+        //
+        // A locality that another one removed (hpx::force_disconnect()) can't
+        // reach locality 0 anymore, which keeps all registry names (see
+        // hpx::supervision::registry_name()): unregistering the name would
+        // wait for an answer that never comes, and this locality would never
+        // stop. Leave the name registered then, and stop the registry from
+        // unregistering it once its last copy goes away, for the same reason.
+        // The name is left to the peers: a locality that fences this one
+        // removes it (see server::registry::unregister_lost_peer_name()).
+        if (hpx::supervision::get_supervision_manager().was_removed())
+        {
+            [[maybe_unused]] std::string const name =
+                local_registry.release_registered_name();
+        }
+        else
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            local_registry.unregister_name(hpx::launch::sync, ec);
+        }
+
+        local_registry = hpx::supervision::registry();
+
+        // Re-arm for the next runtime. Release pairs with the acquire loads
+        // in init() and is_initialized().
+        ds.state_.store(dispatcher_lifecycle_state::uninitialized,
+            std::memory_order_release);
+    }
+
+    // Makes sure release_at_runtime_shutdown() runs when the current runtime
+    // shuts down, registering it once per runtime. The runtime runs its
+    // shutdown functions however it ends: hpx::finalize(), hpx::disconnect(),
+    // or another locality removing this one with hpx::force_disconnect()
+    // (see runtime_support::shutdown()).
+    void register_release_at_runtime_shutdown(dispatch_state& ds)
+    {
+        // Relaxed is enough, see shutdown_function_runtime_.
+        hpx::runtime const* rt = hpx::get_runtime_ptr();
+        if (ds.shutdown_function_runtime_.exchange(
+                rt, std::memory_order_relaxed) == rt)
+        {
+            return;    // already registered with this runtime
+        }
+
+        hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                hpx::register_shutdown_function(&release_at_runtime_shutdown);
+            },
+            [&](std::exception_ptr const& e) {
+                // Not registered (the runtime is too far into shutting down
+                // already), let the next init() try again.
+                ds.shutdown_function_runtime_.store(
+                    nullptr, std::memory_order_relaxed);
+                std::rethrow_exception(e);
+            });
+    }
+
     // See hpx::supervision::testing::set_init_hook_for_testing().
     hpx::spinlock init_hook_mtx;
     hpx::function<void()> init_hook;
@@ -336,6 +545,11 @@ namespace {
         hpx::supervision::init_params const& params)
     {
         dispatch_state& ds = get_dispatch_state();
+
+        // Before anything else, as the dispatcher state outlives the runtime:
+        // make sure it is reset when the runtime shuts down, even if the
+        // application never calls finalize().
+        register_release_at_runtime_shutdown(ds);
 
         // Steps 1-2: create the local registry and publish event::started
         // before it is registered, so no peer can ever discover and join a
@@ -460,6 +674,25 @@ namespace {
     void announce_to_peers(
         std::vector<hpx::supervision::discovered_peer> const& peers);
 
+    // Whether this locality has started to shut down. The background loops
+    // below run until they are stopped, and a locality's application doesn't
+    // necessarily call finalize() (a connecting worker can't know when the
+    // application ends). The runtime, however, waits for all HPX threads of a
+    // locality to finish before termination detection can succeed, and again
+    // before the locality stops. The loops therefore end on their own as soon
+    // as the runtime reports that this locality is shutting down, which
+    // happens before any pre-shutdown function runs. finalize() still works
+    // afterwards, it finds the loops ended already.
+    bool runtime_is_shutting_down() noexcept
+    {
+        hpx::runtime const* rt = hpx::get_runtime_ptr();
+        if (rt == nullptr || rt->get_state() >= hpx::state::pre_shutdown)
+        {
+            return true;
+        }
+        return hpx::supervision::get_supervision_manager().is_shutting_down();
+    }
+
     // See hpx::supervision::testing::set_finalize_hook_for_testing().
     hpx::spinlock finalize_hook_mtx;
     hpx::function<void()> finalize_hook;
@@ -480,7 +713,8 @@ namespace {
     bool needs_stopping(std::atomic<bool> const& flag,
         std::memory_order const mo = std::memory_order_relaxed) noexcept
     {
-        return flag.load(mo) || !hpx::supervision::is_initialized();
+        return flag.load(mo) || !hpx::supervision::is_initialized() ||
+            runtime_is_shutting_down();
     }
 
     // Active-probing complement to the reactive eviction path (evict_peer/
@@ -1658,33 +1892,11 @@ namespace hpx::supervision {
 
         void stop_background_loops()
         {
-            dispatch_state& ds = get_dispatch_state();
-
-            // Signal both loops to stop as early as possible, mirroring
-            // finalize()'s own teardown-start step.
-            ds.stop_failure_detection_.store(true, std::memory_order_release);
-            ds.stop_heartbeat_.store(true, std::memory_order_release);
-
-            // Join both tasks under the same lock discipline finalize() uses,
-            // but stop here: no event::completed publish, no name
-            // unregistration, no state_ reset - the locality's last published
-            // event is left stale on purpose.
-            hpx::future<void> local_heartbeat_task;
-            hpx::future<void> local_failure_detection_task;
-            {
-                std::scoped_lock<hpx::spinlock> l(ds.mtx_);
-                local_heartbeat_task = HPX_MOVE(ds.heartbeat_task_);
-                local_failure_detection_task =
-                    HPX_MOVE(ds.failure_detection_task_);
-            }
-            if (local_heartbeat_task.valid())
-            {
-                local_heartbeat_task.wait();
-            }
-            if (local_failure_detection_task.valid())
-            {
-                local_failure_detection_task.wait();
-            }
+            // Stop and join both tasks the same way finalize() does, but stop
+            // here: no event::completed publish, no name unregistration, no
+            // state_ reset - the locality's last published event is left
+            // stale on purpose.
+            join_background_loops(get_dispatch_state());
         }
     }    // namespace testing
 
@@ -1923,29 +2135,12 @@ namespace hpx::supervision {
         run_finalize_hook();
 
         // Signal the loops to stop as early as possible, before any teardown of
-        // the state the loops still reference.
-        ds.stop_failure_detection_.store(true, std::memory_order_release);
-        ds.stop_heartbeat_.store(true, std::memory_order_release);
-
-        // Join the task before releasing registry_ ownership - the loop
-        // dereferences registry_'s shadows, so this must complete first to
-        // avoid a dangling reference during extraction/publish. A failure
-        // inside the loop must not abort finalization.
-        hpx::future<void> local_heartbeat_task;
-        hpx::future<void> local_failure_detection_task;
-        {
-            std::scoped_lock<hpx::spinlock> l(ds.mtx_);
-            local_heartbeat_task = HPX_MOVE(ds.heartbeat_task_);
-            local_failure_detection_task = HPX_MOVE(ds.failure_detection_task_);
-        }
-        if (local_heartbeat_task.valid())
-        {
-            local_heartbeat_task.wait();
-        }
-        if (local_failure_detection_task.valid())
-        {
-            local_failure_detection_task.wait();
-        }
+        // the state the loops still reference, and join them before releasing
+        // registry_ ownership - the loop dereferences registry_'s shadows, so
+        // this must complete first to avoid a dangling reference during
+        // extraction/publish. A failure inside the loop must not abort
+        // finalization (wait() doesn't rethrow).
+        join_background_loops(ds);
 
         // Winner: extract the owned registry under the lock so no other thread
         // can observe a half-torn-down registry_.

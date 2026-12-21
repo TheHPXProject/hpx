@@ -164,6 +164,39 @@ namespace hpx::supervision {
         /// \param ec Error code receiving the operation result.
         void cancel_all_waiters(hpx::error_code& ec = throws) const;
 
+        /// \brief Records that this locality has started to shut down.
+        ///
+        /// Called by the runtime as soon as this locality learns that the
+        /// application is shutting down, before any pre-shutdown function
+        /// runs: on the root locality when hpx::finalize() starts shutting
+        /// down all localities, on every other locality when the first
+        /// termination detection token arrives, and on any locality when it
+        /// stops. Idempotent and local-only.
+        ///
+        /// \note This is meant for runtime shutdown only, applications must
+        ///       not call it.
+        ///
+        /// \param removed Whether this locality has been removed by another
+        ///                one (hpx::force_disconnect()), see was_removed().
+        void start_shutdown(bool removed = false) const noexcept;
+
+        /// \brief Returns whether this locality has started to shut down,
+        ///        see start_shutdown().
+        ///
+        /// Long-running supervision services check this to end on their
+        /// own: an HPX thread that keeps running would keep the runtime's
+        /// termination detection from ever finishing, or a stopping locality
+        /// from ever stopping.
+        [[nodiscard]] bool is_shutting_down() const noexcept;
+
+        /// \brief Returns whether this locality shuts down because another
+        ///        one removed it with hpx::force_disconnect(), see
+        ///        start_shutdown().
+        ///
+        /// A removed locality can't reach the other localities anymore, so
+        /// services shutting down with the runtime skip their remote calls.
+        [[nodiscard]] bool was_removed() const noexcept;
+
         /// \brief Refuses (or accepts again) new observers.
         ///
         /// While refused, registering a per-target observer
