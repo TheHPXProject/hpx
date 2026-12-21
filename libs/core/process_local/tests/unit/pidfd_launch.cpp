@@ -70,13 +70,16 @@ void test_poll_failure(int expected_error)
               << ", errno=" << error << ", no unreaped child.\n";
 }
 
-void test_success()
+void test_success(bool interrupt = false)
 {
     hpx::process::process_handle::pid_handle handle;
+    poll_error = interrupt ? EINTR : 0;
+    injected_calls = 0;
     pid_t const pid = handle.fork_child();
     if (pid == 0)
         ::_exit(7);
     HPX_TEST(pid > 0);
+    HPX_TEST_EQ(injected_calls.load(), interrupt ? 1 : 0);
     if (pid > 0)
     {
         int status = 0;
@@ -106,6 +109,7 @@ int main()
     test_poll_failure(EINVAL);
     test_poll_failure(ENOMEM);
     test_success();
+    test_success(true);
 #endif
     return hpx::util::report_errors();
 }
