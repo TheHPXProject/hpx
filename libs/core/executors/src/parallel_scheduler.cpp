@@ -72,18 +72,15 @@ namespace hpx::execution::experimental {
                             return;
                         }
 
-                        auto const num_threads = static_cast<std::uint32_t>(
-                            hpx::execution::experimental::
-                                processing_units_count(
-                                    hpx::execution::experimental::
-                                        null_parameters,
-                                    scheduler_, hpx::chrono::null_duration, 0));
-                        auto const chunk_size = static_cast<std::size_t>(
-                            hpx::execution::experimental::detail::
-                                get_bulk_scheduler_chunk_size_chunked(
-                                    num_threads, count));
+                        auto const num_threads = hpx::execution::experimental::
+                            processing_units_count(
+                                hpx::execution::experimental::null_parameters,
+                                scheduler_, hpx::chrono::null_duration, 0);
+                        HPX_ASSERT(num_threads != 0);
+                        auto const chunk_size =
+                            count / num_threads + (count % num_threads != 0);
                         auto const n_chunks =
-                            (count + chunk_size - 1) / chunk_size;
+                            count / chunk_size + (count % chunk_size != 0);
 
                         auto sync = std::make_shared<bulk_sync_state>(n_chunks);
                         std::size_t chunks_posted = 0;
@@ -92,7 +89,7 @@ namespace hpx::execution::experimental {
                         {
                             auto const begin = c * chunk_size;
                             auto const end =
-                                (std::min) (begin + chunk_size, count);
+                                begin + (std::min) (chunk_size, count - begin);
 
                             bool post_ok = true;
                             hpx::detail::try_catch_exception_ptr(
