@@ -109,13 +109,7 @@ namespace hpx { namespace performance_counters { namespace papi {
     {
         hpx::util::thread_mapper& tm = get_runtime().get_thread_mapper();
         tm.enumerate_os_threads([&](hpx::os_thread_data const& data) {
-            std::string label = data.label_;
-            if (label.starts_with("locality#"))
-            {
-                auto const separator = label.find('/');
-                if (separator != std::string::npos)
-                    label.erase(0, separator + 1);
-            }
+            std::string const& label = data.label_;
             if (mode == discover_counters_mode::minimal)
             {
                 size_t pos = label.find_last_of('#');
@@ -161,12 +155,6 @@ namespace hpx { namespace performance_counters { namespace papi {
         return true;
     }
 
-    static bool is_bare_papi_query(counter_path_elements const& p)
-    {
-        return p.objectname_ == "papi" && p.parentinstancename_.empty() &&
-            p.instancename_.empty() && p.countername_.empty();
-    }
-
     // discover available PAPI counters
     static bool discover_papi_counters_helper(
         hpx::performance_counters::counter_info const& info,
@@ -183,7 +171,8 @@ namespace hpx { namespace performance_counters { namespace papi {
         if (!status_is_valid(status))
             return false;
 
-        if (is_bare_papi_query(p))
+        if (p.objectname_ == "papi" && p.parentinstancename_.empty() &&
+            p.instancename_.empty() && p.countername_.empty())
         {    // discover all available PAPI counters
             // obtain known OS thread labels
             std::set<std::string> tdesc;
@@ -192,12 +181,8 @@ namespace hpx { namespace performance_counters { namespace papi {
             // fill in common path segments for all counters
             counter_path_elements cpe;
             cpe.objectname_ = p.objectname_;
-            // The mapper and PAPI event list describe only this locality.
-            cpe.parentinstancename_ = "locality";
-            cpe.parentinstanceindex_ =
-                static_cast<std::int32_t>(get_runtime().get_locality_id(ec));
-            if (ec)
-                return false;
+            cpe.parentinstancename_ = "locality#*";
+            cpe.parentinstanceindex_ = -1;
             cpe.instanceindex_ = -1;
 
             // enumerate PAPI presets
@@ -223,11 +208,13 @@ namespace hpx { namespace performance_counters { namespace papi {
             }
             else
             {
-                std::string label;
+                hpx::util::thread_mapper& tm =
+                    get_runtime().get_thread_mapper();
+                std::string lab =
+                    p.instancename_ + "#" + std::to_string(p.instanceindex_);
                 if (p.objectname_ == "papi" &&
                     p.parentinstancename_ == "locality" &&
-                    util::get_counter_thread(p, label) !=
-                        thread_mapper::invalid_index &&
+                    tm.get_thread_index(lab) != tm.invalid_index &&
                     !p.countername_.empty())
                 {    // validate specific PAPI event
                     int code;
@@ -263,13 +250,6 @@ namespace hpx { namespace performance_counters { namespace papi {
         hpx::performance_counters::discover_counters_mode mode,
         hpx::error_code& ec)
     {
-        counter_path_elements path;
-        if (!status_is_valid(
-                get_counter_path_elements(info.fullname_, path, ec)))
-            return false;
-        if (is_bare_papi_query(path))
-            return discover_papi_counters_helper(info, ec, f, mode);
-
         return performance_counters::locality_thread_counter_discoverer(info,
             hpx::bind_back(&discover_papi_counters_helper, f, mode), mode, ec);
     }
