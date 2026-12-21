@@ -1205,7 +1205,8 @@ with section("parse"):
     'hpx_setup_ucx': {'pargs': {'nargs': 0}},
     'perftest_log': {'pargs': {'nargs': '*'}},
     'target_architecture': {'pargs': {'nargs': 1}},
-    'write_ctest_submission_results': {'pargs': {'nargs': 0}}
+    'write_ctest_submission_results': {'pargs': {'nargs': 0}},
+    'hpx_set_datapar_backends': {'pargs': {'nargs': 0}}
   }
 
   # Specify property tags.
