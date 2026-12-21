@@ -13,14 +13,12 @@
 #include <cerrno>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
 #include <fcntl.h>
 #include <signal.h>
-#if defined(__linux__)
-#include <sys/syscall.h>
-#endif
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -31,37 +29,33 @@ namespace hpx::process::posix {
         // The groups whose child runs. A SIGINT (Ctrl-C at the terminal),
         // SIGTERM or SIGHUP that ends this process is passed on to them, as
         // they would get it without a group of their own.
-        // Each occupied slot holds a positive process group id or, on Linux
-        // with pidfd group signaling, a descriptor encoded as -1 - fd.
+        // Each occupied slot holds the process group id, on Linux together
+        // with the pidfd of the child (see pid_handle::group_target).
         constexpr std::size_t max_running_groups = 64;
-        std::atomic<pid_t> running_groups[max_running_groups] = {};
-        static_assert(std::atomic<pid_t>::is_always_lock_free);
+        std::atomic<std::int64_t> running_groups[max_running_groups] = {};
+        static_assert(std::atomic<std::int64_t>::is_always_lock_free);
 
         std::atomic<unsigned> handlers{0};
         static_assert(std::atomic<unsigned>::is_always_lock_free);
 
-        int signal_group(pid_t target, int sig) noexcept
+        int signal_group(std::int64_t target, int sig) noexcept
         {
-#if defined(__linux__) && defined(SYS_pidfd_send_signal)
-            if (target < 0)
-            {
-                int const fd = -(target + 1);
-                return static_cast<int>(
-                    ::syscall(SYS_pidfd_send_signal, fd, sig, nullptr, 4U));
-            }
+#if defined(__linux__)
+            return child::pid_handle::signal_group(target, sig);
+#else
+            return ::kill(-static_cast<pid_t>(target), sig);
 #endif
-            return ::kill(-target, sig);
         }
 
         // Only lock-free atomics and async-signal-safe syscalls.
         void pass_on_to_groups(int sig)
         {
             ++handlers;
-            for (std::atomic<pid_t>& group : running_groups)
+            for (std::atomic<std::int64_t>& group : running_groups)
             {
-                pid_t const pgid = group.load();
-                if (pgid != 0)
-                    signal_group(pgid, sig);
+                std::int64_t const target = group.load();
+                if (target != 0)
+                    signal_group(target, sig);
             }
             --handlers;
             // the signal's default action (SA_RESETHAND has restored it)
@@ -138,9 +132,9 @@ namespace hpx::process::posix {
 #endif
         if (target_ == 0)
             return;
-        for (std::atomic<pid_t>& group : running_groups)
+        for (std::atomic<std::int64_t>& group : running_groups)
         {
-            pid_t none = 0;
+            std::int64_t none = 0;
             if (group.compare_exchange_strong(none, target_))
             {
                 slot_ = &group;
@@ -161,7 +155,7 @@ namespace hpx::process::posix {
 #if defined(__linux__)
             // A handler may already have loaded this fd. Keep it open until
             // the syscall finishes, so descriptor reuse cannot retarget it.
-            while (target_ < 0 && handlers.load() != 0)
+            while (target_ != 0 && handlers.load() != 0)
                 std::this_thread::yield();
 #endif
         }

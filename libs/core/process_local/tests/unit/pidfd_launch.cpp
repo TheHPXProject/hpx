@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 Arpet
+//  Copyright (c) 2026 Arpit Singh
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -244,6 +245,119 @@ void test_group_probe_failure(int expected_error)
 #endif
 }
 
+struct throw_on_fork_success
+  : hpx::process::posix::initializers::initializer_base
+{
+    pid_t& pid;
+
+    template <typename Executor>
+    void on_fork_success(Executor& e) const
+    {
+        pid = e.child_pid;
+        throw std::runtime_error("launch refused by the test");
+    }
+};
+
+// A filter that lets the probe (signal 0) pass, but denies all real signals
+void test_signal_denied(int expected_error)
+{
+#if defined(SYS_pidfd_send_signal)
+    std::cout.flush();
+    std::cerr.flush();
+    pid_t const worker = ::fork();
+    HPX_TEST(worker >= 0);
+    if (worker == 0)
+    {
+        // a cleanup that waits forever fails the test
+        ::alarm(30);
+
+        // the signal is the second argument, look at its lower half
+        constexpr unsigned sig_offset = offsetof(seccomp_data, args) +
+            sizeof(__u64) +
+            (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? sizeof(__u32) : 0);
+        sock_filter filters[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_send_signal, 0, 3),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, sig_offset),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
+            BPF_STMT(BPF_RET | BPF_K,
+                SECCOMP_RET_ERRNO | static_cast<unsigned>(expected_error)),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+        sock_fprog const program{6, filters};
+        HPX_TEST_EQ(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+        int const installed =
+            ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
+        HPX_TEST_EQ(installed, 0);
+        if (installed != 0)
+            ::_exit(hpx::util::report_errors());
+
+        auto const sleep = [](auto&&... inits) {
+            return hpx::process::execute(hpx::process::run_exe("/bin/sleep"),
+                hpx::process::set_args(std::vector<std::string>{"sleep", "60"}),
+                inits...);
+        };
+
+        // the group
+        {
+            hpx::process::process_group group;
+            auto const child = sleep(hpx::process::start_in_group(group),
+                hpx::process::throw_on_error());
+            HPX_TEST(group.running());
+            group.kill();
+            auto const exited =
+                hpx::process::wait_for_exit_for(child, std::chrono::seconds(5));
+            HPX_TEST(exited.has_value());
+
+            // The child was collected: its id may belong to another process
+            // now, it must not be signaled anymore.
+            HPX_TEST_EQ(child.handle->signal(::getpid(), SIGKILL), -1);
+        }
+
+        // the child alone
+        {
+            auto const child = sleep(hpx::process::throw_on_error());
+            HPX_TEST_EQ(child.handle->signal(child.pid, SIGKILL), 0);
+            HPX_TEST(
+                hpx::process::wait_for_exit_for(child, std::chrono::seconds(5))
+                    .has_value());
+        }
+
+        // the cleanup of a failed launch
+        {
+            pid_t pid = -1;
+            bool caught = false;
+            try
+            {
+                sleep(throw_on_fork_success{{}, pid});
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST(pid > 0);
+            HPX_TEST_EQ(::waitpid(-1, nullptr, WNOHANG), -1);
+            HPX_TEST_EQ(errno, ECHILD);
+        }
+        ::_exit(hpx::util::report_errors());
+    }
+    if (worker > 0)
+    {
+        int status = 0;
+        pid_t collected;
+        do
+        {
+            collected = ::waitpid(worker, &status, 0);
+        } while (collected == -1 && errno == EINTR);
+        HPX_TEST_EQ(collected, worker);
+        HPX_TEST(WIFEXITED(status));
+        HPX_TEST_EQ(WEXITSTATUS(status), 0);
+    }
+#else
+    HPX_UNUSED(expected_error);
+#endif
+}
+
 int main()
 {
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
@@ -265,6 +379,8 @@ int main()
     test_group_probe_failure(EPERM);
     test_group_probe_failure(ENOSYS);
     test_group_probe_failure(EINVAL);
+    test_signal_denied(EPERM);
+    test_signal_denied(ENOSYS);
 #endif
     return hpx::util::report_errors();
 }

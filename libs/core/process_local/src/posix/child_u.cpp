@@ -11,6 +11,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstdint>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -57,6 +58,32 @@ namespace hpx::process::posix {
                     exchange_byte(socket, ack, false) && ack == 1 ?
                 0 :
                 ESRCH;
+        }
+
+        // Signal a child through its pidfd. A seccomp filter may allow
+        // opening and probing a pidfd, but deny the signal itself. The id
+        // (negative for a group) is used then, but only while the child
+        // hasn't been collected: it can't belong to another process before.
+        // Only async-signal-safe calls.
+        int send_signal(int fd, pid_t id, int sig, unsigned flags) noexcept
+        {
+            if (::syscall(SYS_pidfd_send_signal, fd, sig, nullptr, flags) == 0)
+                return 0;
+
+            int const error = errno;
+            if (error == ESRCH)
+                return -1;
+
+            // P_PIDFD, older C libraries don't define it
+            constexpr auto id_type = static_cast<idtype_t>(3);
+            siginfo_t info = {};
+            if (::waitid(id_type, static_cast<id_t>(fd), &info,
+                    WEXITED | WNOHANG | WNOWAIT) != 0)
+            {
+                errno = error;
+                return -1;
+            }
+            return ::kill(id, sig);
         }
     }    // namespace
 #endif
@@ -136,7 +163,7 @@ namespace hpx::process::posix {
 #endif
     }
 
-    int child::pid_handle::group_target(pid_t pid) const noexcept
+    std::int64_t child::pid_handle::group_target(pid_t pid) const noexcept
     {
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
         if (fd_ >= 0)
@@ -145,7 +172,7 @@ namespace hpx::process::posix {
             // kernel, including when built with older UAPI headers.
             if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1)
                 return pid;
-            return -1 - fd_;
+            return (static_cast<std::int64_t>(fd_) + 1) << 32 | pid;
         }
         if (error_ != ENOSYS)
             return 0;
@@ -153,12 +180,21 @@ namespace hpx::process::posix {
         return pid;
     }
 
+    int child::pid_handle::signal_group(std::int64_t target, int sig) noexcept
+    {
+        auto const pgid = static_cast<pid_t>(target & 0xffffffff);
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+        if (auto const fd = static_cast<int>(target >> 32); fd != 0)
+            return send_signal(fd - 1, -pgid, sig, 4U);
+#endif
+        return ::kill(-pgid, sig);
+    }
+
     int child::pid_handle::signal(pid_t pid, int sig) const noexcept
     {
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
         if (fd_ >= 0)
-            return static_cast<int>(
-                ::syscall(SYS_pidfd_send_signal, fd_, sig, nullptr, 0U));
+            return send_signal(fd_, pid, sig, 0U);
         if (error_ != ENOSYS)
         {
             errno = error_ != 0 ? error_ : ESRCH;

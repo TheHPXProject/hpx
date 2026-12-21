@@ -14,6 +14,8 @@
 #endif
 #include <hpx/process_local/posix/initializers/initializer_base.hpp>
 
+#include <cstdint>
+
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <memory>
@@ -88,9 +90,10 @@ namespace hpx::process::posix {
 #if defined(__linux__)
         std::shared_ptr<child::pid_handle> handle_;
 #endif
-        pid_t target_ = 0;
+        // the group id, with the pidfd on Linux (see pid_handle::group_target)
+        std::int64_t target_ = 0;
         // where the group is registered for the signals passed on to it
-        std::atomic<pid_t>* slot_ = nullptr;
+        std::atomic<std::int64_t>* slot_ = nullptr;
     };
 
     HPX_CXX_CORE_EXPORT inline process_group::start_in_group_ start_in_group(

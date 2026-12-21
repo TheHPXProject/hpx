@@ -13,6 +13,8 @@
 
 #include <hpx/config.hpp>
 
+#include <cstdint>
+
 #if !defined(HPX_WINDOWS)
 #include <sys/types.h>
 
@@ -41,9 +43,13 @@ namespace hpx::process::posix {
             // Acquire a handle before the child enters user setup or exec.
             pid_t fork_child() noexcept;
             int signal(pid_t pid, int sig) const noexcept;
-            // Positive for a traditional group id, negative for an encoded
-            // pidfd on kernels with process-group signalling, zero on error.
-            int group_target(pid_t pid) const noexcept;
+            // What signal_group needs to signal the child's group: the group
+            // id in the lower half and, on kernels with process-group
+            // signalling, the pidfd + 1 in the upper half. Zero on error.
+            std::int64_t group_target(pid_t pid) const noexcept;
+
+            // Only async-signal-safe calls
+            static int signal_group(std::int64_t target, int sig) noexcept;
 
         private:
             int fd_ = -1;
