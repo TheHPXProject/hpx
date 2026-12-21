@@ -104,7 +104,13 @@ namespace backend_traits_test {
         !configured::stores_value_type<long long>);
     static_assert(std::is_same_v<long long, std::int64_t> ||
         !configured::loads_value_type<long long>);
+    static_assert(configured::has_packs_of<std::int64_t>);
+    static_assert(std::is_same_v<long long, std::int64_t> ||
+        !configured::has_packs_of<long long>);
+    static_assert(!configured::has_packs_of<char>);
 #else
+    static_assert(configured::has_packs_of<long long>);
+    static_assert(configured::has_packs_of<char>);
     static_assert(configured::has_bitonic_network);
 #endif
 
@@ -121,6 +127,9 @@ struct hpx::parallel::traits::datapar_backend_traits<
     static constexpr bool has_fast_pack_operations = true;
     static constexpr bool has_fast_interleave = false;
     static constexpr bool has_bitonic_network = false;
+
+    template <typename T>
+    static constexpr bool has_packs_of = std::is_same_v<T, float>;
 
     template <typename T>
     static constexpr bool loads_value_type = std::is_same_v<T, float>;

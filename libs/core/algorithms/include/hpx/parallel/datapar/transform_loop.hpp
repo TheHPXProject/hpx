@@ -379,8 +379,9 @@ namespace hpx::parallel::util {
             using V1 = traits::vector_pack_type_t<value1_type, N>;
             using V2 = traits::vector_pack_type_t<value2_type, N>;
 
-            static_assert(traits::vector_pack_size_v<V1> ==
-                    traits::vector_pack_size_v<V2>,
+            static_assert(
+                hpx::parallel::detail::datapar_same_pack_size<value1_type,
+                    value2_type, N>(),
                 "the sizes of the vector-packs should be equal");
 
             template <typename InIter1, typename InIter2, typename OutIter,
@@ -470,8 +471,9 @@ namespace hpx::parallel::util {
             using V1 = traits::vector_pack_type_t<value1_type, N>;
             using V2 = traits::vector_pack_type_t<value2_type, N>;
 
-            static_assert(traits::vector_pack_size_v<V1> ==
-                    traits::vector_pack_size_v<V2>,
+            static_assert(
+                hpx::parallel::detail::datapar_same_pack_size<value1_type,
+                    value2_type, N>(),
                 "the sizes of the vector-packs should be equal");
 
             template <typename InIter1, typename InIter2, typename OutIter,
@@ -565,8 +567,9 @@ namespace hpx::parallel::util {
             using V1 = traits::vector_pack_type_t<value1_type, N>;
             using V2 = traits::vector_pack_type_t<value2_type, N>;
 
-            static_assert(traits::vector_pack_size_v<V1> ==
-                    traits::vector_pack_size_v<V2>,
+            static_assert(
+                hpx::parallel::detail::datapar_same_pack_size<value1_type,
+                    value2_type, N>(),
                 "the sizes of the vector-packs should be equal");
 
             template <typename InIter1, typename InIter2, typename OutIter,

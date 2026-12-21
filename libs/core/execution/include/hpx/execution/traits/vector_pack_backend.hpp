@@ -145,6 +145,10 @@ namespace hpx::parallel::traits {
     //       (is_heap's kernel is slower than the scalar loop without one).
     //   static constexpr bool has_bitonic_network: the shuffles the bitonic
     //       networks of datapar/bitonic.hpp use (the sort of short ranges).
+    //   template <typename T> static constexpr bool has_packs_of: the backend
+    //       has packs of T (an arithmetic type other than bool and long
+    //       double). The algorithms run their scalar loops for other types,
+    //       with the vectorpack policies as well.
     //   template <typename T> static constexpr bool loads_value_type: the
     //       vector kernels load ranges of T (an arithmetic type other than
     //       bool and long double) as packs.

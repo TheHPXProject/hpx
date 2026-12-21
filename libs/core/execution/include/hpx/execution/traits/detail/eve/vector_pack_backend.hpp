@@ -48,6 +48,9 @@ namespace hpx::parallel::traits {
         static constexpr bool has_bitonic_network = true;
 
         template <typename T>
+        static constexpr bool has_packs_of = true;
+
+        template <typename T>
         static constexpr bool loads_value_type =
             detail::datapar_target_is_x86 || !std::is_same_v<T, char>;
 

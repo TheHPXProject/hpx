@@ -48,6 +48,9 @@ namespace hpx::parallel::traits {
         static constexpr bool has_bitonic_network = true;
 
         template <typename T>
+        static constexpr bool has_packs_of = true;
+
+        template <typename T>
         static constexpr bool loads_value_type = true;
 
         template <typename T>
@@ -80,12 +83,14 @@ namespace hpx::parallel::traits {
         static constexpr bool has_bitonic_network = false;
 
         template <typename T>
-        static constexpr bool loads_value_type =
+        static constexpr bool has_packs_of =
             !std::is_integral_v<T> || detail::is_fixed_width_integer_v<T>;
 
         template <typename T>
-        static constexpr bool stores_value_type =
-            !std::is_integral_v<T> || detail::is_fixed_width_integer_v<T>;
+        static constexpr bool loads_value_type = has_packs_of<T>;
+
+        template <typename T>
+        static constexpr bool stores_value_type = has_packs_of<T>;
     };
 #endif
 
@@ -110,6 +115,9 @@ namespace hpx::parallel::traits {
         static constexpr bool has_fast_pack_operations = true;
         static constexpr bool has_fast_interleave = true;
         static constexpr bool has_bitonic_network = true;
+
+        template <typename T>
+        static constexpr bool has_packs_of = true;
 
         template <typename T>
         static constexpr bool loads_value_type = true;
@@ -143,6 +151,9 @@ namespace hpx::parallel::traits {
         static constexpr bool has_fast_pack_operations = true;
         static constexpr bool has_fast_interleave = false;
         static constexpr bool has_bitonic_network = true;
+
+        template <typename T>
+        static constexpr bool has_packs_of = true;
 
         template <typename T>
         static constexpr bool loads_value_type = true;

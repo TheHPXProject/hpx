@@ -26,12 +26,16 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::detail {
 
-    // The value types the datapar backends put into packs: the arithmetic
-    // types except bool and long double (which not all backends support).
+    // The value types the datapar backend puts into packs: the arithmetic
+    // types except bool and long double (which not all backends support), of
+    // which the backend has packs (has_packs_of; SVE has packs of the fixed
+    // width integers only).
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool is_vectorizable_value_type_v =
         std::is_arithmetic_v<T> && !std::is_same_v<std::remove_cv_t<T>, bool> &&
-        !std::is_same_v<std::remove_cv_t<T>, long double>;
+        !std::is_same_v<std::remove_cv_t<T>, long double> &&
+        traits::datapar_backend_traits<traits::default_datapar_backend_t>::
+            has_packs_of<std::remove_cv_t<T>>;
 
     // The value types that have packs: the vectorizable ones and tuples of
     // them (the value types of zip_iterators).
@@ -48,6 +52,23 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool has_vector_pack_v = has_vector_pack<T>::value;
+
+    // Whether the packs of N elements of both types have the same number of
+    // lanes; true if one of the types has no packs (the scalar loops run).
+    template <typename T1, typename T2, std::size_t N>
+    constexpr bool datapar_same_pack_size() noexcept
+    {
+        if constexpr (has_vector_pack_v<T1> && has_vector_pack_v<T2>)
+        {
+            return traits::vector_pack_size_v<
+                       traits::vector_pack_type_t<T1, N>> ==
+                traits::vector_pack_size_v<traits::vector_pack_type_t<T2, N>>;
+        }
+        else
+        {
+            return true;
+        }
+    }
 }    // namespace hpx::parallel::detail
 
 ///////////////////////////////////////////////////////////////////////////////

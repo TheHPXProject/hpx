@@ -51,6 +51,9 @@ struct hpx::parallel::traits::datapar_backend_traits<test_backend>
     static constexpr bool has_bitonic_network = false;
 
     template <typename T>
+    static constexpr bool has_packs_of = false;
+
+    template <typename T>
     static constexpr bool loads_value_type = false;
 
     template <typename T>
