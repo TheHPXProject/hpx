@@ -121,6 +121,12 @@ Registering observers
     can use ``publish_event_no_notify``, which notifies nobody and is available
     on the target's locality only.
 
+    A new observer is told the current state of the target right away, without
+    waiting for the other observers on its locality: one that doesn't return
+    must not keep it from learning that state. Its callback may therefore run
+    at the same time as the callback of another observer that is still
+    handling an earlier event. Observers that share data have to protect it.
+
     Events that are published for one target at the same time, by different
     threads, may reach an observer in any order. Their epochs and sequence
     numbers tell the order in which they were applied: compare the epochs
