@@ -212,7 +212,7 @@ void test_searches(ExPolicy const& policy, std::size_t count, Wrap wrap)
 
     std::vector<T> heap(a.rbegin(), a.rend());
     HPX_TEST(hpx::is_heap(policy, heap.begin(), heap.end(), less));
-    heap.back() = T(count + 1);
+    heap.back() = T(heap.front() + 1);
     HPX_TEST(hpx::is_heap_until(policy, heap.begin(), heap.end(), less) ==
         std::prev(heap.end()));
 }
