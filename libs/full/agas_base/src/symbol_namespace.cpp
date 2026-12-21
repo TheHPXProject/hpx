@@ -1,7 +1,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
 //  Copyright (c) 2016 Thomas Heller
-//  Copyright (c) 2012-2025 Hartmut Kaiser
+//  Copyright (c) 2012-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -15,6 +15,7 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/hashing.hpp>
 
 #include <hpx/agas_base/server/symbol_namespace.hpp>
@@ -44,6 +45,10 @@ HPX_REGISTER_ACTION_ID(symbol_namespace::unbind_action,
     symbol_namespace_unbind_action,
     hpx::actions::symbol_namespace_unbind_action_id)
 
+HPX_REGISTER_ACTION_ID(symbol_namespace::unbind_if_equals_action,
+    symbol_namespace_unbind_if_equals_action,
+    hpx::actions::symbol_namespace_unbind_if_equals_action_id)
+
 HPX_REGISTER_ACTION_ID(symbol_namespace::iterate_action,
     symbol_namespace_iterate_action,
     hpx::actions::symbol_namespace_iterate_action_id)
@@ -53,6 +58,28 @@ HPX_REGISTER_ACTION_ID(symbol_namespace::on_event_action,
     hpx::actions::symbol_namespace_on_event_action_id)
 
 namespace hpx::agas {
+
+    namespace {
+
+        // Wait for the result of a (possibly remote) symbol namespace request,
+        // but not for longer than the AGAS RPC timeout (hpx.agas.rpc_timeout).
+        // A remote symbol namespace that does not answer (for instance,
+        // because its locality is overloaded or gone) would otherwise block
+        // the caller without bound. On timeout, this throws an hpx::exception
+        // with error::future_wait_timed_out (the same as the hosted
+        // locality and component namespaces do). The addressing_service
+        // converts this into an error reported through its error_code
+        // overloads.
+        //
+        // Requests that are handled locally return a ready future, they are
+        // never delayed by this.
+        template <typename T>
+        T wait_for_symbol_namespace(hpx::future<T>&& f, char const* name)
+        {
+            return hpx::wait_or_handle_timeout(
+                HPX_MOVE(f), name, hpx::agas::get_rpc_timeout());
+        }
+    }    // namespace
 
     naming::gid_type symbol_namespace::get_service_instance(
         std::uint32_t const service_locality_id)
@@ -171,8 +198,11 @@ namespace hpx::agas {
         }
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // bound the wait for the remote symbol namespace
         constexpr server::symbol_namespace::bind_action action;
-        return action(HPX_MOVE(dest), key, gid);
+        return wait_for_symbol_namespace(
+            hpx::async(action, HPX_MOVE(dest), key, gid),
+            "symbol_namespace::bind");
 #else
         HPX_ASSERT(false);
         return true;
@@ -209,7 +239,10 @@ namespace hpx::agas {
 
     hpx::id_type symbol_namespace::resolve(std::string const& key) const
     {
-        return resolve_async(key).get();
+        // the future is ready if the key is handled locally, otherwise bound
+        // the wait for the remote symbol namespace
+        return wait_for_symbol_namespace(
+            resolve_async(key), "symbol_namespace::resolve");
     }
 
     hpx::future<hpx::id_type> symbol_namespace::unbind_async(
@@ -242,7 +275,39 @@ namespace hpx::agas {
 
     hpx::id_type symbol_namespace::unbind(std::string key) const
     {
-        return unbind_async(HPX_MOVE(key)).get();
+        // the future is ready if the key is handled locally, otherwise bound
+        // the wait for the remote symbol namespace
+        return wait_for_symbol_namespace(
+            unbind_async(HPX_MOVE(key)), "symbol_namespace::unbind");
+    }
+
+    hpx::future<bool> symbol_namespace::unbind_if_equals_async(
+        std::string key, naming::gid_type const& expected) const
+    {
+        hpx::id_type dest = symbol_namespace_locality(key);
+        hpx::future<std::pair<bool, hpx::id_type>> removed;
+
+        if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
+        {
+            removed = hpx::make_ready_future(
+                server_->unbind_if_equals(key, expected));
+        }
+        else
+        {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+            constexpr server::symbol_namespace::unbind_if_equals_action action;
+            removed =
+                hpx::async(action, HPX_MOVE(dest), HPX_MOVE(key), expected);
+#else
+            HPX_ASSERT(false);
+            return hpx::make_ready_future(false);
+#endif
+        }
+
+        // Destroying the returned managed id releases the binding's credits.
+        return removed.then([](hpx::future<std::pair<bool, hpx::id_type>> f) {
+            return f.get().first;
+        });
     }
 
     hpx::future<bool> symbol_namespace::on_event(std::string const& name,
@@ -313,7 +378,10 @@ namespace hpx::agas {
     symbol_namespace::iterate_names_return_type symbol_namespace::iterate(
         std::string const& pattern) const
     {
-        return iterate_async(pattern).get();
+        // iterate queries the symbol namespaces of all localities, bound the
+        // wait for all of them
+        return wait_for_symbol_namespace(
+            iterate_async(pattern), "symbol_namespace::iterate");
     }
 
     ///////////////////////////////////////////////////////////////////////////

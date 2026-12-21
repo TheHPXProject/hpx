@@ -27,8 +27,9 @@ jobs:
     uses: ./.github/workflows/sharded-build-and-test.yml
     with:
       # the localities of a test exchange their messages through /dev/shm, the
-      # default of 64 MB is too small for that
-      container: '{"image": "stellargroup/parcelport_build_env:1", "options": "--shm-size=4g"}'
+      # default of 64 MB is too small for that. SYS_PTRACE lets gdb attach to a
+      # test that is about to time out (.github/ci-scripts/hang_backtraces.sh).
+      container: '{"image": "stellargroup/parcelport_build_env:1", "options": "--shm-size=4g --cap-add=SYS_PTRACE"}'
       base-targets: hpx_core core components
       shards: 8
       include-regex: '\.distributed\.mpi\.'

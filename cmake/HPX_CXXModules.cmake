@@ -43,6 +43,13 @@ macro(hpx_check_cxx_modules_support)
         )
       endif()
       set(HPX_MODULE_INTERFACE_EXTENSION ".cppm")
+
+      # The scan for module dependencies ignores the pragmas in the generated
+      # module interfaces and all -Wno-... options, it would print a warning for
+      # each of HPX's headers. The compiler still reports its warnings.
+      string(REPLACE "<FLAGS>" "<FLAGS> -w" CMAKE_CXX_SCANDEP_SOURCE
+                     "${CMAKE_CXX_SCANDEP_SOURCE}"
+      )
     elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
       if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS "14.0")
         hpx_error(

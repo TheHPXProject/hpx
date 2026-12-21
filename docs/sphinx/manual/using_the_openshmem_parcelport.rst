@@ -196,6 +196,9 @@ this, and the others skip it while it does.
 Each pair of localities has a ring of pages for each direction, and only one
 message is in flight to a destination at a time. A parcel to a destination
 that nothing is being sent to goes out immediately as a message of its own.
+With ``hpx.parcel.openshmem.worker_progress=1`` (the default) and
+``SHMEM_THREAD_MULTIPLE`` the thread that sends the parcel hands as much of it
+to the network as there are free pages, and the background work does the rest.
 While a message to a destination is in flight, further parcels to it are
 queued, and once the destination is free, all queued parcels are encoded into
 one message and sent together. Isolated parcels so get the lowest latency, and
@@ -294,18 +297,19 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
    receiver. ``0`` checks all of them in every pass. The default value is
    ``8``.
 
-.. option:: --hpx:ini=hpx.parcel.openshmem.worker_progress=<0|1>
+.. option:: --hpx:ini=hpx.parcel.openshmem.worker_progress=<n>
 
-   ``1`` (the default): the worker threads make progress on the network.
-   ``0``: dedicated I/O threads of the parcelport do instead; they poll the
-   network continuously, each on its own core.
+   Which threads make progress on the network: ``1`` (the default) all worker
+   threads, ``n`` > 1 the worker threads ``0`` to ``n-1``, ``0`` dedicated I/O
+   threads of the parcelport instead of the worker threads. The I/O threads
+   poll the network continuously, each on its own core.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.io_pool_size=<n>
 
    Number of I/O threads with ``worker_progress=0``; each of them serves a part
    of the source localities. The default value is ``2``; if the OpenSHMEM
    runtime provides only ``SHMEM_THREAD_SERIALIZED``, a single one is used.
-   Without I/O threads (``worker_progress=1``) the setting has no effect.
+   Without I/O threads (``worker_progress`` not ``0``) the setting has no effect.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.sendimm=<0|1>
 

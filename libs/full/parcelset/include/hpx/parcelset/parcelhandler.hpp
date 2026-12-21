@@ -12,6 +12,7 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/cache.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/logging.hpp>
@@ -37,6 +38,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -65,8 +67,27 @@ namespace hpx::parcelset {
 
     public:
         using handler_key_type = std::pair<locality, std::string>;
+
+        // Allows to look up a handler without creating a handler_key_type,
+        // which would allocate memory for the locality and for the name.
+        struct handler_key_less
+        {
+            using is_transparent = void;
+
+            template <typename Key1, typename Key2>
+            bool operator()(Key1 const& lhs, Key2 const& rhs) const
+            {
+                if (lhs.first < rhs.first)
+                    return true;
+                if (rhs.first < lhs.first)
+                    return false;
+                return std::string_view(lhs.second) <
+                    std::string_view(rhs.second);
+            }
+        };
+
         using message_handler_map = std::map<handler_key_type,
-            std::shared_ptr<policies::message_handler>>;
+            std::shared_ptr<policies::message_handler>, handler_key_less>;
 
         using read_handler_type = parcelport::read_handler_type;
         using write_handler_type = parcelport::write_handler_type;
@@ -268,6 +289,41 @@ namespace hpx::parcelset {
             use_alternative_parcelports_.store(false);
         }
 
+        /// \brief keep work that needs the thread manager until it runs
+        ///
+        /// The parcelports run before the thread manager does: the bootstrap
+        /// parcelport is started while the runtime is constructed. What they
+        /// receive until then and what needs a thread of its own can't be
+        /// done yet. Received parcels whose actions need a thread are held
+        /// here (see parcelset/detail/held_parcels.hpp), and so are the
+        /// notifications the AGAS root sends to the localities that register
+        /// while it starts (see agas::big_boot_barrier).
+        ///
+        /// If work is held, this calls \p make and keeps the function it
+        /// returns, which is run by \a release_held. Otherwise it calls
+        /// nothing, and the caller can do the work right away.
+        ///
+        /// \returns whether the work is held.
+        bool hold_until_running(
+            hpx::function_ref<hpx::move_only_function<void()>()> make);
+
+        /// \brief whether work is held until the thread manager runs
+        ///
+        /// It is a hint only, \a hold_until_running decides. Once it returns
+        /// false, the thread manager runs, and threads can be created.
+        bool holds_until_running() const noexcept
+        {
+            // acquire: see held_work_
+            return holding_.load(std::memory_order_acquire);
+        }
+
+        /// \brief run the work that was held until the thread manager runs
+        ///
+        /// The runtime calls this once its thread manager runs. It runs the
+        /// held functions in the order they were held, and the work given to
+        /// \a hold_until_running from now on isn't held anymore.
+        void release_held();
+
         /// Return the reference to an existing io_service
         util::io_service_pool* get_thread_pool(char const* name) const;
 
@@ -445,6 +501,8 @@ namespace hpx::parcelset {
         /// \param f  The write handler to invoke.
         /// \param ec The error code (if any) reported for the completed send.
         /// \param p  The parcel that was sent.
+        /// \param handled Whether the installed parcel write handler has
+        ///           handled the error \a ec stands for.
         ///
         /// \details The invocation of \a f is suppressed when it wraps a plain
         ///          function pointer whose target is \c default_write_handler,
@@ -453,9 +511,17 @@ namespace hpx::parcelset {
         ///          \c f.target<void(*)(std::error_code const&, parcel const&)>()
         ///          against \c &default_write_handler; any other target
         ///          (including handlers with no such target, e.g. lambdas or
-        ///          functors) causes \a f to be invoked normally.
+        ///          functors) causes \a f to be invoked normally. This only
+        ///          recognizes a handler made in this module: the vtables of
+        ///          hpx::function are not shared between modules, so
+        ///          f.target() finds nothing in one made elsewhere (see
+        ///          parcelset::put_parcel(parcel&&)). If \a f is skipped and
+        ///          \a ec reports an error that wasn't \a handled, the error
+        ///          is reported (written to std::cerr, and logged) instead of
+        ///          rethrown: this runs on a thread of the parcelport, where an
+        ///          exception would end the program.
         static void invoke_if_not_default_handler(write_handler_type const& f,
-            std::error_code const& ec, parcel const& p);
+            std::error_code const& ec, parcel const& p, bool handled = false);
 
         /// \brief Install a new write handler, replacing the previously
         ///        installed one.
@@ -477,23 +543,39 @@ namespace hpx::parcelset {
         std::int64_t get_outgoing_queue_length(bool reset) const;
 
     protected:
-        std::pair<std::shared_ptr<parcelport>, locality>
-        find_appropriate_destination(naming::gid_type const& dest_gid);
+        /// The parcelport to use for a locality, and its address there
+        using destination_type =
+            std::pair<std::shared_ptr<parcelport>, locality>;
+        using destination_ptr = std::shared_ptr<destination_type const>;
+
+        destination_ptr find_appropriate_destination(
+            naming::gid_type const& dest_gid);
+
+        /// As find_appropriate_destination, but a destination locality that
+        /// was disconnected (it left AGAS before the parcel was sent) doesn't
+        /// throw: the parcel is completed through its write handler \a f with
+        /// hpx::error::locality_was_disconnected instead, as it is for a
+        /// destination that goes away once its parcels were queued, and this
+        /// returns nullptr.
+        destination_ptr find_destination_or_complete(
+            naming::gid_type const& dest_gid, parcel const& p,
+            write_handler_type const& f);
+
         static locality find_endpoint(
             endpoints_type const& eps, std::string const& name);
 
     private:
-        int get_priority(std::string const& name) const;
-
         parcelport* find_parcelport(
             std::string const& type, error_code& = throws) const;
 
         /// \brief Attach the given parcel port to this handler
         void attach_parcelport(std::shared_ptr<parcelport> const& pp);
 
-        /// the parcelport this handler is associated with
+        /// The parcelports this handler is associated with, ordered by
+        /// priority (negative if disabled). Several may have the same one, the
+        /// first one attached comes first.
         using pports_type =
-            std::map<int, std::shared_ptr<parcelport>, std::greater<int>>;
+            std::multimap<int, std::shared_ptr<parcelport>, std::greater<int>>;
         pports_type pports_;
 
         // guards the traversal of pports_ in on_start_thread, which runs on
@@ -501,7 +583,15 @@ namespace hpx::parcelset {
         // that failed to initialize
         mutable std::mutex pports_mtx_;
 
-        std::map<std::string, int> priority_;
+        /// The destinations found so far, by locality id. Filled only once all
+        /// parcelports can be used, they don't change anymore then.
+        using destination_cache_type =
+            hpx::util::cache::lru_cache<std::uint32_t, destination_ptr>;
+        mutex_type destinations_mtx_;
+        destination_cache_type destinations_;
+
+        // the number of times an entry was removed from destinations_
+        std::uint64_t destinations_removed_;
 
         /// the endpoints corresponding to the parcel-ports
         endpoints_type endpoints_;
@@ -533,6 +623,22 @@ namespace hpx::parcelset {
 
         /// cache whether networking has been enabled
         bool is_networking_enabled_;
+
+        // The work held until the thread manager runs (see
+        // hold_until_running). The parcelports check 'holding_' without
+        // taking the lock. It is changed only with the lock held, so work
+        // that is added to 'held_work_' under the lock while it is set is
+        // either run by release_held or dropped by the destructor: none is
+        // left behind.
+        //
+        // Resetting it publishes the running thread manager: it is reset
+        // with release after the thread manager runs, and a parcelport that
+        // reads 'false' with acquire creates threads right away, so it has to
+        // see the scheduler queues created by run(). Work is held from the
+        // start, as the parcelports start before the thread manager runs.
+        std::atomic<bool> holding_{true};
+        std::mutex held_mtx_;
+        std::vector<hpx::move_only_function<void()>> held_work_;
 
     public:
         bool is_networking_enabled() const

@@ -1,4 +1,4 @@
-//  Copyright (c) 2015-2024 Hartmut Kaiser
+//  Copyright (c) 2015-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -21,16 +21,27 @@ HPX_REGISTER_COMPONENT_MODULE()
 
 using component_storage_type = hpx::components::server::component_storage;
 
-HPX_REGISTER_COMPONENT(hpx::components::component<component_storage_type>,
-    component_storage_factory, hpx::components::factory_state::enabled)
+// The storage is derived from component_host, which lets AGAS hand it the
+// deletion of the objects it stores (see component_host.hpp).
+HPX_REGISTER_DERIVED_COMPONENT_FACTORY(
+    hpx::components::component<component_storage_type>,
+    component_storage_factory, "hpx_components_component_host",
+    hpx::components::factory_state::enabled)
 HPX_DEFINE_GET_COMPONENT_TYPE(component_storage_type)
 
 ///////////////////////////////////////////////////////////////////////////////
+HPX_REGISTER_ACTION(hpx::components::server::component_storage::store_action,
+    component_storage_store_action)
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::migrate_to_here_action,
     component_storage_migrate_component_to_here_action)
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::migrate_from_here_action,
     component_storage_migrate_component_from_here_action)
+HPX_REGISTER_ACTION(hpx::components::server::component_storage::get_data_action,
+    component_storage_get_data_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::renew_credits_action,
+    component_storage_renew_credits_action)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::size_action,
     component_storage_size_action)

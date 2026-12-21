@@ -8,8 +8,8 @@ set(tests)
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
-  set(tests ${tests} launch_connecting_locality redirect_forwarding
-            redirect_std_streams
+  set(tests ${tests} launch_connecting_locality launched_locality
+            redirect_forwarding redirect_std_streams
   )
   set(folder_name "Tests/Unit/Components/Process")
 
@@ -23,6 +23,23 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
 
   set(launch_connecting_locality_FLAGS DEPENDENCIES process_component)
+
+  # add executable needed for the launched_locality test: it connects, reports
+  # its id when asked to, and disconnects once the test is done with it
+  add_hpx_executable(
+    worker_launched_locality INTERNAL_FLAGS
+    SOURCES worker_launched_locality.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER ${folder_name}
+  )
+
+  set(launched_locality_FLAGS DEPENDENCIES process_component)
+  set(launched_locality_PARAMETERS
+      RUN_SERIAL TIMEOUT 300 --launch=$<TARGET_FILE:worker_launched_locality>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
 
   # the child runs on the other locality, its streams are those of locality 0;
   # the tests bound their own waits (60 s each), the timeout ends a test whose
@@ -81,6 +98,9 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   add_hpx_pseudo_dependencies(
     tests.unit.components.process.launch_connecting_locality
     worker_connecting_locality
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.process.launched_locality worker_launched_locality
   )
   if(HPX_WITH_FORCE_DISCONNECT OR HPX_WITH_SUPERVISION)
     add_hpx_pseudo_dependencies(

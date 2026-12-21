@@ -1,14 +1,44 @@
-# Copyright (c) 2019-2021 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests migrate_component_to_storage)
+set(tests migrate_component_to_storage stored_policy)
 
-set(migrate_component_to_storage_FLAGS DEPENDENCIES unordered_component
-                                       component_storage_component
+set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
+set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
+
+# The storage and the objects' activation locality are on the second locality
+set(stored_policy_PARAMETERS LOCALITIES 2)
+
+# With a single locality, a migrated component is called through the parcel
+# layer, which only runs if localities are expected to connect. The option
+# exists only with networking.
+set(migrate_component_to_storage_PARAMETERS)
+if(HPX_WITH_NETWORKING)
+  list(APPEND migrate_component_to_storage_PARAMETERS ARGS
+       --hpx:expect-connecting-localities
+  )
+endif()
+
+# This test launches itself as a worker locality which it kills and
+# force-disconnects while an object is re-created there from a storage.
+if(HPX_WITH_SUPERVISION
+   AND HPX_WITH_NETWORKING
+   AND HPX_WITH_PARCELPORT_TCP
 )
+  set(tests ${tests} migrate_from_storage_lost_target)
+
+  set(migrate_from_storage_lost_target_FLAGS
+      DEPENDENCIES component_storage_component process_component
+  )
+  set(migrate_from_storage_lost_target_PARAMETERS
+      THREADS_PER_LOCALITY 2 TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+endif()
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

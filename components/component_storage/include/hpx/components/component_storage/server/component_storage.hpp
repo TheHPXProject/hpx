@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2015 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -10,13 +10,17 @@
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/components/component_storage/export_definitions.hpp>
-#include <hpx/components/containers/unordered/unordered_map.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <map>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -25,33 +29,164 @@
 namespace hpx::components::server {
 
     ///////////////////////////////////////////////////////////////////////////
-    class HPX_MIGRATE_TO_STORAGE_EXPORT component_storage
-      : public component_base<component_storage>
+    // The credits component_storage::renew_credits has taken from AGAS. They
+    // are wrapped as plain data: an action that returns gid_types hands them
+    // to managed id_types of the caller, which would give them back when they
+    // go away.
+    struct renewed_credits
     {
-        typedef hpx::spinlock mutex_type;
+        std::vector<naming::gid_type> gids;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & gids;
+            // clang-format on
+        }
+    };
+
+    // A copy of the data stored for a component, see
+    // component_storage::get_data. The generation tells this entry apart from
+    // a later one stored for the same id (see component_storage::store).
+    struct stored_data
+    {
+        std::vector<char> data;
+        std::uint64_t generation = 0;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & data & generation;
+            // clang-format on
+        }
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Holds the serialized state of components. All of it is kept on the
+    // locality this storage was created on, so it doesn't depend on any other
+    // locality.
+    //
+    // For AGAS, a storage takes the place of a locality: a stored component is
+    // bound to the storage (see component_host). It lives as long as there are
+    // references to it, like any other component. If the last one goes away
+    // while it is stored, AGAS asks the storage to delete it.
+    //
+    // The serialized state owns the global references (credits) of all managed
+    // ids the component holds. So the objects it refers to stay alive while it
+    // is stored. The re-created component takes them over, therefore the data
+    // of one component must be de-serialized at most once. If the data is
+    // deleted instead, the storage gives them back.
+    //
+    // Like a locality, a storage outlives the components living in it: each
+    // stored component holds a reference to the storage, which is released
+    // once the component is re-created or deleted.
+    // The host has to be the first base class, see component_host.
+    class HPX_MIGRATE_TO_STORAGE_EXPORT component_storage
+      : public component_host
+      , public component_base<component_storage>
+    {
+        using mutex_type = hpx::spinlock;
 
     public:
-        component_storage();
+        using wrapping_type = component_base<component_storage>::wrapping_type;
+        using type_holder = component_storage;
+        using base_type_holder = component_host;
 
+        component_storage() = default;
+
+        component_storage(component_storage const&) = delete;
+        component_storage(component_storage&&) = delete;
+        component_storage& operator=(component_storage const&) = delete;
+        component_storage& operator=(component_storage&&) = delete;
+
+        // Gives back the references held by the data still stored here. This
+        // only happens at shutdown, as stored components keep it alive.
+        ~component_storage();
+
+        // Store the given data and make the id refer to this storage. This is
+        // the last step of the migration of a component to this storage. The
+        // data owns the given credits.
+        naming::gid_type store(std::vector<char> const&,
+            std::vector<naming::gid_type> const&, hpx::id_type,
+            naming::address const&);
+
+        // The same, for data which owns no credits (no managed ids)
         naming::gid_type migrate_to_here(
             std::vector<char> const&, hpx::id_type, naming::address const&);
-        std::vector<char> migrate_from_here(naming::gid_type const&);
-        std::size_t size() const
-        {
-            return data_.size();
-        }
 
+        // Return the data stored for the given id and remove it, after the
+        // component was re-created from it. The storage gives back the credits
+        // of the data, which it has renewed before (see renew_credits). A
+        // non-zero generation removes the data only if it is still the entry
+        // of that generation (see get_data): the re-created component may have
+        // been stored here again meanwhile, and that entry has to stay. Returns
+        // nothing then.
+        std::vector<char> migrate_from_here(
+            naming::gid_type const&, std::uint64_t generation);
+
+        // Delete a stored component without re-creating it. The references
+        // owned by its data are given back. AGAS invokes this once there are
+        // no references to the component anymore (see component_host).
+        void destroy_component(
+            naming::gid_type const& gid, naming::address const& addr) override;
+
+        // Return a copy of the data stored for the given id, with the
+        // generation of its entry.
+        stored_data get_data(naming::gid_type const&) const;
+
+        // Take the credits of the data stored for the given id once more from
+        // AGAS, and return them. A re-creation calls this right before it
+        // de-serializes the data, as the managed ids of that copy own the
+        // credits of the data then. The re-creation gives back those of the
+        // returned credits that no loaded id owns.
+        renewed_credits renew_credits(naming::gid_type const&) const;
+
+        // Return the number of stored components.
+        std::size_t size() const;
+
+        // Gives back the given credits to AGAS. The storage does this for the
+        // data it drops, and the caller of store for data the storage refused.
+        static void return_credits(
+            std::vector<naming::gid_type> const& credits) noexcept;
+
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, store)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, get_data)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, renew_credits)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, size)
 
     private:
-        hpx::unordered_map<naming::gid_type, std::vector<char>> data_;
+        struct entry
+        {
+            std::vector<char> data;
+            std::vector<naming::gid_type> credits;    // owned by data
+
+            // keeps this storage alive while the component is stored here
+            hpx::id_type host;
+
+            // tells this entry apart from a later one for the same id
+            std::uint64_t generation = 0;
+        };
+
+        entry extract(naming::gid_type const& id, char const* function);
+
+        mutable mutex_type mtx_;
+        std::map<naming::gid_type, entry> data_;
+
+        // The generation of the entry stored last, guarded by mtx_. Starts
+        // with 1 for the first entry, 0 means 'any' (see migrate_from_here).
+        std::uint64_t last_generation_ = 0;
     };
 }    // namespace hpx::components::server
 
 #include <hpx/config/warnings_suffix.hpp>
 
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::store_action,
+    component_storage_store_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::migrate_to_here_action,
     component_storage_migrate_component_to_here_action)
@@ -59,9 +194,11 @@ HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::migrate_from_here_action,
     component_storage_migrate_component_from_here_action)
 HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::get_data_action,
+    component_storage_get_data_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::renew_credits_action,
+    component_storage_renew_credits_action)
+HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::size_action,
     component_storage_size_action)
-
-typedef std::vector<char> hpx_component_storage_data_type;
-HPX_REGISTER_UNORDERED_MAP_DECLARATION(
-    hpx::naming::gid_type, hpx_component_storage_data_type)

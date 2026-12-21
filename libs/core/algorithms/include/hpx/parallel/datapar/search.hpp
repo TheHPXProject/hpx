@@ -166,8 +166,8 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policies take datapar_search where the iterators and the
     // predicate allow it (datapar_zip_predicate_applies); the other policies
-    // where datapar_equality_applies accepts the call, comparing with
-    // hpx::parallel::detail::equal_to instead of calling the predicate.
+    // where datapar_equality_applies accepts the call (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename Pred,
         typename Proj1, typename Proj2>

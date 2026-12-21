@@ -1,4 +1,4 @@
-//  Copyright (c) 2015 Hartmut Kaiser
+//  Copyright (c) 2015-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -8,11 +8,13 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/components/component_storage/component_storage.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -57,8 +59,9 @@ namespace hpx { namespace components {
         naming::gid_type const& id)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // Generation 0: remove whatever is stored for the id.
         typedef server::component_storage::migrate_from_here_action action_type;
-        return hpx::async<action_type>(this->get_id(), id);
+        return hpx::async<action_type>(this->get_id(), id, std::uint64_t(0));
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(id);

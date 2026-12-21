@@ -57,7 +57,7 @@ void test_registry_join_creates_state()
     auto const here = hpx::find_here();
     hpx::supervision::registry const r(here);
 
-    auto const [target, _] = r.join(hpx::launch::sync, here);
+    hpx::id_type const target = r.join(hpx::launch::sync, here).target;
 
     HPX_TEST_EQ(target, here);
     HPX_TEST_NEQ(target, hpx::invalid_id);
@@ -137,7 +137,7 @@ void test_registry_join_seeds_shadow_started()
 
     hpx::supervision::registry const r(here);
 
-    auto const [target, _] = r.join(hpx::launch::sync, here);
+    hpx::id_type const target = r.join(hpx::launch::sync, here).target;
 
     auto const seeded_state = hpx::supervision::query_state(target);
     HPX_TEST(seeded_state.last_event == hpx::supervision::event::started);
@@ -155,7 +155,7 @@ void test_registry_join_mirrors_failed_event_on_shadow()
 
     hpx::supervision::registry const r(here);
 
-    auto const [target, _] = r.join(hpx::launch::sync, here);
+    hpx::id_type const target = r.join(hpx::launch::sync, here).target;
 
     // Bring the peer sentinel to a valid prior state (`started`); this is
     // required by hpx::supervision's own lifecycle state machine and is
@@ -185,7 +185,7 @@ void test_registry_join_mirrors_completed_event_on_shadow()
 
     hpx::supervision::registry const r(here);
 
-    auto const [target, _] = r.join(hpx::launch::sync, here);
+    hpx::id_type const target = r.join(hpx::launch::sync, here).target;
 
     hpx::supervision::publish_event(here, hpx::supervision::event::started, 0);
 

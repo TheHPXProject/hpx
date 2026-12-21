@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c)      2013 Adrian Serio
 //
@@ -16,7 +16,13 @@
 #include <hpx/config/export_definitions.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+// HPX_NO_VERSION_CHECK leaves out the version check below and what only it
+// needs: Boost's version header. Code that includes HPX headers for their
+// types and templates without linking with the core library (for instance a
+// program for an accelerator, compiled by another compiler) defines it.
+#if !defined(HPX_NO_VERSION_CHECK)
 #include <boost/version.hpp>
+#endif
 
 /// Evaluates to the major version of HPX
 #define HPX_VERSION_MAJOR @HPX_VERSION_MAJOR@
@@ -61,11 +67,13 @@
                     HPX_PP_CAT(_, HPX_VERSION_SUBMINOR)))))                    \
     /**/
 
+#if !defined(HPX_NO_VERSION_CHECK)
 // The version check enforces the major and minor version numbers to match for
 // every compilation unit to be compiled.
 #define HPX_CHECK_BOOST_VERSION                                                \
     HPX_PP_CAT(hpx_check_boost_version_, BOOST_VERSION)                        \
     /**/
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {
@@ -75,7 +83,9 @@ namespace hpx {
     // hpx/config.hpp is included in the global module fragment of the C++
     // module interface units, where 'export' isn't allowed.
     extern "C" HPX_CORE_EXPORT char const HPX_CHECK_VERSION[];
+#if !defined(HPX_NO_VERSION_CHECK)
     HPX_CORE_EXPORT extern char const HPX_CHECK_BOOST_VERSION[];
+#endif
 }    // namespace hpx
 
 ///////////////////////////////////////////////////////////////////////////////

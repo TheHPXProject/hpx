@@ -413,10 +413,14 @@ namespace hpx::parallel {
 
                 // an iteration of steps 1 and 3 has the size of op called with
                 // the result so far and an element; step 1 reads an element
-                // and writes one, step 3 updates an element of dest
-                auto const size1 = task_size_of_iteration_into<FwdIter2,
-                    T const&, task_size_argument_t<FwdIter1>>(
+                // and writes one, each call waiting for the one before it
+                // (iteration_factors::scan_chain), step 3 updates an element
+                // of dest
+                auto size1 = task_size_of_iteration_into_with<FwdIter2,
+                    iteration_factors::scan_chain, T const&,
+                    task_size_argument_t<FwdIter1>>(
                     op, dest, first, count != 0);
+                size1.core_cost = iteration_factors::scan_core_cost;
                 auto const size3 = task_size_of_iteration_updating<T const&,
                     task_size_argument_t<FwdIter2>>(op, dest);
 

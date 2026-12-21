@@ -109,6 +109,35 @@ void test_waiting_continuations(hpx::id_type const& target)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A locality that left all others (hpx::disconnect) gets no reply anymore: all
+// calls still waiting for one are completed, and so is every call made
+// afterwards, until resume_outstanding_calls() is called.
+void test_abandon_all(hpx::id_type const& target)
+{
+    hpx::future<int> waiting = hpx::async<wait_for_release_action>(target);
+
+    hpx::parcelset::detail::abandon_all_outstanding_calls();
+
+    HPX_TEST(waiting.wait_for(test_deadline) == hpx::future_status::ready);
+    if (waiting.is_ready())
+    {
+        HPX_TEST_EQ(
+            get_error_of(waiting), hpx::error::locality_was_disconnected);
+    }
+
+    // a call made afterwards is completed right away as well
+    hpx::future<int> later = hpx::async<wait_for_release_action>(target);
+    HPX_TEST(later.wait_for(test_deadline) == hpx::future_status::ready);
+    if (later.is_ready())
+    {
+        HPX_TEST_EQ(get_error_of(later), hpx::error::locality_was_disconnected);
+    }
+
+    // calls wait for their replies again
+    hpx::parcelset::detail::resume_outstanding_calls();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // Sending a call fails, possibly after the call was completed.
 struct throws_on_copy
 {
@@ -182,24 +211,29 @@ void test_destination(hpx::id_type const& target)
 {
     using hpx::naming::address;
 
-    std::uint32_t const here = hpx::get_locality_id();
     std::uint32_t const there = hpx::naming::get_locality_id_from_id(target);
 
     hpx::naming::gid_type gid = target.get_gid();
     hpx::id_type const object(gid, hpx::id_type::management_type::unmanaged);
-    HPX_TEST_EQ(destination_of::get_destination(object), there);
+    auto destination = destination_of::get_destination(object);
+    HPX_TEST_EQ(destination.locality, there);
+    HPX_TEST(!destination.object);
 
-    // The object may have been migrated away from the locality its id names:
-    // such a call is treated as a local one, which isn't tracked.
+    // The object may have been migrated away from the locality its id names,
+    // and it may be migrated while the call is on its way: such a call
+    // follows the object, it is affected by the loss of the locality the
+    // object lives on once that happens.
     hpx::naming::detail::set_is_migratable(gid);
     hpx::id_type const migratable(
         gid, hpx::id_type::management_type::unmanaged);
-    HPX_TEST_EQ(destination_of::get_destination(migratable), here);
+    destination = destination_of::get_destination(migratable);
+    HPX_TEST(destination.object == migratable.get_gid());
 
-    // its current locality is known
+    // also if its current locality is known
     address const addr(
         hpx::naming::get_gid_from_locality_id(there), 0, nullptr);
-    HPX_TEST_EQ(destination_of::get_destination(migratable, addr), there);
+    destination = destination_of::get_destination(migratable, addr);
+    HPX_TEST(destination.object == migratable.get_gid());
 }
 
 int hpx_main()
@@ -212,6 +246,7 @@ int hpx_main()
         test_destination(target);
         test_failing_post(target);
         test_waiting_continuations(target);
+        test_abandon_all(target);
 
         // the late results are dropped
         hpx::async<release_action>(target).get();

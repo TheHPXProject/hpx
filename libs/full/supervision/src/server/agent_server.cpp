@@ -46,6 +46,15 @@ namespace hpx::supervision::server {
     bool agent_component::invoke_if_active(
         lifecycle_event_notification const& notify)
     {
+        // Keep this agent alive until the delivery has finished. The only
+        // reference to it may be the one the supervision manager holds, and
+        // the manager does not wait for a blocked callback when its locality
+        // leaves. That reference then goes away, and a running action does
+        // not keep a plain component_base alive, so without this the agent
+        // could be deleted while the callback runs, and finish_delivery()
+        // below would lock mtx_ in freed memory.
+        hpx::id_type const keep_alive = get_id();
+
         {
             std::lock_guard<hpx::spinlock> l(mtx_);
             if (!active_)

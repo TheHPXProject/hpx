@@ -16,6 +16,26 @@
 
 namespace {
 
+    void test_enumeration_metadata_lookup()
+    {
+        for (int iteration = 0; iteration < 3; ++iteration)
+        {
+            std::size_t visited = 0;
+            bool const completed =
+                hpx::enumerate_os_threads([&](hpx::os_thread_data const& data) {
+                    auto const current = hpx::get_os_thread_data(data.label_);
+                    HPX_TEST_EQ(current.label_, data.label_);
+                    HPX_TEST(current.id_ == data.id_);
+                    HPX_TEST_EQ(current.native_handle_, data.native_handle_);
+                    HPX_TEST(current.type_ == data.type_);
+                    ++visited;
+                    return false;
+                });
+            HPX_TEST(!completed);
+            HPX_TEST_EQ(visited, std::size_t(1));
+        }
+    }
+
     void enumerate_threads(std::size_t const num_custom_threads)
     {
         std::size_t counts[static_cast<std::size_t>(
@@ -73,12 +93,14 @@ namespace {
 int hpx_main()
 {
     enumerate_threads(0);
+    test_enumeration_metadata_lookup();
 
     auto* rt = hpx::get_runtime_ptr();
 
     std::thread t([rt]() {
         hpx::register_thread(rt, "custom");
         enumerate_threads(1);
+        test_enumeration_metadata_lookup();
         hpx::unregister_thread(rt);
     });
     t.join();

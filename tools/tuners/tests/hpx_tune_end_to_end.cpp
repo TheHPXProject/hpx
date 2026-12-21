@@ -4,21 +4,19 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// An end-to-end test of hpx_tune's chunk and memory areas: one run of the
-// tool writes a file with both kinds of values (the minimal chunk time per
-// executor and pool size and its costs of a core and of starting the cores,
-// the copy and in-place rates of the shared last cache level and of memory),
-// the runtime is started with it, and library loops on doubles (hpx::copy,
-// hpx::transform with std::plus, hpx::transform with std::negate into its
-// input) whose whole footprint fits the shared level or doesn't are
-// observed through a parameters object that forwards to
-// task_size_chunk_size and records its decisions: the bytes of an element
-// and the ones it touches, the time of an iteration, the cores and the chunk
-// size. They have to be
-// the ones the file's values give. A second process of this test, started without the
-// file, checks that the same loops decide with HPX's compiled-in defaults.
-// The test checks that HPX applies the values, not whether they are good for
-// the machine.
+// An end-to-end test of hpx_tune's chunk and memory areas: one run of the tool
+// writes a file with both kinds of values (the minimal chunk time per executor
+// and pool size and its costs of a core and of starting the cores, the copy and
+// in-place rates of the shared last cache level and of memory), the runtime is
+// started with it, and library loops on doubles (hpx::copy, hpx::transform with
+// std::plus, hpx::transform with std::negate into its input) whose whole
+// footprint fits the shared level or doesn't are observed through a parameters
+// object that forwards to task_size_chunk_size and records its decisions: the
+// bytes of an element and the ones it touches, the time of an iteration, the
+// cores and the chunk size. They have to be the ones the file's values give. A
+// second process of this test, started without the file, checks that the same
+// loops decide with HPX's compiled-in defaults. The test checks that HPX
+// applies the values, not whether they are good for the machine.
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
@@ -153,9 +151,10 @@ namespace {
     // the fork-join executor.
     struct values
     {
-        // the size of the shared last level (0 if there is none) and its
-        // rates, the memory rates (copies and changes in place); without
-        // rates copy_bytes_per_ns for every footprint
+        // the largest footprint that takes the rates of the shared last level
+        // (0 if there is none) and those rates, the memory rates (copies and
+        // changes in place); without rates copy_bytes_per_ns for every
+        // footprint
         bool rates = false;
         std::size_t shared_size = 0;
         std::size_t shared_rate = default_copy_bytes_per_ns;
@@ -179,8 +178,8 @@ namespace {
             return in_place ? memory_in_place : memory_rate;
         }
 
-        // 1 for a footprint that fits the shared level, 2 for memory, 0
-        // without rates
+        // 1 for a footprint that takes the shared level's rates, 2 for
+        // memory, 0 without rates
         int level(std::size_t const footprint) const
         {
             if (!rates)
@@ -204,26 +203,17 @@ namespace {
         return rate > 4096 ? 0 : rate;
     }
 
-    // The shared last level as the runtime finds it: the last level up to
-    // L3 above the first processing unit, if the cores of the workers share
-    // it; its level and size, {0, 0} if there is none.
+    // The shared last level as the runtime finds it, up to L3 above the first
+    // processing unit, and the largest footprint that takes its rates; {0, 0}
+    // if there is none.
     std::pair<int, std::size_t> shared_cache()
     {
         auto const& topo = hpx::threads::get_topology();
-        for (int level = 3; level >= 1; --level)
-        {
-            hpx::threads::cache_info const info = topo.get_cache_info(0, level);
-            if (info.size != 0 && info.cores != 0)
-            {
-                bool const shared = hpx::execution::experimental::detail::
-                    is_cache_shared_by_pool(info.cores,
-                        hpx::resource::get_partitioner()
-                            .get_num_worker_cores());
-                return shared ? std::make_pair(level, info.size) :
-                                std::make_pair(0, std::size_t(0));
-            }
-        }
-        return {0, 0};
+        auto const result = ex::detail::get_cache_rate_level(
+            {{topo.get_cache_info(0, 1), topo.get_cache_info(0, 2),
+                topo.get_cache_info(0, 3)}},
+            hpx::resource::get_partitioner().get_num_worker_cores());
+        return {result.level, result.max_footprint};
     }
 
     // the largest cache up to L3 above the first processing unit, 0 if none
@@ -420,10 +410,10 @@ namespace {
             lhs.chunk_size == rhs.chunk_size;
     }
 
-    // An element count whose footprint is in the shared level (1, half its
-    // size) or in memory (2, twice the shared level's size, or of the
-    // largest cache), away from a boundary of the rule: the counts next to
-    // it decide the same cores and level. 0 if there is none.
+    // An element count whose footprint takes the rates of the shared level (1,
+    // half the largest such footprint) or of memory (2, twice that footprint,
+    // or the size of the largest cache), away from a boundary of the rule: the
+    // counts next to it decide the same cores and level. 0 if there is none.
     std::size_t count_for_level(values const& v, std::size_t const bytes,
         std::size_t const touched, int const level)
     {

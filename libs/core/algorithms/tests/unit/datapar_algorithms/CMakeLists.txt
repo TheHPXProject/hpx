@@ -20,6 +20,7 @@ if(HPX_WITH_DATAPAR)
       copyif_datapar
       copyn_datapar
       count_datapar
+      count_kernel_datapar
       countif_datapar
       counting_iterator_packs_datapar
       equal_binary_datapar
@@ -45,6 +46,7 @@ if(HPX_WITH_DATAPAR)
       is_heap_until_datapar
       is_partitioned_datapar
       is_sorted_datapar
+      is_sorted_until_datapar
       lexicographical_compare_datapar
       merge_datapar
       merge_datapar_fixed_size
@@ -73,9 +75,11 @@ if(HPX_WITH_DATAPAR)
       search_datapar
       search_kernel_datapar
       search_n_datapar
+      simd_safe_comparisons_datapar
       transform_binary_datapar
       transform_binary2_datapar
       transform_datapar
+      transform_kernel_datapar
       transform_reduce_datapar
       transform_reduce_binary_datapar
       unique_datapar

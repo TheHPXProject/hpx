@@ -1,5 +1,5 @@
 //  Copyright (c) 2023 Isidoros Tsaousis-Seiras
-//  Copyright (c) 2025 Hartmut Kaiser
+//  Copyright (c) 2025-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -10,10 +10,14 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
+#include <deque>
 #include <iterator>
 #include <list>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace hpx::traits::detail;
@@ -70,5 +74,46 @@ static_assert(!is_contiguous_iterator_v<int[]>);
 static_assert(!is_contiguous_iterator_v<int[4]>);
 static_assert(!is_contiguous_iterator_v<int const[]>);
 static_assert(!is_contiguous_iterator_v<int const[4]>);
+
+// iterators that model std::contiguous_iterator are contiguous iterators
+template <typename T>
+struct test_allocator
+{
+    using value_type = T;
+
+    test_allocator() = default;
+
+    template <typename U>
+    constexpr explicit test_allocator(test_allocator<U> const&) noexcept
+    {
+    }
+
+    T* allocate(std::size_t n)
+    {
+        return std::allocator<T>{}.allocate(n);
+    }
+
+    void deallocate(T* p, std::size_t n) noexcept
+    {
+        std::allocator<T>{}.deallocate(p, n);
+    }
+
+    friend constexpr bool operator==(
+        test_allocator const&, test_allocator const&) noexcept
+    {
+        return true;
+    }
+};
+
+static_assert(
+    is_contiguous_iterator_v<std::vector<int, test_allocator<int>>::iterator>);
+static_assert(is_contiguous_iterator_v<
+    std::vector<int, test_allocator<int>>::const_iterator>);
+static_assert(is_contiguous_iterator_v<std::span<int>::iterator>);
+static_assert(is_contiguous_iterator_v<std::string_view::iterator>);
+
+// iterators that don't model std::contiguous_iterator are not
+static_assert(!is_contiguous_iterator_v<std::deque<int>::iterator>);
+static_assert(!is_contiguous_iterator_v<std::vector<bool>::iterator>);
 
 int main(int, char*[]) {}

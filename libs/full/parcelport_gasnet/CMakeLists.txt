@@ -18,16 +18,11 @@ hpx_setup_gasnet()
 
 set(parcelport_gasnet_headers
     hpx/parcelport_gasnet/locality.hpp
-    hpx/parcelport_gasnet/mailbox_array.hpp
-    hpx/parcelport_gasnet/receiver.hpp
-    hpx/parcelport_gasnet/receiver_connection.hpp
-    hpx/parcelport_gasnet/sender.hpp
-    hpx/parcelport_gasnet/sender_connection.hpp
+    hpx/parcelport_gasnet/mailbox_transport.hpp
+    hpx/parcelport_gasnet/mailbox_policy.hpp
 )
 
-set(parcelport_gasnet_sources locality.cpp parcelport_gasnet.cpp
-                              sender_connection.cpp
-)
+set(parcelport_gasnet_sources locality.cpp parcelport_gasnet.cpp)
 
 if("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
   set(gasnet_additional_dependencies Mpi::mpi)
@@ -41,7 +36,7 @@ add_hpx_module(
   HEADERS ${parcelport_gasnet_headers}
   DEPENDENCIES hpx_core PkgConfig::GASNET ${gasnet_additional_dependencies}
   MODULE_DEPENDENCIES hpx_actions hpx_command_line_handling hpx_parcelset_base
-                      hpx_parcelset hpx_plugin_factories
+                      hpx_parcelport_mailbox hpx_parcelset hpx_plugin_factories
   CMAKE_SUBDIRS examples tests
 )
 

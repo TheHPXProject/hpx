@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 
 #if defined(HPX_HAVE_DATAPAR_EMULATION)
 
@@ -697,10 +698,13 @@ namespace hpx::datapar::experimental {
     simd<T, Abi> fma(
         simd<T, Abi> const& a, simd<T, Abi> const& b, simd<T, Abi> const& z)
     {
+        static_assert(std::is_floating_point_v<T>,
+            "fma only works for floating point types");
+
         simd<T, Abi> result;
-        for (int i = 0; i < static_cast<int>(simd<T, Abi>::size()); ++i)
+        for (std::size_t i = 0; i != simd<T, Abi>::size(); ++i)
         {
-            result[i] = std::fma(a[i], b[i], z[i]);
+            result.vec[i] = std::fma(a.vec[i], b.vec[i], z.vec[i]);
         }
         return result;
     }
@@ -933,9 +937,9 @@ namespace hpx::datapar::experimental {
         friend simd_mask operator^(
             simd_mask const& x, simd_mask const& y) noexcept
         {
-            std::array<bool, simd<T, Abi>::size()> result;
+            simd_mask result;
             std::transform(x.mask.begin(), x.mask.end(), y.mask.begin(),
-                result.begin(), [](bool x, bool y) { return x ^ y; });
+                result.mask.begin(), [](bool x, bool y) { return x != y; });
             return result;
         }
 

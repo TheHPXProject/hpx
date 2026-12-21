@@ -95,8 +95,7 @@ function(hpx_check_rvv_supported)
 #error \"no vector extension\"
 #endif
 int main() { return 0; }"
-    FLAGS
-    ${_flags}
+    FLAGS ${_flags}
   )
   if(NOT HPX_RVV_VECTOR_EXTENSION)
     hpx_error(
@@ -110,8 +109,7 @@ int main() { return 0; }"
 #error \"no fixed vector length\"
 #endif
 int main() { return 0; }"
-    FLAGS
-    ${_flags}
+    FLAGS ${_flags}
   )
   if(NOT HPX_RVV_FIXED_LENGTH)
     hpx_error(
@@ -143,16 +141,212 @@ int main()
         test(ex::native_simd<signed char>(1), ex::native_simd<signed char>(2)) +
         test(wide(1), wide(2)));
 }"
-    FLAGS
-    ${CMAKE_CXX${HPX_CXX_STANDARD}_STANDARD_COMPILE_OPTION}
-    ${_flags}
-    INCLUDE_DIRECTORIES
-    ${_include_dirs}
+    FLAGS ${CMAKE_CXX${HPX_CXX_STANDARD}_STANDARD_COMPILE_OPTION} ${_flags}
+    INCLUDE_DIRECTORIES ${_include_dirs}
   )
   if(NOT HPX_RVV_LIBRARY)
     string(REPLACE ";" " " _flags "${CMAKE_CXX_FLAGS};${_flags}")
     hpx_error(
       "HPX_WITH_DATAPAR_BACKEND=RVV: the RVV library in ${_include_dirs} doesn't compile with ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} and the flags ${_flags}. The errors are in the log of CMake's checks in ${CMAKE_BINARY_DIR}/CMakeFiles"
+    )
+  endif()
+endfunction()
+
+# Whether the compiler has the intrinsics and compiles for a fixed vector length
+# with the flags of the instruction set given (a value of HPX_WITH_DATAPAR_ARCH
+# or empty), those of the user, and (unless WITHOUT_LIBRARY is given) those of
+# an RVV library configured with a vector length.
+function(hpx_check_rvv_fixed_length result arch)
+  cmake_parse_arguments(_hpx_rvv "WITHOUT_LIBRARY" "" "" ${ARGN})
+  set(_flags)
+  if("${arch}" MATCHES "^RVV([0-9]+)$")
+    set(_flags -march=rv64gcv_zvl${CMAKE_MATCH_1}b -mrvv-vector-bits=zvl)
+  elseif("${arch}" STREQUAL "native")
+    set(_flags -march=native)
+  endif()
+  if(TARGET RVV::rvv AND NOT _hpx_rvv_WITHOUT_LIBRARY)
+    get_target_property(_options RVV::rvv INTERFACE_COMPILE_OPTIONS)
+    if(_options)
+      list(APPEND _flags ${_options})
+    endif()
+  endif()
+
+  hpx_check_rvv_source(
+    HPX_RVV_USABLE
+    "#if !defined(__riscv) || __riscv_xlen != 64 || !defined(__riscv_v_fixed_vlen)
+#error \"no 64 bit RISC-V target with a fixed vector length\"
+#endif
+#include <riscv_vector.h>
+vint32m1_t add(vint32m1_t a, vint32m1_t b) { return __riscv_vadd(a, b, 4); }
+int main() { return 0; }"
+    FLAGS ${_flags}
+  )
+  set(${result}
+      ${HPX_RVV_USABLE}
+      PARENT_SCOPE
+  )
+endfunction()
+
+# The vector length of this machine in bits, empty if it has no vector extension
+# (or one with a length HPX has no value of HPX_WITH_DATAPAR_ARCH for).
+function(hpx_measure_rvv_length result)
+  set(${result}
+      ""
+      PARENT_SCOPE
+  )
+  try_run(
+    _run_result _compile_result
+    "${PROJECT_BINARY_DIR}${CMAKE_FILES_DIRECTORY}/config_tests" SOURCES
+    "${PROJECT_SOURCE_DIR}/cmake/tests/rvv_vector_length.cpp"
+    COMPILE_DEFINITIONS -march=rv64gcv CXX_STANDARD ${HPX_CXX_STANDARD}
+                        CXX_STANDARD_REQUIRED ON
+    RUN_OUTPUT_VARIABLE _length
+  )
+  if(_compile_result
+     AND "${_run_result}" STREQUAL "0"
+     AND "${_length}" MATCHES "^(128|256|512|1024)$"
+  )
+    set(${result}
+        "${_length}"
+        PARENT_SCOPE
+    )
+  endif()
+endfunction()
+
+# The value of HPX_WITH_DATAPAR_ARCH for the vector length of this machine,
+# where neither that option nor the flags give one; empty if it isn't known.
+# Code for a fixed vector length runs only on hardware with the same one: with
+# longer vectors, storing a whole register overwrites the memory behind a pack.
+# So there is no length to assume when cross-compiling or building a package.
+function(hpx_detect_rvv_arch result)
+  set(${result}
+      ""
+      PARENT_SCOPE
+  )
+  if(DEFINED HPX_WITH_DATAPAR_ARCH
+     OR CMAKE_CROSSCOMPILING
+     OR HPX_WITH_BUILD_BINARY_PACKAGE
+  )
+    return()
+  endif()
+  hpx_check_rvv_fixed_length(_fixed_length "")
+  if(_fixed_length)
+    return()
+  endif()
+
+  hpx_measure_rvv_length(_length)
+  if(_length)
+    hpx_info(
+      "The vector length of this machine is ${_length} bits, using HPX_WITH_DATAPAR_ARCH=RVV${_length}"
+    )
+    set(${result}
+        "RVV${_length}"
+        PARENT_SCOPE
+    )
+  endif()
+endfunction()
+
+# Whether RVV is the default backend on RISC-V (see HPX_SetupDatapar): where the
+# library is at hand, the compiler supports it, and the vector length is given
+# or detected (the value for HPX_WITH_DATAPAR_ARCH is returned in arch then).
+function(hpx_check_rvv_default result arch)
+  set(${result}
+      OFF
+      PARENT_SCOPE
+  )
+  set(${arch}
+      ""
+      PARENT_SCOPE
+  )
+
+  if(NOT HPX_WITH_FETCH_RVV AND NOT TARGET RVV::rvv)
+    # (a library given by the user isn't below the sysroot when cross-compiling,
+    # any other one has to be where the toolchain searches packages)
+    set(_find_options)
+    if(Rvv_ROOT
+       OR RVV_ROOT
+       OR DEFINED ENV{RVV_ROOT}
+    )
+      set(_find_options NO_CMAKE_FIND_ROOT_PATH)
+    endif()
+    find_package(
+      RVV
+      CONFIG
+      QUIET
+      PATHS
+      ${Rvv_ROOT}
+      ${RVV_ROOT}
+      ${_find_options}
+    )
+    if(NOT RVV_FOUND)
+      hpx_info(
+        "No datapar backend was given and the RVV library wasn't found. Set HPX_WITH_FETCH_RVV=ON to fetch it, or Rvv_ROOT to point to an installed one, to use the RISC-V vector extension."
+      )
+      return()
+    endif()
+    # where it was found, for the code using HPX (see HPXConfig.cmake)
+    if(NOT Rvv_ROOT)
+      set(Rvv_ROOT
+          ${RVV_DIR}
+          CACHE PATH "RVV base directory"
+      )
+    endif()
+  endif()
+
+  # an RVV library configured with a vector length is the default only on a
+  # machine with that length, unless the user's flags give one (AUTO uses the
+  # length of the machine whatever they give)
+  if((NOT HPX_WITH_DATAPAR_ARCH OR "${HPX_WITH_DATAPAR_ARCH}" STREQUAL "AUTO")
+     AND NOT CMAKE_CROSSCOMPILING
+     AND NOT HPX_WITH_BUILD_BINARY_PACKAGE
+     AND TARGET RVV::rvv
+  )
+    get_target_property(_definitions RVV::rvv INTERFACE_COMPILE_DEFINITIONS)
+    if("${_definitions}" MATCHES "RVV_LEN=([0-9]+)")
+      set(_library_length ${CMAKE_MATCH_1})
+      set(_user_length OFF)
+      if(NOT HPX_WITH_DATAPAR_ARCH)
+        hpx_check_rvv_fixed_length(_user_length "" WITHOUT_LIBRARY)
+      endif()
+      if(NOT _user_length)
+        hpx_measure_rvv_length(_length)
+        if(NOT "${_length}" STREQUAL "${_library_length}")
+          hpx_warn(
+            "The RVV library was configured for a vector length of ${_library_length} bits, which isn't the one of this machine: it isn't used as the datapar backend. Set HPX_WITH_FETCH_RVV=ON to fetch the RVV library, or both HPX_WITH_DATAPAR_BACKEND=RVV and HPX_WITH_DATAPAR_ARCH=RVV${_library_length} to use this one anyway."
+          )
+          return()
+        endif()
+      endif()
+    endif()
+  endif()
+
+  hpx_detect_rvv_arch(_arch)
+  set(_check_arch "${_arch}${HPX_WITH_DATAPAR_ARCH}")
+  if(_check_arch STREQUAL "AUTO")
+    # (the vector length is detected later, any one will do here)
+    set(_check_arch RVV128)
+  endif()
+  hpx_check_rvv_fixed_length(_usable "${_check_arch}")
+  if(_usable)
+    set(${result}
+        ON
+        PARENT_SCOPE
+    )
+    set(${arch}
+        "${_arch}"
+        PARENT_SCOPE
+    )
+    return()
+  endif()
+
+  hpx_check_rvv_fixed_length(_compiler_supported RVV128)
+  if(_compiler_supported)
+    hpx_warn(
+      "The RVV library is available, but it isn't used as the datapar backend: the vector length isn't known. Set HPX_WITH_DATAPAR_ARCH (RVV128, RVV256, RVV512, RVV1024) to the one of the hardware HPX will run on, it has to be the same."
+    )
+  else()
+    hpx_warn(
+      "The RVV library is available, but it isn't used as the datapar backend: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} doesn't support the RISC-V vector extension with a fixed vector length (GCC does since version 14)."
     )
   endif()
 endfunction()

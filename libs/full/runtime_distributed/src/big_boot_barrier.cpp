@@ -32,6 +32,8 @@
 #include <hpx/runtime_distributed/big_boot_barrier.hpp>
 #include <hpx/runtime_distributed/runtime_fwd.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -40,6 +42,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -228,6 +231,16 @@ namespace hpx::agas {
     void big_boot_barrier::apply(std::uint32_t source_locality_id,
         std::uint32_t const target_locality_id, parcelset::locality dest,
         Action act, Args&&... args)
+    {
+        apply_cb(source_locality_id, target_locality_id, HPX_MOVE(dest),
+            &parcelset::parcelport::early_pending_parcel_handler, act,
+            HPX_FORWARD(Args, args)...);
+    }
+
+    template <typename Action, typename... Args>
+    void big_boot_barrier::apply_cb(std::uint32_t source_locality_id,
+        std::uint32_t const target_locality_id, parcelset::locality dest,
+        parcelset::write_handler_type handler, Action act, Args&&... args)
     {    // {{{
         HPX_ASSERT(pp);
         naming::address addr(
@@ -245,11 +258,10 @@ namespace hpx::agas {
         HPX_UNUSED(source_locality_id);
 #endif
 
-        parcelset::detail::parcel_await_apply(HPX_MOVE(p),
-            parcelset::write_handler_type(), 0,
+        parcelset::detail::parcel_await_apply(HPX_MOVE(p), HPX_MOVE(handler), 0,
             [this, dest](
-                parcelset::parcel&& p, parcelset::write_handler_type&&) {
-                pp->send_early_parcel(dest, HPX_MOVE(p));
+                parcelset::parcel&& p, parcelset::write_handler_type&& f) {
+                pp->put_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
             });
     }    // }}}
 
@@ -295,7 +307,8 @@ namespace hpx::agas {
             std::uint32_t const cores_needed_, std::uint32_t const num_threads_,
             std::string const& hostname_,
             detail::unassigned_typename_sequence const& typenames_,
-            naming::gid_type prefix_, bool is_connecting_)
+            naming::gid_type prefix_, bool is_connecting_,
+            std::uint64_t const registration_id_)
           : endpoints(endpoints_)
           , primary_ns_ptr(primary_ns_ptr_)
           , symbol_ns_ptr(symbol_ns_ptr_)
@@ -305,6 +318,7 @@ namespace hpx::agas {
           , typenames(typenames_)
           , prefix(prefix_)
           , is_connecting(is_connecting_)
+          , registration_id(registration_id_)
         {
         }
 
@@ -317,6 +331,9 @@ namespace hpx::agas {
         detail::unassigned_typename_sequence typenames;
         naming::gid_type prefix;    // suggested prefix (optional)
         bool is_connecting = false;
+
+        // the same for all repetitions of one registration
+        std::uint64_t registration_id = 0;
 
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
@@ -338,6 +355,7 @@ namespace hpx::agas {
             ar & typenames;
             ar & prefix;
             ar & is_connecting;
+            ar & registration_id;
             // clang-format on
         }
     };
@@ -383,10 +401,18 @@ namespace hpx::agas {
         detail::assigned_id_sequence ids;
         std::vector<parcelset::endpoints_type> endpoints;
 
+        // The root locality is shutting down and has not registered the
+        // sender. None of the other members are valid.
+        bool try_again = false;
+
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
             // clang-format off
+            ar & try_again;
+            if (try_again)
+                return;
+
             ar & prefix;
             ar & agas_locality;
             ar & locality_ns_address;
@@ -434,10 +460,46 @@ HPX_REGISTER_ACTION_ID(notify_worker_action, notify_worker_action,
 
 namespace hpx::agas {
 
+    namespace detail {
+
+        // Return the endpoint to use for sending messages to the given
+        // locality during startup.
+        parcelset::locality get_bootstrap_endpoint(
+            parcelset::endpoints_type const& endpoints,
+            parcelset::locality const& here)
+        {
+            auto const it = std::ranges::find_if(endpoints,
+                [&](auto const& e) { return e.second.type() == here.type(); });
+            return it != endpoints.end() ? it->second : parcelset::locality();
+        }
+
+        bool is_shutting_down()
+        {
+            auto const* rts = hpx::get_runtime_support_ptr();
+            return hpx::is_stopped_or_shutting_down() ||
+                (rts != nullptr && rts->is_shutting_down());
+        }
+    }    // namespace detail
+
     // remote call to AGAS
     void register_worker(registration_header const& header)
     {
         big_boot_barrier& bbb = get_big_boot_barrier();
+
+        // A locality that has been shut down already may be started again
+        // while this one is still shutting down. Don't register it here, it
+        // belongs to the next runtime of this locality.
+        if (detail::is_shutting_down())
+        {
+            bbb.send_try_again(header);
+            return;
+        }
+
+        // ignore the repetitions of a registration that was handled before
+        if (!bbb.add_registration(header.registration_id))
+        {
+            return;
+        }
 
         // If registration exits before taking the lock below, preserve the
         // original scoped_lock's notification on the way out.
@@ -529,30 +591,46 @@ namespace hpx::agas {
                 rt.get_config().get_num_localities(), first_core,
                 bbb.get_endpoints(), assigned_ids);
 
-            parcelset::locality here = bbb.here();
-            for (auto const& endpoint : header.endpoints | std::views::values)
-            {
-                if (endpoint.type() == here.type())
-                {
-                    dest = endpoint;
-                    break;
-                }
-            }
+            dest = detail::get_bootstrap_endpoint(header.endpoints, bbb.here());
 
             // collect endpoints from all registering localities
             bbb.add_locality_endpoints(
                 naming::get_locality_id_from_gid(prefix), header.endpoints);
 
-            if (agas_client.get_status() == hpx::state::starting)
+            // Delay the final response until the thread manager of this
+            // locality runs: the parcelhandler holds it until then, together
+            // with the parcels received before (see
+            // parcelhandler::hold_until_running). 'hdr' is moved only if the
+            // response is held.
+            //
+            // A locality registering while AGAS starts takes part in the
+            // startup synchronization: its response carries the endpoints of
+            // all localities registered by the time it is sent (see
+            // apply_notification). One registering after that is answered
+            // through the parcelhandler like any later one (see below), so
+            // that a failure to send the response is handled by its policy
+            // (e.g. a connection reset with node fault tolerance), not taken
+            // for a fatal error of the startup.
+            bool const startup_synchronization =
+                agas_client.get_status() == hpx::state::starting;
+            std::uint32_t const target_locality_id =
+                naming::get_locality_id_from_gid(prefix);
+            if (parcelset::get_parcel_handler().hold_until_running(
+                    [&]() -> hpx::move_only_function<void()> {
+                        if (startup_synchronization)
+                        {
+                            return util::one_shot(hpx::bind_front(
+                                &big_boot_barrier::apply_notification, &bbb, 0,
+                                target_locality_id, dest, HPX_MOVE(hdr)));
+                        }
+                        return util::one_shot(
+                            [&bbb, target_locality_id, dest,
+                                hdr = HPX_MOVE(hdr)]() mutable {
+                                bbb.apply_late(0, target_locality_id, dest,
+                                    notify_worker_action(), HPX_MOVE(hdr));
+                            });
+                    }))
             {
-                // delay the final response until the runtime system is up and running
-                hpx::move_only_function<void()>* thunk =
-                    new hpx::move_only_function<void()>(util::one_shot(
-                        hpx::bind_front(&big_boot_barrier::apply_notification,
-                            &bbb, 0, naming::get_locality_id_from_gid(prefix),
-                            dest, HPX_MOVE(hdr))));
-                bbb.add_thunk(thunk);
-
                 // leaving through here releases the bbb lock (scoped_lock's
                 // dtor calls big_boot_barrier::notify()) and keeps the
                 // moved-from 'hdr' off the code path below
@@ -569,6 +647,12 @@ namespace hpx::agas {
     // AGAS callback to client (first round trip response)
     void notify_worker(notification_header const& header)
     {
+        if (header.try_again)
+        {
+            get_big_boot_barrier().request_try_again();
+            return;
+        }
+
         // This lock acquires the bbb mutex on creation. When it goes out of scope,
         // it's dtor calls big_boot_barrier::notify().
         big_boot_barrier::scoped_lock lock(get_big_boot_barrier());
@@ -640,9 +724,72 @@ namespace hpx::agas {
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         notification_header&& hdr)
     {
-        hdr.endpoints = localities;
+        // This runs once the thread manager runs (see
+        // parcelhandler::release_held), without the lock of the barrier.
+        // Other localities may register meanwhile and add their endpoints
+        // under that lock (see add_locality_endpoints), so take it while the
+        // endpoints are copied. Not while sending: apply() may suspend.
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            hdr.endpoints = localities;
+        }
         apply(source_locality_id, target_locality_id, dest,
             notify_worker_action(), HPX_MOVE(hdr));
+    }
+
+    void big_boot_barrier::send_try_again(registration_header const& header)
+    {
+        // the registering locality has no id yet if it didn't ask for one
+        std::uint32_t const target_locality_id =
+            header.prefix != naming::invalid_gid ?
+            naming::get_locality_id_from_gid(header.prefix) :
+            1;
+
+        // more than the connections to one locality that are kept by default
+        constexpr std::size_t max_attempts = 10;
+
+        send_try_again(target_locality_id,
+            detail::get_bootstrap_endpoint(header.endpoints, here()),
+            max_attempts);
+    }
+
+    void big_boot_barrier::send_try_again(
+        std::uint32_t const target_locality_id, parcelset::locality const& dest,
+        std::size_t const attempts)
+    {
+        notification_header hdr;
+        hdr.try_again = true;
+
+        // The connections that are still cached lead to the previous runtime of
+        // the other locality. Sending fails for those, which removes them from
+        // the cache. All other errors are ignored: the other locality repeats
+        // its registration also if it gets no answer.
+        apply_cb(
+            0, target_locality_id, dest,
+            [this, target_locality_id, dest, attempts](
+                std::error_code const& ec, parcelset::parcel const&) {
+                if (ec && ec.category() != hpx::get_hpx_category() &&
+                    attempts > 1)
+                {
+                    send_try_again(target_locality_id, dest, attempts - 1);
+                }
+            },
+            notify_worker_action(), HPX_MOVE(hdr));
+    }
+
+    bool big_boot_barrier::add_registration(std::uint64_t const id)
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        return registrations.insert(id).second;
+    }
+
+    void big_boot_barrier::request_try_again()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            try_again = true;
+        }
+        cond.notify_all();
     }
 
     void big_boot_barrier::add_locality_endpoints(
@@ -672,6 +819,74 @@ namespace hpx::agas {
         }
     }
 
+    // Send the registration to the root locality until it is answered.
+    //
+    // The message may reach a root locality that is still shutting down its
+    // previous runtime. That one either asks to try again, closes the
+    // connection, or drops the message without any notice if its threads have
+    // stopped already. The root locality ignores repetitions, they all have the
+    // same id.
+    void big_boot_barrier::register_with_root(registration_header const& hdr)
+    {
+        using namespace std::chrono_literals;
+
+        constexpr std::chrono::milliseconds try_again_delay = 100ms;
+        constexpr std::chrono::milliseconds max_delay = 60s;
+
+        // Starting many localities may take a while, don't flood the root
+        // locality with repetitions if there is no sign of a problem.
+        std::chrono::milliseconds delay = 5s;
+
+        auto const registered = [this] { return connected == 0; };
+
+        std::unique_lock<std::mutex> lock(mtx);
+        while (!registered())
+        {
+            try_again = false;
+
+            {
+                unlock_guard<std::unique_lock<std::mutex>> ul(lock);
+
+                // random first parcel id
+                apply_cb(
+                    static_cast<std::uint32_t>(std::random_device{}()), 0,
+                    bootstrap_agas,
+                    [this](
+                        std::error_code const& ec, parcelset::parcel const& p) {
+                        handle_registration_sent(ec, p);
+                    },
+                    register_worker_action(), hdr);
+            }
+
+            cond.wait_for(
+                lock, delay, [&] { return registered() || try_again; });
+
+            if (try_again)
+            {
+                delay = try_again_delay;
+                cond.wait_for(lock, delay, registered);
+            }
+            else
+            {
+                delay = (std::min) (2 * delay, max_delay);
+            }
+        }
+    }
+
+    void big_boot_barrier::handle_registration_sent(
+        std::error_code const& ec, parcelset::parcel const& p)
+    {
+        // A connection that breaks belonged to a root locality that has
+        // stopped since. HPX reports with its own errors that no connection
+        // could be established at all, which is fatal.
+        if (ec && ec.category() != hpx::get_hpx_category())
+        {
+            request_try_again();
+            return;
+        }
+        parcelset::parcelport::early_pending_parcel_handler(ec, p);
+    }
+
     inline std::size_t get_number_of_bootstrap_connections(
         util::runtime_configuration const& ini)
     {
@@ -698,7 +913,6 @@ namespace hpx::agas {
       , cond()
       , mtx()
       , connected(get_number_of_bootstrap_connections(ini_))
-      , thunks(32)    //-V112
     {
         // register all not registered typenames
         if (service_type == service_mode::bootstrap)
@@ -771,16 +985,15 @@ namespace hpx::agas {
         detail::unassigned_typename_sequence const unassigned(true);
 
         // contact the bootstrap AGAS node
-        registration_header hdr(parcelset::get_parcel_handler().endpoints(),
-            primary_ns_server, symbol_ns_server, cores_needed, num_threads,
-            locality_name, unassigned, suggested_prefix, is_connecting);
+        std::random_device rd;
+        registration_header const hdr(
+            parcelset::get_parcel_handler().endpoints(), primary_ns_server,
+            symbol_ns_server, cores_needed, num_threads, locality_name,
+            unassigned, suggested_prefix, is_connecting,
+            std::uniform_int_distribution<std::uint64_t>()(rd));
 
-        // random first parcel id
-        apply(static_cast<std::uint32_t>(std::random_device{}()), 0,
-            bootstrap_agas, register_worker_action(), HPX_MOVE(hdr));
-
-        // wait for registration to be complete
-        spin();
+        // returns once the registration is complete
+        register_with_root(hdr);
     }    // }}}
 
     // 26110: Caller failing to hold lock 'this->mtx' before calling function
@@ -808,43 +1021,6 @@ namespace hpx::agas {
 #if defined(HPX_MSVC)
 #pragma warning(pop)
 #endif
-
-    // This is triggered in runtime_impl::start, after the early action handler
-    // has been replaced by the parcelhandler. We have to delay the notifications
-    // until this point so that the AGAS locality can come up.
-    void big_boot_barrier::trigger()
-    {
-        if (service_mode::bootstrap == service_type)
-        {
-            hpx::move_only_function<void()>* p;
-
-            while (thunks.pop(p))
-            {
-                try
-                {
-                    (*p)();
-                }
-                catch (...)
-                {
-                    delete p;
-                    throw;
-                }
-                delete p;
-            }
-        }
-    }
-
-    void big_boot_barrier::add_thunk(hpx::move_only_function<void()>* f)
-    {
-        std::size_t k = 0;
-        while (!thunks.push(f))
-        {
-            // Wait until successfully pushed ...
-            hpx::util::detail::yield_k(
-                k, "hpx::agas::big_boot_barrier::add_thunk");
-            ++k;
-        }
-    }
 
     ///////////////////////////////////////////////////////////////////////////////
     struct bbb_tag;
