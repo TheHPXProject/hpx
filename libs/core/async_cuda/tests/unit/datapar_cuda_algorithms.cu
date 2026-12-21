@@ -6,6 +6,9 @@
 
 // The datapar algorithms compiled by nvcc, see datapar_cuda.cpp.
 
+// (first, it has to provide the packs without the other headers)
+#include <hpx/experimental/emulate_simd.hpp>
+
 #include "datapar_cuda_algorithms.hpp"
 
 void test_cuda_source()
