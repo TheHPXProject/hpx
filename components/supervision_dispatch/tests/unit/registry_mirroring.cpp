@@ -221,6 +221,107 @@ void test_fresh_join_nonzero_peer_epoch_mirrors_running(
     HPX_TEST_EQ(state.epoch, peer.join_epoch);
 }
 
+// Test D: join() seeds the local shadow of the peer with event::started and
+// leaves the peer's own lifecycle record alone. The local shadow is first put
+// in a terminal state at epoch 1 so that the join has to open epoch 2.
+void test_join_publishes_started_locally(hpx::id_type const& peer_locality)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::supervision::remove_target(peer_locality, ec);
+    HPX_TEST(!ec);
+
+    hpx::supervision::publish_event(
+        peer_locality, hpx::supervision::event::started, 1);
+    hpx::supervision::publish_event(
+        peer_locality, hpx::supervision::event::running, 1);
+    hpx::supervision::publish_event(
+        peer_locality, hpx::supervision::event::failed, 1);
+
+    auto const peer_before = hpx::supervision::query_state(
+        hpx::launch::sync, peer_locality, peer_locality);
+    HPX_TEST_EQ(peer_before.epoch, std::uint64_t{1});
+
+    hpx::supervision::registry const r(hpx::find_here());
+    hpx::supervision::joined_peer const peer =
+        r.join(hpx::launch::sync, peer_locality);
+    HPX_TEST_EQ(peer.target, peer_locality);
+    HPX_TEST_EQ(peer.join_epoch, std::uint64_t{2});
+
+    auto const local_state = hpx::supervision::query_state(peer.target);
+    HPX_TEST(local_state.last_event == hpx::supervision::event::started ||
+        local_state.last_event == hpx::supervision::event::running);
+    HPX_TEST_EQ(local_state.epoch, std::uint64_t{2});
+
+    auto const peer_after = hpx::supervision::query_state(
+        hpx::launch::sync, peer_locality, peer_locality);
+    HPX_TEST_EQ(peer_after.epoch, peer_before.epoch);
+}
+
+// Test E: the peer's own epoch is still 1, while the local shadow opened
+// epoch 2 above the terminal tombstone. Its events must be translated into
+// the shadow's epoch space: a terminal notification at the peer's epoch 1
+// has to finish the shadow at epoch 2 instead of being rejected as stale.
+void test_join_translates_peer_epochs_into_shadow_epoch_space(
+    hpx::id_type const& peer_locality)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::supervision::remove_target(peer_locality, ec);
+    HPX_TEST(!ec);
+
+    hpx::supervision::publish_event(
+        peer_locality, hpx::supervision::event::started, 1);
+    hpx::supervision::publish_event(
+        peer_locality, hpx::supervision::event::running, 1);
+    hpx::supervision::publish_event(
+        peer_locality, hpx::supervision::event::failed, 1);
+
+    hpx::supervision::registry const r(hpx::find_here());
+    hpx::supervision::joined_peer const peer =
+        r.join(hpx::launch::sync, peer_locality);
+    HPX_TEST_EQ(peer.join_epoch, std::uint64_t{2});
+
+    std::uint64_t const peer_epoch = hpx::supervision::query_state(
+        hpx::launch::sync, peer_locality, peer_locality)
+                                         .epoch;
+    HPX_TEST_EQ(peer_epoch, std::uint64_t{1});
+
+    hpx::supervision::publish_event(hpx::launch::sync, peer_locality,
+        peer_locality, hpx::supervision::event::running, peer_epoch);
+
+    auto const running_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    hpx::supervision::lifecycle_state shadow =
+        hpx::supervision::query_state(peer.target);
+    while ((shadow.last_event != hpx::supervision::event::running ||
+               shadow.epoch != std::uint64_t{2}) &&
+        std::chrono::steady_clock::now() < running_deadline)
+    {
+        hpx::this_thread::yield();
+        shadow = hpx::supervision::query_state(peer.target);
+    }
+    HPX_TEST(shadow.last_event == hpx::supervision::event::running);
+    HPX_TEST_EQ(shadow.epoch, std::uint64_t{2});
+
+    hpx::supervision::publish_event(hpx::launch::sync, peer_locality,
+        peer_locality, hpx::supervision::event::completed, peer_epoch);
+
+    auto const completed_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    shadow = hpx::supervision::query_state(peer.target);
+    while ((shadow.last_event != hpx::supervision::event::completed ||
+               shadow.epoch != std::uint64_t{2}) &&
+        std::chrono::steady_clock::now() < completed_deadline)
+    {
+        hpx::this_thread::yield();
+        shadow = hpx::supervision::query_state(peer.target);
+    }
+    HPX_TEST(shadow.last_event == hpx::supervision::event::completed);
+    HPX_TEST_EQ(shadow.epoch, std::uint64_t{2});
+    HPX_TEST(
+        hpx::supervision::check_admission(peer_locality, peer.join_epoch) ==
+        hpx::supervision::dispatch_outcome::rejected_fenced);
+}
+
 // ============================================================================
 // Main Test Entry Point
 // ============================================================================
@@ -243,8 +344,10 @@ int hpx_main()
     if (is_observer)
     {
         test_same_locality_mirroring_completes_without_recursion();
+        test_join_publishes_started_locally(peer_locality);
         test_fresh_join_nonzero_peer_epoch_mirrors_running(peer_locality);
         test_cross_locality_sequence_number_increasing(peer_locality);
+        test_join_translates_peer_epochs_into_shadow_epoch_space(peer_locality);
     }
     hpx::distributed::barrier::synchronize();
 
