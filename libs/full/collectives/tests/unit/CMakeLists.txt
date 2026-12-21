@@ -112,6 +112,14 @@ foreach(test ${tests})
   add_hpx_unit_test("modules.collectives" ${test} ${${test}_PARAMETERS})
 endforeach()
 
+# The ragged exchange regression exercises internal communicator machinery.
+# Use textual headers for this target without exporting the carrier API.
+if(HPX_WITH_CXX_MODULES AND TARGET all_to_all_hierarchical_test)
+  target_compile_definitions(
+    all_to_all_hierarchical_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+endif()
+
 # Precondition checks (HPX_CONTRACT_ASSERT) need a custom violation handler,
 # which is called in fallback mode only. With HPX_WITH_CONTRACTS=OFF or in
 # IGNORE mode the checks fall back to HPX_ASSERT and the handler is never
