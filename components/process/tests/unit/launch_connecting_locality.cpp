@@ -59,6 +59,20 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::ranges::count(launch.env, "hpx_parcel_server_port=1234"), 1);
 #endif
 
+    // With just one spelling in outer_env, the overlay leaves it in place.
+    // Only the launcher-managed replacement can remove it on Windows.
+    auto const single_port = process::detail::prepare_connecting_locality(
+        fs::to_string(exe), {}, {"hpx_parcel_server_port=1234"}, std::nullopt);
+    HPX_TEST_EQ(
+        std::ranges::count(single_port.env, "HPX_PARCEL_SERVER_PORT=0"), 1);
+#if defined(HPX_WINDOWS)
+    HPX_TEST_EQ(
+        std::ranges::count(single_port.env, "hpx_parcel_server_port=1234"), 0);
+#else
+    HPX_TEST_EQ(
+        std::ranges::count(single_port.env, "hpx_parcel_server_port=1234"), 1);
+#endif
+
     auto const remote = process::detail::prepare_connecting_locality_on_host(
         "127.0.0.1", "/bin/worker", {},
         {"hpx_parcel_server_address=unused", "FOO=upper", "foo=lower"});
