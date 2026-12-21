@@ -65,6 +65,46 @@ namespace hpx::parcelset::policies::tcp {
                     ::asio::error::connection_refused);
         }
 
+        // Decides when to stop retrying a refused connect. The many retries
+        // (HPX_MAX_NETWORK_RETRIES) are meant for the startup, where a
+        // locality may try to reach the AGAS service before that accepts
+        // connections. Those connects are made on OS threads.
+        //
+        // Once HPX threads run, a locality is known to others only after it
+        // started to accept connections, a refused connect means that it is
+        // gone. It is still retried for a short time: some systems refuse
+        // connects as well while the queue of not yet accepted connections is
+        // full. More retries only do harm. Each one takes a turn of the
+        // calling HPX thread, which may be the one doing the background work
+        // of the only worker thread: 1000 of them could keep that from doing
+        // anything else for minutes, e.g. from shutting down.
+        class refused_connect_retries
+        {
+        public:
+            // Returns whether to give up after the connect that failed with ec
+            bool exhausted(std::error_code const& ec)
+            {
+                if (!is_peer_gone_error(ec) ||
+                    hpx::threads::get_self_ptr() == nullptr)
+                {
+                    return false;
+                }
+
+                // The time alone isn't enough: on a busy system, it may have
+                // passed after very few attempts.
+                return ++refused_ >= min_attempts &&
+                    std::chrono::steady_clock::now() - start_ >= max_time;
+            }
+
+        private:
+            static constexpr std::size_t min_attempts = 5;
+            static constexpr std::chrono::milliseconds max_time{500};
+
+            std::chrono::steady_clock::time_point const start_ =
+                std::chrono::steady_clock::now();
+            std::size_t refused_ = 0;
+        };
+
         // The errors a connect fails with if the destination's host can't be
         // reached at all. A connect that times out belongs here as well: the
         // host didn't answer any of the kernel's connection requests. That's
@@ -851,6 +891,7 @@ namespace hpx::parcelset::policies::tcp {
                 ec;
         };
 
+        refused_connect_retries retries;
         std::error_code error = ::asio::error::try_again;
         for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
         {
@@ -892,6 +933,9 @@ namespace hpx::parcelset::policies::tcp {
             });
             if (endpoints.empty())
                 return error;    // none answered
+
+            if (retries.exhausted(error))
+                break;
 
             // wait for a really short amount of time
             if (hpx::threads::get_self_ptr())
@@ -945,6 +989,7 @@ namespace hpx::parcelset::policies::tcp {
             }
             else
             {
+                refused_connect_retries retries;
                 for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
                 {
                     // The acceptor is only nullptr when the parcelport has been
@@ -957,7 +1002,7 @@ namespace hpx::parcelset::policies::tcp {
 
                     error = connect_sequentially(
                         sender_connection->socket(), loc, io_service);
-                    if (!error)
+                    if (!error || retries.exhausted(error))
                         break;
 
                     // wait for a really short amount of time

@@ -95,6 +95,26 @@ namespace hpx {
         }
 #endif
 
+        // Sends the collected requests to give credits back. This runs as
+        // background work on a scheduler thread: an exception leaving it ends
+        // the scheduling loop of that thread. A locality with a single worker
+        // thread can't run anything anymore then, not even its own shutdown.
+        // Nobody waits for the requests, so a failure to send them (e.g. a
+        // timeout while asking the console for the address of a locality that
+        // is gone) is only logged, as in send_refcnt_requests().
+        void release_pending_credits(runtime_distributed& rt)
+        {
+            error_code ec(throwmode::lightweight);
+            rt.get_agas_client().garbage_collect_non_blocking(ec);
+            if (ec)
+            {
+                LAGAS_(error).format(
+                    "network_background_callback: sending decref requests "
+                    "failed: {}",
+                    ec.get_message());
+            }
+        }
+
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         bool network_background_callback(
@@ -134,7 +154,7 @@ namespace hpx {
 #endif
             if (0 == num_thread)
             {
-                rt->get_agas_client().garbage_collect_non_blocking();
+                release_pending_credits(*rt);
             }
 
             return result;
@@ -154,7 +174,7 @@ namespace hpx {
 #endif
             if (0 == num_thread)
             {
-                rt->get_agas_client().garbage_collect_non_blocking();
+                release_pending_credits(*rt);
             }
 
             return result;
