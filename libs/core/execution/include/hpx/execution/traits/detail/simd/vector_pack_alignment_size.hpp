@@ -12,6 +12,7 @@
 #if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
 
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
+#include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -31,30 +32,7 @@ namespace hpx::parallel::traits {
     {
     };
 
-    template <typename T>
-    struct is_vector_pack<T> : std::false_type
-    {
-    };
-
     ///////////////////////////////////////////////////////////////////////////
-    template <typename T, typename Abi>
-    struct is_scalar_vector_pack<datapar::experimental::simd<T, Abi>>
-      : std::false_type
-    {
-    };
-
-    template <typename T>
-    struct is_scalar_vector_pack<T> : std::true_type
-    {
-    };
-
-    ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Enable>
-    struct vector_pack_alignment
-    {
-        static constexpr std::size_t value = sizeof(T);
-    };
-
     template <typename T, typename Abi>
     struct vector_pack_alignment<datapar::experimental::simd<T, Abi>>
     {
@@ -64,12 +42,6 @@ namespace hpx::parallel::traits {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, typename Enable>
-    struct vector_pack_size
-    {
-        static constexpr std::size_t value = 1;
-    };
-
     template <typename T, typename Abi>
     struct vector_pack_size<datapar::experimental::simd<T, Abi>>
     {

@@ -13,6 +13,21 @@
 #include <eve/eve.hpp>
 #include <eve/std.hpp>
 
+namespace hpx::parallel::traits::detail {
+
+    // Whether T is a pack (Mask a mask) of this backend: the traits of the
+    // other backends don't take them.
+    template <typename T>
+    inline constexpr bool is_eve_pack_v = false;
+
+    template <typename T, eve::width_type Width>
+    inline constexpr bool is_eve_pack_v<eve::wide<T, Width>> = true;
+
+    // (also EVE's scalar logicals, which its operations give for scalars)
+    template <typename Mask>
+    inline constexpr bool is_eve_mask_v = eve::logical_value<Mask>;
+}    // namespace hpx::parallel::traits::detail
+
 namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT using namespace eve::experimental;

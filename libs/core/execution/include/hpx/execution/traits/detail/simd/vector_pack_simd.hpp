@@ -135,4 +135,30 @@ namespace hpx::datapar::experimental {
 
 #endif
 
+namespace hpx::parallel::traits::detail {
+
+    // Whether T is a pack of this backend (every simd<T, Abi>: native_simd<T>
+    // and fixed_size_simd<T, N> are aliases of it): the traits of the other
+    // backends don't take them.
+    template <typename T>
+    inline constexpr bool is_ts_simd_pack_v = false;
+
+    template <typename T, typename Abi>
+    inline constexpr bool
+        is_ts_simd_pack_v<datapar::experimental::simd<T, Abi>> = true;
+
+    // Whether Mask is a simd_mask of this backend: the emulated one
+    // (HPX_HAVE_DATAPAR_EMULATION), the one of the SVE library
+    // (HPX_HAVE_DATAPAR_SVE), the one for RVV (HPX_HAVE_DATAPAR_RVV) or the
+    // one of std::experimental::simd.
+    template <typename Mask>
+    inline constexpr bool is_ts_simd_mask_v =
+#if defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_SVE) ||    \
+    defined(HPX_HAVE_DATAPAR_RVV)
+        datapar::experimental::is_simd_mask_v<Mask>;
+#else
+        std::experimental::is_simd_mask_v<Mask>;
+#endif
+}    // namespace hpx::parallel::traits::detail
+
 #endif

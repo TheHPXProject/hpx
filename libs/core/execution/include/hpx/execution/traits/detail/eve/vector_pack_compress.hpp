@@ -19,7 +19,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store(
         Vector const& value, Mask const& mask, T* dest) noexcept
     {
@@ -27,7 +27,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store_unsafe(
         Vector const& value, Mask const& mask, T* dest) noexcept
     {

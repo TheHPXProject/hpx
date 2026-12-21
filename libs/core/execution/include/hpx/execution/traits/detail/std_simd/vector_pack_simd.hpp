@@ -57,4 +57,23 @@ namespace hpx::datapar::experimental {
     inline constexpr bool is_simd_v = is_simd<T>::value;
 }    // namespace hpx::datapar::experimental
 
+namespace hpx::parallel::traits::detail {
+
+    // Whether T is a pack (Mask a mask) of this backend: the traits of the
+    // other backends don't take them.
+    template <typename T>
+    inline constexpr bool is_std_simd_pack_v = false;
+
+    template <typename T, typename Abi>
+    inline constexpr bool is_std_simd_pack_v<std::simd::basic_vec<T, Abi>> =
+        true;
+
+    template <typename Mask>
+    inline constexpr bool is_std_simd_mask_v = false;
+
+    template <std::size_t Bytes, typename Abi>
+    inline constexpr bool
+        is_std_simd_mask_v<std::simd::basic_mask<Bytes, Abi>> = true;
+}    // namespace hpx::parallel::traits::detail
+
 #endif

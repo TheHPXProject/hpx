@@ -21,7 +21,7 @@ namespace hpx::parallel::traits {
     // std::simd has no operation for this: the lanes are stored one at a
     // time.
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store(
         Vector const& value, Mask const& mask, T* dest) noexcept
     {
@@ -38,7 +38,7 @@ namespace hpx::parallel::traits {
     // (without branches: each lane is written, the next one overwrites it
     // unless the mask selects it)
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store_unsafe(
         Vector const& value, Mask const& mask, T* dest) noexcept
     {

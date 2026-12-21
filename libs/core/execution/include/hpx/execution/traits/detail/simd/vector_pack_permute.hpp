@@ -26,7 +26,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_min(
         Vector lhs, Vector rhs) noexcept
     {
@@ -38,7 +38,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_max(
         Vector lhs, Vector rhs) noexcept
     {
@@ -52,7 +52,7 @@ namespace hpx::parallel::traits {
 #if !defined(HPX_HAVE_DATAPAR_SVE)
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Generator>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_generate(
         Generator&& gen) noexcept
     {
@@ -90,7 +90,7 @@ namespace hpx::parallel::traits {
     // by value: with lane reads of a const& parameter GCC builds the pack from
     // single-element loads on AArch64
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
         Vector v) noexcept
     {
@@ -105,7 +105,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_swap_adjacent(
         Vector v) noexcept
     {
@@ -123,7 +123,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_blend_adjacent(
         Vector lhs, Vector rhs) noexcept
     {
@@ -157,7 +157,7 @@ namespace hpx::parallel::traits {
 #endif
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_interleave_low(
         Vector const& lhs, Vector const& rhs) noexcept
     {

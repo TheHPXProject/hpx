@@ -18,13 +18,44 @@ namespace hpx::parallel::traits {
     struct rebind_pack;
 
     ///////////////////////////////////////////////////////////////////////////
+    // The loads and stores of a scalar (a pack of one lane is the element
+    // type itself, see vector_pack_type<T, 1>); each backend specializes
+    // these for its packs.
     HPX_CXX_CORE_EXPORT template <typename V, typename ValueType,
         typename Enable = void>
-    struct vector_pack_load;
+    struct vector_pack_load
+    {
+        template <typename Iter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static V aligned(Iter& iter)
+        {
+            return *iter;
+        }
+
+        template <typename Iter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static V unaligned(Iter& iter)
+        {
+            return *iter;
+        }
+    };
 
     HPX_CXX_CORE_EXPORT template <typename V, typename ValueType,
         typename Enable = void>
-    struct vector_pack_store;
+    struct vector_pack_store
+    {
+        template <typename Iter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static void aligned(
+            V& value, Iter& iter)
+        {
+            *iter = value;
+        }
+
+        template <typename Iter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static void unaligned(
+            V& value, Iter& iter)
+        {
+            *iter = value;
+        }
+    };
 }    // namespace hpx::parallel::traits
 
 #if !defined(__CUDACC__)

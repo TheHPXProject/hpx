@@ -25,7 +25,7 @@ namespace hpx::parallel::traits {
     namespace detail {
 
         template <typename Pack>
-        HPX_HOST_DEVICE HPX_FORCEINLINE auto compress_lane(
+        HPX_HOST_DEVICE HPX_FORCEINLINE auto ts_compress_lane(
             Pack const& pack, std::size_t i) noexcept
         {
             if constexpr (requires { pack.get(i); })
@@ -81,7 +81,7 @@ namespace hpx::parallel::traits {
     // SVE and RVV compress the pack (see above), the other backends have no
     // pack operation for this; they store the lanes one at a time.
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store(
         Vector const& value, Mask const& mask, T* dest) noexcept
     {
@@ -111,9 +111,10 @@ namespace hpx::parallel::traits {
         {
             for (std::size_t i = 0; i != vector_pack_size_v<Vector>; ++i)
             {
-                if (static_cast<bool>(detail::compress_lane(mask, i)))
+                if (static_cast<bool>(detail::ts_compress_lane(mask, i)))
                 {
-                    *dest++ = static_cast<T>(detail::compress_lane(value, i));
+                    *dest++ =
+                        static_cast<T>(detail::ts_compress_lane(value, i));
                 }
             }
             return dest;
@@ -123,7 +124,7 @@ namespace hpx::parallel::traits {
     // (without branches: each lane is written, the next one overwrites it
     // unless the mask selects it)
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Mask, typename T>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE T* vector_pack_compress_store_unsafe(
         Vector const& value, Mask const& mask, T* dest) noexcept
     {
@@ -147,9 +148,10 @@ namespace hpx::parallel::traits {
         {
             for (std::size_t i = 0; i != vector_pack_size_v<Vector>; ++i)
             {
-                *dest = static_cast<T>(detail::compress_lane(value, i));
-                dest +=
-                    static_cast<bool>(detail::compress_lane(mask, i)) ? 1 : 0;
+                *dest = static_cast<T>(detail::ts_compress_lane(value, i));
+                dest += static_cast<bool>(detail::ts_compress_lane(mask, i)) ?
+                    1 :
+                    0;
             }
             return dest;
         }

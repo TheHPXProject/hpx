@@ -19,21 +19,8 @@ namespace hpx::parallel::traits {
 
     namespace detail {
 
-        // Whether Mask is a simd_mask of the backend: the emulated one
-        // (HPX_HAVE_DATAPAR_EMULATION), the one of the SVE library
-        // (HPX_HAVE_DATAPAR_SVE), the one for RVV (HPX_HAVE_DATAPAR_RVV) or
-        // the one of std::experimental::simd.
         template <typename Mask>
-        inline constexpr bool is_simd_mask_v =
-#if defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_SVE) ||    \
-    defined(HPX_HAVE_DATAPAR_RVV)
-            datapar::experimental::is_simd_mask_v<Mask>;
-#else
-            std::experimental::is_simd_mask_v<Mask>;
-#endif
-
-        template <typename Mask>
-        HPX_HOST_DEVICE HPX_FORCEINLINE void set_mask_lane(
+        HPX_HOST_DEVICE HPX_FORCEINLINE void ts_set_mask_lane(
             Mask& msk, std::size_t const i, bool const value) noexcept
         {
 #if defined(HPX_HAVE_DATAPAR_SVE)
@@ -46,7 +33,7 @@ namespace hpx::parallel::traits {
         }
 
         template <typename Mask>
-        HPX_HOST_DEVICE HPX_FORCEINLINE bool get_mask_lane(
+        HPX_HOST_DEVICE HPX_FORCEINLINE bool ts_get_mask_lane(
             Mask const& msk, std::size_t const i) noexcept
         {
 #if defined(HPX_HAVE_DATAPAR_SVE)
@@ -75,7 +62,7 @@ namespace hpx::parallel::traits {
             for (std::size_t i = 0; i != msk.size(); ++i)
             {
                 bits |=
-                    static_cast<std::uint64_t>(detail::get_mask_lane(msk, i))
+                    static_cast<std::uint64_t>(detail::ts_get_mask_lane(msk, i))
                     << i;
             }
             return bits;
@@ -83,7 +70,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Mask>
-        requires(detail::is_simd_mask_v<Mask>)
+        requires(detail::is_ts_simd_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Mask vector_pack_mask_from_bits(
         std::uint64_t const bits) noexcept
     {
@@ -96,7 +83,7 @@ namespace hpx::parallel::traits {
             Mask msk(false);
             for (std::size_t i = 0; i != msk.size(); ++i)
             {
-                detail::set_mask_lane(msk, i, ((bits >> i) & 1) != 0);
+                detail::ts_set_mask_lane(msk, i, ((bits >> i) & 1) != 0);
             }
             return msk;
         }
