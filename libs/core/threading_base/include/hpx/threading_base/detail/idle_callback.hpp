@@ -170,6 +170,15 @@ namespace hpx::threads::policies {
             // reset its count and notify it, which is harmless.
             if (step.spin_rounds != 0)
             {
+                if (has_background_work(num_thread))
+                {
+                    // A worker with background work returns to its scheduling
+                    // loop instead of spinning blind: the loop runs the
+                    // background thread, which polls the parcelports, in
+                    // every empty round.
+                    return true;
+                }
+
                 l.unlock();
                 spinning_workers_.data_.fetch_add(1, std::memory_order_relaxed);
                 auto const has_own_work = [&] {
@@ -235,11 +244,31 @@ namespace hpx::threads::policies {
             }
 
             std::size_t no_sentinel = 0;
+#if defined(HPX_HAVE_NETWORKING)
+            bool const background_work = has_background_work(num_thread);
+            bool const is_sentinel = may_become_sentinel &&
+                sentinel_.data_.worker.load(std::memory_order_relaxed) ==
+                    num_thread + 1;
+            if (may_become_sentinel &&
+                (is_sentinel ||
+                    sentinel_.data_.worker.compare_exchange_strong(no_sentinel,
+                        num_thread + 1, std::memory_order_relaxed)))
+#else
             if (may_become_sentinel &&
                 sentinel_.data_.worker.compare_exchange_strong(
                     no_sentinel, num_thread + 1, std::memory_order_relaxed))
+#endif
             {
                 l.unlock();
+                if (background_work)
+                {
+                    // Return to the scheduling loop, which polls the
+                    // parcelports in its background work. Keep the sentinel
+                    // role so the other workers can go to sleep; it is given
+                    // up in reset_idle_backoff() once this worker finds work.
+                    return true;
+                }
+
                 // a period spun through as the sentinel instead of sleeping;
                 // without a spin it is counted in the step it would have
                 // ended in otherwise (see detail::step_of_period)
