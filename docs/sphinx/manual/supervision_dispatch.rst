@@ -520,6 +520,79 @@ an internal detail of failure detection - it is what makes the fencing
 decisions applications rely on throughout this page trustworthy in the first
 place.
 
+Losing the root locality
+========================
+
+Locality 0 is special: it hosts the AGAS root (and usually the console), so
+no other locality can do anything useful once it is gone. Yet nothing in the
+runtime tells the other localities that it is gone, and their shutdown
+(``hpx::finalize()``, ``hpx::disconnect()``) would only wait for it. Without
+help, a locality whose locality 0 died just hangs, or has to call
+locality 0 every so often and end itself if no answer comes.
+
+Supervision notices it instead, with the heartbeats and time limits it has
+anyway. A locality other than locality 0 that has joined locality 0 (with
+:hpx:func:`init() <hpx::supervision::init>` while locality 0 is supervised, or an explicit :hpx:func:`registry::join() <hpx::supervision::registry::join>`)
+watches it with its failure detection as every other peer. Once it fences
+locality 0 (locality 0's heartbeats stopped arriving, or it could not be
+reached several times in a row), it makes the calls still waiting for a
+reply from there fail with ``hpx::error::locality_was_disconnected`` (they
+complete on HPX threads of their own, possibly while the handler below
+already runs; as for every other fenced peer, this doesn't cover
+``hpx::async_continue``, nor calls to an object that supports migration
+whose current locality the caller didn't know, which may still wait
+forever), and then:
+
+- calls the handler the application has set with
+  :hpx:func:`set_root_locality_failed_handler() <hpx::supervision::set_root_locality_failed_handler>`, on an HPX thread of its own, or
+- without a handler, ends the process with
+  :hpx:var:`root_locality_failed_exit_code <hpx::supervision::root_locality_failed_exit_code>` (69) through
+  :hpx:func:`default_root_locality_failed_handler() <hpx::supervision::default_root_locality_failed_handler>`: it writes a message,
+  flushes the standard streams and calls ``std::quick_exit()``, without
+  the runtime's shutdown, which would only wait for locality 0.
+
+.. code-block:: c++
+
+    // on a locality started by locality 0 (hpx::launch_connecting_locality)
+    hpx::supervision::set_root_locality_failed_handler(
+        [](hpx::supervision::lifecycle_state const& state) {
+            save_checkpoint();    // nothing that needs locality 0
+            hpx::supervision::default_root_locality_failed_handler(state);
+        });
+    hpx::supervision::registry const handle =
+        hpx::supervision::init(hpx::launch::sync);
+
+The handler runs at most once per process. If it returns, supervision does
+nothing more: the process keeps running, and ending it is up to the
+application. A handler may be set at any time, also before the runtime is
+started.
+
+Locality 0 itself does nothing of this. Neither does a locality that leaves
+normally: once :hpx:func:`finalize() <hpx::supervision::finalize>` has started on it, or its runtime is shutting
+down (``hpx::disconnect()`` of the locality, or ``hpx::finalize()`` of the
+application, which locality 0 starts and which makes every locality run its
+shutdown functions before locality 0 ends last), a failure of locality 0 is
+ignored, also one that was found before but whose handler hasn't started
+yet. If locality 0 leaves supervision first, it publishes
+``event::completed``, and the other localities stop watching it without
+taking it for a failure.
+
+How fast a failure is found depends on the failure detection's poll
+timeout: locality 0 is fenced about two poll timeouts after its last
+heartbeat. A locality that sends to locality 0 itself meanwhile (calls
+actions there, for instance) should also set ``hpx.enable_fault_tolerance``
+(or ``hpx::get_config().tolerate_node_faults(true)``), so that failing to
+send to locality 0 doesn't end it before supervision finds the failure.
+
+Every locality has to leave supervision (:hpx:func:`finalize()
+<hpx::supervision::finalize>`) before the application ends: the
+termination detection ``hpx::finalize()`` runs on locality 0 before anything
+else waits for all localities to run out of work, and the background loops
+of supervision never do. Leaving supervision in a pre-shutdown or shutdown
+function is too late for that. The order in which the localities leave
+doesn't matter for the handler: neither a locality 0 that left before the
+others nor one that left after them is taken for a failure.
+
 One-shot discovery and staleness
 =================================
 
@@ -715,12 +788,12 @@ mechanisms.
 The reverse case matters as well: the observers a joining locality
 registered live on the *peer's* locality, so they outlive the joining
 locality if it dies. When the peer next sends a notification to such an
-observer and the send fails with ``hpx::error::locality_was_disconnected``
-(or the joining locality was disconnected from the peer), the observer is
-unregistered on the peer, and the peer's own state is left alone, so it
-keeps admitting dispatch as before. A send that fails with any other error
-(for instance, a refused connection when the peer has to reconnect to the
-dead locality) is still recorded as the peer having failed, and fences it.
+observer and the send fails because the joining locality is lost (see
+``hpx::parcelset::is_locality_lost_error``; a refused connection to the dead
+locality counts as well), or the joining locality was disconnected from the
+peer, the observer is unregistered on the peer. A failed delivery never
+changes the peer's own state, whatever the error, so it keeps admitting
+dispatch as before.
 
 The joining locality is not told that its observer was dropped. A single
 failed send is enough to drop it, so this can also happen to a joining

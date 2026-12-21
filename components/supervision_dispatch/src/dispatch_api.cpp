@@ -26,6 +26,7 @@
 #include <hpx/supervision_dispatch/discovery.hpp>
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
 #include <hpx/supervision_dispatch/registry.hpp>
+#include <hpx/supervision_dispatch/root_locality.hpp>
 #include <hpx/supervision_dispatch/testing.hpp>
 
 #include <algorithm>
@@ -552,7 +553,9 @@ namespace {
     //     The probe itself never does this, see below.
     //   - Calls to the peer that still wait for a reply when it is fenced are
     //     completed with hpx::error::locality_was_disconnected, see
-    //     fence_unresponsive_peer().
+    //     fence_unresponsive_peer(). If the peer is the root locality, the
+    //     application's handler is called next (or the process ends), see
+    //     hpx::supervision::set_root_locality_failed_handler().
     //   - check_admission() itself is never called from this loop; it remains
     //     exclusively the caller-side gate inside dispatch_work.hpp.
     //
@@ -719,9 +722,8 @@ namespace {
                 // peer became responsive during the grace window
                 return false;
             }
-            if (auto const err = get_error(ec2);
-                err != hpx::error::future_cancelled &&
-                err != hpx::error::locality_was_disconnected)
+            if (get_error(ec2) != hpx::error::future_cancelled &&
+                !hpx::parcelset::is_locality_lost_error(ec2))
             {
                 // peer became responsive during the grace window
                 return false;
@@ -749,10 +751,9 @@ namespace {
         hpx::id_type const& peer_locality, std::uint64_t const epoch)
     {
         hpx::error_code ec(hpx::throwmode::lightweight);
-        [[maybe_unused]] auto const result = hpx::supervision::publish_event(
+        auto const result = hpx::supervision::publish_event(
             peer_locality, hpx::supervision::event::failed, epoch, ec);
 
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // Not applied: the peer has completed or entered a new epoch meanwhile.
         if (ec || result != hpx::supervision::publish_result::applied)
         {
@@ -767,7 +768,8 @@ namespace {
         // now would fail the calls made to the peer that joined again as
         // well. Abandon them only if the local state still holds this fence.
         // This narrows the window, it doesn't close it: a join between this
-        // check and the abandon below still loses its calls.
+        // check and the abandon below still loses its calls. A peer that joined
+        // again isn't reported as lost either.
         hpx::error_code ec_recheck(hpx::throwmode::lightweight);
         auto const state =
             hpx::supervision::query_state(peer_locality, ec_recheck);
@@ -777,6 +779,19 @@ namespace {
             return;
         }
 
+        // If the peer is the root locality (locality 0), this locality can't
+        // do anything useful anymore: let the application react, or end the
+        // process (see set_root_locality_failed_handler()). Done on leaving
+        // this function, after the calls below were abandoned, so that no
+        // call to locality 0 is left waiting for a reply. They are completed
+        // on threads of their own (see abandon_outstanding_calls), which may
+        // run only after the handler has started: waiting for them here would
+        // also wait for their continuations, which may run arbitrary code.
+        auto const report = hpx::experimental::scope_exit([&]() {
+            hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
+        });
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         hpx::parcelset::detail::abandon_outstanding_calls(
             hpx::naming::get_locality_id_from_id(peer_locality));
 #endif
@@ -1098,9 +1113,8 @@ namespace {
                             f.get();
                         },
                         [&](hpx::exception const& e) {
-                            if (auto const err = e.get_error();
-                                err != hpx::error::future_cancelled &&
-                                err != hpx::error::locality_was_disconnected)
+                            if (e.get_error() != hpx::error::future_cancelled &&
+                                !hpx::parcelset::is_locality_lost_error(e))
                             {
                                 return;
                             }
@@ -1859,9 +1873,21 @@ namespace hpx::supervision {
     {
         dispatch_state& ds = get_dispatch_state();
 
-        if (auto expected = dispatcher_lifecycle_state::active;
-            !ds.state_.compare_exchange_strong(
-                expected, dispatcher_lifecycle_state::finalizing))
+        // Leave the active state under the lock that also decides whether
+        // the handler for a failure of the root locality starts, so that
+        // either that handler has started already (and owns the process), or
+        // it won't start anymore (see
+        // hpx::supervision::detail::begin_finalize()).
+        if (!hpx::supervision::detail::begin_finalize([&ds]() {
+                // Acquire/release, as the other transitions of state_: the
+                // winner sees the state the init() cycle published, and
+                // is_initialized() (an acquire load) sees this one. The order
+                // against starting the handler comes from the lock.
+                auto expected = dispatcher_lifecycle_state::active;
+                return ds.state_.compare_exchange_strong(expected,
+                    dispatcher_lifecycle_state::finalizing,
+                    std::memory_order_acq_rel, std::memory_order_acquire);
+            }))
         {
             // Documented no-op: uninitialized, still initializing, or already
             // finalizing all resolve immediately with zero side effects - no

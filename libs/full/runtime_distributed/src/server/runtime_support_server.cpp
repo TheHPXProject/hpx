@@ -212,8 +212,7 @@ namespace {
             hpx::detail::try_catch_exception_ptr<hpx::exception>(
                 [&]() { result.get(); },
                 [&](hpx::exception const& e) {
-                    if (hpx::get_error(e) !=
-                        hpx::error::locality_was_disconnected)
+                    if (!hpx::parcelset::is_locality_lost_error(e))
                     {
                         throw e;
                     }
@@ -384,8 +383,7 @@ namespace hpx::components::server {
                 if (was_black)
                     dijkstra_color_ = true;
 
-                if (auto const err = hpx::get_error(e);
-                    err != hpx::error::locality_was_disconnected)
+                if (!hpx::parcelset::is_locality_lost_error(e))
                 {
                     std::rethrow_exception(e);
                 }
@@ -1121,13 +1119,20 @@ namespace hpx::components::server {
         // that is removed (not by those of this locality, which may be any
         // locality calling hpx::force_disconnect): resolve them while the
         // locality is still registered. If that fails, the caches keep its
-        // entries, but it is still recorded as disconnected.
-        parcelset::endpoints_type endpoints;
+        // entries, but it is still recorded as disconnected (the endpoints
+        // are null then, and empty ones are used below).
+        //
+        // The shared pointer keeps the endpoints alive while the locality's
+        // cache entry is erased below.
+        std::shared_ptr<parcelset::endpoints_type const> resolved_endpoints;
         {
             error_code resolve_ec(throwmode::lightweight);
-            endpoints =
+            resolved_endpoints =
                 agas_client.resolve_locality(locality.get_gid(), resolve_ec);
         }
+        static parcelset::endpoints_type const no_endpoints;
+        parcelset::endpoints_type const& endpoints =
+            resolved_endpoints ? *resolved_endpoints : no_endpoints;
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
         // try to inform the locality that it has been disconnected (ignore any
@@ -1365,8 +1370,36 @@ namespace hpx::components::server {
             callbacks.emplace_back(
                 post_notification([id, locality, endpoints, forced](
                                       indirect_packaged_task&& ipt) {
-                    hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
-                        endpoints, forced);
+                    try
+                    {
+                        hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
+                            endpoints, forced);
+                    }
+                    catch (hpx::exception const& e)
+                    {
+                        // The locality was registered when the list above
+                        // was made. If it can't be resolved anymore, it has
+                        // disconnected since (for instance, it calls
+                        // hpx::disconnect at the same time as this
+                        // locality): it has no connections to drop anymore.
+                        // AGAS reports such a locality as unknown
+                        // (bad_parameter) until this locality has recorded
+                        // its disconnect (a destination recorded as
+                        // disconnected completes the callback with
+                        // locality_was_disconnected instead of throwing).
+                        // Report both the same way, so the wait below
+                        // ignores this locality.
+                        if (e.get_error() != hpx::error::bad_parameter)
+                        {
+                            throw;
+                        }
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::locality_was_disconnected,
+                            "runtime_support::"
+                            "remove_locality_from_connection_cache",
+                            "locality {} has disconnected already",
+                            naming::get_locality_id_from_id(id));
+                    }
                 }));
         }
 
