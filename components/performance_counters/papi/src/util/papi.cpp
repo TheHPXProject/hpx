@@ -317,6 +317,54 @@ namespace hpx { namespace performance_counters { namespace papi {
                 list_native();
         }
 
+        std::set<std::string> get_counter_thread_names(
+            std::uint32_t locality, discover_counters_mode mode)
+        {
+            auto const prefix = hpx::util::format("locality#{}/", locality);
+            std::set<std::string> names;
+            get_runtime().get_thread_mapper().enumerate_os_threads(
+                [&](hpx::os_thread_data const& thread) {
+                    // Older mappers retain entries for unregistered threads.
+                    if (thread.native_handle_ ==
+                        hpx::util::thread_mapper::invalid_tid)
+                    {
+                        return true;
+                    }
+
+                    std::string label = thread.label_;
+                    if (label.starts_with("locality#") &&
+                        label.find('/') != std::string::npos)
+                    {
+                        if (!label.starts_with(prefix))
+                        {
+                            return true;
+                        }
+                        label.erase(0, prefix.size());
+                    }
+
+                    if (mode == discover_counters_mode::minimal)
+                    {
+                        auto const index = label.rfind('#');
+                        if (index != std::string::npos &&
+                            index + 1 < label.size() &&
+                            label.find_first_not_of("0123456789", index + 1) ==
+                                std::string::npos)
+                        {
+                            label.replace(index + 1, std::string::npos, "*");
+                        }
+                    }
+
+                    // Both spellings yield one counter name. Lookup prefers
+                    // the registration explicitly qualified for this locality.
+                    if (!label.empty())
+                    {
+                        names.insert(HPX_MOVE(label));
+                    }
+                    return true;
+                });
+            return names;
+        }
+
         std::uint32_t get_counter_thread(
             counter_path_elements const& cpe, std::string& label)
         {
@@ -333,6 +381,8 @@ namespace hpx { namespace performance_counters { namespace papi {
             if (cpe.parentinstancename_ == "locality" &&
                 cpe.parentinstanceindex_ >= 0)
             {
+                // A qualified registration owns the canonical counter name
+                // when both it and an unqualified registration exist.
                 auto prefixed_label = hpx::util::format(
                     "locality#{}/{}", cpe.parentinstanceindex_, label);
                 auto const index = tm.get_thread_index(prefixed_label);

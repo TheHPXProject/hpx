@@ -9,27 +9,85 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#include <latch>
 #include <string>
 #include <thread>
+#include <vector>
 
 int hpx_main()
 {
-    auto& mapper = hpx::get_runtime().get_thread_mapper();
-    std::thread test([&] {
-        auto const index = mapper.register_thread("locality#0/custom-thread#7",
-            hpx::runtime_local::os_thread_type::custom_thread);
-        hpx::performance_counters::counter_path_elements path;
-        HPX_TEST(hpx::performance_counters::status_is_valid(
-            get_counter_path_elements(
-                "/papi{locality#0/custom-thread#7}/PAPI_TOT_INS", path)));
-        std::string label;
-        HPX_TEST_EQ(hpx::performance_counters::papi::util::get_counter_thread(
-                        path, label),
-            index);
-        HPX_TEST_EQ(label, "locality#0/custom-thread#7");
+    namespace pc = hpx::performance_counters;
+    namespace papi = pc::papi::util;
+    auto& runtime = hpx::get_runtime();
+    auto& mapper = runtime.get_thread_mapper();
+    auto const locality = runtime.get_locality_id(hpx::throws);
+    auto const prefix = "locality#" + std::to_string(locality) + "/";
+    auto const type = hpx::runtime_local::os_thread_type::custom_thread;
+
+    constexpr char retired_name[] = "papi-test-retired#4";
+    std::latch retired_ready(1), retire(1);
+    auto retired = std::thread([&] {
+        mapper.register_thread(retired_name, type);
+        retired_ready.count_down();
+        retire.wait();
         HPX_TEST(mapper.unregister_thread());
     });
-    test.join();
+    retired_ready.wait();
+
+    std::vector<std::string> const labels{prefix + "papi-test-custom",
+        "papi-test-plain#6", prefix + "papi-test-shared#7",
+        "papi-test-shared#7",
+        "locality#" + std::to_string(locality + 1) + "/papi-test-foreign#8"};
+    std::vector<std::uint32_t> indices(labels.size());
+    std::latch ready(static_cast<std::ptrdiff_t>(labels.size())), release(1);
+    std::vector<std::thread> workers;
+    for (std::size_t i = 0; i != labels.size(); ++i)
+    {
+        workers.emplace_back([&, i] {
+            indices[i] = mapper.register_thread(labels[i].c_str(), type);
+            ready.count_down();
+            release.wait();
+            HPX_TEST(mapper.unregister_thread());
+        });
+    }
+    ready.wait();
+    // Retire a non-tail record while keeping later registrations live.
+    retire.count_down();
+    retired.join();
+
+    auto const full = papi::get_counter_thread_names(
+        locality, pc::discover_counters_mode::full);
+    auto const minimal = papi::get_counter_thread_names(
+        locality, pc::discover_counters_mode::minimal);
+    HPX_TEST(minimal.contains("papi-test-custom"));
+    HPX_TEST(minimal.contains("papi-test-plain#*"));
+    HPX_TEST(minimal.contains("papi-test-shared#*"));
+    HPX_TEST(!minimal.contains("locality#*"));
+    HPX_TEST(!minimal.contains("papi-test-retired#*"));
+    HPX_TEST(!minimal.contains("papi-test-foreign#*"));
+    HPX_TEST(!full.contains(retired_name));
+    HPX_TEST(!full.contains("papi-test-foreign#8"));
+
+    auto check = [&](std::string const& instance, std::size_t expected) {
+        HPX_TEST_EQ(full.count(instance), std::size_t(1));
+        pc::counter_path_elements path;
+        HPX_TEST(pc::status_is_valid(get_counter_path_elements(
+            "/papi{" + prefix + instance + "}/PAPI_TOT_INS", path)));
+        std::string label;
+        HPX_TEST_EQ(papi::get_counter_thread(path, label), indices[expected]);
+        HPX_TEST_EQ(label, labels[expected]);
+    };
+    check("papi-test-custom", 0);
+    check("papi-test-plain#6", 1);
+    check("papi-test-shared#7", 2);
+
+    release.count_down();
+    for (auto& worker : workers)
+    {
+        worker.join();
+    }
     return hpx::finalize();
 }
 

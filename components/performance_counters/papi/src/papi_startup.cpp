@@ -103,27 +103,6 @@ namespace hpx { namespace performance_counters { namespace papi {
     {
     }
 
-    // find threads or their categories
-    void find_threads(std::set<std::string>& tdesc,
-        hpx::performance_counters::discover_counters_mode mode)
-    {
-        hpx::util::thread_mapper& tm = get_runtime().get_thread_mapper();
-        tm.enumerate_os_threads([&](hpx::os_thread_data const& data) {
-            std::string const& label = data.label_;
-            if (mode == discover_counters_mode::minimal)
-            {
-                size_t pos = label.find_last_of('#');
-                if (pos == label.npos)
-                    tdesc.insert(label);
-                else
-                    tdesc.insert(label.substr(0, pos) + "#*");
-            }
-            else
-                tdesc.insert(label);
-            return true;
-        });
-    }
-
     template <class T>
     bool discover_events(counter_path_elements& cpe,
         std::set<std::string> const& tdesc,
@@ -139,12 +118,6 @@ namespace hpx { namespace performance_counters { namespace papi {
             for (it = tdesc.begin(); it != tdesc.end(); ++it)
             {
                 cpe.instancename_ = *it;
-                if (cpe.instancename_.starts_with("locality#"))
-                {
-                    auto const separator = cpe.instancename_.find('/');
-                    if (separator != std::string::npos)
-                        cpe.instancename_.erase(0, separator + 1);
-                }
                 cpe.countername_ = (*gi)->symbol;
 
                 hpx::performance_counters::counter_status status =
@@ -185,19 +158,17 @@ namespace hpx { namespace performance_counters { namespace papi {
 
         if (is_bare_papi_query(p))
         {    // discover all available PAPI counters
-            // obtain known OS thread labels
-            std::set<std::string> tdesc;
-            find_threads(tdesc, mode);
+            auto const locality = get_runtime().get_locality_id(ec);
+            if (ec)
+                return false;
+            auto const tdesc = util::get_counter_thread_names(locality, mode);
 
             // fill in common path segments for all counters
             counter_path_elements cpe;
             cpe.objectname_ = p.objectname_;
             // The mapper and PAPI event list describe only this locality.
             cpe.parentinstancename_ = "locality";
-            cpe.parentinstanceindex_ =
-                static_cast<std::int32_t>(get_runtime().get_locality_id(ec));
-            if (ec)
-                return false;
+            cpe.parentinstanceindex_ = static_cast<std::int32_t>(locality);
             cpe.instanceindex_ = -1;
 
             // enumerate PAPI presets

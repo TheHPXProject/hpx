@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -258,6 +259,10 @@ namespace hpx { namespace performance_counters { namespace papi {
 
         // list locally available events with detailed information
         void list_events(std::string const& scope);
+
+        /// Returns the live counter instance names for the given locality.
+        HPX_COMPONENT_EXPORT std::set<std::string> get_counter_thread_names(
+            std::uint32_t locality, discover_counters_mode mode);
 
         // get relevant thread label and index from counter description
         HPX_COMPONENT_EXPORT std::uint32_t get_counter_thread(
