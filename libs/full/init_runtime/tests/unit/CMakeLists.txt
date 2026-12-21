@@ -13,6 +13,13 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
   set(tests ${tests} handled_exception unhandled_exception)
 endif()
 
+if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
+  set(tests ${tests} remote_test_failure)
+
+  # All localities have to return an error for this test to succeed
+  set(remote_test_failure_PARAMETERS LOCALITIES 2 FAILURE_EXPECTED)
+endif()
+
 if(HPX_WITH_SUPERVISION)
   if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     set(tests
