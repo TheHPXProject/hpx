@@ -46,6 +46,7 @@ jobs:
       run: |
           cmake --build build --target all
           cmake --build build --target tests.unit.modules.serialization
+          cmake --build build --target tests.unit.modules.type_support
           cmake --build build --target tests.unit.modules.contracts
           cmake --build build --target tests.unit.modules.actions_base
           cmake --build build --target tests.unit.modules.threading_base
@@ -55,6 +56,7 @@ jobs:
       run: |
           cd build
           ctest --output-on-failure --tests-regex "tests.unit.modules.serialization"
+          ctest --output-on-failure --tests-regex "tests.unit.modules.type_support"
           ctest --output-on-failure --tests-regex "tests.unit.modules.contracts"
           ctest --output-on-failure --tests-regex "tests.unit.modules.actions_base"
           ctest --output-on-failure --tests-regex "tests.unit.modules.threading_base"

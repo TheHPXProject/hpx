@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2012-2023 Hartmut Kaiser
+//  Copyright (c) 2012-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/naming.hpp>
@@ -19,6 +20,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -44,6 +46,115 @@ namespace hpx::agas {
 }    // namespace hpx::agas
 
 namespace hpx::agas::server {
+
+    namespace {
+
+        // Deliver the outcome of an (asynchronous) credit split to the LCO
+        // that subscribed to the name. The split either produced a gid that
+        // carries its share of the credits, or it failed (for instance,
+        // because the incref request to the owner of the gid failed). In the
+        // latter case, the error is handed to the LCO, so that whoever waits
+        // on it sees the failure instead of waiting forever.
+        void deliver_split_gid(char const* function_name,
+            std::string const& name,
+            std::shared_ptr<naming::gid_type> const& stored_gid,
+            hpx::id_type const& lco, hpx::future<naming::gid_type>&& f)
+        {
+            try
+            {
+                naming::gid_type const new_gid = f.get();
+
+                // trigger the lco
+                set_lco_value(lco, new_gid);
+
+                LAGAS_(info).format("symbol_namespace::{1}, notify: key({2}), "
+                                    "stored_gid({3}), new_gid({4})",
+                    function_name, name, *stored_gid, new_gid);
+            }
+            catch (...)
+            {
+                LAGAS_(warning).format(
+                    "symbol_namespace::{1}, notify: key({2}), "
+                    "splitting the credit of stored_gid({3}) failed",
+                    function_name, name, *stored_gid);
+
+                // propagate the error to the waiting side
+                set_lco_error(lco, std::current_exception());
+            }
+        }
+
+        // Trigger the given LCO with a copy of the gid stored for a name.
+        //
+        // The receiving end expects to keep the referenced object alive, so
+        // the stored gid's credit has to be split. If the stored gid has
+        // enough credits left, the split happens right away and the LCO is
+        // triggered inline. If its credits are exhausted, new credits have to
+        // be requested from the owner of the gid (an incref round trip that
+        // may go to another locality and may take arbitrarily long). In this
+        // case, we do not wait for the split to complete but attach a
+        // continuation that triggers the LCO once the new credits have
+        // arrived. This keeps the caller (bind or on_event, which might have
+        // been invoked inline by a local client) from blocking on a remote
+        // locality.
+        //
+        // The function must not be called while holding the mutex protecting
+        // the GID table, as the split may suspend (lock verification) and may
+        // send parcels.
+        //
+        // The shared_ptr keeps the stored gid alive until the split has
+        // completed (the asynchronous part of the split updates the stored
+        // gid in place, see naming::detail::postprocess_incref), even if the
+        // name is unbound concurrently. The continuation captures everything
+        // it needs by value and never touches the GID table.
+        void trigger_lco_with_split_gid(char const* function_name,
+            std::string const& name,
+            std::shared_ptr<naming::gid_type> stored_gid,
+            hpx::id_type const& lco)
+        {
+            hpx::future_or_value<naming::gid_type> split =
+                naming::detail::split_gid_if_needed(*stored_gid);
+
+            if (split.has_value())
+            {
+                // fast path: enough credits were left, no round trip needed
+                naming::gid_type const new_gid = HPX_MOVE(split).get_value();
+
+                // trigger the lco
+                set_lco_value(lco, new_gid);
+
+                LAGAS_(info).format("symbol_namespace::{1}, notify: key({2}), "
+                                    "stored_gid({3}), new_gid({4})",
+                    function_name, name, *stored_gid, new_gid);
+                return;
+            }
+
+            HPX_ASSERT(split.has_future());
+            hpx::future<naming::gid_type> f = HPX_MOVE(split).get_future();
+
+            // The split might have completed (or failed) already, no need to
+            // schedule a continuation in this case.
+            if (f.is_ready())
+            {
+                deliver_split_gid(
+                    function_name, name, stored_gid, lco, HPX_MOVE(f));
+                return;
+            }
+
+            // Run the continuation on a new HPX thread: the future becomes
+            // ready in the context of the thread that processes the incref
+            // response, and triggering the LCO may run arbitrary continuations
+            // attached to it (it is a local promise more often than not).
+            //
+            // The returned future is intentionally not waited for: the
+            // continuation handles all errors itself.
+            [[maybe_unused]] hpx::future<void> done = f.then(hpx::launch::async,
+                [function_name, name, stored_gid = HPX_MOVE(stored_gid), lco](
+                    hpx::future<naming::gid_type>&& split_f) {
+                    deliver_split_gid(function_name, name, stored_gid, lco,
+                        HPX_MOVE(split_f));
+                });
+        }
+    }    // namespace
 
     void symbol_namespace::register_server_instance(
         char const* servicename, std::uint32_t locality_id, error_code& ec)
@@ -187,18 +298,10 @@ namespace hpx::agas::server {
                     unlock_guard<std::unique_lock<mutex_type>> ul(l);
 
                     // split the credit as the receiving end will expect to keep
-                    // the object alive
-                    naming::gid_type new_gid =
-                        naming::detail::split_gid_if_needed(
-                            hpx::launch::sync, *current_gid);
-
-                    // trigger the lco
-                    set_lco_value(id, new_gid);
-
-                    LAGAS_(info).format(
-                        "symbol_namespace::bind, notify: key({1}), "
-                        "stored_gid({2}), new_gid({3})",
-                        key, *current_gid, new_gid);
+                    // the object alive, trigger the lco once the split is done
+                    // (without waiting for it if new credits must be requested)
+                    trigger_lco_with_split_gid(
+                        "bind", key, HPX_MOVE(current_gid), id);
                 }
             }
         }
@@ -373,24 +476,25 @@ namespace hpx::agas::server {
                 // object alive
                 {
                     // hold on to entry while map is unlocked
-                    std::shared_ptr<naming::gid_type> const current_gid(
-                        it->second);
+                    std::shared_ptr<naming::gid_type> current_gid(it->second);
 
                     unlock_guard<std::unique_lock<mutex_type>> ul(l);
-                    naming::gid_type new_gid =
-                        naming::detail::split_gid_if_needed(
-                            hpx::launch::sync, *current_gid);
 
-                    // trigger the lco
+                    // The name is already bound to an id: trigger the LCO with
+                    // it. If the stored gid's credits are exhausted, the split
+                    // has to request new credits from the gid's owner, which
+                    // might be a remote (and slow) locality. Do not wait for
+                    // this round trip here, the LCO is triggered (with the new
+                    // gid or with the error) once the split has completed.
+                    // This keeps local callers (the client side calls this
+                    // function inline if the name's symbol namespace is local)
+                    // from blocking.
+                    trigger_lco_with_split_gid(
+                        "on_event", name, HPX_MOVE(current_gid), lco);
+
+                    // the LCO has been (or will be) triggered, no need to
+                    // register it for future events
                     handled = true;
-
-                    // trigger LCO as name is already bound to an id
-                    set_lco_value(lco, new_gid);
-
-                    LAGAS_(info).format(
-                        "symbol_namespace::on_event, notify: key({1}), "
-                        "stored_gid({2}), new_gid({3})",
-                        name, *current_gid, new_gid);
                 }
             }
         }

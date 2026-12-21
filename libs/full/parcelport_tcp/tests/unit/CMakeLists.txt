@@ -53,13 +53,12 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
     EXECUTABLE multiple_addresses
     PSEUDO_DEPS_NAME multiple_addresses
     RUN_SERIAL
-    TIMEOUT
-    300
-    --addresses=192.0.2.1,127.0.0.1
-    --launch=$<TARGET_FILE:multiple_addresses_worker>
-    # Force use of the TCP parcelport
-    --hpx:ini=hpx.parcel.tcp.priority=1000
-    --hpx:ini=hpx.parcel.bootstrap=tcp
+    TIMEOUT 300
+    ARGS --addresses=192.0.2.1,127.0.0.1
+         --launch=$<TARGET_FILE:multiple_addresses_worker>
+         # Force use of the TCP parcelport
+         --hpx:ini=hpx.parcel.tcp.priority=1000
+         --hpx:ini=hpx.parcel.bootstrap=tcp
   )
 
   # both addresses can be reached: the loopback address and the one of the name
@@ -69,13 +68,12 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
     EXECUTABLE multiple_addresses
     PSEUDO_DEPS_NAME multiple_addresses
     RUN_SERIAL
-    TIMEOUT
-    300
-    --addresses=127.0.0.1,public
-    --launch=$<TARGET_FILE:multiple_addresses_worker>
-    # Force use of the TCP parcelport
-    --hpx:ini=hpx.parcel.tcp.priority=1000
-    --hpx:ini=hpx.parcel.bootstrap=tcp
+    TIMEOUT 300
+    ARGS --addresses=127.0.0.1,public
+         --launch=$<TARGET_FILE:multiple_addresses_worker>
+         # Force use of the TCP parcelport
+         --hpx:ini=hpx.parcel.tcp.priority=1000
+         --hpx:ini=hpx.parcel.bootstrap=tcp
   )
 
   add_hpx_pseudo_dependencies(

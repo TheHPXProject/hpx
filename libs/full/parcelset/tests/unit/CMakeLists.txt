@@ -136,7 +136,8 @@ if(HPX_WITH_ITTNOTIFY AND HPX_WITH_PARCEL_PROFILING)
     "modules.parcelset" itt_parcel_events
     --collector=$<TARGET_FILE:hpx_itt_test_collector>
     LOCALITIES 2
-    THREADS_PER_LOCALITY 2 TIMEOUT 300
+    THREADS_PER_LOCALITY 2
+    TIMEOUT 300
     RUN_SERIAL
     ARGS --hpx:ini=hpx.parcel.zero_copy_optimization=1
          --hpx:ini=hpx.parcel.zero_copy_receive_optimization=1

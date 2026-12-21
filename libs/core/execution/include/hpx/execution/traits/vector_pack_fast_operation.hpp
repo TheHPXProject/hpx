@@ -34,8 +34,7 @@ namespace hpx::parallel::traits {
         vector_pack_has_fast_operation<Pack, Operation>::value;
 }    // namespace hpx::parallel::traits
 
-#if !defined(__CUDACC__)
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_fast_operation.hpp>
-#endif
 
 #endif

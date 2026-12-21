@@ -113,7 +113,24 @@ Breaking changes
   unversioned name: remove an earlier installation before installing this
   release into the same location, and rebuild the binaries built against it.
   Defining ``HPX_NO_VERSION_CHECK`` before including any |hpx| header leaves
-  out the reference to the symbol.
+  out the reference to the symbol and Boost's version header, for code that
+  uses |hpx| headers without linking with its libraries.
+- In builds with C++26 reflection (``HPX_WITH_CXX26_REFLECTION``), the names
+  that serialization and actions derive from types and functions are the same
+  for every compiler and platform now, with the exceptions below
+  (``hpx::util::qualified_name_of``, moved to the type_support module):
+  integer types are named by their size, for instance ``std::uint32_t``,
+  template arguments that aren't types are part of the name, and functions
+  are named with their parameter types, for instance
+  ``app::scale(std::int32_t)``, which changes the names of actions made with
+  ``hpx::actions::reflect_action``. Names that still depend on the compiler
+  are those of template arguments that are floating point numbers, class type
+  values, pointers or templates, and those of types without a name of their
+  own, such as closure types. These names differ from those of earlier
+  releases, so archives written by an earlier release can't be read with
+  types that are named automatically. Registering two types under the same
+  serialization name now throws a ``serialization_error``; give one of them
+  another name with ``HPX_SERIALIZATION_REGISTER_CLASS_NAME``.
 - The deprecated Vc backend of the data-parallel algorithms has been removed
   (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
   ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
