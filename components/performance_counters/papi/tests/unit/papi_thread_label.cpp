@@ -43,17 +43,24 @@ int hpx_main()
         prefix + "papi-test-custom-thread#7", prefix + "papi-test-leading#007",
         prefix + "papi-test-custom-node#7", "papi-test-custom-pool#7",
         prefix + "papi-test-overflow#9223372036854775808",
-        prefix + "papi-test-max#9223372036854775807"};
+        prefix + "papi-test-max#9223372036854775807", "papi-test-custom#abc",
+        prefix + "papi-test-custom#-1", "papi-test-custom#*",
+        prefix + "papi-test-custom#", "pool#7"};
     std::vector<std::uint32_t> indices(labels.size());
     std::latch ready(static_cast<std::ptrdiff_t>(labels.size())), release(1);
+    std::latch release_qualified(1), qualified_retired(1);
     std::vector<std::thread> workers;
     for (std::size_t i = 0; i != labels.size(); ++i)
     {
         workers.emplace_back([&, i] {
             indices[i] = mapper.register_thread(labels[i].c_str(), type);
             ready.count_down();
-            release.wait();
+            (i == 2 ? release_qualified : release).wait();
             HPX_TEST(mapper.unregister_thread());
+            if (i == 2)
+            {
+                qualified_retired.count_down();
+            }
         });
     }
     ready.wait();
@@ -86,6 +93,13 @@ int hpx_main()
     HPX_TEST(!minimal.contains("papi-test-overflow#*"));
     HPX_TEST(!full.contains("papi-test-overflow#9223372036854775808"));
 
+    for (auto const* name : {"papi-test-custom#abc", "papi-test-custom#-1",
+             "papi-test-custom#*", "papi-test-custom#", "pool#7", "pool#*"})
+    {
+        HPX_TEST(!full.contains(name));
+        HPX_TEST(!minimal.contains(name));
+    }
+
     pc::counter_path_elements noncanonical;
     HPX_TEST(pc::status_is_valid(get_counter_path_elements(
         "/papi{" + prefix + "papi-test-leading#007}/PAPI_TOT_INS",
@@ -110,6 +124,11 @@ int hpx_main()
     check_resolution("papi-test-custom-node#7", 7);
     check_resolution("papi-test-custom-pool#7", 8);
     check_resolution("papi-test-max#9223372036854775807", 10);
+
+    // Retiring the qualified registration exposes the still-live plain one.
+    release_qualified.count_down();
+    qualified_retired.wait();
+    check_resolution("papi-test-shared#7", 3);
 
     // An event-only query keeps the portable worker template and does not
     // advertise an aggregate that the PAPI creator cannot instantiate.

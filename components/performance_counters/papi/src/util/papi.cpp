@@ -346,28 +346,30 @@ namespace hpx { namespace performance_counters { namespace papi {
                         label.erase(0, prefix.size());
                     }
 
-                    auto const index = label.rfind('#');
-                    if (index != std::string::npos &&
-                        index + 1 < label.size() &&
-                        label.find_first_not_of("0123456789", index + 1) ==
-                            std::string::npos)
+                    auto const index = label.find('#');
+                    if (index != std::string::npos)
                     {
-                        // The parser reads the index as a signed decimal
-                        // integer. Only emit spellings that round-trip.
-                        auto const* first = label.data() + index + 1;
-                        auto const* last = label.data() + label.size();
+                        auto const kind =
+                            std::string_view(label).substr(0, index);
+                        auto const suffix =
+                            std::string_view(label).substr(index + 1);
+
+                        // Exact pool#... names use the resource pool parser.
+                        // Other indices must round-trip as nonnegative decimals.
                         std::int64_t instance_index;
-                        if ((first + 1 != last && *first == '0') ||
-                            std::from_chars(first, last, instance_index).ec !=
-                                std::errc{})
+                        if (kind == "pool" || suffix.empty() ||
+                            suffix.find_first_not_of("0123456789") !=
+                                std::string_view::npos ||
+                            (suffix.size() > 1 && suffix.front() == '0') ||
+                            std::from_chars(suffix.data(),
+                                suffix.data() + suffix.size(), instance_index)
+                                    .ec != std::errc{})
                         {
                             return true;
                         }
 
                         // Registry wildcards for these kinds expand topology
                         // indices, which need not match registered labels.
-                        auto const kind =
-                            std::string_view(label).substr(0, index);
                         if (mode == discover_counters_mode::minimal &&
                             !kind.ends_with("-thread") &&
                             !kind.ends_with("-node") && !kind.ends_with("pool"))
@@ -407,12 +409,13 @@ namespace hpx { namespace performance_counters { namespace papi {
                 // when both it and an unqualified registration exist.
                 auto prefixed_label = hpx::util::format(
                     "locality#{}/{}", cpe.parentinstanceindex_, label);
-                auto const index = tm.get_thread_index(prefixed_label);
-                if (index != tm.invalid_index)
+                auto const [index, qualified] =
+                    tm.get_preferred_thread_index(prefixed_label, label);
+                if (qualified)
                 {
                     label = HPX_MOVE(prefixed_label);
-                    return index;
                 }
+                return index;
             }
             return tm.get_thread_index(label);
         }
