@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <stdexcept>
 #include <type_traits>
@@ -795,8 +796,63 @@ namespace {
     }
 }    // namespace
 
+///////////////////////////////////////////////////////////////////////////////
+// A re-creation removes the data it re-created the object from only after the
+// object's id has been rebound, when the object is in use already. If the
+// object has been migrated to the same storage again by then, the removal must
+// leave that later entry alone: it holds the only copy of the object. The
+// storage tells the entries apart by their generation (see
+// component_storage::get_data). The removal is invoked directly here, with the
+// generation of the earlier entry, as the re-creation would.
+void test_remove_only_restored_entry(hpx::id_type const& here)
+{
+    using hpx::components::server::component_storage;
+
+    hpx::components::component_storage storage(here);
+
+    test_client t1(here);
+    hpx::id_type const id = t1.get_id();
+    hpx::naming::gid_type const gid =
+        hpx::naming::detail::get_stripped_gid(id.get_gid());
+
+    // Store the object, and remember the generation of its entry.
+    hpx::components::migrate_to_storage(t1, storage).get();
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
+    std::uint64_t const first =
+        hpx::async<component_storage::get_data_action>(storage.get_id(), gid)
+            .get()
+            .generation;
+
+    // Re-create it, and store it again: the storage holds a new entry.
+    test_client t2(hpx::components::migrate_from_storage<test_server>(id));
+    HPX_TEST_EQ(t2.call(), here);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
+
+    hpx::components::migrate_to_storage(t2, storage).get();
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
+    std::uint64_t const second =
+        hpx::async<component_storage::get_data_action>(storage.get_id(), gid)
+            .get()
+            .generation;
+    HPX_TEST_NEQ(first, second);
+
+    // A late removal of the earlier entry leaves the new one alone.
+    std::vector<char> const removed =
+        hpx::async<component_storage::migrate_from_here_action>(
+            storage.get_id(), gid, first)
+            .get();
+    HPX_TEST(removed.empty());
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
+
+    // The object can still be re-created from the new entry.
+    test_client t3(hpx::components::migrate_from_storage<test_server>(id));
+    HPX_TEST_EQ(t3.call(), here);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
+}
+
 int main()
 {
+    test_remove_only_restored_entry(hpx::find_here());
     test_storage(hpx::find_here(), hpx::find_here());
     test_state_of_component(hpx::find_here(), hpx::find_here());
 

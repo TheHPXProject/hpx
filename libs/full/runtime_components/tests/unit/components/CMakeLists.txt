@@ -1,4 +1,4 @@
-#  Copyright (c) 2014-2021 Hartmut Kaiser
+#  Copyright (c) 2014-2026 Hartmut Kaiser
 #  Copyright (c) 2011 Thomas Heller
 #
 # SPDX-License-Identifier: BSL-1.0
@@ -44,6 +44,17 @@ set(get_ptr_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(migrate_component_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(migrate_component_FLAGS DEPENDENCIES iostreams_component)
 
+# Commits a migration of a local object to invalid addresses, one locality is
+# enough.
+set(tests ${tests} migrate_commit_invalid_binding)
+
+# This test needs a second locality, which exists with networking only.
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} migrate_component_refused)
+
+  set(migrate_component_refused_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
+endif()
+
 set(migrate_polymorphic_component_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY
                                              2
 )
@@ -52,6 +63,9 @@ set(migrate_polymorphic_component_FLAGS DEPENDENCIES iostreams_component)
 if(HPX_WITH_PARCELPORT_LCI)
   set(migrate_component_PARAMETERS ${migrate_component_PARAMETERS}
                                    NO_PARCELPORT_LCI
+  )
+  set(migrate_component_refused_PARAMETERS
+      ${migrate_component_refused_PARAMETERS} NO_PARCELPORT_LCI
   )
   set(migrate_polymorphic_component_PARAMETERS
       ${migrate_polymorphic_component_PARAMETERS} NO_PARCELPORT_LCI
@@ -107,6 +121,44 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
                                           ${launch_process_PARAMETERS}
     )
   endif()
+endif()
+
+# The following tests launch themselves as a worker locality which they kill and
+# force-disconnect while a migration is in progress.
+if(HPX_WITH_SUPERVISION
+   AND HPX_WITH_NETWORKING
+   AND HPX_WITH_PARCELPORT_TCP
+)
+  set(tests
+      ${tests} migrate_component_lost_before_commit migrate_component_lost_call
+      migrate_component_lost_source migrate_component_lost_target
+  )
+
+  set(migrate_component_lost_target_FLAGS DEPENDENCIES process_component)
+  set(migrate_component_lost_target_PARAMETERS
+      THREADS_PER_LOCALITY 2 TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+
+  set(migrate_component_lost_before_commit_FLAGS
+      ${migrate_component_lost_target_FLAGS}
+  )
+  set(migrate_component_lost_before_commit_PARAMETERS
+      ${migrate_component_lost_target_PARAMETERS}
+  )
+
+  set(migrate_component_lost_call_FLAGS ${migrate_component_lost_target_FLAGS})
+  set(migrate_component_lost_call_PARAMETERS
+      ${migrate_component_lost_target_PARAMETERS}
+  )
+
+  set(migrate_component_lost_source_FLAGS
+      ${migrate_component_lost_target_FLAGS}
+  )
+  set(migrate_component_lost_source_PARAMETERS
+      ${migrate_component_lost_target_PARAMETERS}
+  )
 endif()
 
 foreach(test ${tests})

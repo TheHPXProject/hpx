@@ -371,7 +371,9 @@ namespace hpx::components {
         }
 
         // This hook is invoked on the newly created object after the migration
-        // has been finished
+        // has been finished, before the object can be reached through its id
+        // at its new locality. It may suspend. If it throws, the migration
+        // fails, and the new object is destroyed.
         static constexpr void on_migrated() noexcept {}
 
         using decorates_action = void;

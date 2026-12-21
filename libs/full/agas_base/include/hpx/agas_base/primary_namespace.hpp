@@ -63,6 +63,12 @@ namespace hpx::agas {
         hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
             naming::gid_type const& id);
         bool end_migration(naming::gid_type const& id);
+        bool end_migration(naming::gid_type const& id, gva const& g,
+            naming::gid_type const& locality);
+
+        // end the migrations started by the given (lost) locality on this
+        // locality's instance
+        void end_migrations_of_locality(std::uint32_t locality_id);
 
         bool bind_gid(gva const& g, naming::gid_type const& id,
             naming::gid_type const& locality);

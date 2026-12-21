@@ -225,11 +225,16 @@ namespace hpx::agas::detail {
 
     HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration)(
         hpx::id_type const& id);
+    HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration_with_address)(
+        hpx::id_type const& id, naming::address const& addr);
 
     HPX_CXX_EXPORT extern HPX_EXPORT hpx::future<void> (*mark_as_migrated)(
         naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating);
+    HPX_CXX_EXPORT extern HPX_EXPORT bool (*mark_as_migrated_with_lva)(
+        naming::gid_type const& gid, naming::address_type lva,
+        hpx::move_only_function<bool()>&& f);
 
     HPX_CXX_EXPORT extern HPX_EXPORT std::pair<bool, components::pinned_ptr> (
         *was_object_migrated)(naming::gid_type const& gid,
