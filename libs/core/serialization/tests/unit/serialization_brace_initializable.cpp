@@ -1,4 +1,5 @@
 //  Copyright (c) 2019 Jan Melech
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -19,6 +20,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <memory>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -73,8 +75,119 @@ bool operator==(B const& b1, B const& b2)
     return std::tie(b1.a, b1.sign) == std::tie(b2.a, b2.sign);
 }
 
+// structs with a single member
+struct C
+{
+    int value;
+};
+
+struct D
+{
+    std::vector<std::string> values;
+};
+
+struct E
+{
+    A a;
+};
+
+// a default member initializer doesn't change anything
+struct F
+{
+    double value = 1.0;
+};
+
+template <typename T>
+constexpr bool is_single_member_struct = hpx::traits::has_single_member<T>() &&
+    hpx::traits::detail::arity<T>().value == 1 &&
+    hpx::traits::has_struct_serialization<T>::value;
+
+static_assert(is_single_member_struct<C>, "is_single_member_struct<C>");
+static_assert(is_single_member_struct<D>, "is_single_member_struct<D>");
+static_assert(is_single_member_struct<E>, "is_single_member_struct<E>");
+static_assert(is_single_member_struct<F>, "is_single_member_struct<F>");
+
+// the others are not mistaken for one
+struct empty
+{
+};
+
+struct derived_from_a : A
+{
+};
+
+struct derived_from_c : C
+{
+};
+
+struct array_member
+{
+    int values[3];
+};
+
+class with_constructor
+{
+public:
+    explicit with_constructor(int value)
+      : value_(value)
+    {
+    }
+
+    int get() const
+    {
+        return value_;
+    }
+
+private:
+    int value_;
+};
+
+static_assert(!hpx::traits::has_single_member<A>());
+static_assert(!hpx::traits::has_single_member<B>());
+static_assert(!hpx::traits::has_single_member<empty>());
+#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
+static_assert(!hpx::traits::has_single_member<derived_from_a>());
+static_assert(!hpx::traits::has_single_member<derived_from_c>());
+#endif
+static_assert(!hpx::traits::has_single_member<array_member>());
+static_assert(!hpx::traits::has_single_member<with_constructor>());
+static_assert(!hpx::traits::has_single_member<std::shared_ptr<int>>());
+
+// Writes and reads the given struct, and returns the result
+template <typename T>
+T round_trip(T const& t)
+{
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive ar(buffer);
+        ar << t;
+    }
+
+    T result;
+    {
+        hpx::serialization::input_archive ar(buffer);
+        ar >> result;
+    }
+    return result;
+}
+
+void test_single_member()
+{
+    HPX_TEST_EQ(round_trip(C{42}).value, 42);
+
+    D const d{{"some", "strings"}};
+    HPX_TEST(round_trip(d).values == d.values);
+
+    E const e{A{"test_string", 1234.8281, -1919}};
+    HPX_TEST(round_trip(e).a == e.a);
+
+    HPX_TEST_EQ(round_trip(F{2.5}).value, 2.5);
+}
+
 int main()
 {
+    test_single_member();
+
     std::vector<char> buf;
     hpx::serialization::output_archive oar(buf);
     hpx::serialization::input_archive iar(buf);
