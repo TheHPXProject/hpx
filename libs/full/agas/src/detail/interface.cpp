@@ -504,6 +504,13 @@ namespace hpx::agas::detail::impl {
             gid, HPX_MOVE(f), expect_to_be_marked_as_migrating);
     }
 
+    bool mark_as_migrated_with_lva(naming::gid_type const& gid,
+        naming::address_type lva, hpx::move_only_function<bool()>&& f)
+    {
+        return naming::get_agas_client().mark_as_migrated(
+            gid, lva, HPX_MOVE(f));
+    }
+
     std::pair<bool, components::pinned_ptr> was_object_migrated(
         naming::gid_type const& gid,
         hpx::move_only_function<components::pinned_ptr()>&& f)
@@ -685,6 +692,8 @@ namespace hpx::agas {
             detail::end_migration_with_address =
                 &detail::impl::end_migration_with_address;
             detail::mark_as_migrated = &detail::impl::mark_as_migrated;
+            detail::mark_as_migrated_with_lva =
+                &detail::impl::mark_as_migrated_with_lva;
             detail::was_object_migrated = &detail::impl::was_object_migrated;
             detail::unmark_as_migrated = &detail::impl::unmark_as_migrated;
             detail::was_object_migrated_with_lva =

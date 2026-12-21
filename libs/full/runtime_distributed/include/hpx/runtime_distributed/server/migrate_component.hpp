@@ -232,7 +232,7 @@ namespace hpx::components::server {
                                   naming::address>)
                 {
                     id_type result = f.get();
-                    ptr->mark_as_migrated();
+                    hpx::detail::mark_ptr_as_migrated(ptr);
                     agas::end_migration(to_migrate);
                     return result;
                 }
@@ -297,7 +297,7 @@ namespace hpx::components::server {
                     // The new instance is used from now on, this one is
                     // deleted once the last shared pointer to it goes out of
                     // scope.
-                    ptr->mark_as_migrated();
+                    hpx::detail::mark_ptr_as_migrated(ptr);
                     return to_migrate;
                 }
             };

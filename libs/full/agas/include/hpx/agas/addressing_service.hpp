@@ -1336,6 +1336,15 @@ namespace hpx::agas {
             hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
             bool expect_to_be_marked_as_migrating);
 
+        /// Mark the given object as migrated away from this locality, if
+        /// \p lva is the address of its current instance here, and if \p f
+        /// returns true. Returns whether the object was marked.
+        ///
+        /// \p f is called while the migration state is locked: it must not
+        /// suspend. It isn't called for any other instance.
+        bool mark_as_migrated(naming::gid_type const& gid,
+            naming::address_type lva, hpx::move_only_function<bool()>&& f);
+
         /// Remove an object's migration record when its LVA is unavailable.
         void unmark_as_migrated(
             naming::gid_type const& gid, hpx::move_only_function<void()>&& f);

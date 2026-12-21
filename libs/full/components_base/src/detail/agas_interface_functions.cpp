@@ -210,6 +210,9 @@ namespace hpx::agas::detail {
     hpx::future<void> (*mark_as_migrated)(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating) = nullptr;
+    bool (*mark_as_migrated_with_lva)(naming::gid_type const& gid,
+        naming::address_type lva,
+        hpx::move_only_function<bool()>&& f) = nullptr;
 
     std::pair<bool, components::pinned_ptr> (*was_object_migrated)(
         naming::gid_type const& gid,
