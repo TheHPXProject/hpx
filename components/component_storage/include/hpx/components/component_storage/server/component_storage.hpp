@@ -127,6 +127,16 @@ namespace hpx::components::server {
         // stored again at any time: this describes the bytes returned by
         // get_data only if both have the same generation.
         std::uint64_t generation = 0;
+
+        // Not needed for a struct like this one, but MSVC with C++ modules
+        // doesn't count its members correctly, see #8867.
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & type & id_positions & generation;
+            // clang-format on
+        }
     };
 
     ///////////////////////////////////////////////////////////////////////////
