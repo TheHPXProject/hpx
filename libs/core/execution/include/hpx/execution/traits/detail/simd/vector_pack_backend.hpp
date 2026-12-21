@@ -10,8 +10,10 @@
 
 #if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
 
-#include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_backend.hpp>
+#if !defined(__CUDACC__)
+#include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
+#endif
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
@@ -24,11 +26,13 @@ namespace hpx::parallel::traits {
     // library and libstdc++.
 #if defined(HPX_HAVE_DATAPAR_EMULATION)
     // the emulation runs each pack operation as a loop over the lanes
+#if !defined(__CUDACC__)
     template <typename T, typename Abi>
     struct vector_pack_backend<hpx::datapar::emulate::simd<T, Abi>>
     {
         using type = hpx::execution::datapar_backend::emulate_t;
     };
+#endif
 
     template <>
     struct is_datapar_backend<hpx::execution::datapar_backend::emulate_t>
@@ -54,11 +58,13 @@ namespace hpx::parallel::traits {
 #if defined(HPX_HAVE_DATAPAR_SVE)
     // SVE has no vector_pack_generate, which the bitonic networks use, and
     // packs of the fixed width integers only (not of char, long long, ...)
+#if !defined(__CUDACC__)
     template <typename T, typename Abi>
     struct vector_pack_backend<hpx::datapar::sve::simd<T, Abi>>
     {
         using type = hpx::execution::datapar_backend::sve_t;
     };
+#endif
 
     template <>
     struct is_datapar_backend<hpx::execution::datapar_backend::sve_t>
@@ -84,11 +90,13 @@ namespace hpx::parallel::traits {
 #endif
 
 #if defined(HPX_HAVE_DATAPAR_RVV)
+#if !defined(__CUDACC__)
     template <typename T, typename Abi>
     struct vector_pack_backend<hpx::datapar::rvv::simd<T, Abi>>
     {
         using type = hpx::execution::datapar_backend::rvv_t;
     };
+#endif
 
     template <>
     struct is_datapar_backend<hpx::execution::datapar_backend::rvv_t>
@@ -113,11 +121,13 @@ namespace hpx::parallel::traits {
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
     // libstdc++ builds vector_pack_interleave_low with vector_pack_generate
+#if !defined(__CUDACC__)
     template <typename T, typename Abi>
     struct vector_pack_backend<hpx::datapar::std_experimental::simd<T, Abi>>
     {
         using type = hpx::execution::datapar_backend::std_experimental_simd_t;
     };
+#endif
 
     template <>
     struct is_datapar_backend<
