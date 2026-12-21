@@ -18,7 +18,12 @@ started by a launcher that sets one of the environment variables listed in
 ``hpx.parcel.lci.env`` (``mpirun`` and ``srun`` do), and no other enabled
 parcelport has a higher priority. Its priority is 50, so if the MPI parcelport
 (priority 100) is enabled as well, ``hpx.parcel.lci.priority`` has to be raised
-above it to use LCI.
+above it to use LCI. The LCW parcelport (:ref:`modules_parcelport_lcw`) has the
+same priority. If both are enabled, their ``priority`` settings decide which
+one is used: with different priorities only the one with the higher priority is
+started; with equal priorities both are started, and parcels go through the one
+that was attached first. With the default priorities it's best to enable only
+one of them.
 
 Unlike the TCP parcelport it doesn't keep connections. The header of a message
 is sent as an LCI active message (``hpx.parcel.lci.protocol=putsendrecv``, the

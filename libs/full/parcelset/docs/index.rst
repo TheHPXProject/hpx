@@ -20,10 +20,10 @@ has an endpoint for. The parcelport used while the localities start up and
 connect to each other is the one named by ``hpx.parcel.bootstrap``. It is
 ``tcp`` by default, but the MPI, LCI, LCW and GASNet parcelports set it to
 themselves when they detect at startup that they are running, so an application
-started with ``mpirun`` bootstraps over MPI if the MPI parcelport is built. If
-the named parcelport isn't enabled, the enabled parcelport with the highest
-priority that can bootstrap is used instead. ``hpx::parcelset::parcel`` is the
-parcel type itself: the destination, the action and its arguments.
+started with ``mpirun`` bootstraps over MPI if the MPI parcelport is built and
+enabled. If the named parcelport isn't enabled, the enabled parcelport with the
+highest priority that can bootstrap is used instead. ``hpx::parcelset::parcel``
+is the parcel type itself: the destination, the action and its arguments.
 
 The parcelports are built on ``hpx::parcelset::parcelport_impl``, a class
 template that implements the ``parcelport`` interface for a parcelport's
