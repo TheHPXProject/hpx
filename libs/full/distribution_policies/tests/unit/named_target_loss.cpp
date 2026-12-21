@@ -196,7 +196,7 @@ int test_already_lost(hpx::id_type const& caller, hpx::id_type const& home,
 {
     auto const caller_id = hpx::naming::get_locality_id_from_id(caller);
     lose_locality_action()(target, caller_id);
-    auto creation = hpx::async<create_on_caller_action>(
+    hpx::future<hpx::id_type> creation = hpx::async<create_on_caller_action>(
         caller, home, target, hpx::id_type{}, false);
     bool const ready = creation.wait_for(std::chrono::seconds(10)) ==
         hpx::future_status::ready;
@@ -231,7 +231,7 @@ int test_loss(hpx::id_type const& caller, hpx::id_type const& home,
     prepare_constructor_action()(target);
     hpx::distributed::promise<bool> started;
     auto started_future = started.get_future();
-    auto creation = hpx::async<create_on_caller_action>(
+    hpx::future<hpx::id_type> creation = hpx::async<create_on_caller_action>(
         caller, home, target, started.get_id(), true);
 
     bool const entered = started_future.wait_for(std::chrono::seconds(10)) ==
