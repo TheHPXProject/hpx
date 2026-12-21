@@ -51,10 +51,10 @@ namespace hpx::supervision {
         /// \brief Publishes a non-terminal event as a sign of life of
         ///        target, without waiting for its observers.
         ///
-        /// Does the same as publish_event() otherwise. An observer that
-        /// hasn't replied to an earlier notification yet is skipped (its
-        /// locality may have crashed), so \p ev must be published again and
-        /// again.
+        /// Does the same as publish_event() otherwise. The observers on a
+        /// locality that hasn't replied to all earlier events of target yet
+        /// are skipped (it may have crashed), so \p ev must be published
+        /// again and again.
         ///
         /// \param target Target whose supervision state is updated. Must
         ///               live on this locality.

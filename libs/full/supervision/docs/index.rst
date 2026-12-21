@@ -109,12 +109,16 @@ Registering observers
     other, and different localities at the same time. An observer that
     doesn't return, or whose locality doesn't reply, therefore delays only
     the observers on its own locality. The heartbeats a locality publishes
-    for itself (see ``hpx::supervision::init``) aren't delivered to an
-    observer that hasn't replied to the previous notification yet, so it may
-    see a gap in the sequence numbers. A callback that handles a heartbeat
-    must not call ``publish_event`` for the same target and wait for it: that
-    event is delivered to the observer only after its callback has returned.
-    It can use ``publish_event_no_notify`` instead.
+    for itself (see ``hpx::supervision::init``) aren't delivered to a locality
+    that hasn't replied to all earlier events yet, so its observers may see a
+    gap in the sequence numbers. A callback that handles a heartbeat must not
+    call ``publish_event`` for the same target and wait for it: that event is
+    delivered to the observers on the callback's locality only after the
+    callback has returned. It can use ``publish_event_no_notify`` instead.
+
+    Events that are published for one target at the same time, by different
+    threads, may reach an observer in any order. Their sequence numbers tell
+    the order in which they were applied.
 
     A failed send is told apart from an exception thrown by ``callback`` by
     the locality the error was raised on: an exception thrown by a remote

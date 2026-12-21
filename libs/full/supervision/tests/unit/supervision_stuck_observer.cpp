@@ -9,8 +9,9 @@
 // other localities from getting the events of the target:
 //   - publish_event() notifies the localities at the same time, but still
 //     waits for all of them;
-//   - publish_heartbeat() doesn't wait at all, and skips an observer that
-//     hasn't replied to the previous notification yet.
+//   - publish_heartbeat() doesn't wait at all, not even for the activity
+//     observers, and skips the observers on a locality that hasn't replied to
+//     all earlier events yet.
 // Each observer still gets the events in the order they were published.
 //
 // Runs on two localities: the target and a healthy observer live on locality
@@ -31,6 +32,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -80,21 +82,30 @@ namespace {
         }
     };
 
-    // Used on locality 1 only: what the stuck observer got, and whether its
-    // callback may return.
+    // Used on locality 1 only: what the stuck observer and the one next to it
+    // got, and whether the callback of the stuck one may return.
     event_recorder stuck_recorder;
+    event_recorder neighbor_recorder;
     std::atomic<bool> released(false);
 }    // namespace
 
 ///////////////////////////////////////////////////////////////////////////////
 // Called on locality 1: registers the observer that doesn't return from its
-// callback before release() was called.
+// callback before release() was called, and one that returns right away.
 hpx::id_type register_stuck_observer(
     hpx::id_type const& locality, hpx::id_type const& target)
 {
     stuck_recorder.reset();
+    neighbor_recorder.reset();
     // relaxed: nothing else is published through the flag
     released.store(false, std::memory_order_relaxed);
+
+    // Registered first, so it is notified before the stuck one.
+    hpx::supervision::register_observer(hpx::launch::sync, locality, target,
+        [](lifecycle_event_notification const& n) {
+            neighbor_recorder.record(n);
+            return true;
+        });
 
     return hpx::supervision::register_observer(hpx::launch::sync, locality,
         target, [](lifecycle_event_notification const& n) {
@@ -117,6 +128,12 @@ std::size_t stuck_observer_size()
     return stuck_recorder.size();
 }
 HPX_PLAIN_ACTION(stuck_observer_size, stuck_observer_size_action)
+
+std::size_t neighbor_size()
+{
+    return neighbor_recorder.size();
+}
+HPX_PLAIN_ACTION(neighbor_size, neighbor_size_action)
 
 bool stuck_observer_in_order()
 {
@@ -154,34 +171,44 @@ struct observers
     }
 };
 
+// Publishes heartbeats until the healthy observer got 'count' more of them. A
+// heartbeat that comes before the reply to the previous one was processed is
+// skipped, so not every one of them may reach it.
+void publish_heartbeats(observers& o, std::size_t const count)
+{
+    auto const& manager = hpx::supervision::get_supervision_manager();
+
+    std::size_t const expected = o.recorder.size() + count;
+    HPX_TEST(wait_until([&] {
+        // Would wait for the stuck observer forever, if it did wait: that is
+        // released only later.
+        HPX_TEST(manager.publish_heartbeat(o.target, event::running, 1) ==
+            hpx::supervision::publish_result::applied);
+        return o.recorder.size() >= expected;
+    }));
+    HPX_TEST(o.recorder.in_order());
+}
+
 // Heartbeats reach the healthy observer although the other one is stuck, and
 // none of them is waited for.
 void test_heartbeat(hpx::id_type const& remote)
 {
     observers o(remote);
-    auto const& manager = hpx::supervision::get_supervision_manager();
 
-    constexpr std::size_t heartbeats = 5;
-    for (std::size_t i = 0; i != heartbeats; ++i)
-    {
-        // Would wait for the stuck observer forever, if it did wait: that is
-        // released only below.
-        HPX_TEST(manager.publish_heartbeat(o.target,
-                     i == 0 ? event::started : event::running,
-                     1) == hpx::supervision::publish_result::applied);
-
-        // The healthy observer gets each of them, it replies in between.
-        HPX_TEST(wait_until([&] { return o.recorder.size() == i + 1; }));
-
-        // It may be skipped if the next heartbeat comes before the reply to
-        // this one was processed, so give it some time.
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
-    HPX_TEST(o.recorder.in_order());
-
-    // The stuck observer got the first one only, no others are queued.
+    HPX_TEST(
+        hpx::supervision::get_supervision_manager().publish_heartbeat(o.target,
+            event::started, 1) == hpx::supervision::publish_result::applied);
     HPX_TEST(
         wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
+
+    publish_heartbeats(o, 5);
+
+    // The stuck observer got the first one only, no others are queued. The one
+    // next to it has returned, but got no others either: the callbacks on one
+    // locality don't run at the same time.
+    HPX_TEST_EQ(
+        stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
+    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(1));
 
     // An event published with publish_event() is delivered to it after the
     // heartbeat it still works on, and is waited for.
@@ -212,14 +239,73 @@ void test_publish_event(hpx::id_type const& remote)
     hpx::future<void> started = hpx::async(
         [&] { hpx::supervision::publish_event(o.target, event::started, 1); });
     HPX_TEST(wait_until([&] { return o.recorder.size() == 1; }));
+    HPX_TEST(
+        wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
     HPX_TEST(!started.is_ready());
+
+    // Heartbeats skip the locality that is still busy with this event.
+    publish_heartbeats(o, 3);
+    HPX_TEST_EQ(
+        stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
+    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(1));
 
     release_action()(remote);
     started.get();
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
 
+    // Waits for the last heartbeat as well, whose callback uses o.
+    hpx::supervision::publish_event(o.target, event::completed, 1);
+    HPX_TEST(stuck_observer_completed_action()(remote));
+    HPX_TEST(stuck_observer_in_order_action()(remote));
+
     hpx::supervision::remove_target(o.target);
+}
+
+// The first event of a target notifies the activity observers. A heartbeat
+// doesn't wait for them either.
+void test_activity_observer()
+{
+    hpx::id_type const target = make_test_target();
+
+    // Shared with the callback, nothing below waits for it to return.
+    // relaxed: nothing else is published through the flags
+    struct flags
+    {
+        std::atomic<bool> called{false};
+        std::atomic<bool> may_return{false};
+    };
+    auto const state = std::make_shared<flags>();
+
+    hpx::id_type const handle = hpx::supervision::register_activity_observer(
+        [target, state](hpx::supervision::activity_notification const& n) {
+            if (n.actor != target ||
+                n.state != hpx::supervision::activity_state::active)
+            {
+                return true;
+            }
+            state->called.store(true, std::memory_order_relaxed);
+            wait_until([&] {
+                return state->may_return.load(std::memory_order_relaxed);
+            });
+            return true;
+        });
+
+    hpx::future<void> published = hpx::async([&] {
+        hpx::supervision::get_supervision_manager().publish_heartbeat(
+            target, event::started, 1);
+    });
+    HPX_TEST(wait_until(
+        [&] { return state->called.load(std::memory_order_relaxed); }));
+    // well before the callback gives up waiting
+    HPX_TEST(published.wait_for(std::chrono::seconds(10)) ==
+        hpx::future_status::ready);
+
+    state->may_return.store(true, std::memory_order_relaxed);
+    published.get();
+
+    hpx::supervision::remove_target(target);
+    hpx::supervision::unregister_activity_observer(handle);
 }
 
 int hpx_main()
@@ -230,6 +316,7 @@ int hpx_main()
     {
         HPX_SUPERVISION_TEST_RUN(test_heartbeat, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_publish_event, remotes[0]);
+        HPX_SUPERVISION_TEST_RUN(test_activity_observer);
     }
     return hpx::finalize();
 }
