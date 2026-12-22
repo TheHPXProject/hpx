@@ -116,9 +116,15 @@ static_assert(
 // elements that convert to int but can't be assigned
 struct not_assignable
 {
-    int value;
+    explicit not_assignable(int const v) noexcept
+      : value(v)
+    {
+    }
 
+    not_assignable(not_assignable const&) = default;
     not_assignable& operator=(not_assignable const&) = delete;
+
+    int value;
 
     // NOLINTNEXTLINE(google-explicit-constructor)
     operator int() const noexcept
@@ -260,7 +266,12 @@ void test_type(std::size_t const size)
             policy, values, [](T const value) -> bool { return value > T(1); });
 
         // other outputs, other ranges
-        test_call<double>(policy, values, hpx::bind_back(std::less<>(), T(3)));
+        // (not from float: the implicit conversion to double is a warning)
+        if constexpr (!std::is_same_v<T, float>)
+        {
+            test_call<double>(
+                policy, values, hpx::bind_back(std::less<>(), T(3)));
+        }
         test_call<T>(policy, list, hpx::bind_back(std::less<>(), T(3)));
     });
 }
@@ -538,8 +549,6 @@ struct template_assigned
     int value;
 
     static inline std::atomic<std::size_t> assignments{0};
-
-    template_assigned& operator=(template_assigned const&) = default;
 
     template <typename T>
     template_assigned& operator=(T& other)
