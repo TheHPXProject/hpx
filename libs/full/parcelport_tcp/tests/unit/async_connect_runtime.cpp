@@ -10,10 +10,11 @@
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/naming_base.hpp>
-#include <hpx/modules/parcelport_tcp.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
+#include <hpx/parcelport_tcp/connection_handler.hpp>
 
 #include <asio/ip/tcp.hpp>
 #include <asio/post.hpp>
