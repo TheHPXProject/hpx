@@ -907,6 +907,7 @@ timeout, for instance with :hpx:func:`hpx::wait_or_handle_timeout() <hpx::wait_o
     int const result = hpx::wait_or_handle_timeout(
         hpx::supervision::dispatch_work<worker::work_action>(worker, epoch),
         "work", std::chrono::seconds(60));
+
 ``query_state(locality, locality)`` asks the locality itself for its current
 epoch, and even that epoch can be superseded before the dispatch arrives, in
 which case the dispatch is fenced. This is why both checks take an explicit
@@ -953,8 +954,10 @@ is the entry point callers use. It performs two distinct steps, on two different
    encoded in the GID of ``target``
    (``check_admission(get_locality_from_id(target), epoch)``) against the
    caller's own locally cached shadow state of that locality. For a component
-   that was migrated, this is the locality that created it, not necessarily
-   the one hosting it now. If this reports
+   that supports migration, that id names the locality managing it, not
+   necessarily the one hosting it, so this check is left out for such a
+   target (see "Epochs and when to change them" above), and only the
+   re-check described next is made. If this reports
    ``dispatch_outcome::rejected_fenced``, :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` returns an
    already-exceptional future carrying ``hpx::error::target_fenced``
    immediately - no parcel is ever sent, and the wrapped action is never
@@ -1006,7 +1009,7 @@ handle a single error regardless of which side detected the fence:
     caller locality                          target locality
     ----------------                         ---------------
     dispatch_work(action, target, epoch, args...)
-      check_admission(locality of target, epoch)
+      check_admission(locality of target, epoch)   (not if migratable)
                                        <-- reads local shadow (non-authoritative)
         rejected -> exceptional future, done (no dispatch sent)
         admitted -> hpx::async(fenced_action, hpx::colocated(target), ...)
