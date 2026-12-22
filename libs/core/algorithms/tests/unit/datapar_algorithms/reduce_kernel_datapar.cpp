@@ -200,6 +200,7 @@ struct hpx::traits::binary_operation_of<plus_with_carry, T>
 };
 
 using marked_square = decltype(hpx::simd_safe(user_square{}));
+using wrapped_plus = decltype(hpx::nano_task(std::plus<>{}));
 using marked_add = decltype(hpx::simd_safe(user_add{}));
 
 template <typename ExPolicy, typename T, typename Reduce = std::plus<>,
@@ -460,6 +461,17 @@ void test_wrapping()
     static_assert(!applies<seq_policy, T, std::plus<>, std::divides<>, T const*,
         T const*>);
 
+    // the other reductions the wrapping path takes, one behind a wrapper
+    static_assert(applies<seq_policy, T, std::bit_and<>, std::multiplies<>,
+                      T const*, T const*> == takes_kernel);
+    static_assert(applies<seq_policy, T, std::bit_or<T>, std::multiplies<>,
+                      T const*, T const*> == takes_kernel);
+    static_assert(
+        applies<seq_policy, T, detail::multiplies, detail::square, T const*> ==
+        takes_kernel);
+    static_assert(applies<seq_policy, T, wrapped_plus, std::multiplies<>,
+                      T const*, T const*> == takes_kernel);
+
     // a reduction that says what it does with two values of T only
     static_assert(
         !applies<seq_policy, T, plus_with_carry, detail::square, T const*>);
@@ -490,6 +502,7 @@ void test_wrapping()
 
         T products = T(3), squares = T(3), differences = T(3);
         T bits = T(3), carried = T(3);
+        T ands = static_cast<T>(~0), ors = T(0), square_products = T(1);
         for (std::size_t i = 0; i != size; ++i)
         {
             long long const x = a[i];
@@ -499,6 +512,10 @@ void test_wrapping()
             differences = static_cast<T>(differences + (x - y));
             bits = static_cast<T>(bits ^ static_cast<T>(x * y));
             carried = static_cast<T>(carried + x * x + 1);
+            ands = static_cast<T>(ands & static_cast<T>(x * y));
+            ors = static_cast<T>(ors | static_cast<T>(x * y));
+            square_products =
+                static_cast<T>(square_products * static_cast<T>(x * x));
         }
 
         auto const check = [&](auto const& policy) {
@@ -519,6 +536,25 @@ void test_wrapping()
                 hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
                     T(3), std::bit_xor<>(), std::multiplies<>()),
                 bits);
+            HPX_TEST_EQ(
+                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
+                    static_cast<T>(~0), std::bit_and<>(), std::multiplies<>()),
+                ands);
+            HPX_TEST_EQ(
+                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
+                    T(0), std::bit_or<T>(), std::multiplies<>()),
+                ors);
+            HPX_TEST_EQ(
+                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
+                    T(3), detail::plus(), detail::multiplies()),
+                products);
+            HPX_TEST_EQ(hpx::transform_reduce(policy, a.begin(), a.end(), T(1),
+                            detail::multiplies(), detail::square()),
+                square_products);
+            HPX_TEST_EQ(
+                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
+                    T(3), wrapped_plus(), std::multiplies<>()),
+                products);
         };
         check(hpx::execution::seq);
         check(hpx::execution::par);
