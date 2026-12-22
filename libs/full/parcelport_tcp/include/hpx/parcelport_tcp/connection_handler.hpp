@@ -13,6 +13,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_TCP)
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/parcelport_tcp/locality.hpp>
@@ -27,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <map>
 #include <memory>
 #include <optional>
@@ -107,6 +109,12 @@ namespace hpx::parcelset {
                 return ::asio::ip::host_name();
             }
 
+            using connect_callback_type = hpx::move_only_function<void(
+                std::shared_ptr<sender>, std::error_code)>;
+
+            void async_create_connection(
+                parcelset::locality const& l, connect_callback_type callback);
+
             std::shared_ptr<sender> create_connection(
                 parcelset::locality const& l, error_code& ec);
 
@@ -152,6 +160,7 @@ namespace hpx::parcelset {
             /// Set by do_stop under connections_mtx_: no connection is
             /// accepted any more, and the acceptor is closed
             bool stopping_ = false;
+            struct async_connect_state;
 
             using accepted_connections_set =
                 std::set<std::shared_ptr<receiver>>;

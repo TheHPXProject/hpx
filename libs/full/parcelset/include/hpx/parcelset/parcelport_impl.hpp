@@ -327,6 +327,11 @@ namespace hpx::parcelset {
             // empty
             hpx::util::yield_while(
                 [this, hpx_threads_run]() {
+                    drain_pending_connect_sends();
+                    if (!hpx::is_running())
+                    {
+                        retry_pending_parcels_without_workers();
+                    }
                     return operations_in_flight_ != 0 ||
                         (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
                         get_pending_parcels_count(false) != 0;
@@ -543,7 +548,9 @@ namespace hpx::parcelset {
         // Complete the parcels still queued for loc with
         // locality_was_disconnected: no connection to loc will be made
         // anymore, so nothing else would send or complete them.
-        void fail_pending_parcels(locality const& loc)
+        void fail_pending_parcels(locality const& loc,
+            std::error_code const ec = std::error_code(
+                make_system_error_code(hpx::error::locality_was_disconnected)))
         {
             std::vector<parcel> parcels;
             std::vector<write_handler_type> handlers;
@@ -573,9 +580,77 @@ namespace hpx::parcelset {
             HPX_ASSERT(handlers.size() == parcels.size());
             for (std::size_t i = 0; i != parcels.size(); ++i)
             {
-                handlers[i](std::error_code(make_system_error_code(
-                                hpx::error::locality_was_disconnected)),
-                    parcels[i]);
+                handlers[i](ec, parcels[i]);
+            }
+        }
+
+        void fail_connect_attempt(locality const& loc,
+            std::shared_ptr<connection> const& reserved,
+            std::error_code const& ec)
+        {
+            std::vector<parcel> parcels;
+            std::vector<write_handler_type> handlers;
+            // Detach the batch while this attempt still owns the cache slot.
+            // A parcel queued after this point belongs to the next attempt.
+            dequeue_parcels(loc, parcels, handlers, true);
+
+            // This can run on an Asio thread. A user write handler must not
+            // terminate that thread or prevent later handlers from running.
+            HPX_ASSERT(handlers.size() == parcels.size());
+            for (std::size_t i = 0; i != handlers.size(); ++i)
+            {
+                try
+                {
+                    handlers[i](ec, parcels[i]);
+                }
+                catch (...)
+                {
+                    try
+                    {
+                        hpx::report_error(std::current_exception());
+                    }
+                    // NOLINTNEXTLINE(bugprone-empty-catch)
+                    catch (...)
+                    {
+                        // Continue completing the remaining parcel handlers.
+                    }
+                }
+            }
+
+            // Finish the failed batch before another connection can reserve this slot.
+            connection_cache_.clear(loc, reserved);
+
+            bool retry_queued = false;
+            {
+                std::lock_guard l(mtx_);
+                auto const it = pending_parcels_.find(loc);
+                retry_queued = it != pending_parcels_.end() &&
+                    !hpx::get<0>(it->second).empty();
+            }
+            if (retry_queued)
+            {
+                if (threads::get_self_ptr() == nullptr && hpx::is_running())
+                {
+                    try
+                    {
+                        if (connection_handler().reschedule_on_thread(
+                                util::deferred_call(
+                                    &parcelport_impl::
+                                        get_connection_and_send_parcels,
+                                    this, loc, false),
+                                threads::thread_schedule_state::pending,
+                                "failed_connect_retry"))
+                        {
+                            return;
+                        }
+                    }
+                    // NOLINTNEXTLINE(bugprone-empty-catch)
+                    catch (...)
+                    {
+                        // Continue here if the thread manager is stopping.
+                    }
+                }
+                get_connection_and_send_parcels(loc);
             }
         }
 
@@ -1145,6 +1220,89 @@ namespace hpx::parcelset {
         }
 
     private:
+        struct pending_connect_send
+        {
+            parcelport_impl* owner;
+            locality destination;
+            std::shared_ptr<connection> sender_connection;
+            std::atomic<bool> claimed{false};
+
+            pending_connect_send(parcelport_impl* owner_,
+                locality const& destination_,
+                std::shared_ptr<connection> sender_connection_)
+              : owner(owner_)
+              , destination(destination_)
+              , sender_connection(HPX_MOVE(sender_connection_))
+            {
+            }
+
+            void run()
+            {
+                if (claimed.exchange(true, std::memory_order_acq_rel))
+                {
+                    return;
+                }
+                auto finish = hpx::experimental::scope_exit([this] {
+                    owner->finish_pending_connect_send(this);
+                    --owner->operations_in_flight_;
+                });
+                owner->send_queued_parcels(
+                    destination, HPX_MOVE(sender_connection));
+            }
+        };
+
+        void finish_pending_connect_send(pending_connect_send const* send)
+        {
+            std::lock_guard l(pending_connect_sends_mtx_);
+            std::erase_if(pending_connect_sends_,
+                [send](std::shared_ptr<pending_connect_send> const& current) {
+                    return current.get() == send;
+                });
+        }
+
+        void drain_pending_connect_sends()
+        {
+            for (;;)
+            {
+                std::shared_ptr<pending_connect_send> send;
+                {
+                    std::lock_guard l(pending_connect_sends_mtx_);
+                    for (auto const& current : pending_connect_sends_)
+                    {
+                        if (!current->claimed.load(std::memory_order_acquire))
+                        {
+                            send = current;
+                            break;
+                        }
+                    }
+                }
+                if (!send)
+                {
+                    return;
+                }
+                send->run();
+            }
+        }
+
+        void retry_pending_parcels_without_workers()
+        {
+            std::vector<locality> destinations;
+            {
+                std::lock_guard l(mtx_);
+                for (auto const& [destination, queued] : pending_parcels_)
+                {
+                    if (!hpx::get<0>(queued).empty())
+                    {
+                        destinations.push_back(destination);
+                    }
+                }
+            }
+            for (locality const& destination : destinations)
+            {
+                get_connection_and_send_parcels(destination);
+            }
+        }
+
         // Send one parcel with one encode pass and no preprocessing pass.
         // Returns false, with p and f not changed, if the parcel must take
         // the usual path: the destination can't take it now, the parcel has a
@@ -1230,51 +1388,140 @@ namespace hpx::parcelset {
             auto finish_operation = hpx::experimental::scope_exit(
                 [&in_progress] { --in_progress; });
 
-            // If one of the sending threads are in suspended state, we need to
-            // force a new connection to avoid deadlocks.
-            constexpr bool force_connection = true;
-
-            error_code ec;
-            std::shared_ptr<connection> sender_connection =
-                get_connection(locality_id, force_connection, ec);
-
-            if (!sender_connection)
+            std::shared_ptr<connection> sender_connection;
+            using connect_callback_type = hpx::move_only_function<void(
+                std::shared_ptr<connection>, std::error_code)>;
+            if constexpr (requires(ConnectionHandler& handler,
+                              connect_callback_type callback) {
+                              handler.async_create_connection(
+                                  locality_id, HPX_MOVE(callback));
+                          })
             {
-                // A clear error means that creating a new connection failed.
-                // Complete the queued parcels instead of retrying them. Wait
-                // for the lock: the threads that find no free connection
-                // meanwhile take it often, and parcels left queued would be
-                // retried with another connect that fails the same way.
-                if (ec)
+                if (!connection_cache_.get_or_reserve(
+                        locality_id, sender_connection))
                 {
-                    // Keep the slot reserved for the connection until the
-                    // queued parcels are completed, as a connection whose
-                    // send fails is removed from the cache only after the
-                    // write handlers ran (see send_pending_parcels_trampoline).
-                    // Released before, other threads could reserve it for
-                    // another connect for the parcels completed here, and the
-                    // eviction could be counted before a parcel was even
-                    // queued that this thread then completes.
-                    auto release_reservation =
-                        hpx::experimental::scope_exit([&] {
-                            connection_cache_.clear(
-                                locality_id, sender_connection);
-                        });
-
-                    std::vector<parcel> parcels;
-                    std::vector<write_handler_type> handlers;
-                    if (dequeue_parcels(locality_id, parcels, handlers, true))
-                    {
-                        detail::call_for_each(
-                            HPX_MOVE(handlers), HPX_MOVE(parcels))(ec);
-                    }
+                    return;
                 }
 
-                // If no cache slot was available, ec is clear and the parcels
-                // remain queued until a connection is returned to the cache.
-                return;
+                if (!sender_connection)
+                {
+                    // Keep the reservation and queued parcels until Asio
+                    // finishes the connection attempt. The I/O callback owns
+                    // this in-flight operation while the HPX worker continues.
+                    ++operations_in_flight_;
+                    try
+                    {
+                        connection_handler().async_create_connection(
+                            locality_id,
+                            [this, locality_id](
+                                std::shared_ptr<connection> established,
+                                std::error_code const ec) {
+                                auto finish_connect =
+                                    hpx::experimental::scope_exit(
+                                        [this] { --operations_in_flight_; });
+                                if (ec || !established)
+                                {
+                                    fail_connect_attempt(locality_id,
+                                        established,
+                                        ec ?
+                                            ec :
+                                            std::error_code(
+                                                make_system_error_code(hpx::
+                                                        error::network_error)));
+                                    return;
+                                }
+                                // Keep serialization off the I/O service while
+                                // workers run. flush_parcels can claim this
+                                // handoff if they stop before it executes.
+                                ++operations_in_flight_;
+                                std::shared_ptr<pending_connect_send> send;
+                                try
+                                {
+                                    send =
+                                        std::make_shared<pending_connect_send>(
+                                            this, locality_id, established);
+                                    std::lock_guard l(
+                                        pending_connect_sends_mtx_);
+                                    pending_connect_sends_.push_back(send);
+                                }
+                                catch (...)
+                                {
+                                    --operations_in_flight_;
+                                    fail_connect_attempt(locality_id,
+                                        established,
+                                        std::error_code(make_system_error_code(
+                                            hpx::error::network_error)));
+                                    return;
+                                }
+                                if (hpx::is_running())
+                                {
+                                    try
+                                    {
+                                        if (connection_handler()
+                                                .reschedule_on_thread(
+                                                    [send] { send->run(); },
+                                                    threads::
+                                                        thread_schedule_state::
+                                                            pending,
+                                                    "async_connect_send"))
+                                        {
+                                            return;
+                                        }
+                                    }
+                                    // NOLINTNEXTLINE(bugprone-empty-catch)
+                                    catch (...)
+                                    {
+                                        // Continue on this I/O thread if
+                                        // workers cannot be registered.
+                                    }
+                                }
+                                send->run();
+                            });
+                    }
+                    catch (...)
+                    {
+                        --operations_in_flight_;
+                        fail_connect_attempt(locality_id, sender_connection,
+                            std::error_code(make_system_error_code(
+                                hpx::error::network_error)));
+                    }
+                    return;
+                }
+            }
+            else
+            {
+                // Other parcelports still create their connections
+                // synchronously and report creation errors here.
+                constexpr bool force_connection = true;
+                error_code ec;
+                sender_connection =
+                    get_connection(locality_id, force_connection, ec);
+
+                if (!sender_connection)
+                {
+                    if (ec)
+                    {
+                        auto release_reservation = hpx::experimental::scope_exit(
+                            [&] { connection_cache_.clear(locality_id, sender_connection); });
+                        std::vector<parcel> parcels;
+                        std::vector<write_handler_type> handlers;
+                        if (dequeue_parcels(
+                                locality_id, parcels, handlers, true))
+                        {
+                            detail::call_for_each(
+                                HPX_MOVE(handlers), HPX_MOVE(parcels))(ec);
+                        }
+                    }
+                    return;
+                }
             }
 
+            send_queued_parcels(locality_id, HPX_MOVE(sender_connection));
+        }
+
+        void send_queued_parcels(locality const& locality_id,
+            std::shared_ptr<connection> sender_connection)
+        {
             // repeat until no more parcels are to be sent
             std::vector<parcel> parcels;
             std::vector<write_handler_type> handlers;
@@ -1328,12 +1575,8 @@ namespace hpx::parcelset {
             }
 
             // Send the parcels that are still pending from a new HPX thread.
-            // This is called on an I/O thread, where create_connection sleeps
-            // between the retries of a refused connect instead of suspending:
-            // a destination that went away would block the I/O thread for up
-            // to HPX_MAX_NETWORK_RETRIES * HPX_NETWORK_RETRIES_SLEEP ms while
-            // the connection's cache slot stays reserved. Send from this
-            // thread only if no HPX thread can run anymore.
+            // Keep parcel preparation off the I/O thread while HPX workers
+            // are available; only send here during shutdown.
             if (threads::get_self_ptr() == nullptr && hpx::is_running() &&
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
@@ -1444,6 +1687,12 @@ namespace hpx::parcelset {
 
         // get_connection_and_send_parcels calls running on HPX threads
         hpx::util::atomic_count sends_on_hpx_threads_;
+
+        // These handoffs stay claimable until a worker actually starts them.
+        // flush_parcels executes any that shutdown leaves in the worker queue.
+        std::mutex pending_connect_sends_mtx_;
+        std::vector<std::shared_ptr<pending_connect_send>>
+            pending_connect_sends_;
 
         std::atomic<std::size_t> num_thread_;
         std::size_t const max_background_thread_;
