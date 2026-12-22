@@ -234,7 +234,9 @@ namespace hpx::parallel::detail {
                 sequential_inclusive_scan_n_t<ExPolicy>{}(first,
                     static_cast<std::size_t>(count), dest, HPX_MOVE(init), op);
                 return util::in_out_result<InIter, OutIter>{
-                    std::next(first, count), std::next(dest, count)};
+                    std::ranges::next(first, count),
+                    std::ranges::next(dest,
+                        static_cast<std::iter_difference_t<OutIter>>(count))};
             }
             else
             {
@@ -291,7 +293,9 @@ namespace hpx::parallel::detail {
                 sequential_exclusive_scan_n_t<ExPolicy>{}(first,
                     static_cast<std::size_t>(count), dest, HPX_MOVE(init), op);
                 return util::in_out_result<InIter, OutIter>{
-                    std::next(first, count), std::next(dest, count)};
+                    std::ranges::next(first, count),
+                    std::ranges::next(dest,
+                        static_cast<std::iter_difference_t<OutIter>>(count))};
             }
             else
             {
@@ -338,7 +342,9 @@ namespace hpx::parallel::detail {
                     static_cast<std::size_t>(count), dest, conv, HPX_MOVE(init),
                     op);
                 return util::in_out_result<InIter, OutIter>{
-                    std::next(first, count), std::next(dest, count)};
+                    std::ranges::next(first, count),
+                    std::ranges::next(dest,
+                        static_cast<std::iter_difference_t<OutIter>>(count))};
             }
             else
             {
@@ -402,7 +408,9 @@ namespace hpx::parallel::detail {
                     static_cast<std::size_t>(count), dest, conv, HPX_MOVE(init),
                     op);
                 return util::in_out_result<InIter, OutIter>{
-                    std::next(first, count), std::next(dest, count)};
+                    std::ranges::next(first, count),
+                    std::ranges::next(dest,
+                        static_cast<std::iter_difference_t<OutIter>>(count))};
             }
             else
             {

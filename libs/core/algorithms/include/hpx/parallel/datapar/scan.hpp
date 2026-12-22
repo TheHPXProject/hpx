@@ -397,8 +397,8 @@ namespace hpx::parallel::detail {
         sequential_transform_inclusive_scan_n_t<ExPolicy>, InIter first,
         std::size_t count, OutIter dest, Conv&& conv, T init, Op&& op)
     {
-        return datapar_scan_kernel<ExPolicy, true>(
-            first, count, dest, init, op, conv);
+        return datapar_scan_kernel<ExPolicy, true>(first, count, dest, init, op,
+            hpx::traits::identity_projection_for(conv));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
@@ -409,8 +409,8 @@ namespace hpx::parallel::detail {
         sequential_transform_exclusive_scan_n_t<ExPolicy>, InIter first,
         std::size_t count, OutIter dest, Conv&& conv, T init, Op&& op)
     {
-        return datapar_scan_kernel<ExPolicy, false>(
-            first, count, dest, init, op, conv);
+        return datapar_scan_kernel<ExPolicy, false>(first, count, dest, init,
+            op, hpx::traits::identity_projection_for(conv));
     }
 
     ///////////////////////////////////////////////////////////////////////////

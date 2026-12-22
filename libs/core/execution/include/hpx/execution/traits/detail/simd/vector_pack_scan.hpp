@@ -41,7 +41,7 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_inclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
-        return hpx::datapar::experimental::inclusive_scan(v, op, identity);
+        return detail::ts_simd::inclusive_scan(v, op, identity);
     }
 
     // the library's exclusive_scan inserts the identity as lane 0 (svinsr)
@@ -51,8 +51,7 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_exclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
-        return hpx::datapar::experimental::exclusive_scan(
-            v, op, identity, identity);
+        return detail::ts_simd::exclusive_scan(v, op, identity, identity);
     }
 
     // svdup_lane, without a scalar register in between
@@ -61,7 +60,7 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_broadcast_last(
         Vector v) noexcept
     {
-        return hpx::datapar::experimental::broadcast_lane(
+        return detail::ts_simd::broadcast_lane(
             v, vector_pack_size_v<Vector> - 1);
     }
 }    // namespace hpx::parallel::traits
