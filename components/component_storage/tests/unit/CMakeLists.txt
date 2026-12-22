@@ -19,9 +19,12 @@ set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
 set(migrate_storage_FLAGS DEPENDENCIES component_storage_component)
 set(restore_storage_FLAGS DEPENDENCIES component_storage_component)
 
-# Launches itself as a second application that restores the checkpoint
+# Launches a second application that restores the checkpoint (see below)
 set(restore_storage_new_process_FLAGS DEPENDENCIES component_storage_component
                                       process_component
+)
+set(restore_storage_new_process_PARAMETERS
+    --restorer=$<TARGET_FILE:restore_storage_new_process_restorer>
 )
 
 set(save_storage_FLAGS DEPENDENCIES component_storage_component)
@@ -97,3 +100,22 @@ foreach(test ${tests})
   )
 
 endforeach()
+
+# The application that restore_storage_new_process launches: the same source,
+# with one more component type, so that the saved types have other numbers
+add_hpx_executable(
+  restore_storage_new_process_restorer INTERNAL_FLAGS
+  SOURCES restore_storage_new_process.cpp ${restore_storage_new_process_FLAGS}
+  EXCLUDE_FROM_ALL ${HPX_WITH_CXX_MODULES_OPTION}
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  FOLDER "Tests/Unit/Components/IO"
+)
+
+target_compile_definitions(
+  restore_storage_new_process_restorer PRIVATE HPX_TEST_RESTORER
+)
+
+# Building the test on its own builds the restorer as well
+add_dependencies(
+  restore_storage_new_process_test restore_storage_new_process_restorer
+)

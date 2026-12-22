@@ -6,9 +6,11 @@
 
 // Verify that a checkpoint of a component storage can be restored by another
 // run of the application. This test saves a storage to a file, then launches
-// itself as a separate application that restores the file and checks what it
-// finds. The new run knows nothing of the ids of the old one: it allocates
-// ids from the start again, so the saved ids may name other objects there.
+// a separate application that restores the file and checks what it finds:
+// the same source, built with HPX_TEST_RESTORER (see CMakeLists.txt). The new
+// run knows nothing of the ids of the old one: it allocates ids from the start
+// again, so the saved ids may name other objects there. It also registers one
+// more component type, so the saved types have other numbers there.
 
 #include <hpx/config.hpp>
 
@@ -28,6 +30,18 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+///////////////////////////////////////////////////////////////////////////////
+#if defined(HPX_TEST_RESTORER)
+// The types are numbered in the order they are registered. Registered first,
+// this one gets the number that node_server has in the run that saves.
+struct extra_server : hpx::components::component_base<extra_server>
+{
+};
+
+using extra_type = hpx::components::component<extra_server>;
+HPX_REGISTER_COMPONENT(extra_type, extra_server)
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // A migratable component that refers to others (as in restore_storage.cpp)
@@ -111,8 +125,13 @@ namespace process = hpx::components::process;
 using hpx::components::component_storage;
 using hpx::components::server::restored_ids;
 
-// Given to the launched run: the file to restore the checkpoint from
+// Given to the launched run: the file to restore the checkpoint from, and the
+// number of the type of the saved nodes
 constexpr char const* restore_option = "restore-from";
+constexpr char const* type_option = "saved-type";
+
+// Given to the first run by CMake: the path of the restorer
+constexpr char const* restorer_option = "restorer";
 
 hpx::naming::gid_type stripped(hpx::id_type const& id)
 {
@@ -159,9 +178,8 @@ std::vector<std::string> names_of_refs(hpx::id_type const& id)
 // allocates are likely those the saved components had.
 std::vector<std::string> const saved_names = {"a", "b", "shared", "living"};
 
-// The first run: saves a storage to a file, and lets another run of this
-// executable restore it
-void save_and_launch()
+// The first run: saves a storage to a file, and lets the restorer restore it
+void save_and_launch(std::string const& restorer)
 {
     component_storage const storage =
         hpx::new_<component_storage>(hpx::find_here());
@@ -199,10 +217,12 @@ void save_and_launch()
 
     // The other run is an application of its own, it doesn't connect to
     // this one. It reports its result through its exit code.
-    std::string const exe = hpx::util::get_executable_filename();
-    process::child c = process::execute(here, process::run_exe(exe),
-        process::set_args(std::vector<std::string>{exe,
+    process::child c = process::execute(here, process::run_exe(restorer),
+        process::set_args(std::vector<std::string>{restorer,
             "--" + std::string(restore_option) + "=" + file.string(),
+            "--" + std::string(type_option) + "=" +
+                std::to_string(
+                    hpx::components::get_component_type<node_server>()),
             "--hpx:threads=2"}),
         process::inherit_env(), process::throw_on_error());
     c.wait();
@@ -220,8 +240,13 @@ void save_and_launch()
 
 // The second run: restores the storage from the file, and checks the
 // restored components
-void restore_from(std::string const& file)
+void restore_from(std::string const& file, int saved_type)
 {
+    // The test shows something only if the types have other numbers here
+    HPX_TEST_NEQ(
+        static_cast<int>(hpx::components::get_component_type<node_server>()),
+        saved_type);
+
     // Ids allocated from the start again, likely the saved ones
     component_storage const decoy_storage =
         hpx::new_<component_storage>(hpx::find_here());
@@ -313,11 +338,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count(restore_option) != 0)
     {
-        restore_from(vm[restore_option].as<std::string>());
+        restore_from(
+            vm[restore_option].as<std::string>(), vm[type_option].as<int>());
     }
     else
     {
-        save_and_launch();
+        save_and_launch(vm[restorer_option].as<std::string>());
     }
     return hpx::finalize();
 }
@@ -329,7 +355,11 @@ int main(int argc, char* argv[])
     desc.add_options()(restore_option,
         hpx::program_options::value<std::string>(),
         "restore the checkpoint in the given file and check it (used by the "
-        "test when it launches itself)");
+        "test when it launches the restorer)")(type_option,
+        hpx::program_options::value<int>()->default_value(-1),
+        "the number of the type of the saved nodes in the run that saved "
+        "them")(restorer_option, hpx::program_options::value<std::string>(),
+        "the path of the application that restores the checkpoint");
 
     hpx::init_params init_args;
     init_args.desc_cmdline = desc;
