@@ -154,7 +154,7 @@ void check_a(
 }
 
 // both are living, b refers to a
-void check(
+void check_all(
     hpx::id_type const& a, hpx::id_type const& b, hpx::id_type const& living)
 {
     check_a(a, b, living);
@@ -202,13 +202,13 @@ void test_migrate(hpx::id_type const& here, hpx::id_type const& there)
     recreate(a);
     recreate(b);
     HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
-    check(a, b, living);
+    check_all(a, b, living);
 
     // An empty storage can be migrated too
     migrate(storage, there);
     store(b, storage);
     recreate(b);
-    check(a, b, living);
+    check_all(a, b, living);
 }
 
 // The migration fails after the target locality has created the new instance
@@ -267,7 +267,7 @@ void test_rolled_back(hpx::id_type const& here, hpx::id_type const& there)
     recreate(a);
     recreate(b);
     HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
-    check(a, b, refs_action()(a).at(1));
+    check_all(a, b, refs_action()(a).at(1));
 }
 
 int main()

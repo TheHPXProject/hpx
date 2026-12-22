@@ -240,7 +240,7 @@ external_reference const* find_external(
 
 // Checks the saved state of a component. It isn't de-serialized, as the
 // checkpoint owns no credits for the managed ids.
-void check(storage_checkpoint const& c, hpx::id_type const& id,
+void check_saved(storage_checkpoint const& c, hpx::id_type const& id,
     std::string const& name, std::vector<hpx::id_type> const& refs)
 {
     saved_component const* s = find(c, id);
@@ -317,13 +317,13 @@ void test_save(hpx::id_type const& here, hpx::id_type const& there)
         HPX_TEST_EQ(c.version, storage_checkpoint::current_version);
         HPX_TEST_EQ(c.components.size(), std::size_t(6));
 
-        check(c, a, "stored-a",
+        check_saved(c, a, "stored-a",
             {b, direct, other, config, plain, no_serialize, here});
-        check(c, b, "stored-b", {a, direct, there});
-        check(c, other, "other", {});
-        check(c, direct, "direct", {indirect, a});
-        check(c, indirect, "indirect", {cycle});
-        check(c, cycle, "cycle", {direct, cycle});
+        check_saved(c, b, "stored-b", {a, direct, there});
+        check_saved(c, other, "other", {});
+        check_saved(c, direct, "direct", {indirect, a});
+        check_saved(c, indirect, "indirect", {cycle});
+        check_saved(c, cycle, "cycle", {direct, cycle});
         HPX_TEST(find(c, unrelated) == nullptr);
         HPX_TEST(find(c, config) == nullptr);
 
