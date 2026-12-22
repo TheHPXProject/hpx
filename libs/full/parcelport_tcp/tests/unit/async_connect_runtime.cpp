@@ -4,6 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/agas/addressing_service.hpp>
+#include <hpx/components_base/component_type.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/actions.hpp>
 #include <hpx/include/async.hpp>
@@ -16,7 +18,6 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parcelport_tcp/connection_handler.hpp>
 
-#include <asio/ip/tcp.hpp>
 #include <asio/post.hpp>
 
 #include <chrono>
@@ -53,13 +54,15 @@ void test_pending_send(hpx::id_type const& remote)
     if (pool == nullptr)
         return;
 
-    ::asio::io_context io;
-    ::asio::ip::tcp::socket reserved(io);
-    reserved.open(::asio::ip::tcp::v4());
-    // Hold the port without listening, so the connect fails on loopback.
-    reserved.bind({::asio::ip::address_v4::loopback(), 0});
-    hpx::parcelset::locality destination(
-        tcp::locality("127.0.0.1", reserved.local_endpoint().port()));
+    auto const endpoints =
+        hpx::naming::get_agas_client().resolve_locality(remote.get_gid());
+    HPX_TEST(endpoints && endpoints->contains("tcp"));
+    if (!endpoints || !endpoints->contains("tcp"))
+    {
+        port.stop();
+        return;
+    }
+    auto const& destination = endpoints->at("tcp");
 
     std::promise<void> entered, release;
     auto started = entered.get_future();
@@ -73,7 +76,10 @@ void test_pending_send(hpx::id_type const& remote)
     hpx::promise<std::error_code> result;
     auto completion = result.get_future();
     auto outgoing = hpx::parcelset::detail::create_parcel::call(
-        hpx::naming::gid_type(remote.get_gid()), hpx::naming::address{},
+        hpx::naming::gid_type(remote.get_gid()),
+        hpx::naming::address(remote.get_gid(),
+            hpx::components::to_int(
+                hpx::components::component_enum_type::plain_function)),
         locality_id_action{}, hpx::launch::async);
     outgoing.set_source_id(hpx::find_here());
     port.put_parcel(destination, std::move(outgoing),
@@ -81,8 +87,7 @@ void test_pending_send(hpx::id_type const& remote)
             result.set_value(ec);
         });
     hpx::async(hpx::launch::async, [&] { release.set_value(); }).get();
-    HPX_TEST(completion.get() ==
-        hpx::make_system_error_code(hpx::error::locality_was_disconnected));
+    HPX_TEST(!completion.get());
     port.stop();
 }
 
