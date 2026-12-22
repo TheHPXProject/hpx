@@ -173,6 +173,32 @@ struct throwing_add
     }
 };
 
+// adds two values of the same type, and one more for a wider second operand:
+// binary_operation_of says plus for two values of its own type, which says
+// nothing about the wider results of a conversion
+struct plus_with_carry
+{
+    template <typename T, typename U>
+    constexpr auto operator()(T const& a, U const& b) const
+    {
+        if constexpr (sizeof(U) > sizeof(T))
+        {
+            return a + b + 1;
+        }
+        else
+        {
+            return a + b;
+        }
+    }
+};
+
+template <typename T>
+struct hpx::traits::binary_operation_of<plus_with_carry, T>
+  : std::integral_constant<hpx::traits::binary_operation,
+        hpx::traits::binary_operation::plus>
+{
+};
+
 using marked_square = decltype(hpx::simd_safe(user_square{}));
 using marked_add = decltype(hpx::simd_safe(user_add{}));
 
@@ -434,6 +460,12 @@ void test_wrapping()
     static_assert(!applies<seq_policy, T, std::plus<>, std::divides<>, T const*,
         T const*>);
 
+    // a reduction that says what it does with two values of T only
+    static_assert(
+        !applies<seq_policy, T, plus_with_carry, detail::square, T const*>);
+    static_assert(applies<seq_policy, T, std::plus<T>, std::multiplies<>,
+                      T const*, T const*> == takes_kernel);
+
     // (products of unsigned short stay below INT_MAX, as the scalar loop
     // computes them in int)
     constexpr long long low = std::is_signed_v<T> ?
@@ -457,7 +489,7 @@ void test_wrapping()
         }
 
         T products = T(3), squares = T(3), differences = T(3);
-        T bits = T(3);
+        T bits = T(3), carried = T(3);
         for (std::size_t i = 0; i != size; ++i)
         {
             long long const x = a[i];
@@ -466,6 +498,7 @@ void test_wrapping()
             squares = static_cast<T>(squares + x * x);
             differences = static_cast<T>(differences + (x - y));
             bits = static_cast<T>(bits ^ static_cast<T>(x * y));
+            carried = static_cast<T>(carried + x * x + 1);
         }
 
         auto const check = [&](auto const& policy) {
@@ -489,6 +522,11 @@ void test_wrapping()
         };
         check(hpx::execution::seq);
         check(hpx::execution::par);
+
+        // (the carry makes the reduction depend on the grouping: sequenced)
+        HPX_TEST_EQ(hpx::transform_reduce(hpx::execution::seq, a.begin(),
+                        a.end(), T(3), plus_with_carry(), detail::square()),
+            carried);
     }
 }
 

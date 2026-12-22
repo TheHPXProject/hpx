@@ -395,17 +395,69 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Whether Reduce, combining values of T, gives the same value modulo 2^n
-    // for wrapped operands, so that a conversion admitted by
-    // datapar_wrapping_conversion_applies may run in the kernel: not the
-    // minimum or the maximum, which compare the wide values, and not minus,
-    // which the kernel can't regroup.
+    // The reductions whose result for a value of T and a wider operand is
+    // known: those of the standard library (std::plus<> and std::plus<U>, and
+    // the like) and of HPX (detail::plus, detail::multiplies) that
+    // datapar_wrapping_reduction accepts, also behind wrappers (see
+    // hpx::traits::underlying_function). binary_operation_of tells what a
+    // reduction does with two values of T only; another reduction could treat
+    // a wider operand differently.
+    template <typename Reduce>
+    inline constexpr bool datapar_reduction_takes_wider_v = false;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::plus<U>> = true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::multiplies<U>> =
+        true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::bit_and<U>> =
+        true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::bit_or<U>> =
+        true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::bit_xor<U>> =
+        true;
+
+    template <>
+    inline constexpr bool datapar_reduction_takes_wider_v<plus> = true;
+
+    template <>
+    inline constexpr bool datapar_reduction_takes_wider_v<multiplies> = true;
+
+    template <typename Reduce>
+    constexpr bool datapar_reduction_takes_wider() noexcept
+    {
+        using function = std::remove_cvref_t<Reduce>;
+        if constexpr (hpx::traits::has_underlying_function<function>)
+        {
+            return datapar_reduction_takes_wider<
+                hpx::traits::underlying_function_t<function>>();
+        }
+        else
+        {
+            return datapar_reduction_takes_wider_v<function>;
+        }
+    }
+
+    // Whether Reduce, combining a value of T with the wider result of a
+    // conversion, gives the same value modulo 2^n as for wrapped operands, so
+    // that a conversion admitted by datapar_wrapping_conversion_applies may
+    // run in the kernel: a reduction known to take wider operands (see
+    // datapar_reduction_takes_wider), not the minimum or the maximum, which
+    // compare the wide values, and not minus, which the kernel can't regroup.
     template <typename Reduce, typename T>
     constexpr bool datapar_wrapping_reduction() noexcept
     {
         constexpr auto operation =
             hpx::traits::binary_operation_of_v<Reduce, T>;
-        return operation != hpx::traits::binary_operation::minus &&
+        return datapar_reduction_takes_wider<Reduce>() &&
+            operation != hpx::traits::binary_operation::minus &&
             datapar_wraps_modulo(operation);
     }
 
