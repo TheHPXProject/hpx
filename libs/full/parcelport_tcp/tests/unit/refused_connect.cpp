@@ -81,7 +81,8 @@ namespace {
     }
 
     // A refused connect must fail with the error of a lost locality, and soon
-    void check(connect_result const& result)
+    // (not named check: macOS defines a macro of that name)
+    void check_refused(connect_result const& result)
     {
         HPX_TEST(!result.connected);
         HPX_TEST_EQ(result.error, hpx::error::locality_was_disconnected);
@@ -90,7 +91,8 @@ namespace {
     }
 }    // namespace
 
-// on an OS thread of the runtime that isn't an HPX thread
+#if defined(HPX_HAVE_IO_POOL)
+// on an OS thread of the runtime that isn't an HPX thread (the I/O pool's)
 void test_refused_connect_on_io_thread(
     connection_handler& pp, hpx::parcelset::locality const& destination)
 {
@@ -108,8 +110,9 @@ void test_refused_connect_on_io_thread(
 
     connect_result const result = f.get();
     HPX_TEST(!result.on_hpx_thread);
-    check(result);
+    check_refused(result);
 }
+#endif
 
 // on an HPX thread, where the retries were short already
 void test_refused_connect_on_hpx_thread(
@@ -117,7 +120,7 @@ void test_refused_connect_on_hpx_thread(
 {
     connect_result const result = connect(pp, destination);
     HPX_TEST(result.on_hpx_thread);
-    check(result);
+    check_refused(result);
 }
 
 int hpx_main()
@@ -134,7 +137,9 @@ int hpx_main()
             hpx::parcelset::policies::tcp::locality(
                 "127.0.0.1", refusing_port()));
 
+#if defined(HPX_HAVE_IO_POOL)
         test_refused_connect_on_io_thread(*pp, destination);
+#endif
         test_refused_connect_on_hpx_thread(*pp, destination);
     }
 
