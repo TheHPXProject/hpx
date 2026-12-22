@@ -341,8 +341,10 @@ namespace hpx::components::server {
         restored_ids allocate_restored();
 
         // Returns the ids the restored components refer to that the given ids
-        // don't translate. bind_restored fails if there are any. The console
-        // is translated to the console of this run, if it isn't given.
+        // don't translate. bind_restored fails if there are any. A locality
+        // that had an explicit name is translated to the locality with that
+        // name in this run, and the console to the console of this run, if
+        // they aren't given.
         std::vector<external_reference> untranslated(
             restored_ids const& translations) const;
 
@@ -352,7 +354,8 @@ namespace hpx::components::server {
         // as well. The given ids include those returned by allocate_restored
         // (of all storages restored together), and those of everything else
         // the components refer to that isn't part of the checkpoint (see
-        // storage_checkpoint::external), except the console. Each reference
+        // storage_checkpoint::external), except the console and the
+        // localities found by their names (see untranslated). Each reference
         // refers to the given id afterwards, nothing refers to the saved ids
         // anymore. If one of them can't be translated, nothing changes. The
         // components can be re-created afterwards, e.g. with

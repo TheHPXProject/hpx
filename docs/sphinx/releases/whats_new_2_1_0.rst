@@ -51,9 +51,11 @@ A ``hpx::components::component_storage`` can be saved with
 (:hpx-issue:`8858`). Components that the stored ones refer to are saved with
 it and go on living, if they can be saved: migratable components with a
 serialization function that don't opt out (another ``component_storage`` does,
-see ``traits::component_supports_checkpoint``). Other references, including
-those to localities other than the console, are listed in the checkpoint;
-``bind_restored`` needs a translation for each of them.
+see ``traits::component_supports_checkpoint``). Other references are listed
+in the checkpoint; ``bind_restored`` needs a translation for each of them,
+except for the console and for localities with an explicit name
+(``hpx.locality_name``), which stand for the locality with the same name in
+the restoring run.
 ``component_storage::bind_restored`` gives the restored components new ids and
 makes them refer to each other as before. A storage can be migrated itself,
 with the components stored in it.
