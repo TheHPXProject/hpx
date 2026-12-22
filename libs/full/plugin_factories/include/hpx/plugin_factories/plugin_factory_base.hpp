@@ -32,8 +32,11 @@ namespace hpx::plugins {
         /// the destructor of the factory is code of that library, which must
         /// not be unloaded before the destructor has returned.
         ///
-        /// \returns The handle, or an empty one for a factory of a static
-        ///          plugin (or one not created by the plugin layer).
+        /// \returns The handle. For a factory of a static plugin it is a
+        ///          handle with a deleter that does nothing, as the plugin
+        ///          layer creates those the same way; it is empty only for a
+        ///          factory that the plugin layer didn't create. Neither
+        ///          says whether the plugin is static.
         [[nodiscard]] util::plugin::dll_handle get_module() const
         {
             // The plugin layer creates the factory as a plugin_wrapper,

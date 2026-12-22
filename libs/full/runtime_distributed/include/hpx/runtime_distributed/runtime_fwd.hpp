@@ -195,6 +195,13 @@ namespace hpx {
     /// the plugin's library, which means that \a Factory has to be exported
     /// from the library that defines it.
     ///
+    /// The returned pointer keeps the plugin's library loaded, also after the
+    /// runtime has stopped. The objects the factory creates are code of that
+    /// library as well, but nothing keeps it loaded for them: whoever keeps
+    /// such an object longer than the factory keeps a copy of
+    /// \a plugin_factory_base::get_module() with it, and releases the object
+    /// first.
+    ///
     /// \tparam Factory The factory base class of the kind of plugins, derived
     ///          from \a hpx::plugins::plugin_factory_base. Without it, the
     ///          factory is returned as \a hpx::plugins::plugin_factory_base.
