@@ -5,10 +5,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // #8886: the chunk functions of the algorithms became named function objects.
-// Two uses the lambdas took have to keep working: a value that is an array
+// Uses the lambdas took have to keep working: a value that is an array
 // (hpx::find and hpx::find_last with a string literal; the lambda copied the
-// array), and hpx::ranges::find_first_of with a needle whose end is a
-// sentinel of another type than its iterator.
+// array) or a function (stored as a pointer), and hpx::ranges::find_first_of
+// with a needle whose end is a sentinel of another type than its iterator.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -35,6 +35,23 @@ void test_array_value(ExPolicy&& policy)
     HPX_TEST(none == v.end());
 }
 
+void function_a() {}
+void function_b() {}
+
+template <typename ExPolicy>
+void test_function_value(ExPolicy&& policy)
+{
+    std::vector<void (*)()> const v = {
+        function_a, function_b, function_a, function_b};
+
+    // the value is a function, T is deduced as a function type
+    auto const first = hpx::find(policy, v.begin(), v.end(), function_b);
+    HPX_TEST(first == std::next(v.begin(), 1));
+
+    auto const last = hpx::find_last(policy, v.begin(), v.end(), function_a);
+    HPX_TEST(last == std::next(v.begin(), 2));
+}
+
 template <typename ExPolicy>
 void test_needle_sentinel(ExPolicy&& policy)
 {
@@ -53,6 +70,8 @@ int hpx_main()
 {
     test_array_value(hpx::execution::seq);
     test_array_value(hpx::execution::par);
+    test_function_value(hpx::execution::seq);
+    test_function_value(hpx::execution::par);
     test_needle_sentinel(hpx::execution::seq);
     test_needle_sentinel(hpx::execution::par);
     return hpx::local::finalize();

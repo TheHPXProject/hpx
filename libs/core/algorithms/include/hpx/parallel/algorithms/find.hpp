@@ -1121,7 +1121,7 @@ namespace hpx::parallel {
                     }
                     else
                     {
-                        return find_iteration<policy_type, T,
+                        return find_iteration<policy_type, std::decay_t<T>,
                             std::decay_t<Proj>>{
                             val, HPX_FORWARD(Proj, proj), tok};
                     }
@@ -2080,8 +2080,9 @@ namespace hpx::parallel::detail {
                 }
                 else
                 {
-                    return find_last_iteration<policy_type, difference_type, T,
-                        std::decay_t<Proj>>{val, HPX_FORWARD(Proj, proj), tok};
+                    return find_last_iteration<policy_type, difference_type,
+                        std::decay_t<T>, std::decay_t<Proj>>{
+                        val, HPX_FORWARD(Proj, proj), tok};
                 }
             }();
 
