@@ -8,6 +8,7 @@ set(tests
     migrate_component_to_storage
     migrate_storage
     restore_storage
+    restore_storage_new_process
     save_storage
     storage_client
     stored_info
@@ -17,6 +18,12 @@ set(tests
 set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
 set(migrate_storage_FLAGS DEPENDENCIES component_storage_component)
 set(restore_storage_FLAGS DEPENDENCIES component_storage_component)
+
+# Launches itself as a second application that restores the checkpoint
+set(restore_storage_new_process_FLAGS DEPENDENCIES component_storage_component
+                                      process_component
+)
+
 set(save_storage_FLAGS DEPENDENCIES component_storage_component)
 set(storage_client_FLAGS DEPENDENCIES component_storage_component)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
