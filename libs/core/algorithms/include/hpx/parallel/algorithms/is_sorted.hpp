@@ -258,6 +258,41 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::is_sorted: checks that a part is sorted
+        // and that its last element is not greater than the first element of
+        // the next part. A named type, so that executors can recognize the
+        // chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Sent, typename PredProjected>
+        struct is_sorted_iteration
+        {
+            using execution_policy_type = ExPolicy;
+            using intermediate_result_t = std::uint8_t;
+
+            util::cancellation_token<> tok_;
+            Sent last_;
+            PredProjected pred_projected_;
+
+            intermediate_result_t operator()(
+                FwdIter part_begin, std::size_t part_size)
+            {
+                FwdIter i = sequential_is_sorted<ExPolicy>(
+                    part_begin, part_size, tok_, pred_projected_);
+
+                if (part_size != 0 && !tok_.was_cancelled())
+                {
+                    FwdIter next = i;
+                    ++next;
+                    // Note: replacing the invoke() with HPX_INVOKE()
+                    // below makes gcc generate errors
+                    if (next != last_)
+                        return !hpx::invoke(pred_projected_, *next, *i);
+                }
+
+                return !tok_.was_cancelled();
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
         struct is_sorted : public algorithm<is_sorted<FwdIter, Sent>, bool>
         {
@@ -315,25 +350,9 @@ namespace hpx::parallel {
                 hpx::parallel::util::cancellation_token<> tok;
                 using intermediate_result_t = std::uint8_t;
 
-                // Note: replacing the invoke() with HPX_INVOKE()
-                // below makes gcc generate errors
-                auto f1 =
-                    [tok, last, pred_projected = HPX_MOVE(pred_projected)](
-                        FwdIter_ part_begin, std::size_t part_size) mutable
-                    -> intermediate_result_t {
-                    FwdIter_ i = sequential_is_sorted<std::decay_t<ExPolicy>>(
-                        part_begin, part_size, tok, pred_projected);
-
-                    if (part_size != 0 && !tok.was_cancelled())
-                    {
-                        FwdIter_ next = i;
-                        ++next;
-                        if (next != last)
-                            return !hpx::invoke(pred_projected, *next, *i);
-                    }
-
-                    return !tok.was_cancelled();
-                };
+                auto f1 = is_sorted_iteration<std::decay_t<ExPolicy>, FwdIter_,
+                    Sent_, util::invoke_projected<Pred, Proj>>{
+                    tok, last, HPX_MOVE(pred_projected)};
 
                 auto f2 = [](auto&& results) {
                     return std::all_of(hpx::util::begin(results),
@@ -355,6 +374,43 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::is_sorted_until: looks for the first
+        // unsorted element of a part, also comparing its last element with
+        // the first element of the next part, and records the position in the
+        // token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Sent, typename PredProjected, typename DifferenceType>
+        struct is_sorted_until_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            util::cancellation_token<DifferenceType> tok_;
+            Sent last_;
+            PredProjected pred_projected_;
+
+            void operator()(
+                FwdIter part_begin, std::size_t part_size, std::size_t base_idx)
+            {
+                std::size_t const cross_idx = base_idx + part_size;
+
+                // i is the last element of the part
+                FwdIter i = sequential_is_sorted_until<ExPolicy>(
+                    base_idx, part_begin, part_size, tok_, pred_projected_);
+
+                // compare it with the first element of the next part
+                FwdIter next = i;
+                ++next;
+                if (part_size != 0 && !tok_.was_cancelled(cross_idx) &&
+                    next != last_)
+                {
+                    if (HPX_INVOKE(pred_projected_, *next, *i))
+                    {
+                        tok_.cancel(cross_idx);
+                    }
+                }
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
         struct is_sorted_until
           : public algorithm<is_sorted_until<FwdIter, Sent>, FwdIter>
@@ -422,28 +478,9 @@ namespace hpx::parallel {
                 hpx::parallel::util::cancellation_token<difference_type> tok(
                     count);
 
-                auto f1 = [tok, last,
-                              pred_projected = HPX_MOVE(pred_projected)](
-                              FwdIter_ part_begin, std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    std::size_t const cross_idx = base_idx + part_size;
-
-                    // i is the last element of the part
-                    FwdIter_ i = sequential_is_sorted_until<policy_type>(
-                        base_idx, part_begin, part_size, tok, pred_projected);
-
-                    // compare it with the first element of the next part
-                    FwdIter_ next = i;
-                    ++next;
-                    if (part_size != 0 && !tok.was_cancelled(cross_idx) &&
-                        next != last)
-                    {
-                        if (HPX_INVOKE(pred_projected, *next, *i))
-                        {
-                            tok.cancel(cross_idx);
-                        }
-                    }
-                };
+                auto f1 = is_sorted_until_iteration<policy_type, FwdIter_,
+                    Sent_, util::invoke_projected<Pred, Proj>, difference_type>{
+                    tok, last, HPX_MOVE(pred_projected)};
 
                 auto f2 = [first, tok](auto&&... data) mutable -> FwdIter_ {
                     static_assert(sizeof...(data) < 2);
