@@ -110,6 +110,9 @@ namespace hpx::parcelset {
             std::shared_ptr<sender> create_connection(
                 parcelset::locality const& l, error_code& ec);
 
+            // Close outgoing sockets whose sends may be waiting for an ACK.
+            void abort_outgoing_connections();
+
             parcelset::locality agas_locality(
                 util::runtime_configuration const& ini) const override;
 
@@ -170,6 +173,10 @@ namespace hpx::parcelset {
             /// last connection was made to: it is tried first next time
             mutable hpx::spinlock preferred_endpoints_mtx_;
             std::map<locality, ::asio::ip::tcp::endpoint> preferred_endpoints_;
+
+            // Weak references keep shutdown able to cancel active writes and
+            // acknowledgement reads without extending connection lifetimes.
+            std::vector<std::weak_ptr<sender>> outgoing_connections_;
 
 #if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
             using write_connections_set = std::set<std::weak_ptr<sender>>;

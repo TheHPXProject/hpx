@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -180,6 +181,17 @@ namespace hpx::parcelset {
                 (std::numeric_limits<std::size_t>::max)());
         }
 
+        static std::chrono::milliseconds flush_timeout(
+            util::runtime_configuration const& ini)
+        {
+            std::string key("hpx.parcel.");
+            key += connection_handler_type();
+
+            return std::chrono::milliseconds((std::min) (std::size_t(600000),
+                hpx::util::get_entry_as<std::size_t>(
+                    ini, key + ".flush_timeout", 30000)));
+        }
+
     public:
         // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
 
@@ -200,6 +212,7 @@ namespace hpx::parcelset {
           , max_background_thread_(max_background_threads(ini))
           , fast_path_(
                 hpx::util::get_entry_as<int>(ini, "hpx.parcel.fast_path", -1))
+          , flush_timeout_(flush_timeout(ini))
         {
             std::string const endian_out =
                 get_config_entry("hpx.parcel.endian_out",
@@ -336,7 +349,16 @@ namespace hpx::parcelset {
 
         void stop(bool blocking = true) override
         {
-            flush_parcels();
+            if constexpr (requires(ConnectionHandler& handler) {
+                              handler.abort_outgoing_connections();
+                          })
+            {
+                flush_parcels_for_shutdown();
+            }
+            else
+            {
+                flush_parcels();
+            }
 
             if (blocking)
             {
@@ -512,6 +534,71 @@ namespace hpx::parcelset {
         }
 
     protected:
+        void fail_all_pending_parcels()
+        {
+            std::vector<locality> destinations;
+            {
+                std::lock_guard l(mtx_);
+                destinations.reserve(pending_parcels_.size());
+                for (auto const& entry : pending_parcels_)
+                {
+                    destinations.push_back(entry.first);
+                }
+            }
+            for (locality const& dest : destinations)
+            {
+                fail_pending_parcels(dest);
+            }
+        }
+
+        void flush_parcels_for_shutdown()
+        {
+            if (flush_timeout_.count() == 0)
+            {
+                flush_parcels();
+                return;
+            }
+            bool const hpx_threads_run = threads::get_self_ptr() != nullptr;
+            auto const pending = [this, hpx_threads_run] {
+                return operations_in_flight_ != 0 ||
+                    (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
+                    get_pending_parcels_count(false) != 0;
+            };
+            auto const deadline =
+                std::chrono::steady_clock::now() + flush_timeout_;
+            hpx::util::yield_while(
+                [&] {
+                    return pending() &&
+                        std::chrono::steady_clock::now() < deadline;
+                },
+                "parcelport_impl::flush_parcels_for_shutdown");
+            if (!pending())
+            {
+                return;
+            }
+
+            // Close admission before taking the first socket snapshot. A
+            // sender that passed admission already has a counted operation.
+            {
+                std::lock_guard l(mtx_);
+                aborting_flush_.store(true, std::memory_order_release);
+            }
+
+            // An admitted sender can create a socket after an earlier
+            // snapshot. Keep closing sockets until all admitted sends and
+            // their ACK reads have completed.
+            do
+            {
+                connection_handler().abort_outgoing_connections();
+                fail_all_pending_parcels();
+                hpx::execution_base::this_thread::yield(
+                    "parcelport_impl::flush_parcels_for_shutdown_cancelled");
+            } while (operations_in_flight_ != 0 ||
+                (hpx_threads_run && sends_on_hpx_threads_ != 0));
+            // The last admitted sender may have requeued the rest of its batch.
+            fail_all_pending_parcels();
+        }
+
         template <typename F>
         bool reschedule_on_thread(
             F&& f, threads::thread_schedule_state state, char const* funcname)
@@ -1207,6 +1294,11 @@ namespace hpx::parcelset {
         void get_connection_and_send_parcels(
             locality const& locality_id, bool /* background */ = false)
         {
+            if (aborting_flush_.load(std::memory_order_acquire))
+            {
+                fail_pending_parcels(locality_id);
+                return;
+            }
             if (connection_handler_traits<
                     ConnectionHandler>::send_immediate_parcels::value &&
                 can_send_immediate_impl())
@@ -1226,7 +1318,20 @@ namespace hpx::parcelset {
             hpx::util::atomic_count& in_progress =
                 threads::get_self_ptr() != nullptr ? sends_on_hpx_threads_ :
                                                      operations_in_flight_;
-            ++in_progress;
+            bool aborting = false;
+            {
+                std::lock_guard l(mtx_);
+                aborting = aborting_flush_.load(std::memory_order_acquire);
+                if (!aborting)
+                {
+                    ++in_progress;
+                }
+            }
+            if (aborting)
+            {
+                fail_pending_parcels(locality_id);
+                return;
+            }
             auto finish_operation = hpx::experimental::scope_exit(
                 [&in_progress] { --in_progress; });
 
@@ -1313,6 +1418,12 @@ namespace hpx::parcelset {
             {
                 // remove this connection from cache
                 connection_cache_.clear(locality_id, sender_connection);
+            }
+
+            if (aborting_flush_.load(std::memory_order_acquire))
+            {
+                fail_pending_parcels(locality_id);
+                return;
             }
 
             {
@@ -1452,6 +1563,9 @@ namespace hpx::parcelset {
         // (hpx.parcel.fast_path: 1 all, -1 those that need no preprocessing,
         // 0 none)
         int const fast_path_;
+
+        std::chrono::milliseconds const flush_timeout_;
+        std::atomic<bool> aborting_flush_ = false;
 
         // set once early parcel handling is finished (see initialized)
         std::atomic<bool> initialized_ = false;

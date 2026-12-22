@@ -1618,6 +1618,7 @@ The following settings relate to the TCP/IP parcelport.
    max_outbound_message_size =  ${HPX_PARCEL_TCP_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_TCP_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
    connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}
+   flush_timeout = ${HPX_PARCEL_TCP_FLUSH_TIMEOUT:30000}
 
 .. _ini_hpx_parcel_tcp:
 
@@ -1685,6 +1686,11 @@ The following settings relate to the TCP/IP parcelport.
        when it expires count as unreachable. ``0`` leaves the time limit to the
        operating system. It does not apply to localities with a single address,
        which are connected to as before. The default is ``10000``.
+   * * ``hpx.parcel.tcp.flush_timeout``
+     * Maximum time, in milliseconds, to wait for TCP parcels to finish during
+       parcelport shutdown. After the deadline, outgoing sockets are closed and
+       unacknowledged and queued parcels fail. The default is 30000 milliseconds;
+       set it to 0 to wait without a deadline.
 
 The following settings relate to the MPI parcelport. These settings take effect
 only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` is set (the
