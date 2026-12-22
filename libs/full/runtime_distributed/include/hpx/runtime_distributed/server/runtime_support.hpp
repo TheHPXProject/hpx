@@ -398,6 +398,11 @@ namespace hpx::components::server {
         void dijkstra_make_black();
 #endif
 
+        // the factory of a plugin loaded on this locality, see
+        // hpx::get_plugin_factory
+        std::shared_ptr<plugins::plugin_factory_base> get_plugin_factory(
+            std::string const& name, error_code& ec);
+
     protected:
         // Load all components from the ini files found in the configuration
         int load_components(util::section& ini, naming::gid_type const& prefix,
