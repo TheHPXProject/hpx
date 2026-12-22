@@ -555,10 +555,19 @@ namespace hpx::threads::policies {
             // used by the core itself
             std::mt19937 gen_;
 
-            // adaptive stealing (see send_steal_request), 32 bit wide so that
-            // they don't wrap around within longer intervals
-            std::uint32_t num_recent_steals_ = 0;
-            std::uint32_t num_recent_tasks_executed_ = 0;
+            // adaptive stealing (see send_steal_request), 16 bit wide as
+            // num_recent_tasks_executed_ is incremented for every thread this
+            // core runs: widening both to 32 bit made the work-requesting
+            // schedulers measurably slower on 40 cores. num_recent_steals_
+            // doesn't wrap around, as it is reset once it reaches the
+            // interval (hpx.scheduler_policy.steal_adaptive_interval, at most
+            // 65535) and grows by at most one between two checks (one steal
+            // request at a time). num_recent_tasks_executed_ wraps around only
+            // after 65536 threads in one interval, when the ratio is far
+            // above any threshold of the steal-half rule; the decision taken
+            // with the wrapped count is made again after the next interval.
+            std::uint16_t num_recent_steals_ = 0;
+            std::uint16_t num_recent_tasks_executed_ = 0;
             std::uint8_t consecutive_high_priority_tasks_ = 0;
             bool stealhalf_ = true;
 
