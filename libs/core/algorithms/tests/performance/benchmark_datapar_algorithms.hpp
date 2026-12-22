@@ -407,12 +407,43 @@ namespace datapar_benchmark {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    // What one call gives: a value (a position, a count, a sum), or one of
+    // two states that are no value, so that every value is a result
+    struct outcome
+    {
+        enum class state : std::uint8_t
+        {
+            value,
+            read_later,     // read the result from the containers (check)
+            unsupported,    // the target has no such function
+        };
+
+        state what = state::value;
+        std::ptrdiff_t value = 0;
+
+        constexpr outcome() noexcept = default;
+
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        constexpr outcome(std::ptrdiff_t const v) noexcept
+          : value(v)
+        {
+        }
+
+        explicit constexpr outcome(state const s) noexcept
+          : what(s)
+        {
+        }
+
+        friend constexpr bool operator==(
+            outcome const&, outcome const&) noexcept = default;
+    };
+
     // The result of a call that has to be read from the containers, after
     // the times (see check)
-    constexpr std::ptrdiff_t read_later = -4;
+    inline constexpr outcome read_later{outcome::state::read_later};
 
-    // The result of a point whose calls gave different results
-    constexpr std::ptrdiff_t inconsistent = -2;
+    // The result where the target can't run the algorithm
+    inline constexpr outcome unsupported{outcome::state::unsupported};
 
     // The fewest elements every algorithm here works with: the values searched
     // for (needle_size) and the checks of the results fit
@@ -424,10 +455,11 @@ namespace datapar_benchmark {
         << (std::numeric_limits<std::ptrdiff_t>::digits / 2);
 
     // One call; returns a position or a value that tells whether the result
-    // is right, read_later, or -3 where the target can't run the algorithm.
+    // is right, read_later, or unsupported where the target can't run the
+    // algorithm.
     template <bool Opaque, typename Target, typename ExPolicy, typename Mark,
         typename Container, typename T>
-    std::ptrdiff_t call(Target const& target, std::string const& algorithm,
+    outcome call(Target const& target, std::string const& algorithm,
         ExPolicy const& policy, std::bool_constant<Opaque>, Mark const& mark,
         inputs<Container, T>& in)
     {
@@ -760,7 +792,7 @@ namespace datapar_benchmark {
                 return hpx::count_if(policy, first, last, as_given(f.count_if));
             }
         }
-        return -3;
+        return unsupported;
     }
 
     // The result of a call that returned read_later, from the containers
@@ -783,9 +815,9 @@ namespace datapar_benchmark {
         return read(in.a, size / 2);
     }
 
-    // The standard library's algorithms; -3 where there is none here.
+    // The standard library's algorithms; unsupported where there is none here.
     template <typename T>
-    std::ptrdiff_t call_std(
+    outcome call_std(
         std::string const& algorithm, inputs<std::vector<T>, T>& in)
     {
         auto const first = in.a.begin();
@@ -870,13 +902,13 @@ namespace datapar_benchmark {
             return std::count(first, last, T(1));
         if (algorithm == "count_if")
             return std::count_if(first, last, f.count_if);
-        return -3;
+        return unsupported;
     }
 
-    // The C library's functions, where they give the algorithm's result; -3
-    // elsewhere.
+    // The C library's functions, where they give the algorithm's result;
+    // unsupported elsewhere.
     template <typename T>
-    std::ptrdiff_t call_libc(
+    outcome call_libc(
         std::string const& algorithm, inputs<std::vector<T>, T>& in)
     {
         std::size_t const size = in.a.size();
@@ -912,7 +944,7 @@ namespace datapar_benchmark {
             std::memset(in.a.data(), static_cast<unsigned char>(value), size);
             return read_later;
         }
-        return -3;
+        return unsupported;
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -925,13 +957,15 @@ namespace datapar_benchmark {
     };
 
     // The median of the times of one point (at least one timed run), after a
-    // run that isn't timed; -3 as the result where f has no such function,
-    // inconsistent if the results of the runs differ.
+    // run that isn't timed, which gives the result (unsupported where f has
+    // no such function); consistent says whether all runs gave it.
     template <typename F>
-    double time_function(F&& f, options const& opts, std::ptrdiff_t& result)
+    double time_function(
+        F&& f, options const& opts, outcome& result, bool& consistent)
     {
         result = f();
-        if (result == -3)
+        consistent = true;
+        if (result == unsupported)
             return 0.0;
 
         std::vector<double> times;
@@ -943,13 +977,13 @@ namespace datapar_benchmark {
         {
             std::uint64_t const start =
                 hpx::chrono::high_resolution_clock::now();
-            std::ptrdiff_t const r = f();
+            outcome const r = f();
             double const t =
                 static_cast<double>(
                     hpx::chrono::high_resolution_clock::now() - start) *
                 1e-9;
             if (r != result)
-                result = inconsistent;
+                consistent = false;
             times.push_back(t);
             total += t;
         }
@@ -1003,14 +1037,11 @@ namespace datapar_benchmark {
                     // every name in --policies counts, known or not
                     bool const is_first = std::exchange(first_policy, false);
 
-                    // -3 from the calls themselves: no such function for this
-                    // point (a deferred check's result is never taken for it)
-                    std::ptrdiff_t result = 0;
-                    bool supported = false;
+                    outcome result;
+                    bool consistent = true;
                     double t = 0.0;
                     auto const timed = [&](auto const& f) {
-                        t = time_function(f, opts, result);
-                        supported = result != -3;
+                        t = time_function(f, opts, result, consistent);
                     };
                     bool const known = target.with_policy(policy,
                         [&](auto const& p, auto const opaque_ops,
@@ -1025,7 +1056,7 @@ namespace datapar_benchmark {
                             // before measure may call once more
                             if (result == read_later)
                                 result = check(target, algorithm, in, size);
-                            if (supported)
+                            if (result != unsupported)
                             {
                                 target.measure(algorithm, type_name<T>(), size,
                                     policy, once);
@@ -1058,7 +1089,7 @@ namespace datapar_benchmark {
                     }
 
                     // no such function for this point
-                    if (!supported)
+                    if (result == unsupported)
                         continue;
                     if (result == read_later)
                         result = check(target, algorithm, in, size);
@@ -1066,15 +1097,14 @@ namespace datapar_benchmark {
                     // an inconsistent point is wrong, and isn't the reference;
                     // a reference other than the first policy says so, as its
                     // row wasn't compared with anything
-                    bool const consistent = result != inconsistent;
                     char const* status = "WRONG";
                     if (consistent && !have_expected)
                     {
-                        expected = result;
+                        expected = result.value;
                         have_expected = true;
                         status = is_first ? "ok" : "reference";
                     }
-                    else if (consistent && result == expected)
+                    else if (consistent && result.value == expected)
                     {
                         status = "ok";
                     }
