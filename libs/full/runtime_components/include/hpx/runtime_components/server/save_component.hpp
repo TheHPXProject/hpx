@@ -54,20 +54,28 @@ namespace hpx::components {
             hpx::id_type const& id, naming::address const& addr)
         {
             // Marking the component needs it to be pinned. Afterwards, wait
-            // until it isn't pinned by any action either. This fails if the
-            // component is destroyed meanwhile.
+            // until it isn't pinned by any action either.
             std::shared_ptr<Component> pinned =
                 hpx::detail::get_ptr_postproc<Component,
                     hpx::detail::get_ptr_deleter>(addr, id);
             hpx::future<void> unpinned = pinned->mark_as_migrated(id);
             Component* const component = pinned.get();
+
+            // This drops the pin (and the deleter's copy of 'id', which
+            // doesn't keep the component alive). It may destroy the component
+            // only if its last credit was given back while it was pinned: the
+            // destruction was deferred to the last unpin then. If that is this
+            // one, the unpin fails 'unpinned' before it destroys the
+            // component, the wait below throws and 'component' isn't used.
             pinned.reset();
             unpinned.get();
 
-            // From here on the component is unmarked again whatever happens,
-            // also if allocating the shared_ptr below fails. (Not before: the
-            // wait above fails if the component was destroyed meanwhile.)
-            // Unmarking doesn't suspend.
+            // From here on the component can't be destroyed until the
+            // migration the caller has begun ends: AGAS waits for that before
+            // it frees a migratable component. It is unmarked again whatever
+            // happens, also if allocating the shared_ptr below fails. (Not
+            // before: the wait above fails if the component was destroyed
+            // meanwhile.) Unmarking doesn't suspend.
             auto const unmark = hpx::experimental::scope_exit(
                 [component, &id]() { component->unmark_as_migrated(id); });
 
