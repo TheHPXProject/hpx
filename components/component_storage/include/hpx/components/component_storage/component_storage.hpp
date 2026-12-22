@@ -42,7 +42,7 @@ namespace hpx { namespace components {
         explicit component_storage(hpx::id_type id);
 
         component_storage(hpx::future<hpx::id_type>&& f);
-        component_storage(hpx::shared_future<hpx::id_type> const& f);
+        explicit component_storage(hpx::shared_future<hpx::id_type> const& f);
 
         hpx::future<hpx::id_type> migrate_to_here(std::vector<char> const&,
             hpx::id_type const&, naming::address const&);

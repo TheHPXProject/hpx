@@ -95,6 +95,23 @@ namespace hpx::components::server {
             }
             return nullptr;
         }
+
+        // The same, for an id that has to be known (see untranslated)
+        hpx::id_type const& translated(restored_ids const& translations,
+            std::map<naming::gid_type, external_reference const*> const&
+                external,
+            hpx::id_type const& console, naming::gid_type const& saved)
+        {
+            hpx::id_type const* id =
+                translate(translations, external, console, saved);
+            if (id == nullptr || !*id)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "component_storage::bind_restored",
+                    "the id {} can't be translated", key_of(saved));
+            }
+            return *id;
+        }
     }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
@@ -368,22 +385,16 @@ namespace hpx::components::server {
                 {
                     naming::gid_type const saved =
                         serialization::detail::read_saved_gid(data, position);
-                    hpx::id_type const* id =
-                        translate(translations, known, console, saved);
-                    if (id == nullptr || !*id)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                            "component_storage::bind_restored",
-                            "the id {} can't be translated", key_of(saved));
-                    }
+                    hpx::id_type const& id =
+                        translated(translations, known, console, saved);
 
                     // A managed id was saved with credits: it owns credits
                     // of the new id then, which the data owns while the
                     // component is stored, like that of any stored component.
-                    naming::gid_type replacement = id->get_gid();
+                    naming::gid_type replacement = id.get_gid();
                     if (naming::detail::has_credits(saved))
                     {
-                        if (id->get_management_type() !=
+                        if (id.get_management_type() !=
                             hpx::id_type::management_type::managed)
                         {
                             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
@@ -394,7 +405,7 @@ namespace hpx::components::server {
                                 key_of(saved));
                         }
                         replacement = naming::detail::split_gid_if_needed(
-                            launch::sync, id->get_gid());
+                            launch::sync, id.get_gid());
                         e.credits.push_back(replacement);
                     }
                     else
