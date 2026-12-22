@@ -151,24 +151,28 @@ namespace hpx::execution::experimental::detail {
                 });
         }
 
-        // The defaults of the executor's kind if it has some and none of
-        // its values is configured, else null. The defaults of a device
-        // apply to each value that isn't configured (see
-        // executor_kind_defaults::device).
-        kind_defaults const* defaults_of_its_kind(
-            std::string_view const executor, bool* device = nullptr) noexcept
+        // What an executor's values come from where none is configured for
+        // it: the defaults of its kind if it has some and none of its values
+        // is configured (each value that isn't, for a device, see
+        // executor_kind_defaults::device), else none, and its registered
+        // kind if it has one. Looked up once for all of an executor's
+        // values, so that they come from one state of the registered kinds.
+        struct kind_of_executor
         {
-            if (device != nullptr)
-            {
-                *device = false;
-            }
+            kind_defaults const* defaults = nullptr;
+            registered_kind const* registered = nullptr;
+            bool device = false;
+        };
+
+        kind_of_executor kind_of(std::string_view const executor) noexcept
+        {
             for (std::size_t i = 0; i != num_kind_defaults; ++i)
             {
                 if (kinds_defaults[i].executor == executor)
                 {
-                    return kind_configured[i].load(std::memory_order_relaxed) ?
-                        nullptr :
-                        &kinds_defaults[i];
+                    return {kind_configured[i].load(std::memory_order_relaxed) ?
+                            nullptr :
+                            &kinds_defaults[i]};
                 }
             }
 
@@ -177,20 +181,17 @@ namespace hpx::execution::experimental::detail {
                 find_registered_kind(executor, &index);
             if (kind == nullptr)
             {
-                return nullptr;
+                return {};
             }
             if (kind->device)
             {
-                if (device != nullptr)
-                {
-                    *device = true;
-                }
-                return &kind->defaults;
+                return {&kind->defaults, kind, true};
             }
-            return registered_kind_configured[index].load(
-                       std::memory_order_relaxed) ?
-                nullptr :
-                &kind->defaults;
+            return {registered_kind_configured[index].load(
+                        std::memory_order_relaxed) ?
+                    nullptr :
+                    &kind->defaults,
+                kind, false};
         }
 
         // About the rate at which a core copies data that is not in its
@@ -223,57 +224,49 @@ namespace hpx::execution::experimental::detail {
         // which are the host's (a minimal run time of 0 is the compiled-in
         // global default there).
         std::chrono::nanoseconds::rep min_chunk_time_of_kind(
-            std::string_view const executor) noexcept
+            kind_of_executor const& kind) noexcept
         {
-            bool device = false;
-            kind_defaults const* const defaults =
-                defaults_of_its_kind(executor, &device);
-            if (device)
+            if (kind.device)
             {
-                return defaults->min_chunk_time.count() > 0 ?
-                    defaults->min_chunk_time.count() :
+                return kind.defaults->min_chunk_time.count() > 0 ?
+                    kind.defaults->min_chunk_time.count() :
                     default_min_chunk_time.count();
             }
-            if (defaults != nullptr && defaults->min_chunk_time.count() > 0 &&
+            if (kind.defaults != nullptr &&
+                kind.defaults->min_chunk_time.count() > 0 &&
                 !min_chunk_time_configured.load(std::memory_order_relaxed))
             {
-                return defaults->min_chunk_time.count();
+                return kind.defaults->min_chunk_time.count();
             }
             return min_chunk_time.load(std::memory_order_relaxed);
         }
 
         std::chrono::nanoseconds::rep core_cost_of_kind(
-            std::string_view const executor) noexcept
+            kind_of_executor const& kind) noexcept
         {
-            bool device = false;
-            kind_defaults const* const defaults =
-                defaults_of_its_kind(executor, &device);
-            if (device)
+            if (kind.device)
             {
-                return defaults->core_cost.count();
+                return kind.defaults->core_cost.count();
             }
             auto const cost = core_cost_ns.load(std::memory_order_relaxed);
-            if (cost == 0 && defaults != nullptr)
+            if (cost == 0 && kind.defaults != nullptr)
             {
-                return defaults->core_cost.count();
+                return kind.defaults->core_cost.count();
             }
             return cost;
         }
 
         std::chrono::nanoseconds::rep start_cost_of_kind(
-            std::string_view const executor) noexcept
+            kind_of_executor const& kind) noexcept
         {
-            bool device = false;
-            kind_defaults const* const defaults =
-                defaults_of_its_kind(executor, &device);
-            if (device)
+            if (kind.device)
             {
-                return defaults->start_cost.count();
+                return kind.defaults->start_cost.count();
             }
             auto const cost = start_cost_ns.load(std::memory_order_relaxed);
-            if (cost == 0 && defaults != nullptr)
+            if (cost == 0 && kind.defaults != nullptr)
             {
-                return defaults->start_cost.count();
+                return kind.defaults->start_cost.count();
             }
             return cost;
         }
@@ -383,11 +376,12 @@ namespace hpx::execution::experimental::detail {
             for (std::size_t i = 0; i != num_chunking_cost_executors; ++i)
             {
                 std::string_view const executor = configured_executors[i];
+                kind_of_executor const kind = kind_of(executor);
 
                 rep min_chunk_time_ns = (std::numeric_limits<rep>::max)();
                 for_each_executor_value(executor,
                     &executor_min_chunk_time::min_chunk_time,
-                    min_chunk_time_of_kind(executor), [&](rep const value) {
+                    min_chunk_time_of_kind(kind), [&](rep const value) {
                         min_chunk_time_ns =
                             (std::min) (min_chunk_time_ns, value);
                     });
@@ -395,7 +389,7 @@ namespace hpx::execution::experimental::detail {
                 rep start_cost = (std::numeric_limits<rep>::max)();
                 for_each_executor_value(executor,
                     &executor_min_chunk_time::start_cost,
-                    start_cost_of_kind(executor), [&](rep const value) {
+                    start_cost_of_kind(kind), [&](rep const value) {
                         start_cost = (std::min) (start_cost, value);
                     });
 
@@ -403,7 +397,7 @@ namespace hpx::execution::experimental::detail {
                 bool without_core_cost = false;
                 for_each_executor_value(executor,
                     &executor_min_chunk_time::core_cost,
-                    core_cost_of_kind(executor), [&](rep const value) {
+                    core_cost_of_kind(kind), [&](rep const value) {
                         if (value == 0)
                         {
                             without_core_cost = true;
@@ -544,29 +538,42 @@ namespace hpx::execution::experimental::detail {
                           default_continuation_cost;
     }
 
+    namespace {
+
+        // the cost of a continuation of an executor of the given registered
+        // kind (if any) without a value of its own: a device's own default
+        // comes first, other kinds' after the configured global value
+        std::chrono::nanoseconds continuation_cost_of_kind(
+            std::string_view const executor,
+            registered_kind const* const kind) noexcept
+        {
+            bool const own =
+                kind != nullptr && kind->continuation_cost.count() > 0;
+            if (own && kind->device)
+            {
+                return kind->continuation_cost;
+            }
+
+            auto const cost =
+                continuation_cost_ns.load(std::memory_order_relaxed);
+            if (cost > 0 && (kind == nullptr || !kind->device))
+            {
+                return std::chrono::nanoseconds(cost);
+            }
+            if (own)
+            {
+                return kind->continuation_cost;
+            }
+            return executor == "parallel" ? default_parallel_continuation_cost :
+                                            default_continuation_cost;
+        }
+    }    // namespace
+
     std::chrono::nanoseconds get_default_continuation_cost(
         std::string_view const executor) noexcept
     {
-        // a registered kind's own default comes first for a device, after
-        // the configured global value for others
-        registered_kind const* const kind = find_registered_kind(executor);
-        bool const own = kind != nullptr && kind->continuation_cost.count() > 0;
-        if (own && kind->device)
-        {
-            return kind->continuation_cost;
-        }
-
-        auto const cost = continuation_cost_ns.load(std::memory_order_relaxed);
-        if (cost > 0 && (kind == nullptr || !kind->device))
-        {
-            return std::chrono::nanoseconds(cost);
-        }
-        if (own)
-        {
-            return kind->continuation_cost;
-        }
-        return executor == "parallel" ? default_parallel_continuation_cost :
-                                        default_continuation_cost;
+        return continuation_cost_of_kind(
+            executor, find_registered_kind(executor));
     }
 
     void set_continuation_cost(std::chrono::nanoseconds const cost) noexcept
@@ -844,10 +851,12 @@ namespace hpx::execution::experimental::detail {
         // an executor's cost of a continuation, the default of its kind for
         // one of 0 (see get_default_continuation_cost)
         std::chrono::nanoseconds continuation_cost(
-            std::string_view const executor, std::size_t const pool_size,
+            std::string_view const executor, kind_of_executor const& kind,
+            std::size_t const pool_size,
             std::vector<std::size_t> const* const composition) noexcept
         {
-            auto const fallback = get_default_continuation_cost(executor);
+            auto const fallback =
+                continuation_cost_of_kind(executor, kind.registered);
             auto const cost = get_executor_value(executor, pool_size,
                 &executor_min_chunk_time::continuation_cost, fallback,
                 composition);
@@ -858,20 +867,20 @@ namespace hpx::execution::experimental::detail {
             std::size_t const pool_size,
             std::vector<std::size_t> const* const composition) noexcept
         {
-            return {
-                get_executor_value(executor, pool_size,
-                    &executor_min_chunk_time::min_chunk_time,
-                    std::chrono::nanoseconds(min_chunk_time_of_kind(executor)),
-                    composition),
+            kind_of_executor const kind = kind_of(executor);
+            return {get_executor_value(executor, pool_size,
+                        &executor_min_chunk_time::min_chunk_time,
+                        std::chrono::nanoseconds(min_chunk_time_of_kind(kind)),
+                        composition),
                 get_executor_value(executor, pool_size,
                     &executor_min_chunk_time::core_cost,
-                    std::chrono::nanoseconds(core_cost_of_kind(executor)),
+                    std::chrono::nanoseconds(core_cost_of_kind(kind)),
                     composition),
                 get_executor_value(executor, pool_size,
                     &executor_min_chunk_time::start_cost,
-                    std::chrono::nanoseconds(start_cost_of_kind(executor)),
+                    std::chrono::nanoseconds(start_cost_of_kind(kind)),
                     composition),
-                continuation_cost(executor, pool_size, composition),
+                continuation_cost(executor, kind, pool_size, composition),
                 get_executor_cores_by_work(executor, pool_size, composition)};
         }
     }    // namespace
@@ -881,7 +890,8 @@ namespace hpx::execution::experimental::detail {
     {
         return get_executor_value(executor, pool_size,
             &executor_min_chunk_time::min_chunk_time,
-            std::chrono::nanoseconds(min_chunk_time_of_kind(executor)));
+            std::chrono::nanoseconds(
+                min_chunk_time_of_kind(kind_of(executor))));
     }
 
     chunking_costs get_default_chunking_costs() noexcept
