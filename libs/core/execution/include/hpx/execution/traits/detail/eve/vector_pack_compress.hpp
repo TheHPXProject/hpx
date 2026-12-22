@@ -13,6 +13,7 @@
 #include <hpx/execution/traits/detail/eve/vector_pack_backend.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
+#include <hpx/execution/traits/vector_pack_compress.hpp>
 
 #include <eve/module/core.hpp>
 
@@ -27,7 +28,8 @@
 namespace hpx::parallel::traits {
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-    inline constexpr bool vector_pack_compresses_v = is_vector_pack_v<Vector>;
+        requires(detail::is_eve_pack_v<Vector>)
+    inline constexpr bool vector_pack_compresses_v<Vector> = true;
 
     ///////////////////////////////////////////////////////////////////////
     namespace detail {

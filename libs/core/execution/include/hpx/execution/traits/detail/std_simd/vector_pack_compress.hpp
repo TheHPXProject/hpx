@@ -17,9 +17,6 @@
 
 namespace hpx::parallel::traits {
 
-    HPX_CXX_CORE_EXPORT template <typename Vector>
-    inline constexpr bool vector_pack_compresses_v = false;
-
     ///////////////////////////////////////////////////////////////////////
     // std::simd has no operation for this: the lanes are stored one at a
     // time.

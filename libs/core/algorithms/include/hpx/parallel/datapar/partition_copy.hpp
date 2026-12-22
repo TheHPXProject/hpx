@@ -37,9 +37,8 @@ namespace hpx::parallel::detail {
     // The packs of elements of Iter the kernel runs with for ExPolicy.
     template <typename ExPolicy, typename Iter>
     using datapar_partition_copy_pack_t =
-        traits::vector_pack_type_t<std::iter_value_t<Iter>,
-            hpx::execution::policy_traits<
-                datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
+        traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
+            std::iter_value_t<Iter>>;
 
     // The predicate the kernel calls in place of pred: the one that compares
     // packs for a comparison bound to a value (see
@@ -90,7 +89,8 @@ namespace hpx::parallel::detail {
             using value_type = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
-                datapar_kernel_value_type_v<value_type> &&
+                datapar_kernel_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 util::detail::iterator_datapar_compatible_v<Iter> &&
                 (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
                     (datapar_identity_v<Proj> &&
