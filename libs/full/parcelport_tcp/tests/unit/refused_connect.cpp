@@ -1,0 +1,157 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// Once the runtime runs, a connect that is refused means the destination is
+// gone: the TCP parcelport retries it for a short time only. This test checks
+// that this holds on threads that aren't HPX threads, too. A continuation
+// that runs on an I/O thread when a send failed may send again to a locality
+// that was just killed. The connect for that send used to be retried up to
+// HPX_MAX_NETWORK_RETRIES times there, sleeping in between, which blocked
+// the I/O thread for up to 100 s (HPX_NETWORK_RETRIES_SLEEP ms each).
+//
+// The destination is a port on this host that nothing listens on, and the
+// connect is made directly, as the parcelport makes it for a send.
+
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_TCP) &&        \
+    !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/hpx_init.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
+
+#include <hpx/parcelport_tcp/connection_handler.hpp>
+#include <hpx/parcelport_tcp/locality.hpp>
+
+#include <asio/io_context.hpp>
+#include <asio/ip/address.hpp>
+#include <asio/ip/tcp.hpp>
+#include <asio/post.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+
+using hpx::parcelset::policies::tcp::connection_handler;
+
+namespace {
+
+    // Well below the up to 100 s of the long retries, and well above the
+    // short ones (5 attempts, at least 500 ms) on a busy machine.
+    constexpr std::chrono::seconds time_limit{20};
+
+    // A port on this host that nothing listens on: bound by an acceptor,
+    // which is closed again before the port is used.
+    std::uint16_t refusing_port()
+    {
+        asio::io_context io;
+        asio::ip::tcp::acceptor const acceptor(io,
+            asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+        return acceptor.local_endpoint().port();
+    }
+
+    // What a connect returned, and how long it took
+    struct connect_result
+    {
+        bool connected = false;
+        hpx::error error = hpx::error::success;
+        std::chrono::steady_clock::duration took{};
+        bool on_hpx_thread = false;
+    };
+
+    connect_result connect(
+        connection_handler& pp, hpx::parcelset::locality const& destination)
+    {
+        connect_result result;
+        result.on_hpx_thread = hpx::threads::get_self_ptr() != nullptr;
+
+        auto const start = std::chrono::steady_clock::now();
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        result.connected = pp.create_connection(destination, ec) != nullptr;
+        result.took = std::chrono::steady_clock::now() - start;
+        result.error = ec ? hpx::get_error(ec) : hpx::error::success;
+        return result;
+    }
+
+    // A refused connect must fail with the error of a lost locality, and soon
+    void check(connect_result const& result)
+    {
+        HPX_TEST(!result.connected);
+        HPX_TEST_EQ(result.error, hpx::error::locality_was_disconnected);
+        HPX_TEST_LT(
+            result.took, std::chrono::steady_clock::duration(time_limit));
+    }
+}    // namespace
+
+// on an OS thread of the runtime that isn't an HPX thread
+void test_refused_connect_on_io_thread(
+    connection_handler& pp, hpx::parcelset::locality const& destination)
+{
+    hpx::util::io_service_pool* io_pool = hpx::get_thread_pool("io-pool");
+    HPX_TEST(io_pool != nullptr);
+    if (io_pool == nullptr)
+    {
+        return;
+    }
+
+    hpx::promise<connect_result> promise;
+    hpx::future<connect_result> f = promise.get_future();
+    asio::post(io_pool->get_io_service(),
+        [&] { promise.set_value(connect(pp, destination)); });
+
+    connect_result const result = f.get();
+    HPX_TEST(!result.on_hpx_thread);
+    check(result);
+}
+
+// on an HPX thread, where the retries were short already
+void test_refused_connect_on_hpx_thread(
+    connection_handler& pp, hpx::parcelset::locality const& destination)
+{
+    connect_result const result = connect(pp, destination);
+    HPX_TEST(result.on_hpx_thread);
+    check(result);
+}
+
+int hpx_main()
+{
+    std::shared_ptr<connection_handler> const pp =
+        std::dynamic_pointer_cast<connection_handler>(
+            hpx::get_runtime_distributed()
+                .get_parcel_handler()
+                .get_bootstrap_parcelport());
+    HPX_TEST(pp != nullptr);
+    if (pp != nullptr)
+    {
+        hpx::parcelset::locality const destination(
+            hpx::parcelset::policies::tcp::locality(
+                "127.0.0.1", refusing_port()));
+
+        test_refused_connect_on_io_thread(*pp, destination);
+        test_refused_connect_on_hpx_thread(*pp, destination);
+    }
+
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    HPX_TEST_EQ(hpx::init(argc, argv), 0);
+    return hpx::util::report_errors();
+}
+
+#else
+
+int main()
+{
+    return 0;
+}
+
+#endif
