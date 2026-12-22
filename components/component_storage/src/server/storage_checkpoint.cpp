@@ -360,6 +360,26 @@ namespace hpx::components::server {
                 continue;
             }
 
+            // The component may have been stored here again since the entries
+            // were taken, replacing a left over entry: AGAS refers to this
+            // storage then, but the bytes taken are those of the old one. The
+            // current entry is the one AGAS refers to. (If it is re-created
+            // after this, it is saved as it was when it was stored, as with
+            // any change while saving.)
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                auto const it = data_.find(gid);
+                if (it == data_.end())
+                {
+                    continue;    // deleted meanwhile
+                }
+                if (it->second.info.generation != info.generation)
+                {
+                    data = it->second.data;
+                    info = it->second.info;
+                }
+            }
+
             collector.add_stored_entry(
                 gid, info.type, data.buffer(), HPX_MOVE(info.id_positions));
         }
