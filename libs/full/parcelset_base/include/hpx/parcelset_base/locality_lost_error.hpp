@@ -84,7 +84,11 @@ namespace hpx::parcelset {
         // that came back from another locality, e.g. because that locality
         // lost a third one, must never claim that the locality it came from
         // is lost.
-        HPX_DEFINE_ERROR_INFO(lost_locality, std::uint32_t);
+        //
+        // Defined in libs/full, so it is exported with HPX_CXX_EXPORT (the
+        // default, HPX_CXX_CORE_EXPORT, exports only from the core
+        // libraries when HPX is built with C++ modules).
+        HPX_DEFINE_ERROR_INFO(HPX_CXX_EXPORT, lost_locality, std::uint32_t);
     }    // namespace detail
 
     /// Adds the lost locality to the error that reports its loss, so that
