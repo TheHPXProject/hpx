@@ -286,8 +286,10 @@ namespace hpx::agas::server {
         {
             std::lock_guard<mutex_type> l(mutex_);
 
-            // released before this (e.g. fenced while it registers)
-            if (released_.contains(locality_id))
+            // released before this (e.g. fenced while it registers), or
+            // freed already
+            if (released_.contains(locality_id) ||
+                !partitions_.contains(locality_id))
             {
                 return false;
             }
@@ -301,8 +303,10 @@ namespace hpx::agas::server {
         {
             std::lock_guard<mutex_type> l(mutex_);
             auto const it = names_.find(locality_id);
-            released = it == names_.end();
-            if (!bound && !released)
+            released = it == names_.end() || !partitions_.contains(locality_id);
+
+            // the entry stays only if the locality keeps its name
+            if ((!bound || released) && it != names_.end())
             {
                 names_.erase(it);
             }
