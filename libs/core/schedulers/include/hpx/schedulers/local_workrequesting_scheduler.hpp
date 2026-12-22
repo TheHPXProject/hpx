@@ -2427,8 +2427,39 @@ namespace hpx::threads::policies {
                 // Estimate work-stealing efficiency during the last interval;
                 // switch strategies if the value is below a threshold (the
                 // steal-half rule, see next_steal_half)
-                auto const sh = rules_.steal_half_for(d.num_thread_);
-                if (sh.interval >= 1 && d.num_recent_steals_ >= sh.interval)
+                // The fixed rules keep the code from before the rule could be
+                // tuned, so that wait_or_add_new compiles to the same code.
+                if constexpr (std::is_same_v<Rules, fixed_workrequesting_rules>)
+                {
+                    constexpr auto sh = Rules::steal_half_for(0);
+                    if (d.num_recent_steals_ >= sh.interval)
+                    {
+                        double const ratio =
+                            static_cast<double>(d.num_recent_tasks_executed_) /
+                            sh.interval;
+
+                        d.num_recent_steals_ = 0;
+                        d.num_recent_tasks_executed_ = 0;
+
+                        if (ratio >= 2.)
+                        {
+                            d.stealhalf_ = true;
+                        }
+                        else
+                        {
+                            if (d.stealhalf_)
+                            {
+                                d.stealhalf_ = false;
+                            }
+                            else if (ratio <= 1.)
+                            {
+                                d.stealhalf_ = true;
+                            }
+                        }
+                    }
+                }
+                else if (auto const sh = rules_.steal_half_for(d.num_thread_);
+                    sh.interval >= 1 && d.num_recent_steals_ >= sh.interval)
                 {
                     // the ratio of the sample as counted: a tuner may have
                     // reduced the interval below the steals counted so far
