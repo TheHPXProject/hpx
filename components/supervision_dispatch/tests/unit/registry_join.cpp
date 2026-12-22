@@ -18,10 +18,12 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <hpx/supervision_dispatch.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <vector>
 
@@ -46,6 +48,33 @@ void reset_shared_shadow_state()
     hpx::error_code ec(hpx::throwmode::lightweight);
     hpx::supervision::remove_target(hpx::find_here(), ec);
     HPX_TEST(!ec);
+}
+
+// Check the peer at the observer-registration boundary. A join must not
+// advance its old terminal epoch until registration has succeeded.
+void test_join_registers_before_restarting_peer()
+{
+    reset_shared_shadow_state();
+    auto const here = hpx::find_here();
+    using hpx::supervision::event;
+    hpx::supervision::publish_event(here, event::started);
+    hpx::supervision::publish_event(here, event::failed);
+    auto const before = hpx::supervision::query_state(here);
+    std::atomic<bool> observed_terminal{false};
+    hpx::supervision::testing::set_register_observer_snapshot_hook([&] {
+        auto const state = hpx::supervision::query_state(here);
+        observed_terminal.store(
+            state.last_event == event::failed && state.epoch == before.epoch);
+    });
+    auto clear = hpx::experimental::scope_exit([] {
+        hpx::supervision::testing::set_register_observer_snapshot_hook({});
+    });
+
+    hpx::supervision::registry const r(here);
+    auto const peer = r.join(hpx::launch::sync, here);
+    HPX_TEST(observed_terminal.load());
+    HPX_TEST_EQ(peer.join_epoch, before.epoch + 1);
+    HPX_TEST(hpx::supervision::query_state(here).last_event == event::started);
 }
 
 // Joining a peer locality must create or reuse local mirrored state and return
@@ -322,6 +351,7 @@ void test_registry_join_rejects_non_locality()
 // ============================================================================
 int hpx_main()
 {
+    test_join_registers_before_restarting_peer();
     test_registry_join_creates_state();
     test_registry_join_idempotent();
     test_registry_join_async();

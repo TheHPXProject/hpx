@@ -521,14 +521,9 @@ namespace hpx::supervision::server {
         hpx::id_type activity_observer;
         std::uint64_t reported_join_epoch = 0;
 
-        // the epoch this join starts (or continues) in this locality's state
-        // of the peer
-        std::uint64_t seed_epoch = 0;
-
         // the generation of the entry reserve_ownership() created, returned
         // in the joined_peer, so that the caller's leave() finds this entry
         std::uint64_t generation = 0;
-        bool need_publish_started = true;
 
         // The epoch this join starts over the tombstone of a fenced peer (see
         // cleanup_peer()), if it does: a failed join has to leave the
@@ -542,6 +537,8 @@ namespace hpx::supervision::server {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
+                bool need_publish_started = true;
+                std::uint64_t seed_epoch = 0;
                 // join() itself must not rely solely on a future notification to
                 // establish peer_locality's initial started state (see the
                 // registered observer callback in register_observers() above).
@@ -618,14 +615,6 @@ namespace hpx::supervision::server {
                             reported_join_epoch = peer_epoch;
                         }
                     }
-
-                    if (need_publish_started)
-                    {
-                        hpx::error_code ec1(hpx::throwmode::lightweight);
-                        hpx::supervision::publish_event(hpx::launch::sync,
-                            peer_locality, peer_locality,
-                            hpx::supervision::event::started, seed_epoch, ec1);
-                    }
                 }
 
                 {
@@ -642,21 +631,38 @@ namespace hpx::supervision::server {
                 std::tie(lifecycle_observer, activity_observer) =
                     register_observers(peer_locality, generation);
 
-                // For a remote peer the publish of event::started above
-                // changes the peer's own state only. This locality's state of
-                // the peer is otherwise written by the observer registered
-                // above, once the peer's initial notification arrives, and
-                // register_observer() does not wait for that delivery. Seed it
-                // here, so that the peer reads as started once join()
-                // returns. Only now that the registration succeeded: a join
-                // that fails leaves this locality's state of the peer as it
-                // was, the fence of a terminal record included, and the
-                // rollback below doesn't run anymore once the registration
-                // succeeded. A notification mirrored meanwhile
-                // is not undone: the lifecycle state machine rejects started
-                // after a later event of the same epoch, and any event of an
-                // older epoch. The entry is not ready yet, so evict_fenced()
-                // cannot be looking at it.
+                // A peer may refuse new observers during shutdown. Only seed
+                // its lifecycle once both registrations have succeeded.
+                if (need_publish_started)
+                {
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    auto const result = hpx::supervision::publish_event(
+                        hpx::launch::sync, peer_locality, peer_locality,
+                        hpx::supervision::event::started, seed_epoch, ec);
+                    if (ec ||
+                        result != hpx::supervision::publish_result::applied)
+                    {
+                        // Another join may have started the peer while we
+                        // registered. Reuse a live epoch, but do not report
+                        // success for a peer that still has no active state.
+                        auto const state = hpx::supervision::query_state(
+                            hpx::launch::sync, peer_locality, peer_locality);
+                        if (state.last_event ==
+                                hpx::supervision::event::unknown ||
+                            hpx::supervision::is_terminal(state.last_event) ||
+                            state.epoch < seed_epoch)
+                        {
+                            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                                "registry::join",
+                                "peer refused its started event");
+                        }
+                        reported_join_epoch =
+                            (std::max) (reported_join_epoch, state.epoch);
+                    }
+                }
+
+                // Seed the local shadow before returning. A notification that
+                // already mirrored a later event is preserved by the state machine.
                 if (need_publish_started &&
                     hpx::naming::get_locality_id_from_id(peer_locality) !=
                         hpx::get_locality_id())
@@ -667,6 +673,15 @@ namespace hpx::supervision::server {
                 }
             },
             [&](std::exception_ptr const& e) {
+                // register_observers cleans up a partial registration. If
+                // publication itself threw after registration, both handles
+                // now belong to us and must be unregistered.
+                if (lifecycle_observer || activity_observer)
+                {
+                    unregister_observers(
+                        peer_locality, lifecycle_observer, activity_observer);
+                }
+
                 // Clean up any target state seeded by this failed join *before*
                 // releasing the reservation, so a concurrent join() for the
                 // same peer cannot have its freshly published state removed by
@@ -680,46 +695,36 @@ namespace hpx::supervision::server {
                 // the same, and the join's own error is the one passed on.
                 try
                 {
-                    if (need_publish_started && seeded_over_tombstone)
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    auto const shadow =
+                        hpx::supervision::query_state(peer_locality, ec);
+                    // The first observer can mirror the peer before this
+                    // join publishes anything, even if registration fails.
+                    if (!ec &&
+                        shadow.last_event != hpx::supervision::event::unknown &&
+                        !hpx::supervision::is_terminal(shadow.last_event))
                     {
-                        // The join started an epoch over the tombstone of a
-                        // fenced peer, which it couldn't reach. Removing the
-                        // state would drop the tombstone: the peer's epochs
-                        // would start over, and dispatch to it would be
-                        // admitted again. The failed join fences it in the
-                        // epoch it started instead, which moves the tombstone
-                        // forward (also if the peer's event::started of that
-                        // epoch has been mirrored here already), and records
-                        // the loss for that epoch, as failure detection does
-                        // (see fence_unresponsive_peer()).
-                        //
-                        // Only the state this locality keeps for the peer is
-                        // changed, with the local overload of publish_event():
-                        // the peer may be alive and only cut off from this
-                        // locality, publishing event::failed on its own
-                        // supervision manager would make it terminal for every
-                        // other locality observing it.
-                        hpx::error_code ec(hpx::throwmode::lightweight);
-                        [[maybe_unused]] auto const result =
-                            hpx::supervision::publish_event(peer_locality,
-                                hpx::supervision::event::failed,
-                                *seeded_over_tombstone, ec);
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-                        if (!ec &&
-                            result ==
-                                hpx::supervision::publish_result::applied &&
-                            naming::is_locality(peer_locality))
+                        if (seeded_over_tombstone)
                         {
-                            hpx::parcelset::detail::locality_lost(
-                                naming::get_locality_id_from_id(peer_locality),
-                                *seeded_over_tombstone);
-                        }
+                            [[maybe_unused]] auto const result =
+                                hpx::supervision::publish_event(peer_locality,
+                                    hpx::supervision::event::failed,
+                                    shadow.epoch, ec);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                            if (!ec &&
+                                result ==
+                                    hpx::supervision::publish_result::applied &&
+                                naming::is_locality(peer_locality))
+                            {
+                                hpx::parcelset::detail::locality_lost(
+                                    naming::get_locality_id_from_id(
+                                        peer_locality),
+                                    shadow.epoch);
+                            }
 #endif
-                    }
-                    else if (need_publish_started && !had_local_record)
-                    {
-                        hpx::error_code ec(hpx::throwmode::lightweight);
-                        hpx::supervision::remove_target(peer_locality, ec);
+                        }
+                        else if (!had_local_record)
+                            hpx::supervision::remove_target(peer_locality, ec);
                     }
                 }
                 catch (...)
