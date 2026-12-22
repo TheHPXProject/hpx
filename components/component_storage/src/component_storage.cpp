@@ -27,15 +27,24 @@
 namespace hpx { namespace components {
     namespace {
 
-        // A locality gets a new storage (deprecated), any other id is the id
-        // of the storage. Telling them apart needs no AGAS call.
-        hpx::future<hpx::id_type> storage_id(hpx::id_type&& id)
+        // The id given to the client is the id of a storage. The id of a
+        // locality is never one: before 2.1.0, the client created a new
+        // storage on the locality it was given. It is refused now, as a call
+        // written for that would otherwise get a client that refers to no
+        // storage. Telling a locality's id apart
+        // from a storage's needs no AGAS call (it is in the id's bits).
+        hpx::id_type storage_id(hpx::id_type&& id)
         {
             if (naming::is_locality(id))
             {
-                return hpx::new_<server::component_storage>(id);
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "hpx::components::component_storage::component_storage",
+                    "the id of a locality ({}) doesn't refer to a storage, "
+                    "create one there with "
+                    "hpx::new_<hpx::components::component_storage>(locality)",
+                    id);
             }
-            return hpx::make_ready_future(HPX_MOVE(id));
+            return HPX_MOVE(id);
         }
     }    // namespace
 
