@@ -30,6 +30,7 @@
 #include <hpx/parcelport_tcp/connection_handler.hpp>
 #include <hpx/parcelport_tcp/locality.hpp>
 
+#include <asio/error.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/address.hpp>
 #include <asio/ip/tcp.hpp>
@@ -40,6 +41,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <system_error>
 
 using hpx::parcelset::policies::tcp::connection_handler;
 
@@ -73,6 +75,35 @@ namespace {
         asio::io_context io_;
         asio::ip::tcp::socket socket_;
     };
+
+    // How long the probe below waits for the answer to its connect: a host
+    // that refuses it answers right away.
+    constexpr std::chrono::seconds probe_limit{2};
+
+    // What this host does with a connect to the refusing port, tried with a
+    // plain connect before the parcelport's: connection_refused if it
+    // refuses it, as the test needs, else the error the connect failed with,
+    // timed_out if there was no answer within probe_limit, or success if it
+    // connected. Some hosts drop connects to a port that nothing listens on
+    // instead of refusing them, for instance macOS with net.inet.tcp.blackhole
+    // set. There the parcelport's connect isn't refused either, but retried
+    // until all its attempts timed out, which says nothing about the retries
+    // this test checks.
+    std::error_code probe_refusing_port(std::uint16_t const port)
+    {
+        asio::io_context io;
+        asio::ip::tcp::socket socket(io);
+
+        std::error_code result = asio::error::timed_out;
+        socket.async_connect(
+            asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), port),
+            [&](std::error_code const& ec) { result = ec; });
+
+        // runs the handler if the connect ends in time; the socket is closed
+        // when this returns, which ends a connect that is still pending
+        io.run_for(probe_limit);
+        return result;
+    }
 
     // What a connect returned, and how long it took
     struct connect_result
@@ -165,6 +196,17 @@ int hpx_main()
         hpx::parcelset::locality const destination(
             hpx::parcelset::policies::tcp::locality(
                 "127.0.0.1", refusing.port()));
+
+        // nothing to check on a host that doesn't refuse the connect, see
+        // probe_refusing_port
+        if (std::error_code const probed = probe_refusing_port(refusing.port());
+            probed != asio::error::connection_refused)
+        {
+            std::cout << "skipped: a connect to port " << refusing.port()
+                      << " isn't refused on this host (" << probed.message()
+                      << ")" << std::endl;
+            return hpx::finalize();
+        }
 
         // what is being tested, so that a test that hangs shows where
 #if defined(HPX_HAVE_IO_POOL)
