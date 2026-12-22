@@ -419,7 +419,7 @@ namespace datapar_benchmark {
         enum class state : std::uint8_t
         {
             value,
-            read_later,     // read the result from the containers (check)
+            read_later,     // read from the containers later (read_result)
             unsupported,    // the target has no such function
         };
 
@@ -444,7 +444,7 @@ namespace datapar_benchmark {
     };
 
     // The result of a call that has to be read from the containers, after
-    // the times (see check)
+    // the times (see read_result)
     inline constexpr outcome read_later{outcome::state::read_later};
 
     // The result where the target can't run the algorithm
@@ -802,8 +802,9 @@ namespace datapar_benchmark {
 
     // The result of a call that returned read_later, from the containers
     template <typename Target, typename Container, typename T>
-    std::ptrdiff_t check(Target const& target, std::string const& algorithm,
-        inputs<Container, T> const& in, std::size_t const size)
+    std::ptrdiff_t read_result(Target const& target,
+        std::string const& algorithm, inputs<Container, T> const& in,
+        std::size_t const size)
     {
         auto const read = [&](Container const& c, std::size_t const i) {
             return static_cast<std::ptrdiff_t>(target.read(c, i));
@@ -1059,7 +1060,8 @@ namespace datapar_benchmark {
                             // the check reads what the timed calls left,
                             // before measure may call once more
                             if (result == read_later)
-                                result = check(target, algorithm, in, size);
+                                result =
+                                    read_result(target, algorithm, in, size);
                             if (result != unsupported)
                             {
                                 target.measure(algorithm, type_name<T>(), size,
@@ -1099,7 +1101,7 @@ namespace datapar_benchmark {
                     if (result == unsupported)
                         continue;
                     if (result == read_later)
-                        result = check(target, algorithm, in, size);
+                        result = read_result(target, algorithm, in, size);
 
                     // an inconsistent point is wrong, and isn't the reference;
                     // a reference other than the first policy says so, as its
