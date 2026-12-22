@@ -22,6 +22,7 @@
 #include <hpx/agas_base/server/locality_namespace.hpp>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace hpx::agas::detail {
