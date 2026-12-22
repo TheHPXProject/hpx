@@ -181,8 +181,8 @@ void test_on_event_exhausted_credits(hpx::id_type const& remote)
 
     // Detach the name while the subscription is waiting for its incref.
     // Unbind must hand back the replenished credits, not the old balance.
-    hpx::id_type const removed =
-        hpx::agas::unregister_name(hpx::launch::sync, name);
+    auto removal = hpx::agas::unregister_name(name);
+    hpx::id_type const removed = removal.get();
     HPX_TEST(same_object(removed, id));
     HPX_TEST_EQ(hpx::naming::detail::get_credit_from_gid(removed.get_gid()),
         std::int64_t(HPX_GLOBALCREDIT_INITIAL));

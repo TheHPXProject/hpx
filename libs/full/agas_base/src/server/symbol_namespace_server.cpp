@@ -176,7 +176,9 @@ namespace hpx::agas::server {
             if (unbound_)
             {
                 unbound_->result.get_gid() = *this;
-                unbound_->ready.set_value();
+                if (!naming::detail::has_credits(*this))
+                    unbound_->result.make_unmanaged();
+                unbound_->ready.set_value(HPX_MOVE(unbound_->result));
             }
         }
 
@@ -193,32 +195,10 @@ namespace hpx::agas::server {
             }
 
             hpx::id_type result;
-            hpx::promise<void> ready;
+            hpx::promise<hpx::id_type> ready;
         };
         std::optional<pending_unbind> unbound_;
     };
-
-    naming::gid_type symbol_namespace::remove_binding(
-        std::unique_lock<mutex_type>& lock, gid_table_type::iterator it)
-    {
-        if (it->second.use_count() == 1)
-        {
-            auto entry = HPX_MOVE(it->second);
-            gids_.erase(it);
-            lock.unlock();
-            return copy_gid(*entry);
-        }
-
-        auto& pending = it->second->unbound_.emplace(it->second->identity_);
-        auto result = pending.result;
-        auto ready = pending.ready.get_future();
-        gids_.erase(it);
-        lock.unlock();
-        // If the waiter is interrupted, the last reader still owns the
-        // managed result and returns its credits when the binding is freed.
-        ready.get();
-        return naming::detail::move_gid(result.get_gid());
-    }
 
     void symbol_namespace::register_server_instance(
         char const* servicename, std::uint32_t locality_id, error_code& ec)
@@ -399,54 +379,61 @@ namespace hpx::agas::server {
         return gid;
     }
 
-    naming::gid_type symbol_namespace::unbind(std::string const& key)
+    hpx::future<hpx::id_type> symbol_namespace::try_unbind_async(
+        std::string const& key, naming::gid_type const* expected)
     {
         util::scoped_timer<std::atomic<std::int64_t>> update(
             counter_data_.unbind_.time_, counter_data_.unbind_.enabled_);
         counter_data_.increment_unbind_count();
 
         std::unique_lock<mutex_type> l(mutex_);
-
         auto const it = gids_.find(key);
-        if (auto const end = gids_.end(); it == end)
+        if (it == gids_.end() ||
+            (expected != nullptr && it->second->identity_ != *expected))
         {
             l.unlock();
-
-            LAGAS_(info).format(
-                "symbol_namespace::unbind, key({1}), response(no_success)",
-                key);
-
-            return naming::invalid_gid;
+            if (expected == nullptr)
+            {
+                LAGAS_(info).format(
+                    "symbol_namespace::unbind, key({1}), response(no_success)",
+                    key);
+            }
+            return {};
         }
 
-        naming::gid_type gid = remove_binding(l, it);
+        auto& pending = it->second->unbound_.emplace(it->second->identity_);
+        auto ready = pending.ready.get_future();
+        auto entry = HPX_MOVE(it->second);
+        gids_.erase(it);
+        l.unlock();
+        // The last reader fulfils the promise outside the namespace lock.
+        // If the caller abandoned its future, the managed result returns
+        // the credits when the shared state is destroyed.
+        if (expected == nullptr)
+        {
+            LAGAS_(info).format("symbol_namespace::unbind, key({1}), gid({2})",
+                key, entry->identity_);
+        }
+        entry.reset();
+        return ready;
+    }
 
-        LAGAS_(info).format(
-            "symbol_namespace::unbind, key({1}), gid({2})", key, gid);
-
-        return gid;
+    naming::gid_type symbol_namespace::unbind(std::string const& key)
+    {
+        auto removed = try_unbind_async(key);
+        if (!removed.valid())
+            return naming::invalid_gid;
+        auto result = removed.get();
+        return naming::detail::move_gid(result.get_gid());
     }
 
     std::pair<bool, hpx::id_type> symbol_namespace::unbind_if_equals(
         std::string const& key, naming::gid_type const& expected)
     {
-        util::scoped_timer<std::atomic<std::int64_t>> update(
-            counter_data_.unbind_.time_, counter_data_.unbind_.enabled_);
-        counter_data_.increment_unbind_count();
-
-        std::unique_lock<mutex_type> l(mutex_);
-        auto const it = gids_.find(key);
-        if (it == gids_.end() || it->second->identity_ != expected)
-        {
+        auto removed = try_unbind_async(key, &expected);
+        if (!removed.valid())
             return {false, hpx::invalid_id};
-        }
-
-        naming::gid_type gid = remove_binding(l, it);
-        return {true,
-            hpx::id_type(gid,
-                naming::detail::has_credits(gid) ?
-                    hpx::id_type::management_type::managed :
-                    hpx::id_type::management_type::unmanaged)};
+        return {true, removed.get()};
     }
 
     symbol_namespace::iterate_names_return_type symbol_namespace::iterate(

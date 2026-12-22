@@ -14,6 +14,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
@@ -60,11 +61,6 @@ namespace hpx::agas::server {
         using on_event_data_map_type = std::multimap<std::string, hpx::id_type>;
 
     private:
-        // Detach the name, then wait for any pending split to receive its
-        // incref reply before handing the remaining credits to the caller.
-        naming::gid_type remove_binding(
-            std::unique_lock<mutex_type>& lock, gid_table_type::iterator it);
-
         mutex_type mutex_ = mutex_type("symbol_namespace");
         gid_table_type gids_;
         std::string instance_name_;
@@ -144,6 +140,11 @@ namespace hpx::agas::server {
         bool bind(std::string const& key, naming::gid_type const& gid);
 
         naming::gid_type resolve(std::string const& key);
+
+        // Detach a matching binding immediately. An invalid future means
+        // no match. Its last reader delivers the final credits.
+        hpx::future<hpx::id_type> try_unbind_async(
+            std::string const& key, naming::gid_type const* expected = nullptr);
 
         naming::gid_type unbind(std::string const& key);
 

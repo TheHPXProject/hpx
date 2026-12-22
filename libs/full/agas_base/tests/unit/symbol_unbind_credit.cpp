@@ -131,6 +131,33 @@ namespace {
         if (rebound)
             HPX_TEST_EQ(names.unbind("test"), replacement);
     }
+    void test_async_unbind()
+    {
+        hpx::agas::server::symbol_namespace names;
+        auto bound = object;
+        hpx::naming::detail::set_credit_for_gid(bound, 2);
+        HPX_TEST(names.bind("test", bound));
+
+        hpx::promise<void> entered;
+        hpx::promise<std::int64_t> replenished;
+        started = &entered;
+        reply = &replenished;
+        auto resolved = hpx::async([&] { return names.resolve("test"); });
+        entered.get_future().get();
+
+        // Only this thread can release the incref reply. Unbinding must
+        // return its future before the last reader can deliver the credits.
+        auto removed = names.try_unbind_async("test");
+        HPX_TEST(removed.valid());
+        HPX_TEST(!removed.is_ready());
+        replenished.set_value(0);
+        resolved.get();
+        auto id = removed.get();
+        HPX_TEST_EQ(hpx::naming::detail::get_credit_from_gid(id.get_gid()),
+            std::int64_t(HPX_GLOBALCREDIT_INITIAL));
+        id.make_unmanaged();
+    }
+
     void test_failed_iteration()
     {
         hpx::agas::server::symbol_namespace names;
@@ -167,6 +194,7 @@ int hpx_main()
     test_unbind(false);
     test_unbind(true);
     test_unbind(false, true);
+    test_async_unbind();
     test_failed_iteration();
     return hpx::local::finalize();
 }
