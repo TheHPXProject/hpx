@@ -473,14 +473,16 @@ namespace hpx::supervision::server {
                 // on_completed): complete the waiter here. If its promise
                 // was moved into the completion already, its future reports
                 // a broken promise once the completion is destroyed.
+                // NOLINTBEGIN(bugprone-empty-catch)
                 try
                 {
                     promise.set_exception(exception);
                 }
                 catch (...)
                 {
-                    // the promise was moved, see above
+                    // the promise was moved, see above: nothing to do
                 }
+                // NOLINTEND(bugprone-empty-catch)
                 if (on_completed)
                 {
                     on_completed();
