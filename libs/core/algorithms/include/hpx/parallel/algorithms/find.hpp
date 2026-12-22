@@ -1107,8 +1107,25 @@ namespace hpx::parallel {
                             std::decay_t<T>, std::decay_t<Proj>>,
                         task_size_argument_t<Iter, Proj>, T const&>(
                         hpx::parallel::detail::equal_to{}, first);
-                auto f1 = find_iteration<policy_type, std::decay_t<T>,
-                    std::decay_t<Proj>>{val, HPX_FORWARD(Proj, proj), tok};
+                // a value that is an array stays with a lambda, which copies
+                // it (a member can't be initialized from an array)
+                auto f1 = [&] {
+                    if constexpr (std::is_array_v<T>)
+                    {
+                        return [val, proj = HPX_FORWARD(Proj, proj), tok](
+                                   Iter it, std::size_t part_size,
+                                   std::size_t base_idx) mutable -> void {
+                            sequential_find<policy_type>(base_idx, it,
+                                part_size, tok, val, HPX_FORWARD(Proj, proj));
+                        };
+                    }
+                    else
+                    {
+                        return find_iteration<policy_type, T,
+                            std::decay_t<Proj>>{
+                            val, HPX_FORWARD(Proj, proj), tok};
+                    }
+                }();
 
                 auto f2 = [tok, first](auto&&... data) mutable -> Iter {
                     static_assert(sizeof...(data) < 2);
@@ -1505,14 +1522,14 @@ namespace hpx::parallel {
         // of a part that matches any element of [s_first, s_last) and records
         // its position in the token.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter2,
-            typename DifferenceType, typename Pred, typename Proj1,
-            typename Proj2>
+            typename Sent2, typename DifferenceType, typename Pred,
+            typename Proj1, typename Proj2>
         struct find_first_of_iteration
         {
             using execution_policy_type = ExPolicy;
 
             FwdIter2 s_first_;
-            FwdIter2 s_last_;
+            Sent2 s_last_;
             util::cancellation_token<DifferenceType> tok_;
             Pred op_;
             Proj1 proj1_;
@@ -1611,7 +1628,7 @@ namespace hpx::parallel {
                     hpx::threads::bulk_task_size(compare_size,
                         static_cast<std::size_t>(
                             hpx::parallel::detail::distance(s_first, s_last)));
-                auto f1 = find_first_of_iteration<policy_type, FwdIter2,
+                auto f1 = find_first_of_iteration<policy_type, FwdIter2, Sent2,
                     difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
                     std::decay_t<Proj2>>{s_first, s_last, tok,
                     HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
@@ -2049,9 +2066,24 @@ namespace hpx::parallel::detail {
                 task_size_of_iteration_with<void, iteration_factors::find,
                     task_size_argument_t<Iter, Proj>, T const&>(
                     hpx::parallel::detail::equal_to{}, first);
-            auto f1 = find_last_iteration<policy_type, difference_type,
-                std::decay_t<T>, std::decay_t<Proj>>{
-                val, HPX_FORWARD(Proj, proj), tok};
+            // a value that is an array stays with a lambda, which copies it
+            // (a member can't be initialized from an array)
+            auto f1 = [&] {
+                if constexpr (std::is_array_v<T>)
+                {
+                    return [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
+                               std::size_t part_size,
+                               std::size_t base_idx) mutable -> void {
+                        sequential_find_last<policy_type>(base_idx, it,
+                            part_size, tok, val, HPX_FORWARD(Proj, proj));
+                    };
+                }
+                else
+                {
+                    return find_last_iteration<policy_type, difference_type, T,
+                        std::decay_t<Proj>>{val, HPX_FORWARD(Proj, proj), tok};
+                }
+            }();
 
             auto f2 = [tok, first, last](auto&&... data) mutable -> Iter {
                 static_assert(sizeof...(data) < 2);
