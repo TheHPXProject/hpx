@@ -32,12 +32,12 @@ namespace hpx::parallel::detail {
     // the combination up to and including its element, exclusive the one
     // before it.
     //
-    // Whole packs (of Packs, see traits::datapar_packs), then the remaining elements one by one as packs
-    // of one lane (as the datapar loops call the functions). conv is applied
-    // to each pack (or element) before it is combined. With ByElement, conv
-    // is called with each element instead (for conversions that don't take
-    // packs): a block of elements at a time is converted into dest, and the
-    // block is then scanned in place. (Lanes written one at a time and loaded
+    // Whole packs (of Packs, see traits::datapar_packs), then the remaining
+    // elements one by one as packs of one lane (as the datapar loops call the
+    // functions). conv is applied to each pack (or element) before it is
+    // combined. With ByElement, conv is called with each element instead (for
+    // conversions that don't take packs): a block of elements at a time is
+    // converted into dest, and the block is then scanned in place. (Lanes written one at a time and loaded
     // right away as a pack would wait for the stores to reach the cache; a
     // block written before it is loaded doesn't.) op is called with packs: it
     // must be associative and commutative (the lanes are combined in another
