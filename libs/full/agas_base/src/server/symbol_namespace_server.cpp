@@ -11,6 +11,8 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/timing.hpp>
@@ -24,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <regex>
 #include <string>
 #include <utility>
@@ -56,27 +59,25 @@ namespace hpx::agas::server {
         // latter case, the error is handed to the LCO, so that whoever waits
         // on it sees the failure instead of waiting forever.
         void deliver_split_gid(char const* function_name,
-            std::string const& name,
-            std::shared_ptr<naming::gid_type> const& stored_gid,
-            hpx::id_type const& lco, hpx::future<naming::gid_type>&& f)
+            std::string const& name, hpx::id_type const& lco,
+            hpx::future<naming::gid_type>&& f)
         {
             try
             {
                 naming::gid_type const new_gid = f.get();
 
-                // trigger the lco
                 set_lco_value(lco, new_gid);
 
                 LAGAS_(info).format("symbol_namespace::{1}, notify: key({2}), "
-                                    "stored_gid({3}), new_gid({4})",
-                    function_name, name, *stored_gid, new_gid);
+                                    "new_gid({3})",
+                    function_name, name, new_gid);
             }
             catch (...)
             {
                 LAGAS_(warning).format(
                     "symbol_namespace::{1}, notify: key({2}), "
-                    "splitting the credit of stored_gid({3}) failed",
-                    function_name, name, *stored_gid);
+                    "splitting the credit failed",
+                    function_name, name);
 
                 // propagate the error to the waiting side
                 set_lco_error(lco, std::current_exception());
@@ -119,12 +120,12 @@ namespace hpx::agas::server {
                 // fast path: enough credits were left, no round trip needed
                 naming::gid_type const new_gid = HPX_MOVE(split).get_value();
 
-                // trigger the lco
+                stored_gid.reset();
                 set_lco_value(lco, new_gid);
 
                 LAGAS_(info).format("symbol_namespace::{1}, notify: key({2}), "
-                                    "stored_gid({3}), new_gid({4})",
-                    function_name, name, *stored_gid, new_gid);
+                                    "new_gid({3})",
+                    function_name, name, new_gid);
                 return;
             }
 
@@ -135,8 +136,8 @@ namespace hpx::agas::server {
             // schedule a continuation in this case.
             if (f.is_ready())
             {
-                deliver_split_gid(
-                    function_name, name, stored_gid, lco, HPX_MOVE(f));
+                stored_gid.reset();
+                deliver_split_gid(function_name, name, lco, HPX_MOVE(f));
                 return;
             }
 
@@ -149,12 +150,59 @@ namespace hpx::agas::server {
             // continuation handles all errors itself.
             [[maybe_unused]] hpx::future<void> done = f.then(hpx::launch::async,
                 [function_name, name, stored_gid = HPX_MOVE(stored_gid), lco](
-                    hpx::future<naming::gid_type>&& split_f) {
-                    deliver_split_gid(function_name, name, stored_gid, lco,
-                        HPX_MOVE(split_f));
+                    hpx::future<naming::gid_type>&& split_f) mutable {
+                    stored_gid.reset();
+                    deliver_split_gid(
+                        function_name, name, lco, HPX_MOVE(split_f));
                 });
         }
+        naming::gid_type copy_gid(naming::gid_type const& gid)
+        {
+            std::lock_guard lock(gid.get_mutex());
+            return gid;
+        }
     }    // namespace
+
+    struct symbol_namespace::binding : naming::gid_type
+    {
+        explicit binding(naming::gid_type const& gid)
+          : naming::gid_type(gid)
+          , identity_(naming::detail::get_stripped_gid(gid))
+        {
+        }
+
+        ~binding()
+        {
+            if (unbound_)
+            {
+                unbound_->set_value(*this);
+            }
+        }
+
+        // Comparing a name does not require locking its mutable credits.
+        naming::gid_type const identity_;
+
+        // Only the thread removing this entry sets the promise. Its last
+        // reader delivers the credits after completing any outstanding split.
+        std::optional<hpx::promise<naming::gid_type>> unbound_;
+    };
+
+    naming::gid_type symbol_namespace::remove_binding(
+        std::unique_lock<mutex_type>& lock, gid_table_type::iterator it)
+    {
+        if (it->second.use_count() == 1)
+        {
+            auto entry = HPX_MOVE(it->second);
+            gids_.erase(it);
+            lock.unlock();
+            return copy_gid(*entry);
+        }
+
+        auto ready = it->second->unbound_.emplace().get_future();
+        gids_.erase(it);
+        lock.unlock();
+        return ready.get();
+    }
 
     void symbol_namespace::register_server_instance(
         char const* servicename, std::uint32_t locality_id, error_code& ec)
@@ -207,49 +255,35 @@ namespace hpx::agas::server {
         auto const it = gids_.find(key);
         if (auto const end = gids_.end(); it != end)
         {
-            std::int64_t const credits =
-                naming::detail::get_credit_from_gid(gid);
-            naming::gid_type raw_gid = *(it->second);
-
-            naming::detail::strip_internal_bits_from_gid(raw_gid);
-            naming::detail::strip_internal_bits_from_gid(gid);
-
-            // increase reference count
-            if (raw_gid == gid)
+            if (it->second->identity_ != gid)
             {
-                // REVIEW: do we need to add the credit of the argument to the
-                // table?
-                naming::detail::add_credit_to_gid(*(it->second), credits);
-
-                l.unlock();
-
-                LAGAS_(info).format(
-                    "symbol_namespace::bind, key({1}), gid({2}), "
-                    "old_credit({3}), new_credit({4})",
-                    key, gid,
-                    naming::detail::get_credit_from_gid(*(it->second)),
-                    naming::detail::get_credit_from_gid(*(it->second)) +
-                        credits);
-
-                return true;
-            }
-
-            if (LAGAS_ENABLED(info))
-            {
-                naming::detail::add_credit_to_gid(gid, credits);
-
                 l.unlock();
                 LAGAS_(info).format(
                     "symbol_namespace::bind, key({1}), gid({2}), "
                     "response(no_success)",
                     key, gid);
+                return false;
             }
 
-            return false;
+            // An unbind waits for this reference before handing off the
+            // credits, even if the name is rebound after the lookup.
+            auto entry = it->second;
+            l.unlock();
+
+            auto const credits = naming::detail::get_credit_from_gid(gid);
+            std::unique_lock gid_lock(entry->get_mutex());
+            auto const old_credit = naming::detail::get_credit_from_gid(*entry);
+            naming::detail::add_credit_to_gid(*entry, credits);
+            gid_lock.unlock();
+
+            LAGAS_(info).format("symbol_namespace::bind, key({1}), gid({2}), "
+                                "old_credit({3}), new_credit({4})",
+                key, gid, old_credit, old_credit + credits);
+            return true;
         }
 
         if (HPX_UNLIKELY(!util::insert_checked(
-                gids_.emplace(key, std::make_shared<naming::gid_type>(gid)))))
+                gids_.emplace(key, std::make_shared<binding>(gid)))))
         {
             l.unlock();
 
@@ -344,7 +378,7 @@ namespace hpx::agas::server {
 
         LAGAS_(info).format("symbol_namespace::resolve, key({1}), "
                             "stored_gid({2}), gid({3})",
-            key, *current_gid, gid);
+            key, copy_gid(*current_gid), gid);
 
         return gid;
     }
@@ -369,11 +403,7 @@ namespace hpx::agas::server {
             return naming::invalid_gid;
         }
 
-        naming::gid_type gid = *(it->second);
-
-        gids_.erase(it);
-
-        l.unlock();
+        naming::gid_type gid = remove_binding(l, it);
 
         LAGAS_(info).format(
             "symbol_namespace::unbind, key({1}), gid({2})", key, gid);
@@ -390,14 +420,12 @@ namespace hpx::agas::server {
 
         std::unique_lock<mutex_type> l(mutex_);
         auto const it = gids_.find(key);
-        if (it == gids_.end() || *(it->second) != expected)
+        if (it == gids_.end() || it->second->identity_ != expected)
         {
             return {false, hpx::invalid_id};
         }
 
-        naming::gid_type gid = *(it->second);
-        gids_.erase(it);
-        l.unlock();
+        naming::gid_type gid = remove_binding(l, it);
         return {true,
             hpx::id_type(gid,
                 naming::detail::has_credits(gid) ?
@@ -405,7 +433,6 @@ namespace hpx::agas::server {
                     hpx::id_type::management_type::unmanaged)};
     }
 
-    // TODO: catch exceptions
     symbol_namespace::iterate_names_return_type symbol_namespace::iterate(
         std::string const& pattern)
     {
@@ -416,40 +443,37 @@ namespace hpx::agas::server {
 
         std::map<std::string, naming::gid_type> found;
 
+        std::optional<std::regex> rx;
         if (pattern.find_first_of("*?[]") != std::string::npos)
         {
-            std::string const str_rx(util::regex_from_pattern(pattern, throws));
-            std::regex const rx(str_rx);
+            rx.emplace(util::regex_from_pattern(pattern, throws));
+        }
 
-            std::unique_lock<mutex_type> l(mutex_);
-            for (auto& gid : gids_)
+        gid_table_type entries;
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+            for (auto const& entry : gids_)
             {
-                if (!std::regex_match(gid.first, rx))
-                    continue;
-
-                // hold on to entry while map is unlocked
-                std::shared_ptr<naming::gid_type> current_gid(gid.second);
-                unlock_guard<std::unique_lock<mutex_type>> ul(l);
-
-                found[gid.first] = naming::detail::split_gid_if_needed(
-                    hpx::launch::sync, *current_gid);
+                if (rx ? std::regex_match(entry.first, *rx) :
+                         pattern.empty() || pattern == entry.first)
+                {
+                    entries.insert(entry);
+                }
             }
         }
-        else
-        {
-            std::unique_lock<mutex_type> l(mutex_);
-            for (auto& gid : gids_)
+        auto return_credits = hpx::experimental::scope_fail([&found] {
+            for (auto const& item : found)
             {
-                if (!pattern.empty() && pattern != gid.first)
-                    continue;
-
-                // hold on to entry while map is unlocked
-                std::shared_ptr<naming::gid_type> current_gid(gid.second);
-                unlock_guard<std::unique_lock<mutex_type>> ul(l);
-
-                found[gid.first] = naming::detail::split_gid_if_needed(
-                    hpx::launch::sync, *current_gid);
+                if (naming::detail::has_credits(item.second))
+                    naming::decrement_refcnt(item.second);
             }
+        });
+        for (auto& [key, entry] : entries)
+        {
+            auto& result = found[key];
+            result =
+                naming::detail::split_gid_if_needed(hpx::launch::sync, *entry);
+            entry.reset();
         }
 
         LAGAS_(info).format("symbol_namespace::iterate");

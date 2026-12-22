@@ -24,6 +24,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #endif
@@ -50,12 +51,20 @@ namespace hpx::agas::server {
         using iterate_names_return_type =
             std::map<std::string, naming::gid_type>;
 
-        using gid_table_type =
-            std::map<std::string, std::shared_ptr<naming::gid_type>>;
+    private:
+        struct binding;
+
+    public:
+        using gid_table_type = std::map<std::string, std::shared_ptr<binding>>;
 
         using on_event_data_map_type = std::multimap<std::string, hpx::id_type>;
 
     private:
+        // Detach the name, then wait for any pending split to receive its
+        // incref reply before handing the remaining credits to the caller.
+        naming::gid_type remove_binding(
+            std::unique_lock<mutex_type>& lock, gid_table_type::iterator it);
+
         mutex_type mutex_ = mutex_type("symbol_namespace");
         gid_table_type gids_;
         std::string instance_name_;
