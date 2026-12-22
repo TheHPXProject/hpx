@@ -477,7 +477,7 @@ Operational properties
 - **Best-effort.** A failed heartbeat publication attempt does not stop or
   crash the loop; it is simply retried on the next interval.
 - **Fixed interval, tied to detection timing.** The heartbeat republishes at
-  roughly a third of the failure-detection poll timeout, so that under
+  a fourth of the failure-detection poll timeout, so that under
   normal conditions several heartbeats land within any single detection
   window -- making a missed heartbeat a meaningful signal rather than noise
   from timing jitter.
@@ -579,7 +579,13 @@ taking it for a failure.
 
 How fast a failure is found depends on the failure detection's poll
 timeout: locality 0 is fenced about two poll timeouts after its last
-heartbeat. A locality that sends to locality 0 itself meanwhile (calls
+heartbeat. The poll timeout is the supervision module's failure-detection
+timeout, 60 s unless the configuration entry
+``hpx.supervision.failure_detection_timeout`` (in milliseconds) or
+:hpx:func:`hpx::supervision::set_failure_detection_timeout()
+<hpx::supervision::set_failure_detection_timeout>` sets another one (see
+:ref:`supervision_failure_detection_timeout`); set the same one on all
+localities. A locality that sends to locality 0 itself meanwhile (calls
 actions there, for instance) should also set ``hpx.enable_fault_tolerance``
 (or ``hpx::get_config().tolerate_node_faults(true)``), so that failing to
 send to locality 0 doesn't end it before supervision finds the failure.

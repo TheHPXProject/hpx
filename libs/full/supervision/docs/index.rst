@@ -32,19 +32,21 @@ Functions
 
 .. table:: `hpx::supervision` functions
 
-   ==========================================================  ===================================================================================================================
-   Function                                                    Description
-   ==========================================================  ===================================================================================================================
-   :hpx:func:`hpx::supervision::publish_event`                 :ref:`Publish a lifecycle event for a target. <supervision_publish_event>`
-   :hpx:func:`hpx::supervision::query_state`                   :ref:`Query the most recently observed lifecycle state. <supervision_query_state>`
-   :hpx:func:`hpx::supervision::register_observer`             :ref:`Register an observer for a target's lifecycle events. <supervision_register_observer>`
-   :hpx:func:`hpx::supervision::unregister_observer`           :ref:`Unregister a previously registered lifecycle observer. <supervision_unregister_observer>`
-   :hpx:func:`hpx::supervision::remove_target`                 :ref:`Clear all locally tracked state for a target. <supervision_remove_target>`
-   :hpx:func:`hpx::supervision::await_terminal`                :ref:`Wait for a target to reach a terminal lifecycle event. <supervision_await_terminal>`
-   :hpx:func:`hpx::supervision::check_admission`               :ref:`Check whether a target currently admits new dispatch. <supervision_check_admission>`
-   :hpx:func:`hpx::supervision::register_activity_observer`    :ref:`Register an observer for activity-state transitions of all targets. <supervision_register_activity_observer>`
-   :hpx:func:`hpx::supervision::unregister_activity_observer`  :ref:`Unregister a previously registered activity observer. <supervision_unregister_activity_observer>`
-   ==========================================================  ===================================================================================================================
+   ===========================================================  ===================================================================================================================
+   Function                                                     Description
+   ===========================================================  ===================================================================================================================
+   :hpx:func:`hpx::supervision::publish_event`                  :ref:`Publish a lifecycle event for a target. <supervision_publish_event>`
+   :hpx:func:`hpx::supervision::query_state`                    :ref:`Query the most recently observed lifecycle state. <supervision_query_state>`
+   :hpx:func:`hpx::supervision::register_observer`              :ref:`Register an observer for a target's lifecycle events. <supervision_register_observer>`
+   :hpx:func:`hpx::supervision::unregister_observer`            :ref:`Unregister a previously registered lifecycle observer. <supervision_unregister_observer>`
+   :hpx:func:`hpx::supervision::remove_target`                  :ref:`Clear all locally tracked state for a target. <supervision_remove_target>`
+   :hpx:func:`hpx::supervision::await_terminal`                 :ref:`Wait for a target to reach a terminal lifecycle event. <supervision_await_terminal>`
+   :hpx:func:`hpx::supervision::check_admission`                :ref:`Check whether a target currently admits new dispatch. <supervision_check_admission>`
+   :hpx:func:`hpx::supervision::get_failure_detection_timeout`  :ref:`Get this locality's failure-detection timeout. <supervision_failure_detection_timeout>`
+   :hpx:func:`hpx::supervision::set_failure_detection_timeout`  :ref:`Set this locality's failure-detection timeout. <supervision_failure_detection_timeout>`
+   :hpx:func:`hpx::supervision::register_activity_observer`     :ref:`Register an observer for activity-state transitions of all targets. <supervision_register_activity_observer>`
+   :hpx:func:`hpx::supervision::unregister_activity_observer`   :ref:`Unregister a previously registered activity observer. <supervision_unregister_activity_observer>`
+   ===========================================================  ===================================================================================================================
 
 .. _supervision_publish_event:
 
@@ -191,15 +193,55 @@ Waiting for terminal events
     with that state. Waits are scoped to a single epoch: if ``target``'s
     epoch advances past ``epoch`` before a terminal event occurs, any
     outstanding waiter for the stale epoch is invalidated. A waiter that
-    reaches neither of these outcomes is bounded by ``timeout`` (or a
-    built-in default if ``timeout`` is left at its sentinel value
-    ``std::chrono::steady_clock::duration::max()``), after which it is
+    reaches neither of these outcomes is bounded by ``timeout`` (or, if
+    ``timeout`` is left at its sentinel value
+    ``std::chrono::steady_clock::duration::max()``, by the failure-detection
+    timeout of the locality the waiter is registered on, see
+    :ref:`supervision_failure_detection_timeout`), after which it is
     swept and invalidated. Waiters still pending when the runtime starts
     shutting down are invalidated with ``hpx::error::invalid_status`` as a
     pre-shutdown step, while the runtime is still active, and any later call
     that would have to wait is rejected the same way. Dispatch is routed
     locally when ``target``'s supervision manager lives on the calling
     locality, and remotely (via a registered distributed action) otherwise.
+
+.. _supervision_failure_detection_timeout:
+
+The failure-detection timeout
+-----------------------------
+
+.. cpp:var:: constexpr std::chrono::milliseconds hpx::supervision::default_failure_detection_timeout
+.. cpp:function:: std::chrono::milliseconds hpx::supervision::get_failure_detection_timeout() noexcept
+.. cpp:function:: void hpx::supervision::set_failure_detection_timeout(std::chrono::milliseconds timeout) noexcept
+
+    The failure-detection timeout sets supervision's timing on a locality:
+    how long failure detection waits for a sign of life of a peer before it
+    suspects it (a peer is fenced about two timeouts after its last
+    heartbeat), how often the locality sends its own heartbeat (a fourth of
+    the timeout), and how long :hpx:func:`await_terminal()
+    <hpx::supervision::await_terminal>` waits if no timeout is given.
+
+    It is read from the configuration entry
+    ``hpx.supervision.failure_detection_timeout`` (in milliseconds, 60000 by
+    default, or the environment variable
+    ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT``) when it is first needed,
+    unless ``set_failure_detection_timeout()`` has set it before. Set it on
+    the command line of all localities, for instance
+    ``--hpx:ini=hpx.supervision.failure_detection_timeout=120000``: each
+    locality judges its peers by its own timeout, but sends heartbeats at the
+    rate its own timeout sets. ``set_failure_detection_timeout()`` changes it
+    on the calling locality only; call it before
+    :hpx:func:`hpx::supervision::init()` so that the heartbeat uses it from
+    the start. A timeout that isn't positive is ignored.
+
+    An application whose calls to supervised localities may take long (a
+    long computation, for instance) waits for their results with a timeout
+    that is clearly longer than the time failure detection needs (about two
+    failure-detection timeouts), so that a lost locality is found by failure
+    detection first, and the application's timeout only catches what failure
+    detection can't. Long computations on HPX threads should yield from time
+    to time (``hpx::this_thread::yield()``), so that the heartbeat finds a
+    worker thread to run on, and a busy locality isn't taken for a lost one.
 
 .. _supervision_check_admission:
 

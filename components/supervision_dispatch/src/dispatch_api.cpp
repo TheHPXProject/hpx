@@ -47,17 +47,14 @@
 
 namespace {
 
-    // Defaults to hpx::supervision::default_discovery_timeout; overridable only
-    // for tests, via testing::set_failure_detection_poll_timeout_for_testing.
-    // Relaxed atomic is sufficient: this is a coarse test knob, not something
-    // failure_detection_loop() needs strict ordering against other state for.
-    std::atomic<std::int64_t> failure_detection_poll_timeout_ms{
-        hpx::supervision::default_discovery_timeout.count()};
-
+    // This locality's failure-detection timeout: set by the configuration
+    // (hpx.supervision.failure_detection_timeout) or by
+    // hpx::supervision::set_failure_detection_timeout, see
+    // hpx::supervision::get_failure_detection_timeout. Read anew by each
+    // sweep and heartbeat, so a changed timeout applies from the next one.
     std::chrono::milliseconds current_failure_detection_poll_timeout()
     {
-        return std::chrono::milliseconds(
-            failure_detection_poll_timeout_ms.load(std::memory_order_relaxed));
+        return hpx::supervision::get_failure_detection_timeout();
     }
 
     // Interval must stay comfortably below the detector's poll_timeout so a
@@ -1846,11 +1843,9 @@ namespace hpx::supervision {
         void set_failure_detection_poll_timeout_for_testing(
             hpx::chrono::steady_duration const& timeout)
         {
-            auto const timeout_ms =
+            hpx::supervision::set_failure_detection_timeout(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
-                    timeout.value());
-            failure_detection_poll_timeout_ms.store(
-                timeout_ms.count(), std::memory_order_relaxed);
+                    timeout.value()));
         }
 
         void suspend_heartbeat_for_testing()

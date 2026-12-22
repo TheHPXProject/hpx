@@ -57,14 +57,6 @@ namespace {
         return register_observer_snapshot_hook;
     }
 
-    // Default deadline (relative to registration time) given to
-    // await_terminal() waiters, bounding how long an abandoned waiter (dropped
-    // future, or target that never publishes another event) can remain in
-    // waiters_ before sweep_expired_waiters() erases it. Used whenever
-    // await_terminal() is called with its `timeout` parameter left at its
-    // sentinel value (see supervision_manager::await_terminal).
-    constexpr std::int64_t default_await_terminal_timeout_ms = 60000;
-
     // Completes await_terminal() waiters on a new thread. This may run
     // continuations inline, which may block: that must not hold up the thread
     // that publishes an event.
@@ -2274,11 +2266,15 @@ namespace hpx::supervision::server {
         }
 
         // std::chrono::steady_clock::duration::max() (the default) defers to
-        // the live default_await_terminal_timeout_ms; any other value overrides
-        // the deadline for this call only.
+        // this locality's failure-detection timeout, which also bounds how
+        // long an abandoned waiter (dropped future, or target that never
+        // publishes another event) can remain in waiters_ before
+        // sweep_expired_waiters() erases it; any other value overrides the
+        // deadline for this call only.
         auto const effective_timeout =
             (timeout == (std::chrono::steady_clock::duration::max) ()) ?
-            std::chrono::milliseconds(default_await_terminal_timeout_ms) :
+            std::chrono::steady_clock::duration(
+                hpx::supervision::get_failure_detection_timeout()) :
             timeout;
         auto const now = std::chrono::steady_clock::now();
         constexpr auto no_deadline =

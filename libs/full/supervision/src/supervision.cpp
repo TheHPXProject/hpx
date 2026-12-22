@@ -9,6 +9,8 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 
 #include <hpx/supervision/server/activity_agent.hpp>
@@ -21,9 +23,12 @@
 
 using hpx::supervision::server::supervision_manager;
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <optional>
+#include <string>
 
 HPX_DEFINE_COMPONENT_NAME(supervision_manager, hpx_supervision_manager)
 HPX_DEFINE_GET_COMPONENT_TYPE_STATIC(supervision_manager,
@@ -691,6 +696,64 @@ namespace hpx::supervision {
             .await_terminal(target, epoch,
                 timeout.value_or((std::chrono::steady_clock::duration::max) ()))
             .get(ec);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    namespace {
+
+        // This locality's failure-detection timeout in milliseconds, or 0 as
+        // long as it hasn't been read from the configuration or set. Only the
+        // value itself is shared, it orders nothing else: relaxed suffices.
+        std::atomic<std::int64_t> failure_detection_timeout_ms{0};
+
+        // The timeout the configuration sets, or the default
+        std::int64_t configured_failure_detection_timeout() noexcept
+        {
+            std::int64_t const dflt = default_failure_detection_timeout.count();
+            try
+            {
+                std::int64_t const ms = hpx::util::from_string<std::int64_t>(
+                    hpx::get_config_entry(
+                        "hpx.supervision.failure_detection_timeout",
+                        std::to_string(dflt)),
+                    dflt);
+                return ms > 0 ? ms : dflt;
+            }
+            catch (...)
+            {
+                // no runtime configuration (yet), or none that can be read
+                return dflt;
+            }
+        }
+    }    // namespace
+
+    std::chrono::milliseconds get_failure_detection_timeout() noexcept
+    {
+        std::int64_t ms =
+            failure_detection_timeout_ms.load(std::memory_order_relaxed);
+        if (ms == 0)
+        {
+            // Keep a timeout set meanwhile: the configuration is only the
+            // starting value.
+            std::int64_t expected = 0;
+            ms = configured_failure_detection_timeout();
+            if (!failure_detection_timeout_ms.compare_exchange_strong(
+                    expected, ms, std::memory_order_relaxed))
+            {
+                ms = expected;
+            }
+        }
+        return std::chrono::milliseconds(ms);
+    }
+
+    void set_failure_detection_timeout(
+        std::chrono::milliseconds const timeout) noexcept
+    {
+        if (timeout.count() > 0)
+        {
+            failure_detection_timeout_ms.store(
+                timeout.count(), std::memory_order_relaxed);
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

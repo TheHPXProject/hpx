@@ -1029,6 +1029,43 @@ namespace hpx::supervision {
     HPX_CXX_EXPORT HPX_EXPORT dispatch_outcome check_admission(
         hpx::id_type const& target, std::uint64_t epoch = 0);
 
+    /// The failure-detection timeout used if the configuration doesn't set
+    /// one (see \a get_failure_detection_timeout()).
+    HPX_CXX_EXPORT inline constexpr std::chrono::milliseconds
+        default_failure_detection_timeout{60000};
+
+    /// \brief Returns this locality's failure-detection timeout.
+    ///
+    /// The failure-detection timeout sets supervision's timing on this
+    /// locality: how long failure detection waits for a sign of life of a
+    /// peer before it suspects it (a peer is fenced about two timeouts after
+    /// its last heartbeat), how often this locality sends its own heartbeat
+    /// (a fourth of it), and how long \a await_terminal() waits if no timeout
+    /// is given.
+    ///
+    /// It is read from the configuration entry
+    /// \c hpx.supervision.failure_detection_timeout (in milliseconds; set it,
+    /// for instance, with \c --hpx:ini) when it is first needed, unless \a
+    /// set_failure_detection_timeout() has set it before. Without a valid
+    /// entry it is \a default_failure_detection_timeout.
+    ///
+    /// \note All localities should use the same timeout: each one judges its
+    ///       peers by its own timeout, but sends heartbeats at the rate its own
+    ///       timeout sets.
+    HPX_CXX_EXPORT HPX_EXPORT std::chrono::milliseconds
+    get_failure_detection_timeout() noexcept;
+
+    /// \brief Sets this locality's failure-detection timeout (see \a
+    ///        get_failure_detection_timeout()).
+    ///
+    /// Takes effect for waits and detection rounds that start afterwards. Set
+    /// it before \a hpx::supervision::init() is called, so that the heartbeat
+    /// uses it from the start. A timeout that isn't positive is ignored.
+    ///
+    /// \param timeout The new timeout.
+    HPX_CXX_EXPORT HPX_EXPORT void set_failure_detection_timeout(
+        std::chrono::milliseconds timeout) noexcept;
+
     /// \brief The activity state of a supervised target, as tracked by
     ///        \a register_activity_observer().
     ///
