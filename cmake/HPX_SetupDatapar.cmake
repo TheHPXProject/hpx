@@ -244,7 +244,7 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "v0.1.0"
+    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "v0.1.1"
     CATEGORY "Build Targets"
     ADVANCED
   )
