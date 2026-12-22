@@ -320,7 +320,12 @@ namespace datapar_benchmark {
     ///   policy;
     /// - std::size_t threads(): the number of cores, for the CSV.
     ///
-    /// and may replace the defaults here.
+    /// and may replace the defaults here. Function objects of its own
+    /// (functions()) are used by std as well. The calls of a point run on the
+    /// same containers again and again, so a function that for_each applies
+    /// in place has to leave the generated values as they are when applied
+    /// once more (as the default does), or the result depends on the number
+    /// of calls.
     struct target_base
     {
         // the groups of algorithms that can run on the target
@@ -816,14 +821,13 @@ namespace datapar_benchmark {
     }
 
     // The standard library's algorithms; unsupported where there is none here.
-    template <typename T>
-    outcome call_std(
-        std::string const& algorithm, inputs<std::vector<T>, T>& in)
+    template <typename T, typename Functions>
+    outcome call_std(std::string const& algorithm,
+        inputs<std::vector<T>, T>& in, Functions const& f)
     {
         auto const first = in.a.begin();
         auto const last = in.a.end();
         auto const pos = [&](auto it) { return std::distance(first, it); };
-        default_functions<T> const f;
 
         if (algorithm == "equal")
             return std::equal(first, last, in.b.begin(), in.b.end()) ? 1 : 0;
@@ -1068,7 +1072,10 @@ namespace datapar_benchmark {
                         {
                             if (policy == "std")
                             {
-                                timed([&] { return call_std(algorithm, in); });
+                                timed([&] {
+                                    return call_std(algorithm, in,
+                                        target.template functions<T>());
+                                });
                             }
                             else if (policy == "libc")
                             {
