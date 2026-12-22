@@ -131,6 +131,15 @@ namespace hpx::parcelset {
             virtual impl_base* clone() const = 0;
             virtual impl_base* move() = 0;
 
+            // Whether this is the endpoint of a parcelport that isn't active
+            // in this process (inactive_impl): it has the name of its type,
+            // but none of the parcelport's types, so get<Impl>() must not be
+            // used on it, whatever its name.
+            virtual bool inactive() const noexcept
+            {
+                return false;
+            }
+
             // Compares the types of two localities by their names. Their
             // addresses can differ although the names are the same: a
             // module that instantiates get<Impl>() (e.g. a program that
@@ -253,16 +262,29 @@ namespace hpx::parcelset {
 
             bool equal(impl_base const& rhs) const override
             {
-                if (!same_type(type(), rhs.type()))
+                // this is a typed endpoint; an inactive one compares in
+                // inactive_impl
+                if (rhs.inactive() || !same_type(type(), rhs.type()))
                     return false;
                 return impl_ == rhs.get<Impl>();
             }
 
+            // Ordered by the names of the types (see same_type()), then the
+            // endpoint of an active parcelport before an inactive one of the
+            // same name (see inactive_impl::less_than()), then by the
+            // endpoints.
             bool less_than(impl_base const& rhs) const override
             {
-                // ordered by the names of the types, see same_type()
-                int const order = std::strcmp(type(), rhs.type());
-                return order < 0 || (order == 0 && impl_ < rhs.get<Impl>());
+                if (int const order = std::strcmp(type(), rhs.type());
+                    order != 0)
+                {
+                    return order < 0;
+                }
+                if (rhs.inactive())
+                {
+                    return true;
+                }
+                return impl_ < rhs.get<Impl>();
             }
 
             bool valid() const override
