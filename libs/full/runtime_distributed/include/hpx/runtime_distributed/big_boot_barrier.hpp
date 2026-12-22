@@ -68,6 +68,10 @@ namespace hpx::agas {
         // other localities: the registration has to be sent again
         bool try_again = false;
 
+        // other localities: why the root locality has refused to register
+        // this one, see refuse_registration
+        std::string refused;
+
         void spin();
 
         void register_with_root(registration_header const& hdr);
@@ -140,6 +144,15 @@ namespace hpx::agas {
 
         // Called if the root locality could not register this locality yet.
         void request_try_again();
+
+        // Tell the locality that has sent the given registration that it is
+        // refused, and why. It has been given the given id meanwhile.
+        void send_refusal(registration_header const& header,
+            std::uint32_t target_locality_id, std::string const& reason);
+
+        // Called if the root locality has refused to register this locality,
+        // which stops then (see register_with_root).
+        void refuse_registration(std::string const& reason);
 
         void wait_bootstrap();
 

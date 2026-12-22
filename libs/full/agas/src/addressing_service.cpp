@@ -167,7 +167,8 @@ namespace hpx::agas {
     {
         component_ns_.reset(new detail::bootstrap_component_namespace);
         locality_ns_.reset(new detail::bootstrap_locality_namespace(
-            static_cast<server::primary_namespace*>(primary_ns_.ptr())));
+            static_cast<server::primary_namespace*>(primary_ns_.ptr()),
+            &symbol_ns_.get_service()));
 
         constexpr naming::gid_type here =
             naming::get_gid_from_locality_id(agas::booststrap_prefix);
@@ -185,6 +186,18 @@ namespace hpx::agas {
         if (is_console())
         {
             register_name("/0/locality#console", here);
+        }
+
+        // The explicit name of this locality, if it was given one: the other
+        // localities get theirs when they register (see register_worker)
+        if (std::string const name = rtcfg.get_entry("hpx.locality_name", "");
+            !name.empty() && !assign_locality_name(here, name))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::launch_bootstrap",
+                "the name '{}' (hpx.locality_name) can't be given to the root "
+                "locality, it is taken already",
+                name);
         }
     }
 
@@ -258,6 +271,51 @@ namespace hpx::agas {
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_locality");
             return false;
         }
+    }
+
+    bool addressing_service::assign_locality_name(
+        naming::gid_type const& locality, std::string const& name)
+    {
+        server::locality_namespace* const service = locality_ns_->get_service();
+        if (service == nullptr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "addressing_service::assign_locality_name",
+                "a locality can be given a name on the root locality only");
+        }
+        return service->assign_name(locality, name);
+    }
+
+    void addressing_service::release_locality_name(
+        std::uint32_t const locality_id) noexcept
+    {
+        naming::gid_type const locality =
+            naming::get_gid_from_locality_id(locality_id);
+        try
+        {
+            if (server::locality_namespace* const service =
+                    locality_ns_->get_service())
+            {
+                service->release_name(locality);
+                return;
+            }
+
+            // This runs where the loss is noticed, which may not be an HPX
+            // thread: the root locality is told, without waiting for it.
+            hpx::post(server::locality_namespace::release_name_action(),
+                locality_ns_->gid(), locality);
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+            // The root locality may be gone itself, the name goes with it.
+        }
+    }
+
+    std::string addressing_service::get_locality_name(
+        naming::gid_type const& locality)
+    {
+        return locality_ns_->get_name(locality);
     }
 
     bool addressing_service::is_connecting(

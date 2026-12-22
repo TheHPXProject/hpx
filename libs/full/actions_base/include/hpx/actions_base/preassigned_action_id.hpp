@@ -64,6 +64,8 @@ namespace hpx::actions {
         locality_namespace_get_num_threads_action_id,
         locality_namespace_get_num_overall_threads_action_id,
         locality_namespace_statistics_counter_action_id,
+        locality_namespace_release_name_action_id,
+        locality_namespace_get_name_action_id,
         output_stream_write_async_action_id,
         output_stream_write_sync_action_id,
         performance_counter_get_counter_info_action_id,

@@ -153,6 +153,10 @@ namespace hpx::util {
             "expect_connecting_localities = "
             "${HPX_EXPECT_CONNECTING_LOCALITIES:0}",
 
+            // the explicit name of this locality, none by default (see
+            // hpx::find_locality)
+            "locality_name = ${HPX_LOCALITY_NAME}",
+
             // add placeholders for keys to be added by command line handling
             "os_threads = ${HPX_NUM_WORKER_THREADS:cores}",
             "cores = all",

@@ -33,6 +33,23 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       DEPENDENCIES process_component
   )
   # cmake-format: on
+
+  # Explicit names of localities: launches itself as connecting localities
+  set(tests ${tests} locality_name)
+
+  # cmake-format: off
+  set(locality_name_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 2
+      TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(locality_name_FLAGS
+      DEPENDENCIES process_component
+  )
+  # cmake-format: on
 endif()
 
 foreach(test ${tests})

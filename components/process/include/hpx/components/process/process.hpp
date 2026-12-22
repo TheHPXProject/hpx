@@ -64,7 +64,11 @@ namespace hpx::components::process {
     ///                    (`--hpx:ignore-batch-env`,
     ///                    `--hpx:ini=hpx.parcel.tcp.priority=1000`,
     ///                    `--hpx:ini=hpx.parcel.bootstrap=tcp`). Defaults to an
-    ///                    empty list.
+    ///                    empty list. The new locality is given an explicit
+    ///                    name with `--hpx:ini=hpx.locality_name=<name>` (see
+    ///                    \a hpx::find_locality): it is registered before this
+    ///                    returns, and if it is taken the locality doesn't
+    ///                    start.
     /// \param outer_env  Additional environment variable entries in
     ///                    `"NAME=value"` form (or just `"NAME"` to set an empty
     ///                    value) that are merged into (and override) the

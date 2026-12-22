@@ -28,6 +28,20 @@ repositories with additional modules that are built as a part of |hpx|, includin
 parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
 skeleton of such a module. See :ref:`external_modules`.
 
+Explicit names of localities
+============================
+
+A locality can be given an explicit name when it is started, with the
+configuration setting ``hpx.locality_name`` (e.g.
+``--hpx:ini=hpx.locality_name=model``) or the environment variable
+``HPX_LOCALITY_NAME`` (:hpx-issue:`8859`). The name is registered with AGAS on
+the root locality, as ``/0/locality#<name>``, before ``hpx_main`` runs, also for
+localities that connect later. ``hpx::find_locality(name)`` returns the id of
+the locality with the given name, and ``hpx::get_locality_name()`` returns the
+name. A name belongs to one locality at a time: a locality whose name is taken
+doesn't start. The name is free again once its locality has disconnected or is
+found lost, so that a locality replacing it can take it.
+
 Breaking changes
 ================
 
