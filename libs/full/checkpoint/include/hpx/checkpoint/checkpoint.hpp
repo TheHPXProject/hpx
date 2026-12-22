@@ -17,6 +17,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components.hpp>
@@ -191,16 +192,42 @@ namespace hpx::util {
         }
     };
 
+    namespace detail {
+
+        // Runs on the locality where the component lives, the only one where
+        // get_ptr can resolve it. Locally the caller gets the pinned instance
+        // itself; remotely the reply carries a copy of the component's state
+        // (taken while it is pinned), which is then saved like a local one.
+        HPX_CXX_EXPORT template <typename Component>
+        std::shared_ptr<Component> get_component_state(hpx::id_type const& id)
+        {
+            return hpx::get_ptr<Component>(hpx::launch::sync, id);
+        }
+
+        // Not registered explicitly, like copy_component_action: both sides
+        // instantiate it for the same component type
+        HPX_CXX_EXPORT template <typename Component>
+        struct get_component_state_action
+          : hpx::actions::action<std::shared_ptr<Component> (*)(
+                                     hpx::id_type const&),
+                &get_component_state<Component>,
+                get_component_state_action<Component>>
+        {
+        };
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     /// Customization points for the components that save_checkpoint and
     /// restore_checkpoint are given clients of.
     ///
     /// save_component_state(client) returns a future of what is written to
     /// the checkpoint for the component. By default this is a shared_ptr to
-    /// the component itself, which works only on the locality where it
-    /// lives. A component that has to be saved from anywhere returns
-    /// something else, e.g. the result of an action. It has to do so
-    /// wherever it is called, so that the checkpoint is the same.
+    /// the component, obtained on the locality where it lives: from another
+    /// locality it holds a copy of the component's state, which needs the
+    /// component to be default constructible and serializable. A component
+    /// that has to be saved differently returns something else, e.g. the
+    /// result of an action of its own. It has to do so wherever it is
+    /// called, so that the checkpoint is the same.
     ///
     /// restore_component_state(std::type_identity<Client>, state, where)
     /// creates the component from what save_component_state has returned
@@ -219,8 +246,12 @@ namespace hpx::util {
             std::shared_ptr<typename Client::server_component_type>>
         tag_fallback_invoke(save_component_state_t, Client const& c)
         {
-            return hpx::get_ptr<typename Client::server_component_type>(
-                c.get_id());
+            // get_ptr works only where the component lives, so it is called
+            // there (a local call doesn't leave this locality)
+            using action_type = detail::get_component_state_action<
+                typename Client::server_component_type>;
+            return hpx::detail::async_colocated<action_type>(
+                c.get_id(), c.get_id());
         }
     } save_component_state{};
 

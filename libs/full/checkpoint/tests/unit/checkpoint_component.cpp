@@ -1,4 +1,5 @@
 // Copyright (c) 2018 Adrian Serio
+// Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -111,6 +112,13 @@ struct data_client : hpx::components::client_base<data_client, data_server>
     }
 };
 
+// Saves the given client on the locality this runs on
+checkpoint save_there(data_client const& c)
+{
+    return save_checkpoint(c).get();
+}
+HPX_PLAIN_ACTION(save_there, save_there_action)
+
 int main()
 {
     // Test 1
@@ -162,6 +170,28 @@ int main()
     //]
 
     HPX_TEST(D.get_data().get() == E.get_data().get());
+
+    // Test 3
+    // Checkpoint a component that lives on another locality: its state is
+    // obtained there (get_ptr works only where the component lives), the
+    // checkpoint is written here
+    for (hpx::id_type const& there : hpx::find_remote_localities())
+    {
+        std::vector<int> vec4{7, 8, 9};
+        data_client F(there, std::move(vec4));
+
+        // The same checkpoint as one taken on the component's locality
+        checkpoint c_remote = save_checkpoint(F).get();
+        checkpoint c_there = hpx::async(save_there_action(), there, F).get();
+        HPX_TEST(c_remote == c_there);
+
+        // Restoring creates a new instance here, with the same state
+        data_client G;
+        restore_checkpoint(c_remote, G);
+        HPX_TEST_EQ(hpx::get_colocation_id(hpx::launch::sync, G.get_id()),
+            hpx::find_here());
+        HPX_TEST(F.get_data().get() == G.get_data().get());
+    }
 
     return hpx::util::report_errors();
 }

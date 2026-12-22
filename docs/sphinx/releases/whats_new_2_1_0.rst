@@ -44,14 +44,16 @@ those to localities other than the console, are listed in the checkpoint;
 makes them refer to each other as before. A storage can be migrated itself,
 with the components stored in it.
 
-A storage can be saved from any locality. Components customize what
-``hpx::util::save_checkpoint`` and ``hpx::util::restore_checkpoint`` write for
-their clients with the customization points
-``hpx::util::save_component_state`` and
+``hpx::util::save_checkpoint`` saves the component of a client from any
+locality: its state is taken on the locality where it lives (``get_ptr`` works
+only there) and sent back if that's another one, which needs the component to
+be default constructible and serializable. Components customize what
+``save_checkpoint`` and ``hpx::util::restore_checkpoint`` write for their
+clients with the customization points ``hpx::util::save_component_state`` and
 ``hpx::util::restore_component_state``; ``component_storage`` uses an action
-there. ``save_checkpoint`` now fails if the state of a client's component
-can't be taken, e.g. because the component isn't local and doesn't customize
-this, instead of writing the error to the checkpoint.
+of its own there, so a storage is saved from any locality as well.
+``save_checkpoint`` now fails if the state of a client's component can't be
+taken, instead of writing the error to the checkpoint.
 
 Breaking changes
 ================
