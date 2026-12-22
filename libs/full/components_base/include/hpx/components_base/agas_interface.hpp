@@ -21,6 +21,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -61,6 +62,14 @@ namespace hpx::agas {
 
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<hpx::id_type> unregister_name(
         std::string const& name);
+
+    /// Remove \p name only if it is still bound to \p expected.
+    /// The comparison uses the GID's identity, ignoring credit bits. The
+    /// comparison and removal are one atomic symbol-namespace operation.
+    /// Returns true when the binding was removed and false when it was absent
+    /// or bound to a different GID.
+    HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> unregister_name(
+        std::string const& name, hpx::id_type const& expected);
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type resolve_name(
@@ -123,8 +132,12 @@ namespace hpx::agas {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    HPX_CXX_EXPORT HPX_EXPORT parcelset::endpoints_type const& resolve_locality(
-        naming::gid_type const& gid, error_code& ec = throws);
+    /// Return the endpoints of the given locality, or nullptr if it can't be
+    /// resolved (the error is reported through \a ec). The endpoints are
+    /// shared with the AGAS cache, whose entry may be erased concurrently
+    /// once the locality disconnects: the returned pointer keeps them alive.
+    HPX_CXX_EXPORT HPX_EXPORT std::shared_ptr<parcelset::endpoints_type const>
+    resolve_locality(naming::gid_type const& gid, error_code& ec = throws);
 
     HPX_CXX_EXPORT HPX_EXPORT void remove_resolved_locality(
         naming::gid_type const& gid);
@@ -298,10 +311,32 @@ namespace hpx::agas {
 
     HPX_CXX_EXPORT HPX_EXPORT bool end_migration(hpx::id_type const& id);
 
+    /// Commit the migration of the given object: rebind its id to the new
+    /// address \a addr (on the locality addr.locality_) and end the
+    /// migration, atomically, on the locality managing the id. Returns false
+    /// and leaves the binding as it is if the id is not being migrated
+    /// anymore (e.g. because the locality the migration was started from was
+    /// considered lost meanwhile), if the locality given by the address is
+    /// known to be lost, or if AGAS refuses to bind the address (e.g. an
+    /// invalid component type). The migration is still in progress in the
+    /// latter two cases, the caller ends it. Throws hpx::error::bad_parameter
+    /// if \a id is invalid or if \a addr is (e.g. it names no locality), as
+    /// the other AGAS functions do for invalid arguments.
+    HPX_CXX_EXPORT HPX_EXPORT bool end_migration(
+        hpx::id_type const& id, naming::address const& addr);
+
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<void> mark_as_migrated(
         naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating);
+
+    /// Mark the given object as migrated away from this locality, but only if
+    /// \a lva is the address of its current instance here, and if \a f returns
+    /// true. The function \a f is called while the migration state is locked, it
+    /// must not suspend. It isn't called if the object has another instance here
+    /// (or none): that one stays usable. Returns whether the object was marked.
+    HPX_CXX_EXPORT HPX_EXPORT bool mark_as_migrated(naming::gid_type const& gid,
+        naming::address_type lva, hpx::move_only_function<bool()>&& f);
 
     HPX_CXX_EXPORT HPX_EXPORT std::pair<bool, components::pinned_ptr>
     was_object_migrated(naming::gid_type const& gid,

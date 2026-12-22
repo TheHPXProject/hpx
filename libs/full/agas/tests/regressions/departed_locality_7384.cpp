@@ -210,10 +210,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // locality departs.
     {
         hpx::error_code ec;
-        auto const& endpoints =
+        auto const endpoints =
             hpx::naming::get_agas_client().resolve_locality(departed_gid, ec);
         HPX_TEST(!ec);
-        HPX_TEST(!endpoints.empty());
+        HPX_TEST(endpoints && !endpoints->empty());
     }
 
     // let the launched locality proceed to its graceful hpx::disconnect and
@@ -262,10 +262,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
         ec = hpx::error_code();
         try
         {
-            auto const& endpoints =
+            auto const endpoints =
                 hpx::naming::get_agas_client().resolve_locality(
                     departed_gid, ec);
-            if (ec || endpoints.empty())
+            if (ec || !endpoints || endpoints->empty())
             {
                 resolution_failed = true;
                 break;

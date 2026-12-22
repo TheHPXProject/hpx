@@ -17,6 +17,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -342,9 +343,8 @@ namespace hpx::components {
         {
             static char const* get() noexcept
             {
-                using qualified = hpx::serialization::detail::qualified_name_of<
-                    typename Component::type_holder>;
-                return qualified::value.data;
+                return hpx::util::qualified_name_of<
+                    typename Component::type_holder>::get();
             }
         };
 
