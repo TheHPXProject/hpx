@@ -10,6 +10,7 @@ set(tests
     supervision_await_terminal_shutdown
     supervision_check_activity
     supervision_check_admission
+    supervision_failure_detection_timeout
     supervision_observer_disconnected
     supervision_reentrant_callbacks
     supervision_remove_target
@@ -22,6 +23,14 @@ set(supervision_await_terminal_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_await_terminal_shutdown_PARAMETERS THREADS_PER_LOCALITY 4)
 set(supervision_check_activity_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_check_admission_PARAMETERS THREADS_PER_LOCALITY 4)
+
+# the timeout the test expects on every locality (configured_timeout in the
+# test)
+set(supervision_failure_detection_timeout_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4321
+)
+
 set(supervision_observer_disconnected_PARAMETERS LOCALITIES 2
                                                  THREADS_PER_LOCALITY 4
 )
