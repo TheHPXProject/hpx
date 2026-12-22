@@ -9,9 +9,9 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EMULATION)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_RVV)
 
-// std::experimental::simd and the emulation build the shifts with
+// std::experimental::simd, the emulation and RVV build the shifts with
 // vector_pack_generate
 #include <hpx/execution/traits/detail/vector_pack_scan_shifts.hpp>
 

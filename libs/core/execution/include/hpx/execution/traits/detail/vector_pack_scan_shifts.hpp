@@ -14,8 +14,8 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_DATAPAR) && !defined(__CUDACC__) &&                       \
-    !defined(HPX_HAVE_DATAPAR_EVE) && !defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR) && !defined(HPX_HAVE_DATAPAR_EVE) &&             \
+    !defined(HPX_HAVE_DATAPAR_SVE)
 
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 #include <hpx/execution/traits/vector_pack_get_set.hpp>

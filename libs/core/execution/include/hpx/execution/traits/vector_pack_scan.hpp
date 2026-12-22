@@ -22,10 +22,10 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 
-#if !defined(__CUDACC__)
+// (CUDA: the emulation, see datapar_backend_cuda.hpp)
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_scan.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_scan.hpp>
 #include <hpx/execution/traits/detail/std_simd/vector_pack_scan.hpp>
-#endif
 
 #endif

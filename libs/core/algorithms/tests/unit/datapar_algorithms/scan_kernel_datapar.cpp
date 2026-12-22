@@ -443,8 +443,37 @@ void test_type(Op op, Conv conv = Conv{})
     test_large<par_simd_policy const&, T>(par_simd, op, conv);
 }
 
+// a generic conversion whose body doesn't compile for packs: the policies
+// that may not call it with packs never ask whether it takes them
+inline constexpr auto unconstrained_add_three = [](auto x) {
+    return static_cast<int>(x) + 3;
+};
+
+static_assert(
+    detail::datapar_scan_conversion<seq_policy, std::vector<int>::iterator,
+        std::vector<int>::iterator, int, std::plus<>,
+        std::decay_t<decltype(unconstrained_add_three)>>() ==
+    (takes_kernel ? detail::datapar_scan_conversion_kind::elements :
+                    detail::datapar_scan_conversion_kind::none));
+
+void test_unconstrained_conversion()
+{
+    std::vector<int> const values = make_values<int>(1000);
+    std::vector<int> expected(values.size()), d(values.size());
+    std::transform_inclusive_scan(values.begin(), values.end(),
+        expected.begin(), std::plus<>{}, unconstrained_add_three);
+    hpx::transform_inclusive_scan(hpx::execution::seq, values.begin(),
+        values.end(), d.begin(), std::plus<>{}, unconstrained_add_three);
+    HPX_TEST(d == expected);
+    hpx::transform_inclusive_scan(hpx::execution::par, values.begin(),
+        values.end(), d.begin(), std::plus<>{}, unconstrained_add_three);
+    HPX_TEST(d == expected);
+}
+
 int hpx_main()
 {
+    test_unconstrained_conversion();
+
     test_type<std::int8_t>(std::plus<std::int8_t>{});
     test_type<std::uint16_t>(std::plus<std::uint16_t>{});
     test_type<int>(std::plus<>{});

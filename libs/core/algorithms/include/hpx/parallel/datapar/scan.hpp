@@ -290,24 +290,41 @@ namespace hpx::parallel::detail {
                             return datapar_scan_conversion_kind::packs;
                         }
                     }
-                    else if constexpr ((is_vectorpack ||
-                                           hpx::traits::is_simd_safe_v<Conv,
-                                               in_type>) &&
-                        loads_packs && std::is_invocable_r_v<V, Conv&, V> &&
-                        std::is_invocable_r_v<V1, Conv&, V1>)
+                    else
                     {
-                        return datapar_scan_conversion_kind::packs;
-                    }
-                    else if constexpr (std::is_invocable_v<Conv&,
-                                           std::iter_reference_t<InIter>>)
-                    {
-                        if constexpr (
-                            std::is_same_v<
-                                std::remove_cvref_t<std::invoke_result_t<Conv&,
-                                    std::iter_reference_t<InIter>>>,
-                                T>)
+                        // (asks whether conv takes packs only where it may be
+                        // called with them: deducing the result of a generic
+                        // function for packs can fail to compile)
+                        constexpr bool takes_packs = [] {
+                            if constexpr ((is_vectorpack ||
+                                              hpx::traits::is_simd_safe_v<Conv,
+                                                  in_type>) &&
+                                loads_packs)
+                            {
+                                return std::is_invocable_r_v<V, Conv&, V> &&
+                                    std::is_invocable_r_v<V1, Conv&, V1>;
+                            }
+                            else
+                            {
+                                return false;
+                            }
+                        }();
+
+                        if constexpr (takes_packs)
                         {
-                            return datapar_scan_conversion_kind::elements;
+                            return datapar_scan_conversion_kind::packs;
+                        }
+                        else if constexpr (std::is_invocable_v<Conv&,
+                                               std::iter_reference_t<InIter>>)
+                        {
+                            if constexpr (
+                                std::is_same_v<
+                                    std::remove_cvref_t<std::invoke_result_t<
+                                        Conv&, std::iter_reference_t<InIter>>>,
+                                    T>)
+                            {
+                                return datapar_scan_conversion_kind::elements;
+                            }
                         }
                     }
                 }
