@@ -434,24 +434,58 @@ namespace hpx::supervision::server {
     void supervision_manager::invalidate_expired_waiters(
         expired_waiters_t& expired, hpx::function<void()> const& on_completed)
     {
+        // Whatever fails here, each waiter is completed and on_completed is
+        // called for it: the caller may count the waiters as in flight until
+        // then (see callbacks_in_flight_), and shutdown waits for them.
         for (auto& [target, epoch, promise] : expired)
         {
-            auto exception = HPX_GET_EXCEPTION(hpx::error::future_cancelled,
-                "supervision_manager::invalidate_expired_waiters",
-                hpx::util::format(
-                    "await_terminal() waiter for target {} at epoch {} was "
-                    "invalidated: it timed out before the target reached a "
-                    "terminal event under that epoch or the epoch was "
-                    "superseded",
-                    target, epoch));
+            std::exception_ptr exception;
+            try
+            {
+                exception = HPX_GET_EXCEPTION(hpx::error::future_cancelled,
+                    "supervision_manager::invalidate_expired_waiters",
+                    hpx::util::format(
+                        "await_terminal() waiter for target {} at epoch {} "
+                        "was invalidated: it timed out before the target "
+                        "reached a terminal event under that epoch or the "
+                        "epoch was superseded",
+                        target, epoch));
+            }
+            catch (...)
+            {
+                // no memory for the message: the waiter gets that error
+                exception = std::current_exception();
+            }
 
-            complete_waiter(promise, [exception, on_completed](auto& p) {
-                p.set_exception(exception);
+            try
+            {
+                complete_waiter(promise, [exception, on_completed](auto& p) {
+                    p.set_exception(exception);
+                    if (on_completed)
+                    {
+                        on_completed();
+                    }
+                });
+            }
+            catch (...)
+            {
+                // The completion couldn't be made (no memory for its copy of
+                // on_completed): complete the waiter here. If its promise
+                // was moved into the completion already, its future reports
+                // a broken promise once the completion is destroyed.
+                try
+                {
+                    promise.set_exception(exception);
+                }
+                catch (...)
+                {
+                    // the promise was moved, see above
+                }
                 if (on_completed)
                 {
                     on_completed();
                 }
-            });
+            }
         }
     }
 
@@ -622,6 +656,9 @@ namespace hpx::supervision::server {
             arm_sweep_timer_locked(HPX_MOVE(l));
         }
 
+        // (the callback holds a pointer only: making an hpx::function of it
+        // doesn't allocate, and so can't fail before the waiters are
+        // completed)
         invalidate_expired_waiters(expired, [this] { callback_finished(); });
 
         callback_finished();
