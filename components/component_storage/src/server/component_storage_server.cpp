@@ -30,9 +30,9 @@ namespace hpx::components::server {
         // credits of the data, and the references to the storage are released
         // as usual: the storage lives on. The same holds if a migration fails:
         // a new instance that is discarded is marked as migrated as well (see
-        // runtime_support's discard_uncommitted_migration). One that hasn't
-        // got to on_migrated doesn't own the credits yet, the old instance
-        // goes on with them.
+        // server::detail::discard_uncommitted_migration in runtime_components).
+        // One that hasn't got to on_migrated doesn't own the credits yet, the
+        // old instance goes on with them.
         if (this->was_migrated() || !owns_credits_)
         {
             return;
