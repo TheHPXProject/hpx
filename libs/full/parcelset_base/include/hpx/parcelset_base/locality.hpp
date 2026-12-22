@@ -18,6 +18,7 @@
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
 #include <cstdint>
+#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
@@ -130,17 +131,28 @@ namespace hpx::parcelset {
             virtual impl_base* clone() const = 0;
             virtual impl_base* move() = 0;
 
+            // Compares the types of two localities by their names. Their
+            // addresses can differ although the names are the same: a
+            // module that instantiates get<Impl>() (e.g. a program that
+            // uses a parcelport's locality type) has its own copy of the
+            // string literal Impl::type() returns, and the dynamic linker
+            // may bind the library's calls to that module's instance.
+            static bool same_type(char const* lhs, char const* rhs) noexcept
+            {
+                return lhs == rhs || std::strcmp(lhs, rhs) == 0;
+            }
+
             template <typename Impl>
             Impl& get()
             {
-                HPX_ASSERT(Impl::type() == type());
+                HPX_ASSERT(same_type(Impl::type(), type()));
                 return static_cast<impl<Impl>*>(this)->impl_;
             }
 
             template <typename Impl>
             Impl const& get() const
             {
-                HPX_ASSERT(Impl::type() == type());
+                HPX_ASSERT(same_type(Impl::type(), type()));
                 return static_cast<impl<Impl> const*>(this)->impl_;
             }
         };
@@ -241,15 +253,16 @@ namespace hpx::parcelset {
 
             bool equal(impl_base const& rhs) const override
             {
-                if (type() != rhs.type())
+                if (!same_type(type(), rhs.type()))
                     return false;
                 return impl_ == rhs.get<Impl>();
             }
 
             bool less_than(impl_base const& rhs) const override
             {
-                return type() < rhs.type() ||
-                    (type() == rhs.type() && impl_ < rhs.get<Impl>());
+                // ordered by the names of the types, see same_type()
+                int const order = std::strcmp(type(), rhs.type());
+                return order < 0 || (order == 0 && impl_ < rhs.get<Impl>());
             }
 
             bool valid() const override

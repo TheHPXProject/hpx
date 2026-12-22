@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <iostream>
 #include <memory>
 
 using hpx::parcelset::policies::tcp::connection_handler;
@@ -165,10 +166,16 @@ int hpx_main()
             hpx::parcelset::policies::tcp::locality(
                 "127.0.0.1", refusing.port()));
 
+        // what is being tested, so that a test that hangs shows where
 #if defined(HPX_HAVE_IO_POOL)
+        std::cout << "connecting to refusing port " << refusing.port()
+                  << " on an I/O thread" << std::endl;
         test_refused_connect_on_io_thread(*pp, destination);
 #endif
+        std::cout << "connecting to refusing port " << refusing.port()
+                  << " on an HPX thread" << std::endl;
         test_refused_connect_on_hpx_thread(*pp, destination);
+        std::cout << "done" << std::endl;
     }
 
     return hpx::finalize();
