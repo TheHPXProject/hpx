@@ -55,22 +55,37 @@ namespace hpx::parallel::detail {
     }
 
     // Whether writing a copy of an element of type T to OutIter gives the same
-    // result as writing the element itself: the output takes values of type T
-    // or arithmetic values (an output that binds to what it is given, as one
-    // of std::reference_wrapper does, would refer to the copy).
+    // result as writing the element itself: the output assigns to objects of
+    // its value type (the container of an insert iterator, or the object the
+    // output refers to: not a proxy, which could keep the address it is
+    // given), and takes values of type T or arithmetic values (an output that
+    // binds to what it is given, as one of std::reference_wrapper does, would
+    // refer to the copy).
     HPX_CXX_CORE_EXPORT template <typename T, typename OutIter>
     constexpr bool partition_copy_output_takes_values() noexcept
     {
         using output_value =
             typename decltype(partition_copy_output_value<OutIter>())::type;
-        return std::is_same_v<std::remove_cv_t<output_value>, T> ||
-            (std::is_arithmetic_v<T> && std::is_arithmetic_v<output_value>);
+        if constexpr (requires {
+                          typename OutIter::container_type::value_type;
+                      } ||
+            std::is_same_v<std::iter_reference_t<OutIter>, output_value&>)
+        {
+            return std::is_same_v<std::remove_cv_t<output_value>, T> ||
+                (std::is_arithmetic_v<T> && std::is_arithmetic_v<output_value>);
+        }
+        else
+        {
+            return false;
+        }
     }
 
     // Whether partition_copy copies the elements of a range of Iter to OutIter1
     // and OutIter2 in blocks (see below): small elements that are contiguous
-    // and can be copied through buffers without side effects (trivially), to
-    // outputs that take their values.
+    // and can be copied through buffers without side effects (trivially, from
+    // the input's references as well: a mutable reference can select another
+    // assignment than the buffers' const ones), to outputs that take their
+    // values.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename OutIter1,
         typename OutIter2>
     constexpr bool partition_copy_in_blocks() noexcept
@@ -84,6 +99,8 @@ namespace hpx::parallel::detail {
                 std::is_trivially_copyable_v<value_type> &&
                 std::is_trivially_default_constructible_v<value_type> &&
                 std::is_trivially_copy_assignable_v<value_type> &&
+                std::is_trivially_assignable_v<value_type&,
+                    std::iter_reference_t<Iter>> &&
                 sizeof(value_type) <= 16 &&
                 partition_copy_output_takes_values<value_type, OutIter1>() &&
                 partition_copy_output_takes_values<value_type, OutIter2>();

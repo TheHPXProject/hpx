@@ -193,7 +193,7 @@ void test_call(
 
     std::vector<Out> dest_true(size, untouched<Out>);
     std::vector<Out> dest_false(size, untouched<Out>);
-    auto const verify = [&](auto const& result) {
+    auto const compare_results = [&](auto const& result) {
         HPX_TEST(result.in == values.end());
         HPX_TEST(result.out1 - dest_true.begin() ==
             expected.first - expected_true.begin());
@@ -205,14 +205,14 @@ void test_call(
 
     if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
     {
-        verify(hpx::ranges::partition_copy(policy, values.begin(), values.end(),
-            dest_true.begin(), dest_false.begin(), pred, proj)
+        compare_results(hpx::ranges::partition_copy(policy, values.begin(),
+            values.end(), dest_true.begin(), dest_false.begin(), pred, proj)
                 .get());
     }
     else
     {
-        verify(hpx::ranges::partition_copy(policy, values.begin(), values.end(),
-            dest_true.begin(), dest_false.begin(), pred, proj));
+        compare_results(hpx::ranges::partition_copy(policy, values.begin(),
+            values.end(), dest_true.begin(), dest_false.begin(), pred, proj));
     }
 }
 
@@ -308,7 +308,7 @@ void test_member_projection()
         if constexpr (hpx::is_async_execution_policy_v<
                           std::decay_t<decltype(policy)>>)
         {
-            result.wait();
+            result.get();
         }
         dest_true.resize(expected_true.size());
         dest_false.resize(expected_false.size());
@@ -380,7 +380,7 @@ void test_reference_outputs()
         if constexpr (hpx::is_async_execution_policy_v<
                           std::decay_t<decltype(policy)>>)
         {
-            result.wait();
+            result.get();
         }
         auto const same = [](ref const& r, int const* p) {
             return &r.get() == p;
@@ -391,6 +391,154 @@ void test_reference_outputs()
         HPX_TEST(std::equal(expected_false.begin(), expected_false.end(),
             dest_false.begin(),
             [&](int const* p, ref const& r) { return same(r, p); }));
+    });
+}
+
+// an output whose elements are proxies that keep the address of what is
+// assigned to them (its value type is int)
+struct address_proxy
+{
+    int const** slot;
+
+    address_proxy& operator=(int const& value)
+    {
+        *slot = &value;
+        return *this;
+    }
+
+    // (readable, the parallel versions take forward iterators)
+    operator int() const
+    {
+        return *slot != nullptr ? **slot : 0;
+    }
+};
+
+namespace std {
+
+    template <template <typename> class TQual, template <typename> class UQual>
+    struct basic_common_reference<address_proxy, int, TQual, UQual>
+    {
+        using type = int;
+    };
+
+    template <template <typename> class TQual, template <typename> class UQual>
+    struct basic_common_reference<int, address_proxy, TQual, UQual>
+    {
+        using type = int;
+    };
+}    // namespace std
+
+struct address_iterator
+{
+    using iterator_category = std::forward_iterator_tag;
+    using value_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+    using reference = address_proxy;
+
+    int const** p = nullptr;
+
+    address_proxy operator*() const
+    {
+        return address_proxy{p};
+    }
+    address_iterator& operator++()
+    {
+        ++p;
+        return *this;
+    }
+    address_iterator operator++(int)
+    {
+        address_iterator const it = *this;
+        ++p;
+        return it;
+    }
+    friend bool operator==(
+        address_iterator const& lhs, address_iterator const& rhs)
+    {
+        return lhs.p == rhs.p;
+    }
+    friend bool operator!=(
+        address_iterator const& lhs, address_iterator const& rhs)
+    {
+        return lhs.p != rhs.p;
+    }
+};
+
+// proxy outputs are given the elements of the input
+void test_proxy_outputs()
+{
+    static_assert(std::forward_iterator<address_iterator>);
+
+    std::vector<int> const values = make_values<int>(1007);
+    std::vector<int const*> addresses;
+    std::transform(values.begin(), values.end(), std::back_inserter(addresses),
+        [](int const& value) { return &value; });
+    std::vector<int const*> expected_true, expected_false;
+    std::partition_copy(addresses.begin(), addresses.end(),
+        std::back_inserter(expected_true), std::back_inserter(expected_false),
+        [](int const* p) { return *p < 3; });
+
+    with_policies([&](auto const& policy) {
+        std::vector<int const*> dest_true(values.size());
+        std::vector<int const*> dest_false(values.size());
+        auto result = hpx::partition_copy(policy, values.begin(), values.end(),
+            address_iterator{dest_true.data()},
+            address_iterator{dest_false.data()},
+            hpx::bind_back(std::less<>(), 3));
+        if constexpr (hpx::is_async_execution_policy_v<
+                          std::decay_t<decltype(policy)>>)
+        {
+            result.get();
+        }
+        HPX_TEST(std::equal(
+            expected_true.begin(), expected_true.end(), dest_true.begin()));
+        HPX_TEST(std::equal(
+            expected_false.begin(), expected_false.end(), dest_false.begin()));
+    });
+}
+
+// elements whose assignment from a mutable reference is a template: it is
+// called for each element, as in the scalar loop
+struct template_assigned
+{
+    int value;
+
+    static inline std::atomic<std::size_t> assignments{0};
+
+    template_assigned& operator=(template_assigned const&) = default;
+
+    template <typename T>
+    template_assigned& operator=(T& other)
+    {
+        value = other.value;
+        ++assignments;
+        return *this;
+    }
+};
+
+void test_assignment_template()
+{
+    static_assert(std::is_trivially_copyable_v<template_assigned>);
+
+    std::vector<int> const keys = make_values<int>(1007);
+    std::vector<template_assigned> values;
+    std::transform(keys.begin(), keys.end(), std::back_inserter(values),
+        [](int const key) { return template_assigned{key}; });
+
+    with_policies([&](auto const& policy) {
+        std::vector<template_assigned> dest_true(values.size());
+        std::vector<template_assigned> dest_false(values.size());
+        template_assigned::assignments = 0;
+        auto result = hpx::ranges::partition_copy(policy, values.begin(),
+            values.end(), dest_true.begin(), dest_false.begin(),
+            hpx::bind_back(std::less<>(), 3), &template_assigned::value);
+        if constexpr (hpx::is_async_execution_policy_v<
+                          std::decay_t<decltype(policy)>>)
+        {
+            result.get();
+        }
+        HPX_TEST_EQ(template_assigned::assignments.load(), values.size());
     });
 }
 
@@ -525,6 +673,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_rare<double>();
     test_calls();
     test_reference_outputs();
+    test_proxy_outputs();
+    test_assignment_template();
     test_list();
     test_explicit_bool();
     test_not_assignable();

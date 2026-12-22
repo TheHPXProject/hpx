@@ -1538,9 +1538,12 @@ namespace hpx::parallel {
 
                 // The parts of inputs that aren't random access carry the
                 // position of their flags along: finding it from first would
-                // walk the input from its beginning for each part.
-                constexpr bool carries_flags =
-                    !calls_twice && !std::random_access_iterator<FwdIter1>;
+                // walk the input from its beginning for each part. (By the
+                // iterator category, which std::distance goes by.)
+                constexpr bool carries_flags = !calls_twice &&
+                    !std::is_base_of_v<std::random_access_iterator_tag,
+                        typename std::iterator_traits<
+                            FwdIter1>::iterator_category>;
                 using part_iterator = std::conditional_t<carries_flags,
                     hpx::util::zip_iterator<FwdIter1, bool*>, FwdIter1>;
                 auto const input_of = [](part_iterator const& part) {
