@@ -20,6 +20,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(detail::is_eve_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t all_of(Mask msk) noexcept
     {
         return eve::all(msk);
@@ -27,6 +28,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(detail::is_eve_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t any_of(Mask msk) noexcept
     {
         return eve::any(msk);
@@ -34,6 +36,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(detail::is_eve_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t none_of(Mask msk) noexcept
     {
         return eve::none(msk);

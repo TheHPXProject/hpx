@@ -184,7 +184,7 @@ template <typename ExPolicy, typename T, typename Reduce = std::plus<>,
 constexpr bool kernel = applies<ExPolicy, T, Reduce, Convert, T const*>;
 
 ///////////////////////////////////////////////////////////////////////////////
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 inline constexpr bool takes_kernel = false;
 #else
 inline constexpr bool takes_kernel = true;
@@ -501,7 +501,7 @@ void test_calls()
         a[0] - b[0]);
     HPX_TEST(sums != differences);
 
-#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     // this backend applies the function to the lanes
     double sum = 0.0;
     for (double const x : a)

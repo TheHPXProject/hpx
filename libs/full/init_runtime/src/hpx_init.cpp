@@ -711,7 +711,13 @@ namespace hpx {
                 return rt.run(hpx::bind_front(f, vm));
 
             // Run this runtime instance without a hpx_main
-            return rt.run();
+            int const result = rt.run();
+
+            // Every process counts its failing tests (HPX_TEST, etc.)
+            // separately. Usually, hpx_main reports those, but it doesn't run
+            // here. Report the tests that failed in actions on this locality,
+            // otherwise nobody would notice them.
+            return result != 0 ? result : hpx::util::report_errors();
         }
 
         static int start(hpx::runtime& rt,

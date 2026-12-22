@@ -351,11 +351,11 @@ function(hpx_check_rvv_default result arch)
   endif()
 endfunction()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_check_rvv_compiler()
 endif()
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV") AND NOT TARGET RVV::rvv)
+if(("RVV" IN_LIST HPX_DATAPAR_BACKENDS) AND NOT TARGET RVV::rvv)
 
   if(RVV_ROOT AND NOT Rvv_ROOT)
     set(Rvv_ROOT
