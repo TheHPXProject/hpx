@@ -192,6 +192,27 @@ namespace {
         return {};
     }
 
+    // whether the error names a lost locality at all, whichever it is
+    bool names_a_locality(std::exception_ptr const& e)
+    {
+        try
+        {
+            std::rethrow_exception(e);
+        }
+        catch (hpx::exception const& he)
+        {
+            hpx::exception_info const* xi = hpx::get_exception_info(he);
+            return xi != nullptr &&
+                xi->get<hpx::parcelset::detail::lost_locality>() != nullptr;
+        }
+        catch (...)
+        {
+            // HPX makes these errors as hpx::exception only
+            HPX_TEST_MSG(false, "the error isn't an hpx::exception");
+        }
+        return false;
+    }
+
     void test_named_locality()
     {
         constexpr std::uint32_t lost_id = 3;
@@ -205,6 +226,7 @@ namespace {
 
             // it names the locality, and only that one
             HPX_TEST(is_locality_lost_error(named));
+            HPX_TEST(names_a_locality(named));
             HPX_TEST(is_locality_lost_error(named, lost_id));
             HPX_TEST(!is_locality_lost_error(named, other_id));
 
@@ -266,6 +288,7 @@ namespace {
             with_lost_locality(make_lost(hpx::throwmode::plain), lost_id));
         HPX_TEST(is_locality_lost_error(arrived));
         HPX_TEST(!is_locality_lost_error(arrived, lost_id));
+        HPX_TEST(!names_a_locality(arrived));
     }
 }    // namespace
 
