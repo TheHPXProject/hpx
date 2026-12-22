@@ -158,6 +158,14 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
+  ``std::any_cast`` does, instead of a reference into the ``any``, which
+  dangled once a temporary ``any`` was destroyed. Use
+  ``hpx::any_cast<T const&>`` to get a reference to the stored value. A new
+  overload for an rvalue ``any`` moves the value out instead of copying it.
+  Binding the result to a non-``const`` reference or casting to a move-only
+  ``T`` from a ``const`` ``any`` no longer compiles, and
+  ``auto const& x = hpx::any_cast<T>(a)`` now refers to a copy.
 
 Process launch
 ==============
