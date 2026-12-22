@@ -97,6 +97,15 @@ Breaking changes
   that is visible to their users only (not while compiling the library
   itself), which turns a second registration of these components into a
   compile time error as well.
+- A locality id is no longer given out again once its locality has left
+  (:hpx-issue:`8892`). A locality that asks for an id (``hpx.locality``, for
+  instance from ``--hpx:node``) gets it only if no locality had it before,
+  a new one otherwise, as it did already if the id was in use. A locality
+  that connects again therefore gets a new id; give it a name
+  (``hpx.locality_name``) to find it again with ``hpx::find_locality``. State
+  that is kept per locality id and released asynchronously, such as the
+  record of a lost locality or an explicit locality name, can't be taken for
+  the state of a later locality this way.
 - The ``HPX_WITH_DYNAMIC_HPX_MAIN`` CMake option has been removed
   (:hpx-issue:`8071`, :hpx-pr:`8081`). On Linux and macOS the program's entry
   point is now always redirected at link time, all other platforms keep

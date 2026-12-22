@@ -33,6 +33,32 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       DEPENDENCIES process_component
   )
   # cmake-format: on
+
+  # A locality id is not given out again once its locality has left
+  set(tests ${tests} locality_id_reuse)
+
+  add_hpx_executable(
+    locality_id_reuse_worker INTERNAL_FLAGS
+    SOURCES locality_id_reuse_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER "Tests/Unit/Modules/Full/AGAS"
+  )
+
+  # cmake-format: off
+  set(locality_id_reuse_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 1
+      TIMEOUT 300
+      --launch=$<TARGET_FILE:locality_id_reuse_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(locality_id_reuse_FLAGS
+      DEPENDENCIES process_component
+  )
+  # cmake-format: on
 endif()
 
 foreach(test ${tests})
@@ -56,5 +82,9 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   add_hpx_pseudo_dependencies(
     tests.unit.modules.agas.decref_departed_locality
     decref_departed_locality_worker
+  )
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.agas.locality_id_reuse locality_id_reuse_worker
   )
 endif()
