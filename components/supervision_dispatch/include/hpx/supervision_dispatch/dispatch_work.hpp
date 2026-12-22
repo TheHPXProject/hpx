@@ -27,6 +27,7 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -35,6 +36,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <tuple>
 #include <type_traits>
 
@@ -99,6 +101,35 @@ namespace hpx::supervision {
     /// \throws hpx::exception with hpx::error::target_fenced if the target has
     ///         latched a terminal event for \p epoch, or has moved on to a
     ///         newer epoch, in which case the wrapped action is not invoked.
+    namespace detail {
+
+        // Throws target_fenced if this locality, the target's, doesn't admit
+        // calls for epoch anymore: it latched a terminal event for it, or
+        // moved on to a newer one. This check is authoritative: it runs on
+        // the locality that owns the target's supervision_manager state.
+        template <typename Epoch>
+        void throw_if_fenced(Epoch const epoch)
+        {
+            dispatch_outcome const outcome =
+                hpx::supervision::check_admission(hpx::find_here(), epoch);
+
+            if (outcome == dispatch_outcome::rejected_fenced)
+            {
+                // Target latched a terminal event for this epoch, or moved
+                // on to a newer one, without the client's own
+                // (non-authoritative) check_admission() having seen it.
+                // Surface this as an exceptional future so callers can
+                // distinguish "fenced" dispatch failures from other errors.
+                HPX_THROW_EXCEPTION_MODE(hpx::error::target_fenced,
+                    hpx::throwmode::lightweight,
+                    "hpx::supervision::invoke_fenced_action",
+                    "target has latched a terminal event for this epoch or "
+                    "has moved on to a newer epoch; dispatch was fenced and "
+                    "the wrapped action was not invoked");
+            }
+        }
+    }    // namespace detail
+
     template <typename Action, typename IdType, typename Epoch, typename... Ts>
     hpx::traits::extract_action_t<Action>::local_result_type
     invoke_fenced_action(Action act, IdType target, Epoch const epoch, Ts... ts)
@@ -172,25 +203,9 @@ namespace hpx::supervision {
         // Authoritative re-check: runs on the same locality/thread that owns
         // the target's supervision_manager state, so there is no suspension
         // point between this check and the actual invocation below -- this is
-        // what closes the client-side/dispatch race.
-        dispatch_outcome const outcome =
-            hpx::supervision::check_admission(hpx::find_here(), epoch);
-
-        if (outcome == dispatch_outcome::rejected_fenced)
-        {
-            // Target latched a terminal event for this epoch, or moved on to a
-            // newer one, without the client's own (non-authoritative)
-            // check_admission() having seen it.
-            // Surface this as an exceptional future so callers can distinguish
-            // "fenced" dispatch failures from other errors.
-
-            HPX_THROW_EXCEPTION_MODE(hpx::error::target_fenced,
-                hpx::throwmode::lightweight,
-                "hpx::supervision::invoke_fenced_action",
-                "target has latched a terminal event for this epoch or has "
-                "moved on to a newer epoch; dispatch was fenced and the "
-                "wrapped action was not invoked");
-        }
+        // what closes the client-side/dispatch race. (A call to a pinned
+        // component checks again right before it runs, see below.)
+        detail::throw_if_fenced(epoch);
 
         if constexpr (traits::component_supports_migration<
                           component_type>::call())
@@ -203,27 +218,86 @@ namespace hpx::supervision {
                 // pinned, AGAS already reports it as migrated, so hpx::sync
                 // would send the call after it and wait for the migration,
                 // which waits for this pin to be released: a deadlock.
-                auto call_pinned = [&]() -> result_type {
-                    using remote_result_type =
-                        typename action_type::remote_result_type;
+                //
+                // The call owns the pin and the arguments. It may run on
+                // another thread (see below), and the wait for it can end
+                // before it is done: the runtime aborts suspended threads
+                // when it stops, or the waiting thread is interrupted. The
+                // component stays pinned and the arguments alive until the
+                // call has returned then.
+                auto call_pinned = [epoch, addr, pinned = HPX_MOVE(pinned),
+                                       args = hpx::make_tuple(HPX_MOVE(
+                                           ts)...)]() mutable -> result_type {
+                    // Check admission again right before the call: it may
+                    // run on another thread, or wait for a lock of the
+                    // component (see run_decorated below), after the check
+                    // above, and the target may have latched a terminal
+                    // event meanwhile.
+                    detail::throw_if_fenced(epoch);
+
+                    return hpx::invoke_fused(
+                        [&addr](auto&&... vs) -> result_type {
+                            using remote_result_type =
+                                typename action_type::remote_result_type;
+                            if constexpr (std::is_void_v<result_type>)
+                            {
+                                action_type::execute_function(addr.address_,
+                                    addr.type_,
+                                    HPX_FORWARD(decltype(vs), vs)...);
+                            }
+                            else
+                            {
+                                return traits::get_remote_result<result_type,
+                                    remote_result_type>::
+                                    call(action_type::execute_function(
+                                        addr.address_, addr.type_,
+                                        HPX_FORWARD(decltype(vs), vs)...));
+                            }
+                        },
+                        HPX_MOVE(args));
+                };
+
+                // Run the call the way the component's actions are run (see
+                // basic_action::construct_thread_function()): through the
+                // decorations of its component type, e.g. the lock of
+                // locking_hook. (migration_support's pins the component once
+                // more.) Decorations apply to a thread function: the call is
+                // wrapped in one, and its result handed out.
+                auto run_decorated =
+                    [lva = addr.address_,
+                        call = HPX_MOVE(call_pinned)]() mutable -> result_type {
+                    using decorate =
+                        traits::action_decorate_function<action_type>;
                     if constexpr (std::is_void_v<result_type>)
                     {
-                        action_type::execute_function(
-                            addr.address_, addr.type_, HPX_MOVE(ts)...);
+                        decorate::call(
+                            lva, [&call](threads::thread_restart_state) {
+                                call();
+                                return threads::thread_result_type{
+                                    threads::thread_schedule_state::terminated,
+                                    threads::invalid_thread_id};
+                            })(threads::thread_restart_state::signaled);
                     }
                     else
                     {
-                        return traits::get_remote_result<result_type,
-                            remote_result_type>::
-                            call(action_type::execute_function(
-                                addr.address_, addr.type_, HPX_MOVE(ts)...));
+                        std::optional<result_type> result;
+                        decorate::call(lva,
+                            [&call, &result](threads::thread_restart_state) {
+                                result.emplace(call());
+                                return threads::thread_result_type{
+                                    threads::thread_schedule_state::terminated,
+                                    threads::invalid_thread_id};
+                            })(threads::thread_restart_state::signaled);
+                        return HPX_MOVE(*result);
                     }
                 };
 
                 // The action may ask for a larger stack than this thread has
                 // (hpx::sync checks the same, see can_invoke_locally()): run
-                // it on a thread with that stack then, and wait for it, still
-                // holding the pin.
+                // it on a thread with that stack then, and wait for it.
+                // Running the decorated call on this thread is fine: it runs
+                // fenced_action, a plain action without decorations of its
+                // own.
                 constexpr threads::thread_stacksize stacksize =
                     traits::action_stacksize_v<action_type>;
                 std::ptrdiff_t const requested =
@@ -231,12 +305,12 @@ namespace hpx::supervision {
                 if (this_thread::get_stack_size() >= requested &&
                     this_thread::has_sufficient_stack_space(requested))
                 {
-                    return call_pinned();
+                    return run_decorated();
                 }
                 return hpx::async(
                     hpx::launch::async_policy(
                         traits::action_priority_v<action_type>, stacksize),
-                    call_pinned)
+                    HPX_MOVE(run_decorated))
                     .get();
             }
         }
