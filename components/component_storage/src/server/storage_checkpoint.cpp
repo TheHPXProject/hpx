@@ -174,11 +174,12 @@ namespace hpx::components::server {
                 for (int i = 1; /**/; ++i)
                 {
                     // Waits until the component isn't migrating. An id that
-                    // isn't bound anymore can't be followed.
-                    error_code ec(throwmode::lightweight);
+                    // isn't bound anymore can't be followed: AGAS answers it
+                    // with an empty id. An error while asking AGAS fails the
+                    // checkpoint, which would miss the component otherwise.
                     hpx::id_type const host =
-                        agas::get_colocation_id(launch::sync, id, ec);
-                    if (ec || !host)
+                        agas::get_colocation_id(launch::sync, id);
+                    if (!host)
                     {
                         result_.external.push_back(
                             {.id = naming::detail::get_stripped_gid(gid)});
