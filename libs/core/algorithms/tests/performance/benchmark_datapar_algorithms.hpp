@@ -55,9 +55,11 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -409,6 +411,13 @@ namespace datapar_benchmark {
     // the times (see check)
     constexpr std::ptrdiff_t read_later = -4;
 
+    // The result of a point whose calls gave different results
+    constexpr std::ptrdiff_t inconsistent = -2;
+
+    // The fewest elements every algorithm here works with: the values searched
+    // for (needle_size) and the checks of the results fit
+    constexpr std::size_t min_size = needle_size;
+
     // One call; returns a position or a value that tells whether the result
     // is right, read_later, or -3 where the target can't run the algorithm.
     template <bool Opaque, typename Target, typename ExPolicy, typename Mark,
@@ -425,109 +434,189 @@ namespace datapar_benchmark {
 
         if constexpr (Target::runs_search)
         {
+            // (the opaque calls only where the policy has them)
             if (algorithm == "equal")
             {
-                bool const result = opaque_ops ?
-                    hpx::equal(policy, first, last, in.b.begin(), in.b.end(),
-                        opaque_equal) :
-                    hpx::equal(policy, first, last, in.b.begin(), in.b.end());
+                bool result = false;
+                if constexpr (opaque_ops)
+                {
+                    result = hpx::equal(policy, first, last, in.b.begin(),
+                        in.b.end(), opaque_equal);
+                }
+                else
+                {
+                    result = hpx::equal(
+                        policy, first, last, in.b.begin(), in.b.end());
+                }
                 return result ? 1 : 0;
             }
             if (algorithm == "mismatch")
             {
-                auto const result = opaque_ops ?
-                    hpx::mismatch(policy, first, last, in.b.begin(), in.b.end(),
-                        opaque_equal) :
-                    hpx::mismatch(
-                        policy, first, last, in.b.begin(), in.b.end());
-                return pos(result.first);
+                if constexpr (opaque_ops)
+                {
+                    return pos(hpx::mismatch(policy, first, last, in.b.begin(),
+                        in.b.end(), opaque_equal)
+                            .first);
+                }
+                else
+                {
+                    return pos(hpx::mismatch(
+                        policy, first, last, in.b.begin(), in.b.end())
+                            .first);
+                }
             }
             if (algorithm == "find")
             {
-                return opaque_ops ?
-                    pos(hpx::find_if(policy, first, last,
-                        [two](auto const& x) { return x == two; })) :
-                    pos(hpx::find(policy, first, last, two));
+                if constexpr (opaque_ops)
+                {
+                    return pos(hpx::find_if(policy, first, last,
+                        [two](auto const& x) { return x == two; }));
+                }
+                else
+                {
+                    return pos(hpx::find(policy, first, last, two));
+                }
             }
             if (algorithm == "find_end")
             {
-                return opaque_ops ?
-                    pos(hpx::find_end(policy, first, last, in.needle.begin(),
-                        in.needle.end(), opaque_equal)) :
-                    pos(hpx::find_end(policy, first, last, in.needle.begin(),
-                        in.needle.end()));
+                if constexpr (opaque_ops)
+                {
+                    return pos(hpx::find_end(policy, first, last,
+                        in.needle.begin(), in.needle.end(), opaque_equal));
+                }
+                else
+                {
+                    return pos(hpx::find_end(policy, first, last,
+                        in.needle.begin(), in.needle.end()));
+                }
             }
             if (algorithm == "adjacent_find")
             {
-                return opaque_ops ?
-                    pos(hpx::adjacent_find(policy, first, last, opaque_equal)) :
-                    pos(hpx::adjacent_find(policy, first, last));
+                if constexpr (opaque_ops)
+                {
+                    return pos(
+                        hpx::adjacent_find(policy, first, last, opaque_equal));
+                }
+                else
+                {
+                    return pos(hpx::adjacent_find(policy, first, last));
+                }
             }
             if (algorithm == "find_first_of")
             {
-                return opaque_ops ?
-                    pos(hpx::find_first_of(policy, first, last,
-                        in.needle.begin(), in.needle.end(), opaque_equal)) :
-                    pos(hpx::find_first_of(policy, first, last,
+                if constexpr (opaque_ops)
+                {
+                    return pos(hpx::find_first_of(policy, first, last,
+                        in.needle.begin(), in.needle.end(), opaque_equal));
+                }
+                else
+                {
+                    return pos(hpx::find_first_of(policy, first, last,
                         in.needle.begin(), in.needle.end()));
+                }
             }
             if (algorithm == "search")
             {
-                return opaque_ops ?
-                    pos(hpx::search(policy, first, last, in.needle.begin(),
-                        in.needle.end(), opaque_equal)) :
-                    pos(hpx::search(policy, first, last, in.needle.begin(),
-                        in.needle.end()));
+                if constexpr (opaque_ops)
+                {
+                    return pos(hpx::search(policy, first, last,
+                        in.needle.begin(), in.needle.end(), opaque_equal));
+                }
+                else
+                {
+                    return pos(hpx::search(policy, first, last,
+                        in.needle.begin(), in.needle.end()));
+                }
             }
             if (algorithm == "search_n")
             {
-                return opaque_ops ?
-                    pos(hpx::search_n(
-                        policy, first, last, needle_size, two, opaque_equal)) :
-                    pos(hpx::search_n(policy, first, last, needle_size, two));
+                if constexpr (opaque_ops)
+                {
+                    return pos(hpx::search_n(
+                        policy, first, last, needle_size, two, opaque_equal));
+                }
+                else
+                {
+                    return pos(
+                        hpx::search_n(policy, first, last, needle_size, two));
+                }
             }
             if (algorithm == "min_element")
             {
-                return opaque_ops ?
-                    pos(hpx::min_element(policy, first, last, opaque_less)) :
-                    pos(hpx::min_element(policy, first, last));
+                if constexpr (opaque_ops)
+                {
+                    return pos(
+                        hpx::min_element(policy, first, last, opaque_less));
+                }
+                else
+                {
+                    return pos(hpx::min_element(policy, first, last));
+                }
             }
             if (algorithm == "max_element")
             {
-                return opaque_ops ?
-                    pos(hpx::max_element(policy, first, last, opaque_less)) :
-                    pos(hpx::max_element(policy, first, last));
+                if constexpr (opaque_ops)
+                {
+                    return pos(
+                        hpx::max_element(policy, first, last, opaque_less));
+                }
+                else
+                {
+                    return pos(hpx::max_element(policy, first, last));
+                }
             }
             if (algorithm == "minmax_element")
             {
-                auto const result = opaque_ops ?
-                    hpx::minmax_element(policy, first, last, opaque_less) :
-                    hpx::minmax_element(policy, first, last);
-                return pos(result.min) *
-                    static_cast<std::ptrdiff_t>(in.a.size()) +
-                    pos(result.max);
+                auto const combine = [&](auto const& result) {
+                    return pos(result.min) *
+                        static_cast<std::ptrdiff_t>(in.a.size()) +
+                        pos(result.max);
+                };
+                if constexpr (opaque_ops)
+                {
+                    return combine(
+                        hpx::minmax_element(policy, first, last, opaque_less));
+                }
+                else
+                {
+                    return combine(hpx::minmax_element(policy, first, last));
+                }
             }
             if (algorithm == "lexicographical_compare")
             {
-                bool const result = opaque_ops ?
-                    hpx::lexicographical_compare(policy, first, last,
-                        in.b.begin(), in.b.end(), opaque_less) :
-                    hpx::lexicographical_compare(
+                bool result = false;
+                if constexpr (opaque_ops)
+                {
+                    result = hpx::lexicographical_compare(policy, first, last,
+                        in.b.begin(), in.b.end(), opaque_less);
+                }
+                else
+                {
+                    result = hpx::lexicographical_compare(
                         policy, first, last, in.b.begin(), in.b.end());
+                }
                 return result ? 1 : 0;
             }
             if (algorithm == "is_heap")
             {
-                bool const result = opaque_ops ?
-                    hpx::is_heap(policy, first, last, opaque_less) :
-                    hpx::is_heap(policy, first, last);
+                bool result = false;
+                if constexpr (opaque_ops)
+                    result = hpx::is_heap(policy, first, last, opaque_less);
+                else
+                    result = hpx::is_heap(policy, first, last);
                 return result ? 1 : 0;
             }
             if (algorithm == "is_heap_until")
             {
-                return opaque_ops ?
-                    pos(hpx::is_heap_until(policy, first, last, opaque_less)) :
-                    pos(hpx::is_heap_until(policy, first, last));
+                if constexpr (opaque_ops)
+                {
+                    return pos(
+                        hpx::is_heap_until(policy, first, last, opaque_less));
+                }
+                else
+                {
+                    return pos(hpx::is_heap_until(policy, first, last));
+                }
             }
         }
         if constexpr (Target::runs_fill)
@@ -637,8 +726,17 @@ namespace datapar_benchmark {
             if (algorithm == "transform_reduce2")
             {
                 // the dot product of the input with itself
-                return static_cast<std::ptrdiff_t>(
-                    hpx::transform_reduce(policy, first, last, first, T(0)));
+                if constexpr (opaque_ops)
+                {
+                    return static_cast<std::ptrdiff_t>(hpx::transform_reduce(
+                        policy, first, last, first, T(0),
+                        opaque(std::plus<T>()), opaque(std::multiplies<T>())));
+                }
+                else
+                {
+                    return static_cast<std::ptrdiff_t>(hpx::transform_reduce(
+                        policy, first, last, first, T(0)));
+                }
             }
             if (algorithm == "count")
             {
@@ -821,9 +919,9 @@ namespace datapar_benchmark {
         int max_runs = 1000;
     };
 
-    // The median of the times of one point, after a run that isn't timed; -3
-    // as the result where f has no such function, -2 if the results of the
-    // runs differ.
+    // The median of the times of one point (at least one timed run), after a
+    // run that isn't timed; -3 as the result where f has no such function,
+    // inconsistent if the results of the runs differ.
     template <typename F>
     double time_function(F&& f, options const& opts, std::ptrdiff_t& result)
     {
@@ -833,7 +931,8 @@ namespace datapar_benchmark {
 
         std::vector<double> times;
         double total = 0.0;
-        while (static_cast<int>(times.size()) < opts.min_runs ||
+        int const min_runs = (std::max) (opts.min_runs, 1);
+        while (static_cast<int>(times.size()) < min_runs ||
             (total < opts.min_time &&
                 static_cast<int>(times.size()) < opts.max_runs))
         {
@@ -845,7 +944,7 @@ namespace datapar_benchmark {
                     hpx::chrono::high_resolution_clock::now() - start) *
                 1e-9;
             if (r != result)
-                result = -2;
+                result = inconsistent;
             times.push_back(t);
             total += t;
         }
@@ -869,15 +968,24 @@ namespace datapar_benchmark {
                     continue;
                 }
 
-                auto values = make_values<T>(algorithm, size);
+                if (size < min_size)
+                {
+                    std::cout << "# " << algorithm << ',' << type_name<T>()
+                              << ',' << size << ": too small, at least "
+                              << min_size << " elements\n";
+                    continue;
+                }
+
+                auto const values = make_values<T>(algorithm, size);
                 using container = typename Target::template container<T>;
-                inputs<container, T> in{target.make(values.a),
-                    target.make(values.b), values.needle};
                 std::ptrdiff_t expected = 0;
                 bool have_expected = false;
 
                 for (auto const& policy : policies)
                 {
+                    // every policy starts from the same data (not timed)
+                    inputs<container, T> in{target.make(values.a),
+                        target.make(values.b), values.needle};
                     std::ptrdiff_t result = 0;
                     double t = 0.0;
                     bool const known = target.with_policy(policy,
@@ -930,7 +1038,9 @@ namespace datapar_benchmark {
                     if (result == read_later)
                         result = check(target, algorithm, in, size);
 
-                    if (!have_expected)
+                    // an inconsistent point is wrong, and isn't the reference
+                    bool const consistent = result != inconsistent;
+                    if (consistent && !have_expected)
                     {
                         expected = result;
                         have_expected = true;
@@ -942,7 +1052,8 @@ namespace datapar_benchmark {
                         << algorithm << ',' << type_name<T>() << ',' << size
                         << ',' << policy << ',' << target.threads() << ',' << t
                         << ',' << (static_cast<double>(bytes) / t * 1e-9) << ','
-                        << (result == expected ? "ok" : "WRONG") << std::endl;
+                        << (consistent && result == expected ? "ok" : "WRONG")
+                        << std::endl;
                 }
             }
         }
@@ -1021,6 +1132,11 @@ namespace datapar_benchmark {
         options opts;
         int const min_exp = vm["min_exp"].as<int>();
         int const max_exp = vm["max_exp"].as<int>();
+        if (min_exp < 0 || max_exp >= std::numeric_limits<std::size_t>::digits)
+        {
+            throw std::invalid_argument(
+                "--min_exp and --max_exp: from 0 to the bits of a size");
+        }
         for (int e = min_exp; e <= max_exp; ++e)
             opts.sizes.push_back(std::size_t(1) << e);
         opts.min_time = vm["min_time"].as<double>();
