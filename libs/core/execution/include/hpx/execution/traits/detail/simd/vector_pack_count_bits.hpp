@@ -19,9 +19,9 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t count_bits(
-        datapar::experimental::simd_mask<T, Abi> mask) noexcept
+        detail::ts_simd::simd_mask<T, Abi> mask) noexcept
     {
-        return datapar::experimental::popcount(mask);
+        return detail::ts_simd::popcount(mask);
     }
 }    // namespace hpx::parallel::traits
 

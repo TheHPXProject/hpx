@@ -30,15 +30,6 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
-    // The number of lanes of the packs of datapar_min_max_element_kernel for
-    // ExPolicy: those of the policy the kernel runs with (0 for the native
-    // packs).
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr std::size_t datapar_min_max_element_lanes_v =
-        hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
-
-    ///////////////////////////////////////////////////////////////////////////
     // Whether datapar_min_max_element_kernel can call F as it does: through
     // a const reference, with projected packs of type P (an accumulator as
     // the second argument) and with projected elements of type PS.
@@ -83,16 +74,18 @@ namespace hpx::parallel::detail {
         typename Proj>
     constexpr bool datapar_min_max_element_applies() noexcept
     {
-        constexpr std::size_t lanes = datapar_min_max_element_lanes_v<ExPolicy>;
+        using packs = datapar_kernel_packs_t<ExPolicy>;
 
         // (nested, the value type is named only for contiguous iterators)
-        if constexpr (lanes != 1 && hpx::traits::is_contiguous_iterator_v<Iter>)
+        if constexpr (packs::lanes != 1 &&
+            hpx::traits::is_contiguous_iterator_v<Iter>)
         {
             using T = std::iter_value_t<Iter>;
-            if constexpr (util::detail::iterator_datapar_compatible_v<Iter>)
+            if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                              traits::policy_datapar_backend_t<ExPolicy>>)
             {
-                using V = traits::vector_pack_type_t<T, lanes>;
-                using S = traits::vector_pack_type_t<T, 1>;
+                using V = traits::datapar_pack_t<packs, T>;
+                using S = traits::datapar_pack_t<packs, T, 1>;
                 if constexpr (traits::is_vector_pack_v<V>)
                 {
                     if constexpr (datapar_order_v<F, T> !=
@@ -104,7 +97,9 @@ namespace hpx::parallel::detail {
                         return datapar_policy_takes_kernel_v<ExPolicy> &&
                             (hpx::is_vectorpack_execution_policy_v<
                                  std::decay_t<ExPolicy>> ||
-                                datapar_kernel_value_type_v<T>);
+                                datapar_kernel_value_type_v<T,
+                                    traits::policy_datapar_backend_t<
+                                        ExPolicy>>);
                     }
                     else if constexpr (hpx::is_vectorpack_execution_policy_v<
                                            std::decay_t<ExPolicy>>)
@@ -157,15 +152,17 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The positions of the smallest and the largest elements of
     // [first, first + count), as the scalar loops find them. f and the
-    // projection are called with packs of Lanes lanes (native packs for 0;
-    // single elements in packs of one lane).
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t Lanes = 0>
+    // projection are called with the packs of Packs (single elements in packs
+    // of one lane).
+    HPX_CXX_CORE_EXPORT template <typename T,
+        typename Packs = traits::datapar_packs<>>
     struct datapar_min_max_element_kernel
     {
-        static_assert(Lanes != 1, "a policy of one lane takes the scalar loop");
+        static_assert(
+            Packs::lanes != 1, "a policy of one lane takes the scalar loop");
 
-        using V = traits::vector_pack_type_t<T, Lanes>;
-        using S = traits::vector_pack_type_t<T, 1>;
+        using V = traits::datapar_pack_t<Packs, T>;
+        using S = traits::datapar_pack_t<Packs, T, 1>;
 
         static constexpr std::size_t size = traits::vector_pack_size_v<V>;
         static constexpr std::size_t block = 64 * size;
@@ -491,9 +488,9 @@ namespace hpx::parallel::detail {
     };
 
     // min_element, max_element and minmax_element with
-    // datapar_min_max_element_kernel, on a contiguous range, with packs of
-    // Lanes lanes.
-    HPX_CXX_CORE_EXPORT template <std::size_t Lanes>
+    // datapar_min_max_element_kernel, on a contiguous range, with the
+    // packs of Packs.
+    HPX_CXX_CORE_EXPORT template <typename Packs>
     struct datapar_min_max_element
     {
         template <typename Iter, typename F, typename Proj>
@@ -503,7 +500,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter>;
             auto&& comp = datapar_order_comparator_of<T>(f);
             std::size_t const pos =
-                datapar_min_max_element_kernel<T, Lanes>::first_smallest(
+                datapar_min_max_element_kernel<T, Packs>::first_smallest(
                     hpx::util::get_unwrapped(first), count, comp, proj);
             return std::next(first, static_cast<std::ptrdiff_t>(pos));
         }
@@ -515,7 +512,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter>;
             auto const comp = datapar_swapped_comparator_of<T>(f);
             std::size_t const pos =
-                datapar_min_max_element_kernel<T, Lanes>::first_smallest(
+                datapar_min_max_element_kernel<T, Packs>::first_smallest(
                     hpx::util::get_unwrapped(first), count, comp, proj);
             return std::next(first, static_cast<std::ptrdiff_t>(pos));
         }
@@ -528,7 +525,7 @@ namespace hpx::parallel::detail {
             using T = std::iter_value_t<Iter>;
             auto&& comp = datapar_order_comparator_of<T>(f);
             auto const pos =
-                datapar_min_max_element_kernel<T, Lanes>::smallest_and_largest(
+                datapar_min_max_element_kernel<T, Packs>::smallest_and_largest(
                     hpx::util::get_unwrapped(first), count, comp, proj);
             if (!pos)
             {
@@ -560,8 +557,8 @@ namespace hpx::parallel::detail {
             auto const count = static_cast<std::size_t>(
                 hpx::parallel::detail::distance(first, last));
             return datapar_min_max_element<
-                datapar_min_max_element_lanes_v<ExPolicy>>::smallest(first,
-                count, f, hpx::traits::identity_projection_for(proj));
+                datapar_kernel_packs_t<ExPolicy>>::smallest(first, count, f,
+                hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -588,8 +585,8 @@ namespace hpx::parallel::detail {
                           std::decay_t<F>, std::decay_t<Proj>>())
         {
             return datapar_min_max_element<
-                datapar_min_max_element_lanes_v<ExPolicy>>::smallest(it, count,
-                f, hpx::traits::identity_projection_for(proj));
+                datapar_kernel_packs_t<ExPolicy>>::smallest(it, count, f,
+                hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -617,8 +614,8 @@ namespace hpx::parallel::detail {
             auto const count = static_cast<std::size_t>(
                 hpx::parallel::detail::distance(first, last));
             return datapar_min_max_element<
-                datapar_min_max_element_lanes_v<ExPolicy>>::largest(first,
-                count, f, hpx::traits::identity_projection_for(proj));
+                datapar_kernel_packs_t<ExPolicy>>::largest(first, count, f,
+                hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -645,8 +642,8 @@ namespace hpx::parallel::detail {
                           std::decay_t<F>, std::decay_t<Proj>>())
         {
             return datapar_min_max_element<
-                datapar_min_max_element_lanes_v<ExPolicy>>::largest(it, count,
-                f, hpx::traits::identity_projection_for(proj));
+                datapar_kernel_packs_t<ExPolicy>>::largest(it, count, f,
+                hpx::traits::identity_projection_for(proj));
         }
         else
         {
@@ -676,9 +673,9 @@ namespace hpx::parallel::detail {
             auto const count = static_cast<std::size_t>(
                 hpx::parallel::detail::distance(first, last));
             if (auto result =
-                    datapar_min_max_element<datapar_min_max_element_lanes_v<
-                        ExPolicy>>::smallest_and_largest(first, count, f,
-                        hpx::traits::identity_projection_for(proj)))
+                    datapar_min_max_element<datapar_kernel_packs_t<ExPolicy>>::
+                        smallest_and_largest(first, count, f,
+                            hpx::traits::identity_projection_for(proj)))
             {
                 return *result;
             }
@@ -719,10 +716,9 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_min_max_element_applies<ExPolicy, FwdIter,
                           std::decay_t<F>, std::decay_t<Proj>>())
         {
-            if (auto result =
-                    datapar_min_max_element<datapar_min_max_element_lanes_v<
-                        ExPolicy>>::smallest_and_largest(it, count, f,
-                        hpx::traits::identity_projection_for(proj)))
+            if (auto result = datapar_min_max_element<
+                    datapar_kernel_packs_t<ExPolicy>>::smallest_and_largest(it,
+                    count, f, hpx::traits::identity_projection_for(proj)))
             {
                 return *result;
             }

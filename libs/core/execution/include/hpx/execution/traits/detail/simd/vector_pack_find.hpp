@@ -19,11 +19,11 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_of(
-        datapar::experimental::simd_mask<T, Abi> msk) noexcept
+        detail::ts_simd::simd_mask<T, Abi> msk) noexcept
     {
-        if (datapar::experimental::any_of(msk))
+        if (detail::ts_simd::any_of(msk))
         {
-            return datapar::experimental::find_first_set(msk);
+            return detail::ts_simd::find_first_set(msk);
         }
         return -1;
     }
@@ -32,11 +32,11 @@ namespace hpx::parallel::traits {
     // none
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_not_of(
-        datapar::experimental::simd_mask<T, Abi> const& msk) noexcept
+        detail::ts_simd::simd_mask<T, Abi> const& msk) noexcept
     {
-        if (!datapar::experimental::all_of(msk))
+        if (!detail::ts_simd::all_of(msk))
         {
-            return datapar::experimental::find_first_set(!msk);
+            return detail::ts_simd::find_first_set(!msk);
         }
         return -1;
     }
@@ -44,7 +44,7 @@ namespace hpx::parallel::traits {
     // whether the lane index of the mask is true
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE bool test_lane(
-        datapar::experimental::simd_mask<T, Abi> const& msk,
+        detail::ts_simd::simd_mask<T, Abi> const& msk,
         std::size_t index) noexcept
     {
         return msk[index];

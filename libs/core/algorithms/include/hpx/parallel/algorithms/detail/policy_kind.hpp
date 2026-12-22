@@ -30,9 +30,17 @@ namespace hpx::parallel::detail {
     // is_vectorpack, is_unsequenced and num_lanes from the members) and the
     // mappings to_simd and to_non_simd (they forward to the member functions)
     // as the policies do, but it isn't an execution policy
-    // (is_execution_policy_v is false).
+    // (is_execution_policy_v is false). With datapar, the kind also carries
+    // the backend of the policy (policy_datapar_backend_t), which the
+    // datapar overloads ask: one instantiation per backend.
+#if defined(HPX_HAVE_DATAPAR)
+    HPX_CXX_CORE_EXPORT template <bool Vectorpack, bool Unsequenced,
+        std::size_t Lanes = 0,
+        typename Backend = hpx::parallel::traits::default_datapar_backend_t>
+#else
     HPX_CXX_CORE_EXPORT template <bool Vectorpack, bool Unsequenced,
         std::size_t Lanes = 0>
+#endif
     struct policy_kind
     {
         static constexpr bool is_vectorpack = Vectorpack;
@@ -41,14 +49,18 @@ namespace hpx::parallel::detail {
 #if defined(HPX_HAVE_DATAPAR)
         static constexpr std::size_t num_lanes = Lanes;
 
+        using datapar_backend = Backend;
+
         // the vectorpack policies aren't unsequenced policies
-        static constexpr policy_kind<true, false, Lanes> to_simd() noexcept
+        static constexpr policy_kind<true, false, Lanes, Backend>
+        to_simd() noexcept
         {
             return {};
         }
 
         // a kind of a policy that isn't a vectorpack one maps to itself
-        static constexpr policy_kind<false, Unsequenced> to_non_simd() noexcept
+        static constexpr policy_kind<false, Unsequenced, 0, Backend>
+        to_non_simd() noexcept
         {
             return {};
         }
@@ -61,7 +73,8 @@ namespace hpx::parallel::detail {
     using policy_kind_t =
 #if defined(HPX_HAVE_DATAPAR)
         policy_kind<Traits::is_vectorpack, Traits::is_unsequenced,
-            Traits::num_lanes>;
+            Traits::num_lanes,
+            hpx::parallel::traits::policy_datapar_backend_t<ExPolicy>>;
 #else
         policy_kind<Traits::is_vectorpack, Traits::is_unsequenced>;
 #endif
@@ -77,7 +90,8 @@ namespace hpx::parallel::detail {
         typename Traits = hpx::execution::policy_traits<std::decay_t<ExPolicy>>>
     using policy_kind_no_unseq_t =
 #if defined(HPX_HAVE_DATAPAR)
-        policy_kind<Traits::is_vectorpack, false, Traits::num_lanes>;
+        policy_kind<Traits::is_vectorpack, false, Traits::num_lanes,
+            hpx::parallel::traits::policy_datapar_backend_t<ExPolicy>>;
 #else
         policy_kind<Traits::is_vectorpack, false>;
 #endif

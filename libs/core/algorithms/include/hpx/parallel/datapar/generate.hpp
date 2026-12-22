@@ -25,22 +25,23 @@
 
 namespace hpx::parallel::detail {
 
-    HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+    HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs>
     struct datapar_generate_helper
     {
         using iterator_type = std::decay_t<Iterator>;
         using value_type = std::iterator_traits<iterator_type>::value_type;
-        using V = hpx::parallel::traits::vector_pack_type_t<value_type, N>;
+        using V = traits::datapar_pack_t<Packs, value_type>;
 
         template <typename Iter, typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static Iter call(
             Iter first, std::size_t count, F&& f)
         {
             constexpr bool datapar_compatible =
-                util::detail::iterator_datapar_compatible_v<Iter>;
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    typename Packs::backend>;
 
             std::size_t len = count;
-            if constexpr (datapar_compatible && N != 1)
+            if constexpr (datapar_compatible && Packs::lanes != 1)
             {
                 for (/* */;
                     len != 0 && !util::detail::is_pack_aligned<V>(first); --len)
@@ -74,11 +75,10 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static Iter call(
             ExPolicy&&, Iter first, Sent last, F&& f)
         {
-            constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
 
             std::size_t count = hpx::parallel::detail::distance(first, last);
-            return datapar_generate_helper<Iter, num_lanes>::call(
+            return datapar_generate_helper<Iter, packs>::call(
                 first, count, HPX_FORWARD(F, f));
         }
     };
@@ -100,9 +100,8 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static Iter call(
             ExPolicy&&, Iter first, std::size_t count, F&& f)
         {
-            constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
-            return datapar_generate_helper<Iter, num_lanes>::call(
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
+            return datapar_generate_helper<Iter, packs>::call(
                 first, count, HPX_FORWARD(F, f));
         }
     };
