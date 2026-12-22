@@ -166,6 +166,8 @@ void test_console()
     HPX_TEST_EQ(hpx::get_locality_name(), std::string("driver"));
     HPX_TEST_EQ(found("driver"), here);
     HPX_TEST_EQ(hpx::get_locality_name(here).get(), std::string("driver"));
+    HPX_TEST_EQ(hpx::agas::get_locality_name(hpx::launch::sync, here),
+        std::string("driver"));
 
     // the console is found under its usual name as well
     HPX_TEST_EQ(found("console"), here);
@@ -193,6 +195,8 @@ std::pair<process::child, hpx::id_type> test_named_worker()
     HPX_TEST_EQ(found("worker"), id);
     HPX_TEST_EQ(worker_name_action()(id), std::string("worker"));
     HPX_TEST_EQ(hpx::get_locality_name(id).get(), std::string("worker"));
+    HPX_TEST_EQ(hpx::agas::get_locality_name(hpx::launch::sync, id),
+        std::string("worker"));
 
     // the name is taken
     auto [duplicate, duplicate_id] = launch_worker("worker", 2);
@@ -272,6 +276,9 @@ void test_unnamed_worker()
     HPX_TEST(name.size() > suffix.size() &&
         name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0);
     HPX_TEST_EQ(worker_name_action()(id), name);
+
+    // it has no explicit name
+    HPX_TEST(hpx::agas::get_locality_name(hpx::launch::sync, id).empty());
 
     dismiss(worker, id);
 }

@@ -92,6 +92,12 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().resolve_name(name, ec);
     }
 
+    std::string get_locality_name(hpx::id_type const& locality, error_code& ec)
+    {
+        return naming::get_agas_client().get_locality_name(
+            locality.get_gid(), ec);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     future<std::uint32_t> get_num_localities_async(components::component_type)
     {
@@ -626,6 +632,7 @@ namespace hpx::agas {
 
             detail::resolve_name_async = &detail::impl::resolve_name_async;
             detail::resolve_name = &detail::impl::resolve_name;
+            detail::get_locality_name = &detail::impl::get_locality_name;
 
             detail::get_num_localities_async =
                 &detail::impl::get_num_localities_async;

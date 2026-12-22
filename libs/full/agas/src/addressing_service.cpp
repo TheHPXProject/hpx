@@ -313,9 +313,22 @@ namespace hpx::agas {
     }
 
     std::string addressing_service::get_locality_name(
-        naming::gid_type const& locality)
+        naming::gid_type const& locality, error_code& ec)
     {
-        return locality_ns_->get_name(locality);
+        try
+        {
+            std::string name = locality_ns_->get_name(locality);
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return name;
+        }
+        catch (hpx::exception const& e)
+        {
+            HPX_RETHROWS_IF(ec, e, "addressing_service::get_locality_name");
+            return {};
+        }
     }
 
     bool addressing_service::is_connecting(

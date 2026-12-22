@@ -78,6 +78,22 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<hpx::id_type> resolve_name(
         std::string const& name);
 
+    /// \brief Return the explicit name of the given locality.
+    ///
+    /// The name the locality was started with (hpx.locality_name), as AGAS
+    /// knows it, also if the locality can't be reached anymore. Unlike
+    /// \a hpx::get_locality_name(hpx::id_type const&), this doesn't fall back
+    /// to the name of the locality's host.
+    ///
+    /// \param locality  The id of the locality
+    /// \param ec        [in,out] this represents the error status on exit, if
+    ///                  this is pre-initialized to \a hpx#throws the function
+    ///                  will throw on error instead.
+    ///
+    /// \returns The explicit name, an empty string if the locality has none.
+    HPX_CXX_EXPORT HPX_EXPORT std::string get_locality_name(launch::sync_policy,
+        hpx::id_type const& locality, error_code& ec = throws);
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<std::uint32_t> get_num_localities(
         naming::component_type type = naming::component_invalid);

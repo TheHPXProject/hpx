@@ -384,7 +384,8 @@ namespace hpx::agas {
 
         /// \brief Return the explicit name of the given locality, or an empty
         ///        string if it has none.
-        std::string get_locality_name(naming::gid_type const& locality);
+        std::string get_locality_name(
+            naming::gid_type const& locality, error_code& ec = throws);
 
         /// \brief Resolve a locality to its prefix.
         ///
