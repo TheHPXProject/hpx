@@ -18,6 +18,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parcelport_tcp/connection_handler.hpp>
 
+#include <asio/ip/tcp.hpp>
 #include <asio/post.hpp>
 
 #include <chrono>
@@ -38,7 +39,8 @@ HPX_PLAIN_ACTION(locality_id, locality_id_action)
 // Hold the test parcelport's only I/O thread while the only HPX worker
 // submits a parcel and runs another task. Release I/O from that task: a
 // worker that blocks during the connect cannot release it in time.
-void test_pending_send(hpx::id_type const& remote)
+void test_pending_send(hpx::id_type const& remote,
+    hpx::parcelset::locality const& destination, std::error_code expected)
 {
     using namespace std::chrono_literals;
     namespace tcp = hpx::parcelset::policies::tcp;
@@ -53,16 +55,6 @@ void test_pending_send(hpx::id_type const& remote)
     HPX_TEST(pool != nullptr);
     if (pool == nullptr)
         return;
-
-    auto const endpoints =
-        hpx::naming::get_agas_client().resolve_locality(remote.get_gid());
-    HPX_TEST(endpoints && endpoints->contains("tcp"));
-    if (!endpoints || !endpoints->contains("tcp"))
-    {
-        port.stop();
-        return;
-    }
-    auto const& destination = endpoints->at("tcp");
 
     std::promise<void> entered, release;
     auto started = entered.get_future();
@@ -87,7 +79,7 @@ void test_pending_send(hpx::id_type const& remote)
             result.set_value(ec);
         });
     hpx::async(hpx::launch::async, [&] { release.set_value(); }).get();
-    HPX_TEST(!completion.get());
+    HPX_TEST(completion.get() == expected);
     port.stop();
 }
 
@@ -97,7 +89,21 @@ int hpx_main()
     HPX_TEST_EQ(remote.size(), std::size_t(1));
     if (!remote.empty())
     {
-        test_pending_send(remote.front());
+        auto const endpoints = hpx::naming::get_agas_client().resolve_locality(
+            remote.front().get_gid());
+        HPX_TEST(endpoints && endpoints->contains("tcp"));
+        if (endpoints && endpoints->contains("tcp"))
+            test_pending_send(remote.front(), endpoints->at("tcp"), {});
+
+        ::asio::io_context io;
+        ::asio::ip::tcp::acceptor listener(
+            io, {::asio::ip::address_v4::loopback(), 0});
+        auto const closed_port = listener.local_endpoint().port();
+        listener.close();
+        hpx::parcelset::locality const unreachable(
+            hpx::parcelset::policies::tcp::locality("127.0.0.1", closed_port));
+        test_pending_send(remote.front(), unreachable,
+            hpx::make_system_error_code(hpx::error::locality_was_disconnected));
         std::uint32_t const expected =
             hpx::naming::get_locality_id_from_id(remote.front());
         HPX_TEST_EQ(
