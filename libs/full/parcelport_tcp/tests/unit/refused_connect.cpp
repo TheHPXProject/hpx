@@ -37,6 +37,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <memory>
 
 using hpx::parcelset::policies::tcp::connection_handler;
@@ -120,8 +121,18 @@ void test_refused_connect_on_io_thread(
 
     hpx::promise<connect_result> promise;
     hpx::future<connect_result> f = promise.get_future();
-    asio::post(io_pool->get_io_service(),
-        [&] { promise.set_value(connect(pp, destination)); });
+    // An exception is handed on as well: else f.get() would wait for ever,
+    // or the exception would end the I/O thread.
+    asio::post(io_pool->get_io_service(), [&] {
+        try
+        {
+            promise.set_value(connect(pp, destination));
+        }
+        catch (...)
+        {
+            promise.set_exception(std::current_exception());
+        }
+    });
 
     connect_result const result = f.get();
     HPX_TEST(!result.on_hpx_thread);
