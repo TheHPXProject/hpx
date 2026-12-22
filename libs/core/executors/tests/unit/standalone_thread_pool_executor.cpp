@@ -16,6 +16,7 @@
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/thread_pools.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
 #include <algorithm>
@@ -201,8 +202,17 @@ int main()
             hpx::threads::policies::local_priority_queue_scheduler<>;
 
         // Choose all the parameters for the thread pool and scheduler.
-        std::size_t const num_threads = (std::min) (std::size_t(4),
-            std::size_t(hpx::threads::hardware_concurrency()));
+        // affinity_data::init accepts only as many workers as there are
+        // processing units in the process mask
+        auto const& topology = hpx::threads::create_topology();
+#if defined(__APPLE__)
+        std::size_t const available_pus = topology.get_number_of_pus();
+#else
+        std::size_t const available_pus =
+            hpx::threads::count(topology.get_cpubind_mask());
+#endif
+        std::size_t const num_threads =
+            (std::min) (std::size_t(4), available_pus);
         std::size_t const max_cores = num_threads;
         hpx::threads::policies::detail::affinity_data ad{};
         ad.init(num_threads, max_cores, 0, 1, 0, "core", "balanced", true);
