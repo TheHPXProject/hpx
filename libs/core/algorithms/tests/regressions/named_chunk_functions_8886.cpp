@@ -35,8 +35,20 @@ void test_array_value(ExPolicy&& policy)
     HPX_TEST(none == v.end());
 }
 
-void function_a() {}
-void function_b() {}
+// different bodies: linkers may fold identical functions into one address
+// (MSVC /OPT:ICF), and the test needs two distinct values
+int calls_a = 0;
+int calls_b = 0;
+
+void function_a()
+{
+    ++calls_a;
+}
+
+void function_b()
+{
+    ++calls_b;
+}
 
 template <typename ExPolicy>
 void test_function_value(ExPolicy&& policy)
