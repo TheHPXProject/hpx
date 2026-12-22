@@ -76,6 +76,20 @@ namespace {
         }
     }
 
+    // The given timeout as a duration of the steady clock, saturated at its
+    // largest value: the timeout may be any positive number of milliseconds,
+    // more than that duration can hold if it counts nanoseconds.
+    std::chrono::steady_clock::duration to_steady_duration(
+        std::chrono::milliseconds const timeout) noexcept
+    {
+        constexpr auto largest =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                (std::chrono::steady_clock::duration::max) ());
+        return timeout >= largest ?
+            (std::chrono::steady_clock::duration::max) () :
+            std::chrono::steady_clock::duration(timeout);
+    }
+
     // Completes a single await_terminal() waiter on a thread of its own.
     // Setting its promise runs the continuations attached to its future
     // inline, and those may block, for instance until a call returns that
@@ -403,7 +417,7 @@ namespace hpx::supervision::server {
     // set an opaque 'broken_promise' on the attached future). Must be called
     // with mtx_ not held.
     void supervision_manager::invalidate_expired_waiters(
-        expired_waiters_t& expired)
+        expired_waiters_t& expired, hpx::function<void()> const& on_completed)
     {
         for (auto& [target, epoch, promise] : expired)
         {
@@ -416,8 +430,22 @@ namespace hpx::supervision::server {
                     "superseded",
                     target, epoch));
 
-            complete_waiter(
-                promise, [exception](auto& p) { p.set_exception(exception); });
+            complete_waiter(promise, [exception, on_completed](auto& p) {
+                p.set_exception(exception);
+                if (on_completed)
+                {
+                    on_completed();
+                }
+            });
+        }
+    }
+
+    void supervision_manager::callback_finished()
+    {
+        std::unique_lock<hpx::spinlock> l(mtx_);
+        if (--callbacks_in_flight_ == 0 && (shutting_down_ || waiters_closed_))
+        {
+            shutdown_cv_.notify_all(HPX_MOVE(l));
         }
     }
 
@@ -568,22 +596,20 @@ namespace hpx::supervision::server {
             expired = drain_expired_waiters_locked(
                 l, std::chrono::steady_clock::now());
 
+            // The drained waiters are completed on threads of their own:
+            // count each until its promise is set, so that the destructor and
+            // cancel_all_waiters() wait for them as they wait for this
+            // callback (this object outlives them for the same reason).
+            callbacks_in_flight_ += expired.size();
+
             // re-arm for whatever waiters remain, so a target that stays idle
             // keeps being bounded without further locality activity
             arm_sweep_timer_locked(HPX_MOVE(l));
         }
 
-        invalidate_expired_waiters(expired);
+        invalidate_expired_waiters(expired, [this] { callback_finished(); });
 
-        {
-            std::unique_lock<hpx::spinlock> l(mtx_);
-            if (--callbacks_in_flight_ == 0 &&
-                (shutting_down_ || waiters_closed_))
-            {
-                shutdown_cv_.notify_all(HPX_MOVE(l));
-            }
-        }
-
+        callback_finished();
         return true;
     }
 
@@ -2273,7 +2299,7 @@ namespace hpx::supervision::server {
         // deadline for this call only.
         auto const effective_timeout =
             (timeout == (std::chrono::steady_clock::duration::max) ()) ?
-            std::chrono::steady_clock::duration(
+            to_steady_duration(
                 hpx::supervision::get_failure_detection_timeout()) :
             timeout;
         auto const now = std::chrono::steady_clock::now();

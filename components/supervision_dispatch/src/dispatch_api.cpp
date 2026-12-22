@@ -61,9 +61,13 @@ namespace {
     // stale-sweep counter (once added) reliably observes progress before
     // fencing. A fourth of the poll_timeout gives at least one heartbeat per
     // sweep even under scheduling jitter.
+    //
+    // At least a millisecond: a timeout of less than four would give none,
+    // and the heartbeats would be sent without pause.
     std::chrono::milliseconds current_heartbeat_interval()
     {
-        return current_failure_detection_poll_timeout() / 4;
+        return (std::max) (current_failure_detection_poll_timeout() / 4,
+            std::chrono::milliseconds(1));
     }
 
     // The four states of the supervision-dispatch lifecycle. Transitions are
@@ -923,9 +927,11 @@ namespace {
         // Each retry should only wait long enough to observe a fresh
         // heartbeat/terminal event, not the full detection window - otherwise
         // fencing is delayed by up to max_consecutive_silent_windows *
-        // poll_timeout instead of one detection window.
+        // poll_timeout instead of one detection window. At least a
+        // millisecond, so that each window waits at all.
         auto const grace_interval =
-            poll_timeout / max_consecutive_silent_windows;
+            (std::max) (poll_timeout / max_consecutive_silent_windows,
+                std::chrono::milliseconds(1));
 
         dispatch_state const& ds = get_dispatch_state();
 

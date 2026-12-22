@@ -1043,11 +1043,11 @@ namespace hpx::supervision {
     /// (a fourth of it), and how long \a await_terminal() waits if no timeout
     /// is given.
     ///
-    /// It is read from the configuration entry
-    /// \c hpx.supervision.failure_detection_timeout (in milliseconds; set it,
-    /// for instance, with \c --hpx:ini) when it is first needed, unless \a
-    /// set_failure_detection_timeout() has set it before. Without a valid
-    /// entry it is \a default_failure_detection_timeout.
+    /// Unless \a set_failure_detection_timeout() has set it, it is read from
+    /// the configuration entry \c hpx.supervision.failure_detection_timeout
+    /// of the current runtime (in milliseconds; set it, for instance, with
+    /// \c --hpx:ini) each time it is needed. Without a runtime or without a
+    /// valid entry it is \a default_failure_detection_timeout.
     ///
     /// \note All localities should use the same timeout: each one judges its
     ///       peers by its own timeout, but sends heartbeats at the rate its own
@@ -1058,9 +1058,11 @@ namespace hpx::supervision {
     /// \brief Sets this locality's failure-detection timeout (see \a
     ///        get_failure_detection_timeout()).
     ///
-    /// Takes effect for waits and detection rounds that start afterwards. Set
-    /// it before \a hpx::supervision::init() is called, so that the heartbeat
-    /// uses it from the start. A timeout that isn't positive is ignored.
+    /// Takes effect for waits and detection rounds that start afterwards, and
+    /// takes precedence over the configuration from then on, also for later
+    /// runtimes of this process. Set it before \a hpx::supervision::init() is
+    /// called, so that the heartbeat uses it from the start. A timeout that
+    /// isn't positive is ignored.
     ///
     /// \param timeout The new timeout.
     HPX_CXX_EXPORT HPX_EXPORT void set_failure_detection_timeout(

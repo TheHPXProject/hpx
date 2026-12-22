@@ -224,13 +224,14 @@ The failure-detection timeout
     It is read from the configuration entry
     ``hpx.supervision.failure_detection_timeout`` (in milliseconds, 60000 by
     default, or the environment variable
-    ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT``) when it is first needed,
-    unless ``set_failure_detection_timeout()`` has set it before. Set it on
+    ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT``) each time it is needed,
+    unless ``set_failure_detection_timeout()`` has set it. Set it on
     the command line of all localities, for instance
     ``--hpx:ini=hpx.supervision.failure_detection_timeout=120000``: each
     locality judges its peers by its own timeout, but sends heartbeats at the
     rate its own timeout sets. ``set_failure_detection_timeout()`` changes it
-    on the calling locality only; call it before
+    on the calling locality only, and takes precedence over the
+    configuration from then on; call it before
     :hpx:func:`hpx::supervision::init()` so that the heartbeat uses it from
     the start. A timeout that isn't positive is ignored.
 

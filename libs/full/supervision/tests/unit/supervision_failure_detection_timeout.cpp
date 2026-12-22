@@ -83,8 +83,8 @@ void test_await_terminal_default_follows_timeout()
     hpx::id_type const target = make_test_target();
     reach_running(here, target);
 
+    // (the waiter may have expired already when this returns)
     auto f = hpx::supervision::await_terminal(here, target);
-    HPX_TEST(!f.is_ready());
 
     // Well after the timeout, the background sweep has invalidated the
     // waiter; an unrelated event triggers the opportunistic sweep as well.
@@ -121,6 +121,12 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
+    // Without a runtime, the timeout is the default. This must not stick:
+    // once the runtime runs, its configuration applies (see
+    // test_configured_on_every_locality).
+    HPX_TEST_EQ(hpx::supervision::get_failure_detection_timeout().count(),
+        hpx::supervision::default_failure_detection_timeout.count());
+
     HPX_TEST_EQ(hpx::init(argc, argv), 0);
     return hpx::util::report_errors();
 }

@@ -701,12 +701,16 @@ namespace hpx::supervision {
     ///////////////////////////////////////////////////////////////////////////
     namespace {
 
-        // This locality's failure-detection timeout in milliseconds, or 0 as
-        // long as it hasn't been read from the configuration or set. Only the
-        // value itself is shared, it orders nothing else: relaxed suffices.
-        std::atomic<std::int64_t> failure_detection_timeout_ms{0};
+        // The failure-detection timeout set on this locality with
+        // set_failure_detection_timeout() in milliseconds, or 0 if none was
+        // set. Only the value itself is shared, it orders nothing else:
+        // relaxed suffices.
+        std::atomic<std::int64_t> set_failure_detection_timeout_ms{0};
 
-        // The timeout the configuration sets, or the default
+        // The timeout the configuration of the current runtime sets, or the
+        // default if there is no runtime (yet) or the setting isn't a
+        // positive number. Not cached: a value read before the runtime
+        // started, or from an earlier runtime, must not stick.
         std::int64_t configured_failure_detection_timeout() noexcept
         {
             std::int64_t const dflt = default_failure_detection_timeout.count();
@@ -729,21 +733,15 @@ namespace hpx::supervision {
 
     std::chrono::milliseconds get_failure_detection_timeout() noexcept
     {
-        std::int64_t ms =
-            failure_detection_timeout_ms.load(std::memory_order_relaxed);
-        if (ms == 0)
+        // a timeout set explicitly takes precedence over the configuration
+        if (std::int64_t const ms = set_failure_detection_timeout_ms.load(
+                std::memory_order_relaxed);
+            ms > 0)
         {
-            // Keep a timeout set meanwhile: the configuration is only the
-            // starting value.
-            std::int64_t expected = 0;
-            ms = configured_failure_detection_timeout();
-            if (!failure_detection_timeout_ms.compare_exchange_strong(
-                    expected, ms, std::memory_order_relaxed))
-            {
-                ms = expected;
-            }
+            return std::chrono::milliseconds(ms);
         }
-        return std::chrono::milliseconds(ms);
+        return std::chrono::milliseconds(
+            configured_failure_detection_timeout());
     }
 
     void set_failure_detection_timeout(
@@ -751,7 +749,7 @@ namespace hpx::supervision {
     {
         if (timeout.count() > 0)
         {
-            failure_detection_timeout_ms.store(
+            set_failure_detection_timeout_ms.store(
                 timeout.count(), std::memory_order_relaxed);
         }
     }
