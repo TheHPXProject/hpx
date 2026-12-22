@@ -380,8 +380,9 @@ namespace hpx::components::server {
                 }
             }
 
-            collector.add_stored_entry(
-                gid, info.type, data.buffer(), HPX_MOVE(info.id_positions));
+            // (each entry is used once, its positions are taken)
+            collector.add_stored_entry(gid, info.type, data.buffer(),
+                std::exchange(info.id_positions, {}));
         }
         return collector.collect();
     }
