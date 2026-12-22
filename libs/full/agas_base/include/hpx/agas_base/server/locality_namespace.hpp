@@ -24,6 +24,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #endif
@@ -84,6 +85,12 @@ namespace hpx::agas::server {
         // assign_name), and the symbol namespace of this locality, which
         // keeps their bindings
         std::map<std::uint32_t, std::string> names_;
+
+        // The registered localities that were released before their name was
+        // recorded (see release_name): they don't get a name anymore. An id
+        // leaves it when its partition is created or removed, so that a
+        // locality that gets the id again isn't affected.
+        std::set<std::uint32_t> released_;
         symbol_namespace* symbol_;
 
     public:

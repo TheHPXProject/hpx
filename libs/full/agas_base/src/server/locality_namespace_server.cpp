@@ -159,6 +159,10 @@ namespace hpx::agas::server {
                 endpoints, prefix);
         }
 
+        // (a locality that had this id before may have been released before
+        // its name was recorded, see release_name)
+        released_.erase(prefix);
+
         // Now that we've inserted the locality into the partition table
         // successfully, we need to put the locality's GID into the GVA
         // table so that parcels can be sent to the memory of a locality.
@@ -224,6 +228,9 @@ namespace hpx::agas::server {
 
         std::unique_lock<mutex_type> l(mutex_);
 
+        // (see release_name above)
+        released_.erase(prefix);
+
         auto const pit = partitions_.find(prefix), pend = partitions_.end();
         if (pit != pend)
         {
@@ -278,6 +285,12 @@ namespace hpx::agas::server {
         // namespace may suspend.
         {
             std::lock_guard<mutex_type> l(mutex_);
+
+            // released before this (e.g. fenced while it registers)
+            if (released_.contains(locality_id))
+            {
+                return false;
+            }
             names_.insert_or_assign(locality_id, name);
         }
 
@@ -310,10 +323,17 @@ namespace hpx::agas::server {
         std::string name;
         {
             std::lock_guard<mutex_type> l(mutex_);
-            auto const it =
-                names_.find(naming::get_locality_id_from_gid(locality));
+            std::uint32_t const locality_id =
+                naming::get_locality_id_from_gid(locality);
+            auto const it = names_.find(locality_id);
             if (it == names_.end())
             {
+                // A registered locality whose name isn't recorded yet must
+                // not get it afterwards (see assign_name)
+                if (partitions_.contains(locality_id))
+                {
+                    released_.insert(locality_id);
+                }
                 return;
             }
             name = HPX_MOVE(it->second);
@@ -321,8 +341,10 @@ namespace hpx::agas::server {
         }
 
         // Only if the name is still bound to this locality: never remove the
-        // binding of a locality that took the name since (ids of localities
-        // aren't used again).
+        // binding of another locality that took the name since. (A locality
+        // that gets this id again, e.g. with --hpx:node, isn't told apart:
+        // a release of the old one that arrives only after the new one has
+        // registered removes the new one's name.)
         if (symbol_ != nullptr)
         {
             symbol_->unbind_if_equals(locality_name_key(name),
