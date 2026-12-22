@@ -33,6 +33,7 @@
 
 #include <hpx/supervision_dispatch/discovery.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <tuple>
 #include <type_traits>
@@ -202,21 +203,41 @@ namespace hpx::supervision {
                 // pinned, AGAS already reports it as migrated, so hpx::sync
                 // would send the call after it and wait for the migration,
                 // which waits for this pin to be released: a deadlock.
-                using remote_result_type =
-                    typename action_type::remote_result_type;
-                if constexpr (std::is_void_v<result_type>)
+                auto call_pinned = [&]() -> result_type {
+                    using remote_result_type =
+                        typename action_type::remote_result_type;
+                    if constexpr (std::is_void_v<result_type>)
+                    {
+                        action_type::execute_function(
+                            addr.address_, addr.type_, HPX_MOVE(ts)...);
+                    }
+                    else
+                    {
+                        return traits::get_remote_result<result_type,
+                            remote_result_type>::
+                            call(action_type::execute_function(
+                                addr.address_, addr.type_, HPX_MOVE(ts)...));
+                    }
+                };
+
+                // The action may ask for a larger stack than this thread has
+                // (hpx::sync checks the same, see can_invoke_locally()): run
+                // it on a thread with that stack then, and wait for it, still
+                // holding the pin.
+                constexpr threads::thread_stacksize stacksize =
+                    traits::action_stacksize_v<action_type>;
+                std::ptrdiff_t const requested =
+                    threads::get_stack_size(stacksize);
+                if (this_thread::get_stack_size() >= requested &&
+                    this_thread::has_sufficient_stack_space(requested))
                 {
-                    action_type::execute_function(
-                        addr.address_, addr.type_, HPX_MOVE(ts)...);
-                    return;
+                    return call_pinned();
                 }
-                else
-                {
-                    return traits::get_remote_result<result_type,
-                        remote_result_type>::
-                        call(action_type::execute_function(
-                            addr.address_, addr.type_, HPX_MOVE(ts)...));
-                }
+                return hpx::async(
+                    hpx::launch::async_policy(
+                        traits::action_priority_v<action_type>, stacksize),
+                    call_pinned)
+                    .get();
             }
         }
 
