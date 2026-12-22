@@ -24,7 +24,9 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 
+#include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -32,6 +34,7 @@
 #include <hpx/supervision_dispatch/discovery.hpp>
 
 #include <cstdint>
+#include <tuple>
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -40,6 +43,10 @@
 /// Types and functions implementing HPX's supervision and fenced dispatch
 /// facilities.
 namespace hpx::supervision {
+
+    // invoke_fenced_action() sends a call after a component that migrated
+    template <typename Action, typename IdType, typename Epoch, typename... Ts>
+    struct fenced_action;
 
     /// \brief Remote dispatch point that performs the authoritative admission
     ///        re-check and invokes the wrapped action.
@@ -91,9 +98,73 @@ namespace hpx::supervision {
     ///         latched a terminal event for \p epoch, or has moved on to a
     ///         newer epoch, in which case the wrapped action is not invoked.
     template <typename Action, typename IdType, typename Epoch, typename... Ts>
-    decltype(auto) invoke_fenced_action(
-        Action act, IdType target, Epoch const epoch, Ts... ts)
+    hpx::traits::extract_action_t<Action>::local_result_type
+    invoke_fenced_action(Action act, IdType target, Epoch const epoch, Ts... ts)
     {
+        // The result type is spelled out rather than deduced: fenced_action
+        // derives from an action made from this function's type, and this
+        // body names fenced_action, so the type must be known without
+        // instantiating the body.
+
+        // A component that can migrate must stay on this locality from the
+        // check below until the wrapped action has run, otherwise the action
+        // would follow it to a locality that never checked the epoch. The
+        // thread running this function doesn't pin it: hpx::colocated sent
+        // this action to the locality, not to the component. So pin it here;
+        // migration waits until the pin is released at the end of this
+        // function.
+        using component_type = typename Action::component_type;
+
+        [[maybe_unused]] components::pinned_ptr pinned;
+        if constexpr (traits::component_supports_migration<
+                          component_type>::call())
+        {
+            if (naming::detail::is_migratable(target.get_gid()))
+            {
+                // Find out whether the component lives here. A locality the
+                // component migrated to may not have its address cached: ask
+                // the locality managing its id then, which also waits for a
+                // migration in progress. Sending the call after the component
+                // without knowing it isn't here could send it back here.
+                naming::address addr;
+                if (!agas::is_local_address_cached(target, addr))
+                {
+                    addr = agas::resolve(hpx::launch::sync, target);
+                }
+
+                // AGAS checks under its lock that the component still lives
+                // at this address and isn't being migrated, and only then
+                // pins it.
+                bool migrated = true;
+                if (naming::get_locality_id_from_gid(addr.locality_) ==
+                    agas::get_locality_id())
+                {
+                    auto const lva = addr.address_;
+                    std::tie(migrated, pinned) =
+                        agas::was_object_migrated(target.get_gid(), lva, [lva] {
+                            return components::pinned_ptr::create<
+                                component_type>(lva);
+                        });
+                }
+
+                // A pin fails without the component being reported as
+                // migrated if its migration has started already: it is
+                // leaving, so treat it as gone.
+                if (migrated || !pinned)
+                {
+                    // The component left this locality after hpx::colocated
+                    // resolved it here, or is leaving: send the fenced call
+                    // after it, so the locality it lives on now makes the
+                    // check.
+                    return hpx::async(
+                        fenced_action<Action, IdType, Epoch, Ts...>(),
+                        hpx::colocated(target), act, target, epoch,
+                        HPX_MOVE(ts)...)
+                        .get();
+                }
+            }
+        }
+
         // Authoritative re-check: runs on the same locality/thread that owns
         // the target's supervision_manager state, so there is no suspension
         // point between this check and the actual invocation below -- this is

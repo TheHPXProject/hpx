@@ -44,19 +44,47 @@ HPX_PLAIN_ACTION(reset_invocation_count, reset_invocation_count_action);
 
 // Fixture: a component that can migrate. Its id names the locality that
 // manages it (see hpx::named_target), not necessarily the one it lives on.
+// Migrating it serializes it and moves it into the new instance. The tests
+// call it one after the other, so its count needs no synchronization.
 struct migratable_counter
   : hpx::components::migration_support<
         hpx::components::component_base<migratable_counter>>
 {
+    using base_type = hpx::components::migration_support<
+        hpx::components::component_base<migratable_counter>>;
+
+    migratable_counter() = default;
+
+    migratable_counter(migratable_counter const&) = delete;
+    migratable_counter& operator=(migratable_counter const&) = delete;
+
+    migratable_counter(migratable_counter&& rhs) noexcept
+      : base_type(static_cast<base_type&&>(rhs))
+      , count_(rhs.count_)
+    {
+    }
+
+    migratable_counter& operator=(migratable_counter&&) = delete;
+
+    ~migratable_counter() = default;
+
     // counts its own invocations, and returns the new count
     int count()
     {
-        return count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        return ++count_;
     }
     HPX_DEFINE_COMPONENT_ACTION(migratable_counter, count)
 
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        // clang-format off
+        ar & count_;
+        // clang-format on
+    }
+
 private:
-    std::atomic<int> count_{0};
+    int count_ = 0;
 };
 
 using migratable_counter_component =
@@ -383,6 +411,58 @@ void test_dispatch_migratable_fenced_where_it_lives(
         hpx::launch::sync, remote_locality, remote_locality);
 }
 
+// A component that can migrate left the locality hpx::colocated resolved it
+// to before the fenced call arrived there, and now lives on a locality that
+// has latched a terminal event. invoke_fenced_action() must not run the
+// wrapped action through hpx::sync, which would follow the component to a
+// locality that never checked the epoch: it sends the fenced call after the
+// component, and the check there fences it. Driven deterministically by
+// migrating the component first and then sending the fenced call to the
+// locality it left, as a stale resolution would.
+void test_dispatch_migratable_follows_migration(
+    hpx::id_type const& remote_locality)
+{
+    HPX_TEST_NEQ(hpx::find_here(), remote_locality);
+
+    hpx::id_type const counter =
+        hpx::new_<migratable_counter>(hpx::find_here()).get();
+    HPX_TEST(
+        hpx::components::migrate<migratable_counter>(counter, remote_locality)
+            .get() == counter);
+
+    constexpr std::uint64_t epoch = 0;
+    reach_running_at_epoch(remote_locality, remote_locality, epoch);
+    hpx::supervision::publish_event(hpx::launch::sync, remote_locality,
+        remote_locality, hpx::supervision::event::completed, epoch);
+
+    // this locality isn't fenced, it would admit the call
+    HPX_TEST(hpx::supervision::check_admission(hpx::find_here(), epoch) !=
+        hpx::supervision::dispatch_outcome::rejected_fenced);
+
+    using fenced_count_action =
+        hpx::supervision::make_fenced_action_t<migratable_counter_count_action>;
+
+    bool caught = false;
+    try
+    {
+        hpx::async(fenced_count_action(), hpx::find_here(),
+            migratable_counter_count_action(), counter, epoch)
+            .get();
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = true;
+        HPX_TEST(hpx::get_error(e) == hpx::error::target_fenced);
+    }
+    HPX_TEST(caught);
+
+    // The fenced call didn't reach the component: this is its first call
+    HPX_TEST_EQ(hpx::sync<migratable_counter_count_action>(counter), 1);
+
+    hpx::supervision::remove_target(
+        hpx::launch::sync, remote_locality, remote_locality);
+}
+
 // ============================================================================
 // Main Test Entry Point
 // ============================================================================
@@ -412,6 +492,7 @@ int hpx_main()
     {
         test_dispatch_migratable_not_fenced_by_home(locality);
         test_dispatch_migratable_fenced_where_it_lives(locality);
+        test_dispatch_migratable_follows_migration(locality);
     }
     return hpx::finalize();
 }
