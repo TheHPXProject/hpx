@@ -17,12 +17,14 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/hashing.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/agas_base/server/symbol_namespace.hpp>
 #include <hpx/agas_base/symbol_namespace.hpp>
 
 #include <cctype>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <string>
 #include <utility>
@@ -352,11 +354,26 @@ namespace hpx::agas {
         }
 
         return hpx::dataflow(
-            hpx::unwrapping([](std::vector<return_type>&& data) {
+            [](std::vector<hpx::future<return_type>>&& data) {
                 std::map<std::string, hpx::id_type> result;
-                for (auto&& d : data)
+                for (auto& f : data)
                 {
-                    for (auto& [k, v] : d)
+                    // A locality that was lost meanwhile is still listed
+                    // until its loss has been handled everywhere. The names
+                    // its part of the symbol namespace held are gone with
+                    // it: it adds none, instead of failing the whole query.
+                    // Any other error is passed on.
+                    if (f.has_exception())
+                    {
+                        std::exception_ptr const e = f.get_exception_ptr();
+                        if (parcelset::is_locality_lost_error(e))
+                        {
+                            continue;
+                        }
+                        std::rethrow_exception(e);
+                    }
+
+                    for (auto& [k, v] : f.get())
                     {
                         bool const has_credits = naming::detail::has_credits(v);
                         result[k] = hpx::id_type(HPX_MOVE(v),
@@ -366,8 +383,8 @@ namespace hpx::agas {
                     }
                 }
                 return result;
-            }),
-            results);
+            },
+            HPX_MOVE(results));
 #else
         HPX_ASSERT(false);
         return hpx::make_ready_future(
