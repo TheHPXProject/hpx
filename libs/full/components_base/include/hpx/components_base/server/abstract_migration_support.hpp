@@ -129,6 +129,12 @@ namespace hpx::components {
 
         using base_type::get_current_address;
 
+        // Base has these functions as well, where they are used for the actions
+        // that are defined by Base. Actions that are defined by Derived need
+        // the ones of the actual implementation.
+        using base_type::decorate_action;
+        using base_type::was_object_migrated;
+
         abstract_migration_support() = default;
 
         template <typename T, typename... Ts,

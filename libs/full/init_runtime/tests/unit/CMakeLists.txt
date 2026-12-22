@@ -13,12 +13,31 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
   set(tests ${tests} handled_exception unhandled_exception)
 endif()
 
+if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
+  set(tests ${tests} remote_test_failure)
+
+  # All localities have to return an error for this test to succeed. Only with
+  # the TCP parcelport hpxrun.py sees the exit codes of all of them, the others
+  # start the localities with a single launcher (mpiexec, etc.).
+  set(remote_test_failure_PARAMETERS
+      LOCALITIES
+      2
+      FAILURE_EXPECTED
+      NO_PARCELPORT_MPI
+      NO_PARCELPORT_LCI
+      NO_PARCELPORT_LCW
+      NO_PARCELPORT_GASNET
+      NO_PARCELPORT_OPENSHMEM
+  )
+endif()
+
 if(HPX_WITH_SUPERVISION)
   if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     set(tests
         ${tests}
         force_disconnect
         force_disconnect_late_locality
+        force_disconnect_self_disconnecting
         unhandled_send_error
         force_disconnect_unreachable_peers
         termination_detection_gap
@@ -59,6 +78,18 @@ if(HPX_WITH_SUPERVISION)
         --hpx:ini=hpx.parcel.bootstrap=tcp
     )
     set(force_disconnect_late_locality_FLAGS
+        DEPENDENCIES process_component
+    )
+
+    set(force_disconnect_self_disconnecting_PARAMETERS
+        RUN_SERIAL
+        TIMEOUT 300
+        --launch=$<TARGET_FILE:force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(force_disconnect_self_disconnecting_FLAGS
         DEPENDENCIES process_component
     )
 
@@ -133,6 +164,21 @@ foreach(test ${tests})
   add_hpx_unit_test("modules.init_runtime" ${test} ${${test}_PARAMETERS})
 endforeach()
 
+# hpxrun.py sees the exit code of each locality only if it starts them itself.
+# CI may choose a launcher (HPXRUN_RUNWRAPPER=srun, etc.) that reports a single
+# exit code, which would let remote_test_failure pass even without the fix. With
+# HPXRUN_NODES, the localities would be started over ssh, whose failures the
+# test would take for the expected ones.
+set(_remote_test_failure_name
+    tests.unit.modules.init_runtime.distributed.tcp.remote_test_failure
+)
+if(TEST ${_remote_test_failure_name})
+  set_tests_properties(
+    ${_remote_test_failure_name}
+    PROPERTIES ENVIRONMENT "HPXRUN_RUNWRAPPER=none;HPXRUN_NODES="
+  )
+endif()
+
 if(HPX_WITH_SUPERVISION
    AND HPX_WITH_NETWORKING
    AND HPX_WITH_PARCELPORT_TCP
@@ -150,6 +196,10 @@ if(HPX_WITH_SUPERVISION
     )
     target_compile_definitions(
       force_disconnect_late_locality_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+    target_compile_definitions(
+      force_disconnect_self_disconnecting_test
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
     target_compile_definitions(
       unhandled_send_error_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
@@ -172,6 +222,10 @@ if(HPX_WITH_SUPERVISION
   )
   add_hpx_pseudo_dependencies(
     tests.unit.modules.init_runtime.force_disconnect_late_locality
+    force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.init_runtime.force_disconnect_self_disconnecting
     force_disconnect_worker
   )
   add_hpx_pseudo_dependencies(

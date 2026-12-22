@@ -52,9 +52,11 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD) || defined(HPX_HAVE_DATAPAR_RVV)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD) ||                              \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 inline constexpr bool takes_kernel = true;
 
 static_assert(kernel<seq_policy, int>);
@@ -70,7 +72,7 @@ static_assert(
         int>);
 static_assert(copy_kernel<seq_policy, int>);
 static_assert(copy_kernel<par_policy, double>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 inline constexpr bool takes_kernel = false;
 
 // the emulation runs each pack operation as a loop over the lanes, slower
@@ -128,9 +130,11 @@ template <typename Op, typename V>
 using bound_back_t =
     decltype(hpx::bind_back(std::declval<Op>(), std::declval<V>()));
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE) ||          \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD) || defined(HPX_HAVE_DATAPAR_RVV)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD) ||                              \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(if_kernel<seq_policy, int, bound_front_t<std::less<>, int>>);
 static_assert(
     if_kernel<par_policy, double, bound_back_t<std::equal_to<>, double>>);

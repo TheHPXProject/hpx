@@ -142,7 +142,19 @@ Lifecycle initialization and shutdown
     unresponsive peers, and ``hpx::disconnect()`` or ``hpx::stop()`` may
     follow right away: the sweep's outstanding waits are resolved at the
     latest during runtime shutdown and do no further work once the
-    supervision runtime has been finalized.
+    supervision runtime has been finalized. A locality doesn't have to call
+    :hpx:func:`finalize() <hpx::supervision::finalize>` for the application
+    to shut down: its failure detection and heartbeat loops end on their own
+    as soon as the locality learns that the application is shutting down
+    (with ``hpx::finalize()`` on the root locality, or when it disconnects,
+    also if another locality removes it with ``hpx::force_disconnect()``),
+    which matters for connecting localities that can't know when the
+    application ends. The dispatcher of such a locality is reset when its
+    runtime shuts down, without publishing ``event::completed``, so that a
+    runtime started later in the same process can call
+    :hpx:func:`init() <hpx::supervision::init>` again. Its registry ends with
+    the runtime, so its name is unregistered then, as by
+    :hpx:func:`finalize() <hpx::supervision::finalize>`.
 
 .. cpp:function:: bool hpx::supervision::is_initialized() noexcept
 
@@ -547,6 +559,16 @@ Fenced dispatch
               exceptional with ``hpx::error::target_fenced`` (surfacing at
               ``get()``), and the wrapped action is not invoked.
               :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` itself does not throw for a fenced target.
+
+    The caller checks the locality ``target``'s id names. The id of a
+    component that supports migration doesn't say where it lives: it names
+    the locality that created it, or the home given to
+    :hpx:func:`hpx::named_target`. For such a target the caller's check is
+    left out, and only the authoritative one is made, on the locality
+    :hpx:func:`hpx::colocated <hpx::colocated>` resolves it to. If that locality is lost, nothing
+    fences the call: the returned future gets another error once the loss is
+    noticed, or may not become ready at all, so wait for it with a timeout,
+    for instance with :hpx:func:`hpx::wait_or_handle_timeout`.
 
 .. cpp:function:: template <typename Action, typename... Ts> decltype(auto) hpx::supervision::dispatch_work(Action, hpx::id_type const& target, std::uint64_t epoch, Ts&&... ts)
 

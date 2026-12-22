@@ -31,14 +31,14 @@ namespace hpx::parallel::util {
         ///////////////////////////////////////////////////////////////////////
         // Helper class to repeatedly call a function starting from a given
         // iterator position.
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N,
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs,
             bool IsConst = false>
         struct datapar_loop
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename Begin, typename End, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Begin call(
@@ -46,11 +46,13 @@ namespace hpx::parallel::util {
             {
                 constexpr bool is_loadable = iterator_datapar_loadable_v<Begin>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Begin>;
+                    iterator_datapar_compatible_v<Begin,
+                        typename Packs::backend>;
 
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
-                    using step = datapar_loop_step<Begin, N, IsConst>;
+                    using step = datapar_loop_step<Begin, Packs, IsConst>;
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
                     // at most size - 1 single elements reach the alignment
@@ -87,7 +89,7 @@ namespace hpx::parallel::util {
                         }
                     }
                 }
-                else if constexpr (datapar_compatible && N != 1)
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     End lastV = first;
@@ -100,13 +102,14 @@ namespace hpx::parallel::util {
 
                     while (first < lastV)
                     {
-                        datapar_loop_step<Begin, N, IsConst>::calls(f, first);
+                        datapar_loop_step<Begin, Packs, IsConst>::calls(
+                            f, first);
                     }
                 }
 
                 while (first != last)
                 {
-                    datapar_loop_step<Begin, N, IsConst>::call1(f, first);
+                    datapar_loop_step<Begin, Packs, IsConst>::call1(f, first);
                 }
 
                 return first;
@@ -128,13 +131,13 @@ namespace hpx::parallel::util {
         ///////////////////////////////////////////////////////////////////////
         // Helper class to repeatedly call a function starting from a given
         // iterator position till the predicate returns true.
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs>
         struct datapar_loop_pred
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename Begin, typename End, typename Pred>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Begin call(
@@ -142,11 +145,13 @@ namespace hpx::parallel::util {
             {
                 constexpr bool is_loadable = iterator_datapar_loadable_v<Begin>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Begin>;
+                    iterator_datapar_compatible_v<Begin,
+                        typename Packs::backend>;
 
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
-                    using step = datapar_loop_pred_step<Begin, N>;
+                    using step = datapar_loop_pred_step<Begin, Packs>;
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
                     // at most size - 1 single elements reach the alignment
@@ -188,8 +193,8 @@ namespace hpx::parallel::util {
 
                 while (first != last)
                 {
-                    if (datapar_loop_pred_step<Begin, N>::call1(pred, first) !=
-                        -1)
+                    if (datapar_loop_pred_step<Begin, Packs>::call1(
+                            pred, first) != -1)
                         return first;
                     ++first;
                 }
@@ -199,13 +204,13 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs>
         struct datapar_loop_ind
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename Begin, typename End, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Begin call(
@@ -213,11 +218,13 @@ namespace hpx::parallel::util {
             {
                 constexpr bool is_loadable = iterator_datapar_loadable_v<Begin>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Begin>;
+                    iterator_datapar_compatible_v<Begin,
+                        typename Packs::backend>;
 
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
-                    using step = datapar_loop_step_ind<Begin, N>;
+                    using step = datapar_loop_step_ind<Begin, Packs>;
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
                     // at most size - 1 single elements reach the alignment
@@ -254,7 +261,7 @@ namespace hpx::parallel::util {
                         }
                     }
                 }
-                else if constexpr (datapar_compatible && N != 1)
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     End lastV = first;
@@ -267,13 +274,13 @@ namespace hpx::parallel::util {
 
                     while (first < lastV)
                     {
-                        datapar_loop_step_ind<Begin, N>::calls(f, first);
+                        datapar_loop_step_ind<Begin, Packs>::calls(f, first);
                     }
                 }
 
                 while (first != last)
                 {
-                    datapar_loop_step_ind<Begin, N>::call1(f, first);
+                    datapar_loop_step_ind<Begin, Packs>::call1(f, first);
                 }
 
                 return first;
@@ -281,31 +288,36 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <std::size_t N>
+        HPX_CXX_CORE_EXPORT template <typename Packs>
         struct datapar_loop2
         {
             template <typename InIter1, typename InIter2, typename F>
-                requires(iterators_datapar_compatible_v<InIter1, InIter2> &&
-                    iterator_datapar_compatible_v<InIter1> &&
-                    iterator_datapar_compatible_v<InIter2>)
+                requires(iterators_datapar_compatible_v<InIter1, InIter2,
+                             typename Packs::backend> &&
+                    iterator_datapar_compatible_v<InIter1,
+                        typename Packs::backend> &&
+                    iterator_datapar_compatible_v<InIter2,
+                        typename Packs::backend>)
             HPX_HOST_DEVICE
                 HPX_FORCEINLINE static constexpr std::pair<InIter1, InIter2>
                 call(InIter1 it1, InIter1 last1, InIter2 it2, F&& f)
             {
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<InIter1> &&
-                    iterator_datapar_compatible_v<InIter2>;
+                    iterator_datapar_compatible_v<InIter1,
+                        typename Packs::backend> &&
+                    iterator_datapar_compatible_v<InIter2,
+                        typename Packs::backend>;
 
-                if constexpr (datapar_compatible && N != 1)
+                if constexpr (datapar_compatible && Packs::lanes != 1)
                 {
                     using iterator_type = std::decay_t<InIter1>;
                     using value_type =
                         std::iterator_traits<iterator_type>::value_type;
 
-                    using V = traits::vector_pack_type_t<value_type, N>;
+                    using V = traits::datapar_pack_t<Packs, value_type>;
                     using value_type2 =
                         std::iterator_traits<std::decay_t<InIter2>>::value_type;
-                    using V2 = traits::vector_pack_type_t<value_type2, N>;
+                    using V2 = traits::datapar_pack_t<Packs, value_type2>;
 
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     static_assert(size == traits::vector_pack_size_v<V2>,
@@ -313,7 +325,7 @@ namespace hpx::parallel::util {
 
                     while (it1 != last1 && !is_pack_aligned<V>(it1))
                     {
-                        datapar_loop_step2_ind<InIter1, InIter2, N>::call1(
+                        datapar_loop_step2_ind<InIter1, InIter2, Packs>::call1(
                             f, it1, it2);
                     }
 
@@ -327,15 +339,15 @@ namespace hpx::parallel::util {
 
                         while (it1 < last1V)
                         {
-                            datapar_loop_step2_ind<InIter1, InIter2, N>::callv(
-                                f, it1, it2);
+                            datapar_loop_step2_ind<InIter1, InIter2,
+                                Packs>::callv(f, it1, it2);
                         }
                     }
                 }
 
                 while (it1 != last1)
                 {
-                    datapar_loop_step2_ind<InIter1, InIter2, N>::call1(
+                    datapar_loop_step2_ind<InIter1, InIter2, Packs>::call1(
                         f, it1, it2);
                 }
 
@@ -344,18 +356,18 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N,
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs,
             bool IsConst = false, typename Enable = void>
         struct datapar_loop_n;
 
-        template <typename Iterator, std::size_t N, bool IsConst>
-        struct datapar_loop_n<Iterator, N, IsConst,
+        template <typename Iterator, typename Packs, bool IsConst>
+        struct datapar_loop_n<Iterator, Packs, IsConst,
             std::enable_if_t<hpx::traits::is_iterator_v<Iterator>>>
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename InIter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr InIter call(
@@ -364,12 +376,14 @@ namespace hpx::parallel::util {
                 constexpr bool is_loadable =
                     iterator_datapar_loadable_v<InIter>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<InIter>;
+                    iterator_datapar_compatible_v<InIter,
+                        typename Packs::backend>;
 
                 std::size_t len = count;
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
-                    using step = datapar_loop_step<InIter, N, IsConst>;
+                    using step = datapar_loop_step<InIter, Packs, IsConst>;
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
                     // at most size - 1 single elements reach the alignment
@@ -399,18 +413,19 @@ namespace hpx::parallel::util {
                         }
                     }
                 }
-                else if constexpr (datapar_compatible && N != 1)
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     for (/* */; len >= size; len -= size)
                     {
-                        datapar_loop_step<InIter, N, IsConst>::calls(f, first);
+                        datapar_loop_step<InIter, Packs, IsConst>::calls(
+                            f, first);
                     }
                 }
 
                 for (/* */; len != 0; --len)
                 {
-                    datapar_loop_step<InIter, N, IsConst>::call1(f, first);
+                    datapar_loop_step<InIter, Packs, IsConst>::call1(f, first);
                 }
 
                 return first;
@@ -428,11 +443,11 @@ namespace hpx::parallel::util {
             }
         };
 
-        template <typename I, std::size_t N, bool IsConst>
-        struct datapar_loop_n<I, N, IsConst,
+        template <typename I, typename Packs, bool IsConst>
+        struct datapar_loop_n<I, Packs, IsConst,
             std::enable_if_t<std::is_integral_v<I>>>
         {
-            using V = traits::vector_pack_type_t<I, N>;
+            using V = traits::datapar_pack_t<Packs, I>;
 
             template <typename Iter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter call(
@@ -441,21 +456,22 @@ namespace hpx::parallel::util {
                 // the indices themselves are the values of the packs (an
                 // integral type is not an iterator)
                 constexpr bool datapar_compatible =
-                    hpx::parallel::detail::is_vectorizable_value_type_v<I>;
+                    hpx::parallel::detail::is_vectorizable_value_type_v<I,
+                        typename Packs::backend>;
 
                 std::size_t len = count;
-                if constexpr (datapar_compatible && N != 1)
+                if constexpr (datapar_compatible && Packs::lanes != 1)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     for (/* */; len >= size; len -= size)
                     {
-                        datapar_loop_step<I, N, true>::callv(f, first);
+                        datapar_loop_step<I, Packs, true>::callv(f, first);
                     }
                 }
 
                 for (/* */; len != 0; --len)
                 {
-                    datapar_loop_step<I, N, true>::call1(f, first);
+                    datapar_loop_step<I, Packs, true>::call1(f, first);
                 }
 
                 return first;
@@ -474,13 +490,13 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs>
         struct datapar_loop_n_ind
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename InIter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr InIter call(
@@ -489,12 +505,14 @@ namespace hpx::parallel::util {
                 constexpr bool is_loadable =
                     iterator_datapar_loadable_v<InIter>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<InIter>;
+                    iterator_datapar_compatible_v<InIter,
+                        typename Packs::backend>;
 
                 std::size_t len = count;
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
-                    using step = datapar_loop_step_ind<InIter, N>;
+                    using step = datapar_loop_step_ind<InIter, Packs>;
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
                     // at most size - 1 single elements reach the alignment
@@ -524,18 +542,18 @@ namespace hpx::parallel::util {
                         }
                     }
                 }
-                else if constexpr (datapar_compatible && N != 1)
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
                     for (/* */; len >= size; len -= size)
                     {
-                        datapar_loop_step_ind<InIter, N>::calls(f, first);
+                        datapar_loop_step_ind<InIter, Packs>::calls(f, first);
                     }
                 }
 
                 for (/* */; len != 0; --len)
                 {
-                    datapar_loop_step_ind<InIter, N>::call1(f, first);
+                    datapar_loop_step_ind<InIter, Packs>::call1(f, first);
                 }
 
                 return first;
@@ -543,14 +561,14 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N,
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs,
             bool IsConst = false>
         struct datapar_loop_idx_n
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename Iter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter call(
@@ -558,12 +576,14 @@ namespace hpx::parallel::util {
             {
                 constexpr bool is_loadable = iterator_datapar_loadable_v<Iter>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Iter>;
+                    iterator_datapar_compatible_v<Iter,
+                        typename Packs::backend>;
 
                 std::size_t len = count;
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
-                    using step = datapar_loop_idx_step<Iter, N, IsConst>;
+                    using step = datapar_loop_idx_step<Iter, Packs, IsConst>;
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
                     // at most size - 1 single elements reach the alignment
@@ -597,7 +617,7 @@ namespace hpx::parallel::util {
 
                 for (/* */; len != 0; --len)
                 {
-                    datapar_loop_idx_step<Iter, N, IsConst>::call1(
+                    datapar_loop_idx_step<Iter, Packs, IsConst>::call1(
                         f, it, base_idx);
                     ++it;
                     ++base_idx;
@@ -628,14 +648,14 @@ namespace hpx::parallel::util {
         // is looked up once, after the loop. f is called from one place for
         // the packs: the loads are aligned where the range reached the
         // alignment, and an unaligned load of aligned data costs the same.
-        HPX_CXX_CORE_EXPORT template <typename Iterator, std::size_t N>
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs>
         struct datapar_const_loop_find_n
         {
             using iterator_type = std::decay_t<Iterator>;
             using value_type = std::iterator_traits<iterator_type>::value_type;
 
-            using V1 = traits::vector_pack_type_t<value_type, 1>;
-            using V = traits::vector_pack_type_t<value_type, N>;
+            using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
+            using V = traits::datapar_pack_t<Packs, value_type>;
 
             template <typename Iter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr std::size_t call(
@@ -643,10 +663,12 @@ namespace hpx::parallel::util {
             {
                 constexpr bool is_loadable = iterator_datapar_loadable_v<Iter>;
                 constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Iter>;
+                    iterator_datapar_compatible_v<Iter,
+                        typename Packs::backend>;
 
                 std::size_t pos = 0;
-                if constexpr (is_loadable && datapar_compatible && N != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
@@ -707,9 +729,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_find_n_t<ExPolicy>, Iter it,
         std::size_t count, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return detail::datapar_const_loop_find_n<Iter, num_lanes>::call(
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return detail::datapar_const_loop_find_n<Iter, packs>::call(
             it, count, HPX_FORWARD(F, f));
     }
 
@@ -720,9 +741,8 @@ namespace hpx::parallel::util {
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Begin hpx_invoke(
         hpx::parallel::util::loop_t, ExPolicy&&, Begin begin, End end, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return detail::datapar_loop<Begin, num_lanes>::call(
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return detail::datapar_loop<Begin, packs>::call(
             begin, end, HPX_FORWARD(F, f));
     }
 
@@ -733,9 +753,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop_t, ExPolicy&&, Begin begin, End end,
         CancelToken& tok, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return detail::datapar_loop<Begin, num_lanes>::call(
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return detail::datapar_loop<Begin, packs>::call(
             begin, end, tok, HPX_FORWARD(F, f));
     }
 
@@ -746,9 +765,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_t, ExPolicy&&, Begin begin, End end,
         F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return detail::datapar_loop<Begin, num_lanes, true>::call(
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return detail::datapar_loop<Begin, packs, true>::call(
             begin, end, HPX_FORWARD(F, f));
     }
 
@@ -759,9 +777,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_t, ExPolicy&&, Begin begin, End end,
         CancelToken& tok, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return detail::datapar_loop<Begin, num_lanes, true>::call(
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return detail::datapar_loop<Begin, packs, true>::call(
             begin, end, tok, HPX_FORWARD(F, f));
     }
 
@@ -774,14 +791,14 @@ namespace hpx::parallel::util {
         Pred&& pred)
     {
         constexpr bool datapar_compatible =
-            detail::iterator_datapar_compatible_v<Begin>;
+            detail::iterator_datapar_compatible_v<Begin,
+                traits::policy_datapar_backend_t<ExPolicy>>;
 
         if constexpr (datapar_compatible)
         {
-            constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
             return hpx::parallel::util::detail::datapar_loop_pred<Begin,
-                num_lanes>::call(first, end, HPX_FORWARD(Pred, pred));
+                packs>::call(first, end, HPX_FORWARD(Pred, pred));
         }
         else
         {
@@ -801,9 +818,8 @@ namespace hpx::parallel::util {
     HPX_HOST_DEVICE HPX_FORCEINLINE Begin hpx_invoke(
         hpx::parallel::util::loop_ind_t<ExPolicy>, Begin begin, End end, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return detail::datapar_loop_ind<Begin, num_lanes>::call(
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return detail::datapar_loop_ind<Begin, packs>::call(
             begin, end, HPX_FORWARD(F, f));
     }
 
@@ -815,12 +831,13 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop2_t<ExPolicy>, Iter1 first1, Iter1 last1,
         Iter2 first2, F&& f)
     {
-        if constexpr (detail::iterator_datapar_compatible_v<Iter1> &&
-            detail::iterator_datapar_compatible_v<Iter2>)
+        if constexpr (detail::iterator_datapar_compatible_v<Iter1,
+                          traits::policy_datapar_backend_t<ExPolicy>> &&
+            detail::iterator_datapar_compatible_v<Iter2,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
-            constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
-            return detail::datapar_loop2<num_lanes>::call(
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
+            return detail::datapar_loop2<packs>::call(
                 first1, last1, first2, HPX_FORWARD(F, f));
         }
         else
@@ -841,10 +858,9 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop_n_t<ExPolicy>, Iter it, std::size_t count,
         F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return hpx::parallel::util::detail::datapar_loop_n<Iter,
-            num_lanes>::call(it, count, HPX_FORWARD(F, f));
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return hpx::parallel::util::detail::datapar_loop_n<Iter, packs>::call(
+            it, count, HPX_FORWARD(F, f));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
@@ -854,10 +870,9 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop_n_t<ExPolicy>, Iter it, std::size_t count,
         CancelToken& tok, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return hpx::parallel::util::detail::datapar_loop_n<Iter,
-            num_lanes>::call(it, count, tok, HPX_FORWARD(F, f));
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return hpx::parallel::util::detail::datapar_loop_n<Iter, packs>::call(
+            it, count, tok, HPX_FORWARD(F, f));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
@@ -866,9 +881,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_n_t<ExPolicy>, Iter it,
         std::size_t count, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return hpx::parallel::util::detail::datapar_loop_n<Iter, num_lanes,
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return hpx::parallel::util::detail::datapar_loop_n<Iter, packs,
             true>::call(it, count, HPX_FORWARD(F, f));
     }
 
@@ -879,9 +893,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_n_t<ExPolicy>, Iter it,
         std::size_t count, CancelToken& tok, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return hpx::parallel::util::detail::datapar_loop_n<Iter, num_lanes,
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return hpx::parallel::util::detail::datapar_loop_n<Iter, packs,
             true>::call(it, count, tok, HPX_FORWARD(F, f));
     }
 
@@ -892,10 +905,9 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop_n_ind_t<ExPolicy>, Iter it, std::size_t count,
         F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
         return hpx::parallel::util::detail::datapar_loop_n_ind<Iter,
-            num_lanes>::call(it, count, HPX_FORWARD(F, f));
+            packs>::call(it, count, HPX_FORWARD(F, f));
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -905,10 +917,9 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop_idx_n_t<ExPolicy>, std::size_t base_idx,
         Iter it, std::size_t count, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
         return hpx::parallel::util::detail::datapar_loop_idx_n<Iter,
-            num_lanes>::call(base_idx, it, count, HPX_FORWARD(F, f));
+            packs>::call(base_idx, it, count, HPX_FORWARD(F, f));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
@@ -918,10 +929,9 @@ namespace hpx::parallel::util {
         hpx::parallel::util::loop_idx_n_t<ExPolicy>, std::size_t base_idx,
         Iter it, std::size_t count, CancelToken& tok, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
         return hpx::parallel::util::detail::datapar_loop_idx_n<Iter,
-            num_lanes>::call(base_idx, it, count, tok, HPX_FORWARD(F, f));
+            packs>::call(base_idx, it, count, tok, HPX_FORWARD(F, f));
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename F>
@@ -930,9 +940,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_idx_n_t<ExPolicy>, std::size_t base_idx,
         Iter it, std::size_t count, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return hpx::parallel::util::detail::datapar_loop_idx_n<Iter, num_lanes,
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return hpx::parallel::util::detail::datapar_loop_idx_n<Iter, packs,
             true>::call(base_idx, it, count, HPX_FORWARD(F, f));
     }
 
@@ -943,9 +952,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::const_loop_idx_n_t<ExPolicy>, std::size_t base_idx,
         Iter it, std::size_t count, CancelToken& tok, F&& f)
     {
-        constexpr std::size_t num_lanes =
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes;
-        return hpx::parallel::util::detail::datapar_loop_idx_n<Iter, num_lanes,
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
+        return hpx::parallel::util::detail::datapar_loop_idx_n<Iter, packs,
             true>::call(base_idx, it, count, tok, HPX_FORWARD(F, f));
     }
 }    // namespace hpx::parallel::util

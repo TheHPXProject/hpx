@@ -23,8 +23,10 @@
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -51,6 +53,10 @@ namespace hpx::components::server {
             // managed id the component refers to. They are given back if the
             // data is discarded instead of being de-serialized.
             std::vector<naming::gid_type> credits;
+
+            // where the data holds global ids (managed or unmanaged), see
+            // serialization::detail::saved_gid_types
+            std::vector<std::uint64_t> id_positions;
         };
 
         // Serialize the given component into a byte stream.
@@ -67,6 +73,7 @@ namespace hpx::components::server {
             using serialization::detail::preprocess_container;
             using serialization::detail::preprocess_futures;
             using serialization::detail::preprocess_gid_types;
+            using serialization::detail::saved_gid_types;
 
             // The preprocessing archive is allocated on its own: the futures
             // it has seen refer to it until they are ready (see below).
@@ -153,8 +160,13 @@ namespace hpx::components::server {
                         .set_split_gids(
                             preprocess_gid_types::split_gids_type(split_gids));
                 }
+
+                // The ids record their positions in the data here. All of it
+                // is written to one buffer, as this archive has no chunks.
+                auto& saved = archive.get_extra_data<saved_gid_types>();
                 archive << ptr;
                 archive.flush();
+                result.id_positions = saved.move_positions();
             }
             catch (...)
             {
@@ -205,30 +217,61 @@ namespace hpx::components::server {
         // refuses them, they come back here. An error that doesn't say whether
         // the storage has the data (e.g. the network) leaves them: a reference
         // kept too long is better than one given back twice.
+        //
+        // All errors are reported through the future: the migration undoes its
+        // changes to the object only then.
         inline hpx::future<hpx::id_type> store_serialized_component(
             hpx::id_type const& storage, serialized_component&& s,
             hpx::id_type const& id, naming::address const& addr)
         {
             using action_type = component_storage::store_action;
 
-            return hpx::async<action_type>(
-                storage, HPX_MOVE(s.data), s.credits, id, addr)
-                .then(hpx::launch::sync,
-                    [credits = HPX_MOVE(s.credits)](
-                        hpx::future<hpx::id_type>&& f) {
-                        if (f.has_exception())
-                        {
-                            // look at the error without rethrowing it first
-                            std::exception_ptr const ep = f.get_exception_ptr();
-                            if (hpx::get_error(ep) ==
-                                hpx::error::duplicate_component_address)
+            // Prepare everything that has to be allocated first. If this
+            // fails, nothing was sent and the credits are still owned here.
+            component_data data;
+            std::vector<naming::gid_type> credits;
+            try
+            {
+                data = component_data(HPX_MOVE(s.data));
+                credits = s.credits;
+            }
+            catch (...)
+            {
+                component_storage::return_credits(s.credits);
+                return hpx::make_exceptional_future<hpx::id_type>(
+                    std::current_exception());
+            }
+
+            // From here on it isn't known whether an error was thrown before or
+            // after the data was sent, so the credits are left alone.
+            try
+            {
+                return hpx::async<action_type>(storage, HPX_MOVE(data),
+                    HPX_MOVE(credits),
+                    std::make_optional(HPX_MOVE(s.id_positions)), id, addr)
+                    .then(hpx::launch::sync,
+                        [credits = HPX_MOVE(s.credits)](
+                            hpx::future<hpx::id_type>&& f) {
+                            if (f.has_exception())
                             {
-                                component_storage::return_credits(credits);
+                                // look at the error without rethrowing it first
+                                std::exception_ptr const ep =
+                                    f.get_exception_ptr();
+                                if (hpx::get_error(ep) ==
+                                    hpx::error::duplicate_component_address)
+                                {
+                                    component_storage::return_credits(credits);
+                                }
+                                std::rethrow_exception(ep);
                             }
-                            std::rethrow_exception(ep);
-                        }
-                        return f.get();
-                    });
+                            return f.get();
+                        });
+            }
+            catch (...)
+            {
+                return hpx::make_exceptional_future<hpx::id_type>(
+                    std::current_exception());
+            }
         }
     }    // namespace detail
 

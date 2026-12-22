@@ -458,79 +458,102 @@ namespace hpx::components::server {
                     "does not support migration"));
         }
 
-        auto start_migration_op =
-            [=](future<std::shared_ptr<Component>>&& f) -> future<id_type> {
-            std::shared_ptr<Component> ptr = f.get();
+        using bm_result = std::pair<hpx::id_type, naming::address>;
 
-            using bm_result = std::pair<hpx::id_type, naming::address>;
+        auto begin_migration_op =
+            [to_migrate, policy](
+                hpx::future<bm_result>&& bmf) -> future<id_type> {
+            auto r = bmf.get();    // propagate exceptions
 
-            auto begin_migration_op =
-                [ptr = HPX_MOVE(ptr), to_migrate, policy](
-                    hpx::future<bm_result>&& bmf) mutable -> future<id_type> {
-                auto r = bmf.get();    // propagate exceptions
+            // AGAS answers with an invalid locality if it didn't begin the
+            // migration: this locality was recorded as lost when the
+            // request arrived (see parcelset::detail::locality_lost), or
+            // the object couldn't be resolved. Nothing is recorded for the
+            // migration in AGAS then, so there is nothing to end, and the
+            // object mustn't be marked as migrated: nobody would ever
+            // unmark it, and it would refuse all requests for good.
+            if (!r.first)
+            {
+                return hpx::make_exceptional_future<id_type>(
+                    HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
+                        "hpx::components::server::"
+                        "perform_migrate_component",
+                        "AGAS didn't begin the migration: this locality "
+                        "was recorded as lost, or the object couldn't be "
+                        "resolved"));
+            }
 
-                // AGAS answers with an invalid locality if it didn't begin the
-                // migration: this locality was recorded as lost when the
-                // request arrived (see parcelset::detail::locality_lost), or
-                // the object couldn't be resolved. Nothing is recorded for the
-                // migration in AGAS then, so there is nothing to end, and the
-                // object mustn't be marked as migrated: nobody would ever
-                // unmark it, and it would refuse all requests for good.
-                if (!r.first)
+            // Retrieve a pointer to the object, this pins it. AGAS has given
+            // its address, resolving the id would wait for this migration.
+            std::shared_ptr<Component> ptr;
+            std::exception_ptr error;
+            try
+            {
+                // The object must be local. Another migration may have moved
+                // it away, or into a component storage (which is not a
+                // locality), while this one was waiting for its turn.
+                if (r.first != hpx::find_here())
                 {
-                    ptr.reset();    // unpin the object
-                    return hpx::make_exceptional_future<id_type>(
-                        HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
-                            "hpx::components::server::"
-                            "perform_migrate_component",
-                            "AGAS didn't begin the migration: this locality "
-                            "was recorded as lost, or the object couldn't be "
-                            "resolved"));
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "hpx::components::server::perform_migrate_component",
+                        "the given component id does not belong to a local "
+                        "object");
+                }
+                ptr = hpx::detail::get_ptr_postproc<Component,
+                    hpx::detail::get_ptr_deleter>(r.second, to_migrate);
+            }
+            catch (...)
+            {
+                error = std::current_exception();
+            }
+
+            // This may suspend, which must not be done while handling an
+            // exception: the thread may be resumed by another OS thread.
+            if (error)
+            {
+                agas::end_migration(to_migrate);
+                return hpx::make_exceptional_future<id_type>(HPX_MOVE(error));
+            }
+
+            // Delay the start of the migration operation until no more
+            // actions (threads) are pending or currently running for the
+            // given object (until the object is unpinned).
+            future<void> trigger_migration = ptr->mark_as_migrated(to_migrate);
+
+            // Unpin the object, will trigger migration if this is the only
+            // pin-count.
+            ptr.reset();
+
+            // Once the migration is possible (object is not pinned anymore
+            // trigger the necessary actions)
+            auto migration_op = [=](future<void>&& f) -> future<id_type> {
+                // end migration operation in case of error
+                if (f.has_exception())
+                {
+                    agas::end_migration(to_migrate);
                 }
 
-                // Delay the start of the migration operation until no more
-                // actions (threads) are pending or currently running for the
-                // given object (until the object is unpinned).
-                future<void> trigger_migration =
-                    ptr->mark_as_migrated(to_migrate);
+                f.get();    // rethrow exception
 
-                // Unpin the object, will trigger migration if this is the only
-                // pin-count.
-                ptr.reset();
+                // now trigger 2nd step of migration
+                using action_type =
+                    trigger_migrate_component_action<Component, DistPolicy>;
 
-                // Once the migration is possible (object is not pinned anymore
-                // trigger the necessary actions)
-                auto migration_op = [=](future<void>&& f) -> future<id_type> {
-                    // end migration operation in case of error
-                    if (f.has_exception())
-                    {
-                        agas::end_migration(to_migrate);
-                    }
-
-                    f.get();    // rethrow exception
-
-                    // now trigger 2nd step of migration
-                    using action_type =
-                        trigger_migrate_component_action<Component, DistPolicy>;
-
-                    return async(action_type(),
-                        naming::get_locality_from_id(to_migrate), to_migrate,
-                        policy, r.first, r.second);
-                };
-
-                // run on separate thread
-                return trigger_migration.then(
-                    launch::async, HPX_MOVE(migration_op));
+                return async(action_type(),
+                    naming::get_locality_from_id(to_migrate), to_migrate,
+                    policy, r.first, r.second);
             };
 
-            // mark object in AGAS as being migrated first
-            return agas::begin_migration(to_migrate)
-                .then(launch::sync, HPX_MOVE(begin_migration_op));
+            // run on separate thread
+            return trigger_migration.then(
+                launch::async, HPX_MOVE(migration_op));
         };
 
-        // retrieve pointer to object (must be local)
-        return hpx::get_ptr<Component>(to_migrate)
-            .then(launch::sync, HPX_MOVE(start_migration_op));
+        // Mark the object in AGAS as being migrated first. This waits for any
+        // other migration of the object to end. The object must not be pinned
+        // meanwhile: the other migration waits until it isn't pinned anymore.
+        return agas::begin_migration(to_migrate)
+            .then(launch::sync, HPX_MOVE(begin_migration_op));
     }
 
     HPX_CXX_EXPORT template <typename Component, typename DistPolicy>
