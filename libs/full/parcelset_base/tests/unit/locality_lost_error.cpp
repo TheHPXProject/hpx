@@ -186,6 +186,8 @@ namespace {
         }
         catch (...)
         {
+            // HPX makes these errors as hpx::exception only
+            HPX_TEST_MSG(false, "the error isn't an hpx::exception");
         }
         return {};
     }
