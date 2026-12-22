@@ -635,9 +635,8 @@ void test_equal_binary_edge_cases_sender(
 
     {
         // first range longer than second, matching prefix in a separate
-        // range: no element may be examined, as examining the elements
-        // past the matching prefix would read past the end of the second
-        // range
+        // range: unsized sequential ranges may compare the matching
+        // prefix, but must not read past the end of the second range
         std::vector<int> c3{0, 1};
         std::atomic<int> comparisons{0};
         auto counting_equal = [&comparisons](int a, int b) {
@@ -653,6 +652,14 @@ void test_equal_binary_edge_cases_sender(
         bool result = hpx::get<0>(snd_result.value());
 
         HPX_TEST(!result);
-        HPX_TEST_EQ(comparisons.load(std::memory_order_relaxed), 0);
+        if constexpr (!hpx::is_sequenced_execution_policy_v<ExPolicy> ||
+            std::is_same_v<IteratorTag, std::random_access_iterator_tag>)
+        {
+            HPX_TEST_EQ(comparisons.load(std::memory_order_relaxed), 0);
+        }
+        else
+        {
+            HPX_TEST_LTE(comparisons.load(std::memory_order_relaxed), 2);
+        }
     }
 }
