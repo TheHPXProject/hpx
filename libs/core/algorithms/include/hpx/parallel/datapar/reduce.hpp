@@ -233,9 +233,10 @@ namespace hpx::parallel::detail {
     // gives what the kernel computes for packs of them: T for elements, and a
     // pack of T with as many lanes for packs (Pack for each of the Iters). This
     // excludes x * x on std::uint8_t, an int for elements but a pack of
-    // std::uint8_t for packs. A function marked with hpx::simd_safe that takes
-    // no packs is an error (see datapar_reduce_kernel), not a reason to take
-    // the scalar loop.
+    // std::uint8_t for packs (datapar_wrapping_conversion_applies admits it
+    // where the scalar loop wraps every step to T as the lanes do). A function
+    // marked with hpx::simd_safe that takes no packs is an error (see
+    // datapar_reduce_kernel), not a reason to take the scalar loop.
     template <typename ExPolicy, typename Convert, typename T, typename Pack,
         typename Iter, typename... Iters>
     constexpr bool datapar_conversion_applies() noexcept
@@ -256,6 +257,91 @@ namespace hpx::parallel::detail {
                 return std::is_same_v<typename result::value_type, T> &&
                     traits::vector_pack_size_v<result> ==
                     traits::vector_pack_size_v<Pack>;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // Whether an operation on integers gives the same value modulo 2^n
+    // whether its operands and its result are wrapped to n bits or not.
+    constexpr bool datapar_wraps_modulo(
+        hpx::traits::binary_operation const operation) noexcept
+    {
+        using hpx::traits::binary_operation;
+        return operation == binary_operation::plus ||
+            operation == binary_operation::minus ||
+            operation == binary_operation::multiplies ||
+            operation == binary_operation::bit_and ||
+            operation == binary_operation::bit_or ||
+            operation == binary_operation::bit_xor;
+    }
+
+    constexpr bool datapar_wraps_modulo(
+        hpx::traits::unary_operation const operation) noexcept
+    {
+        using hpx::traits::unary_operation;
+        return operation == unary_operation::negate ||
+            operation == unary_operation::bit_not ||
+            operation == unary_operation::square;
+    }
+
+    // Whether Convert may give a wider integer than T for elements and still
+    // run in a kernel whose lanes compute in T, where datapar_conversion_applies
+    // says no because of that type only: x * y on std::int8_t gives an int for
+    // elements, a pack of std::int8_t for packs. The scalar loops convert the
+    // result to T (transform stores it into an element of type T, reduce and
+    // transform_reduce convert every step back to T, see
+    // datapar_wrapping_reduction), which is modulo 2^n for an integer T. With
+    // the elements of type T and a conversion known to give the same value
+    // modulo 2^n for wrapped operands (see datapar_wraps_modulo), lanes that
+    // compute in T give the same values. A T wider than the elements (x * x
+    // on std::uint8_t into an int) stays excluded: the pack the conversion
+    // gives doesn't hold values of T.
+    template <typename ExPolicy, typename Convert, typename T, typename Pack,
+        typename Iter, typename... Iters>
+    constexpr bool datapar_wrapping_conversion_applies() noexcept
+    {
+        using V = std::iter_value_t<Iter>;
+        if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+            std::is_same_v<V, T> &&
+            (std::is_same_v<std::iter_value_t<Iters>, T> && ...) &&
+            datapar_may_call_with_packs_v<ExPolicy, Convert, V> &&
+            std::is_invocable_v<Convert const&,
+                datapar_element_t<Iter, Iters...>,
+                std::iter_reference_t<Iters>...>)
+        {
+            using element_result =
+                std::decay_t<std::invoke_result_t<Convert const&,
+                    datapar_element_t<Iter, Iters...>,
+                    std::iter_reference_t<Iters>...>>;
+            constexpr bool known_conversion = sizeof...(Iters) == 0 ?
+                datapar_wraps_modulo(
+                    hpx::traits::unary_operation_of_v<Convert, V>) :
+                datapar_wraps_modulo(
+                    hpx::traits::binary_operation_of_v<Convert, V>);
+            if constexpr (std::is_integral_v<element_result> &&
+                !std::is_same_v<element_result, bool> &&
+                sizeof(element_result) > sizeof(T) && known_conversion)
+            {
+                using result =
+                    datapar_converted_pack_t<Convert, Pack, Iter, Iters...>;
+                if constexpr (traits::is_vector_pack_v<result>)
+                {
+                    return std::is_same_v<typename result::value_type, T> &&
+                        traits::vector_pack_size_v<result> ==
+                        traits::vector_pack_size_v<Pack>;
+                }
+                else
+                {
+                    return false;
+                }
             }
             else
             {
@@ -309,6 +395,20 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // Whether Reduce, combining values of T, gives the same value modulo 2^n
+    // for wrapped operands, so that a conversion admitted by
+    // datapar_wrapping_conversion_applies may run in the kernel: not the
+    // minimum or the maximum, which compare the wide values, and not minus,
+    // which the kernel can't regroup.
+    template <typename Reduce, typename T>
+    constexpr bool datapar_wrapping_reduction() noexcept
+    {
+        constexpr auto operation =
+            hpx::traits::binary_operation_of_v<Reduce, T>;
+        return operation != hpx::traits::binary_operation::minus &&
+            datapar_wraps_modulo(operation);
+    }
+
     // Whether reduce and transform_reduce, called with ExPolicy on one or two
     // ranges of Iters, accumulating in a T, run the kernel below. This is the
     // case for contiguous ranges of the same value type if the conversion and
@@ -352,8 +452,11 @@ namespace hpx::parallel::detail {
                                           datapar_has_fast_operation<reduce, T,
                                               traits::policy_datapar_backend_t<
                                                   ExPolicy>>())) &&
-                        datapar_conversion_applies<ExPolicy, convert, T, pack,
-                            Iter, Iters...>())
+                        (datapar_conversion_applies<ExPolicy, convert, T, pack,
+                             Iter, Iters...>() ||
+                            (datapar_wrapping_conversion_applies<ExPolicy,
+                                 convert, T, pack, Iter, Iters...>() &&
+                                datapar_wrapping_reduction<reduce, T>())))
                     {
                         return datapar_reduction_applies<ExPolicy, reduce, T,
                             datapar_converted_pack_t<convert, pack, Iter,

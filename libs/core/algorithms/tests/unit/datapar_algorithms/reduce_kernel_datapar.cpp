@@ -26,6 +26,8 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -208,7 +210,10 @@ static_assert(kernel<seq_policy, unsigned, std::bit_xor<>, std::bit_not<>> ==
     takes_kernel);
 static_assert(
     kernel<seq_policy, double, detail::plus, detail::square> == takes_kernel);
-static_assert(!kernel<seq_policy, std::uint8_t, std::plus<>, detail::square>);
+// a conversion that gives a wider integer than T for elements (x * x on
+// std::uint8_t is an int): the loop wraps every step back to T as the lanes do
+static_assert(kernel<seq_policy, std::uint8_t, std::plus<>, detail::square> ==
+    takes_kernel);
 static_assert(!kernel<seq_policy, int, std::plus<long long>>);
 static_assert(!kernel<seq_policy, int, std::plus<>, std::negate<long long>>);
 
@@ -400,6 +405,93 @@ void test_vectorpack()
 }
 
 // products of two elements that are wider than the elements (int for short)
+// products and squares of narrow integers summed in their own type: the
+// conversion gives an int for elements, the lanes compute in T, and both wrap
+// to the same value (the reference computes in long long and wraps each step)
+template <typename T>
+void test_wrapping()
+{
+    static_assert(applies<seq_policy, T, std::plus<>, std::multiplies<>,
+                      T const*, T const*> == takes_kernel);
+    static_assert(applies<par_policy, T, detail::plus, detail::multiplies,
+                      T const*, T const*> == takes_kernel);
+    static_assert(
+        kernel<seq_policy, T, std::plus<>, detail::square> == takes_kernel);
+    static_assert(applies<seq_policy, T, std::bit_xor<>, std::multiplies<>,
+                      T const*, T const*> == takes_kernel);
+    static_assert(
+        applies<seq_policy, T, std::plus<>, std::minus<>, T const*, T const*> ==
+        takes_kernel);
+
+    // the minimum and the maximum compare the wide values, a wider result
+    // type than the elements' needs wider lanes
+    static_assert(!applies<seq_policy, T, detail::min_of<T>, std::multiplies<>,
+        T const*, T const*>);
+    static_assert(
+        !applies<seq_policy, T, detail::max_of<T>, detail::square, T const*>);
+    static_assert(!applies<seq_policy, int, std::plus<>, std::multiplies<>,
+        T const*, T const*>);
+    static_assert(!applies<seq_policy, T, std::plus<>, std::divides<>, T const*,
+        T const*>);
+
+    // (products of unsigned short stay below INT_MAX, as the scalar loop
+    // computes them in int)
+    constexpr long long low = std::is_signed_v<T> ?
+        static_cast<long long>((std::numeric_limits<T>::min)()) :
+        0;
+    constexpr long long high = sizeof(T) == 2 && !std::is_signed_v<T> ?
+        46340 :
+        static_cast<long long>((std::numeric_limits<T>::max)());
+    std::mt19937 gen(42);
+    std::uniform_int_distribution<long long> dist(low, high);
+
+    for (std::size_t const size :
+        {std::size_t(0), std::size_t(1), std::size_t(lanes_of<T> + 1),
+            std::size_t(1003), std::size_t(100003)})
+    {
+        std::vector<T> a(size), b(size);
+        for (std::size_t i = 0; i != size; ++i)
+        {
+            a[i] = static_cast<T>(dist(gen));
+            b[i] = static_cast<T>(dist(gen));
+        }
+
+        T products = T(3), squares = T(3), differences = T(3);
+        T bits = T(3);
+        for (std::size_t i = 0; i != size; ++i)
+        {
+            long long const x = a[i];
+            long long const y = b[i];
+            products = static_cast<T>(products + x * y);
+            squares = static_cast<T>(squares + x * x);
+            differences = static_cast<T>(differences + (x - y));
+            bits = static_cast<T>(bits ^ static_cast<T>(x * y));
+        }
+
+        auto const check = [&](auto const& policy) {
+            HPX_TEST_EQ(hpx::transform_reduce(
+                            policy, a.begin(), a.end(), b.begin(), T(3)),
+                products);
+            HPX_TEST_EQ(
+                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
+                    T(3), std::plus<>(), std::multiplies<>()),
+                products);
+            HPX_TEST_EQ(hpx::transform_reduce(policy, a.begin(), a.end(), T(3),
+                            std::plus<>(), detail::square()),
+                squares);
+            HPX_TEST_EQ(hpx::transform_reduce(policy, a.begin(), a.end(),
+                            b.begin(), T(3), std::plus<>(), std::minus<>()),
+                differences);
+            HPX_TEST_EQ(
+                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
+                    T(3), std::bit_xor<>(), std::multiplies<>()),
+                bits);
+        };
+        check(hpx::execution::seq);
+        check(hpx::execution::par);
+    }
+}
+
 void test_narrow()
 {
     std::vector<short> a(103), b(103);
@@ -594,6 +686,10 @@ int hpx_main()
 
     test_vectorpack();
     test_narrow();
+    test_wrapping<std::int8_t>();
+    test_wrapping<std::uint8_t>();
+    test_wrapping<std::int16_t>();
+    test_wrapping<std::uint16_t>();
     test_product<int>();
     test_product<std::int64_t>();
     test_product<float>();

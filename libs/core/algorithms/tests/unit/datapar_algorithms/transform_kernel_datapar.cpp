@@ -24,7 +24,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <list>
+#include <random>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -383,6 +385,102 @@ void test_elements_per_call()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////
+// known operations on narrow integers into an output of their type: they give
+// an int for elements, the store wraps it to T as the lanes do (the reference
+// computes in long long and wraps each value)
+template <typename T>
+void test_wrapping()
+{
+    static_assert(applies_binary<seq_policy, std::plus<>, T> == takes_kernel);
+    static_assert(applies_binary<par_policy, std::minus<>, T> == takes_kernel);
+    static_assert(
+        applies_binary<seq_policy, std::multiplies<>, T> == takes_kernel);
+    static_assert(
+        applies_binary<seq_policy, std::bit_xor<>, T> == takes_kernel);
+    static_assert(applies<seq_policy, detail::square, T> == takes_kernel);
+    static_assert(applies<seq_policy, std::negate<>, T> == takes_kernel);
+    static_assert(applies<seq_policy, std::bit_not<>, T> == takes_kernel);
+
+    // a wider output needs the wide values, division doesn't wrap
+    static_assert(!applies<seq_policy, detail::square, T, int>);
+    static_assert(!applies_binary<seq_policy, std::divides<>, T>);
+
+    // (products of unsigned short stay below INT_MAX, as the scalar loop
+    // computes them in int)
+    constexpr long long low = std::is_signed_v<T> ?
+        static_cast<long long>((std::numeric_limits<T>::min)()) :
+        0;
+    constexpr long long high = sizeof(T) == 2 && !std::is_signed_v<T> ?
+        46340 :
+        static_cast<long long>((std::numeric_limits<T>::max)());
+    std::mt19937 gen(42);
+    std::uniform_int_distribution<long long> dist(low, high);
+
+    for (std::size_t const size : {std::size_t(1), std::size_t(37),
+             std::size_t(1003), std::size_t(100003)})
+    {
+        std::vector<T> a(size), b(size), result(size), expected(size);
+        for (std::size_t i = 0; i != size; ++i)
+        {
+            a[i] = static_cast<T>(dist(gen));
+            b[i] = static_cast<T>(dist(gen));
+        }
+
+        auto const check_binary = [&](auto const& policy, auto op,
+                                      auto reference) {
+            for (std::size_t i = 0; i != size; ++i)
+            {
+                expected[i] =
+                    static_cast<T>(reference(static_cast<long long>(a[i]),
+                        static_cast<long long>(b[i])));
+            }
+            hpx::transform(
+                policy, a.begin(), a.end(), b.begin(), result.begin(), op);
+            HPX_TEST(result == expected);
+        };
+        auto const check_unary = [&](auto const& policy, auto op,
+                                     auto reference) {
+            for (std::size_t i = 0; i != size; ++i)
+            {
+                expected[i] =
+                    static_cast<T>(reference(static_cast<long long>(a[i])));
+            }
+            hpx::transform(policy, a.begin(), a.end(), result.begin(), op);
+            HPX_TEST(result == expected);
+        };
+        auto const check = [&](auto const& policy) {
+            check_binary(policy, std::plus<>(),
+                [](long long x, long long y) { return x + y; });
+            check_binary(policy, std::minus<>(),
+                [](long long x, long long y) { return x - y; });
+            check_binary(policy, std::multiplies<>(),
+                [](long long x, long long y) { return x * y; });
+            check_binary(policy, std::bit_xor<>(),
+                [](long long x, long long y) { return x ^ y; });
+            check_unary(
+                policy, detail::square(), [](long long x) { return x * x; });
+            check_unary(
+                policy, std::negate<>(), [](long long x) { return -x; });
+            check_unary(
+                policy, std::bit_not<>(), [](long long x) { return ~x; });
+
+            // in place
+            std::vector<T> c = a;
+            hpx::transform(policy, c.begin(), c.end(), b.begin(), c.begin(),
+                std::multiplies<>());
+            for (std::size_t i = 0; i != size; ++i)
+            {
+                expected[i] = static_cast<T>(static_cast<long long>(a[i]) *
+                    static_cast<long long>(b[i]));
+            }
+            HPX_TEST(c == expected);
+        };
+        check(hpx::execution::seq);
+        check(hpx::execution::par);
+    }
+}
+
 int hpx_main()
 {
     test_type<int>();
@@ -391,6 +489,10 @@ int hpx_main()
     test_type<float>();
     test_type<double>();
 
+    test_wrapping<std::int8_t>();
+    test_wrapping<std::uint8_t>();
+    test_wrapping<std::int16_t>();
+    test_wrapping<std::uint16_t>();
     test_calls();
     test_elements_per_call();
 
