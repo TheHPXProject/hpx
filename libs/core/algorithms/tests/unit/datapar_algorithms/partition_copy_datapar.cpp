@@ -30,6 +30,7 @@
 #include <limits>
 #include <list>
 #include <random>
+#include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -428,7 +429,19 @@ namespace std {
     };
 }    // namespace std
 
-struct address_iterator
+// (with a base that declares a container_type, as insert iterators do, or
+// not)
+struct no_container
+{
+};
+
+struct declares_container
+{
+    using container_type = std::vector<int>;
+};
+
+template <typename Base>
+struct address_iterator : Base
 {
     using iterator_category = std::forward_iterator_tag;
     using value_type = int;
@@ -466,9 +479,10 @@ struct address_iterator
 };
 
 // proxy outputs are given the elements of the input
+template <typename Base>
 void test_proxy_outputs()
 {
-    static_assert(std::forward_iterator<address_iterator>);
+    static_assert(std::forward_iterator<address_iterator<Base>>);
 
     std::vector<int> const values = make_values<int>(1007);
     std::vector<int const*> addresses;
@@ -483,8 +497,8 @@ void test_proxy_outputs()
         std::vector<int const*> dest_true(values.size());
         std::vector<int const*> dest_false(values.size());
         auto result = hpx::partition_copy(policy, values.begin(), values.end(),
-            address_iterator{dest_true.data()},
-            address_iterator{dest_false.data()},
+            address_iterator<Base>{{}, dest_true.data()},
+            address_iterator<Base>{{}, dest_false.data()},
             hpx::bind_back(std::less<>(), 3));
         if constexpr (hpx::is_async_execution_policy_v<
                           std::decay_t<decltype(policy)>>)
@@ -496,6 +510,25 @@ void test_proxy_outputs()
         HPX_TEST(std::equal(
             expected_false.begin(), expected_false.end(), dest_false.begin()));
     });
+}
+
+// outputs whose value type is void, as std::ostream_iterator's
+void test_stream_output()
+{
+    std::vector<int> const values = make_values<int>(1007);
+    std::ostringstream expected_true, expected_false;
+    std::partition_copy(values.begin(), values.end(),
+        std::ostream_iterator<int>(expected_true, " "),
+        std::ostream_iterator<int>(expected_false, " "),
+        [](int const value) { return value < 3; });
+
+    std::ostringstream dest_true, dest_false;
+    hpx::ranges::partition_copy(values.begin(), values.end(),
+        std::ostream_iterator<int>(dest_true, " "),
+        std::ostream_iterator<int>(dest_false, " "),
+        hpx::bind_back(std::less<>(), 3));
+    HPX_TEST_EQ(dest_true.str(), expected_true.str());
+    HPX_TEST_EQ(dest_false.str(), expected_false.str());
 }
 
 // elements whose assignment from a mutable reference is a template: it is
@@ -673,7 +706,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_rare<double>();
     test_calls();
     test_reference_outputs();
-    test_proxy_outputs();
+    test_proxy_outputs<no_container>();
+    test_proxy_outputs<declares_container>();
+    test_stream_output();
     test_assignment_template();
     test_list();
     test_explicit_bool();

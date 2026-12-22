@@ -28,14 +28,29 @@
 
 namespace hpx::parallel::detail {
 
+    // Whether OutIter is one of the insert iterators of the standard library
+    // (they insert values into their container).
+    HPX_CXX_CORE_EXPORT template <typename OutIter>
+    inline constexpr bool partition_copy_inserts_v = false;
+
+    template <typename Container>
+    inline constexpr bool
+        partition_copy_inserts_v<std::back_insert_iterator<Container>> = true;
+
+    template <typename Container>
+    inline constexpr bool
+        partition_copy_inserts_v<std::front_insert_iterator<Container>> = true;
+
+    template <typename Container>
+    inline constexpr bool
+        partition_copy_inserts_v<std::insert_iterator<Container>> = true;
+
     // The type of the elements an output iterator writes (that of the
     // container of an insert iterator), void if it doesn't say.
     HPX_CXX_CORE_EXPORT template <typename OutIter>
     constexpr auto partition_copy_output_value() noexcept
     {
-        if constexpr (requires {
-                          typename OutIter::container_type::value_type;
-                      })
+        if constexpr (partition_copy_inserts_v<OutIter>)
         {
             return std::type_identity<
                 typename OutIter::container_type::value_type>{};
@@ -56,7 +71,7 @@ namespace hpx::parallel::detail {
 
     // Whether writing a copy of an element of type T to OutIter gives the same
     // result as writing the element itself: the output assigns to objects of
-    // its value type (the container of an insert iterator, or the object the
+    // its value type (the container of a standard insert iterator, or the object the
     // output refers to: not a proxy, which could keep the address it is
     // given), and takes values of type T or arithmetic values (an output that
     // binds to what it is given, as one of std::reference_wrapper does, would
@@ -66,10 +81,10 @@ namespace hpx::parallel::detail {
     {
         using output_value =
             typename decltype(partition_copy_output_value<OutIter>())::type;
-        if constexpr (requires {
-                          typename OutIter::container_type::value_type;
-                      } ||
-            std::is_same_v<std::iter_reference_t<OutIter>, output_value&>)
+        // (a void value type, as of std::ostream_iterator, stays void)
+        if constexpr (partition_copy_inserts_v<OutIter> ||
+            std::is_same_v<std::iter_reference_t<OutIter>,
+                std::add_lvalue_reference_t<output_value>>)
         {
             return std::is_same_v<std::remove_cv_t<output_value>, T> ||
                 (std::is_arithmetic_v<T> && std::is_arithmetic_v<output_value>);
