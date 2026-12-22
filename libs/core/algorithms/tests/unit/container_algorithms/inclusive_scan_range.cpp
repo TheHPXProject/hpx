@@ -14,9 +14,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -244,8 +246,45 @@ void test_inclusive_scan()
     test_inclusive_scan_sent(par_unseq, IteratorTag());
 }
 
+// a single-pass input and an output-only iterator: the scans return the
+// positions they reached, the input is read once
+void test_inclusive_scan_single_pass()
+{
+    auto const twice = [](int x) { return 2 * x; };
+
+    std::istringstream stream("1 2 3 4 5 6 7 8 9");
+    std::vector<int> out;
+    auto const result = hpx::ranges::inclusive_scan(
+        std::counted_iterator(std::istream_iterator<int>(stream), 3),
+        std::default_sentinel, std::back_inserter(out));
+    HPX_TEST(out == std::vector<int>({1, 3, 6}));
+    HPX_TEST_EQ(result.in.count(), 0);
+    int next = 0;
+    stream >> next;
+    HPX_TEST_EQ(next, 5);    // (the iterator has read 4 ahead)
+
+    std::istringstream transform_stream("1 2 3 4 5 6 7 8 9");
+    std::vector<int> transform_out;
+    auto const transform_result = hpx::ranges::transform_inclusive_scan(
+        std::counted_iterator(std::istream_iterator<int>(transform_stream), 3),
+        std::default_sentinel, std::back_inserter(transform_out), std::plus<>{},
+        twice, 0);
+    HPX_TEST(transform_out == std::vector<int>({2, 6, 12}));
+    HPX_TEST_EQ(transform_result.in.count(), 0);
+    transform_stream >> next;
+    HPX_TEST_EQ(next, 5);
+
+    // the forms without a policy, sized input, output-only iterator
+    int const values[] = {1, 2, 3};
+    std::vector<int> d;
+    hpx::inclusive_scan(
+        std::begin(values), std::end(values), std::back_inserter(d));
+    HPX_TEST(d == std::vector<int>({1, 3, 6}));
+}
+
 void inclusive_scan_test()
 {
+    test_inclusive_scan_single_pass();
     test_inclusive_scan<std::random_access_iterator_tag>();
     test_inclusive_scan<std::forward_iterator_tag>();
 }

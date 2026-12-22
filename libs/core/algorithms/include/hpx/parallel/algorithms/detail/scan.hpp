@@ -193,6 +193,15 @@ namespace hpx::parallel::detail {
     // sequential_scan_update_n on policy_kind_t (the unsequenced policies
     // keep their unseq loops).
 
+    // The forms of a range go through the _n forms where the size of the
+    // range is known and both iterators may be advanced again (the _n forms
+    // don't return them): not single-pass inputs or output-only iterators.
+    HPX_CXX_CORE_EXPORT template <typename InIter, typename Sent,
+        typename OutIter>
+    inline constexpr bool scan_takes_count_v =
+        std::sized_sentinel_for<Sent, InIter> &&
+        std::forward_iterator<InIter> && std::forward_iterator<OutIter>;
+
     // inclusive_scan of count elements: returns init combined with them
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_inclusive_scan_n_t final
@@ -219,7 +228,7 @@ namespace hpx::parallel::detail {
         static constexpr util::in_out_result<InIter, OutIter> invoke_default(
             InIter first, Sent last, OutIter dest, T init, Op&& op)
         {
-            if constexpr (std::sized_sentinel_for<Sent, InIter>)
+            if constexpr (scan_takes_count_v<InIter, Sent, OutIter>)
             {
                 auto const count = last - first;
                 sequential_inclusive_scan_n_t<ExPolicy>{}(first,
@@ -276,7 +285,7 @@ namespace hpx::parallel::detail {
         static constexpr util::in_out_result<InIter, OutIter> invoke_default(
             InIter first, Sent last, OutIter dest, T init, Op&& op)
         {
-            if constexpr (std::sized_sentinel_for<Sent, InIter>)
+            if constexpr (scan_takes_count_v<InIter, Sent, OutIter>)
             {
                 auto const count = last - first;
                 sequential_exclusive_scan_n_t<ExPolicy>{}(first,
@@ -322,7 +331,7 @@ namespace hpx::parallel::detail {
         static constexpr util::in_out_result<InIter, OutIter> invoke_default(
             InIter first, Sent last, OutIter dest, Conv&& conv, T init, Op&& op)
         {
-            if constexpr (std::sized_sentinel_for<Sent, InIter>)
+            if constexpr (scan_takes_count_v<InIter, Sent, OutIter>)
             {
                 auto const count = last - first;
                 sequential_transform_inclusive_scan_n_t<ExPolicy>{}(first,
@@ -386,7 +395,7 @@ namespace hpx::parallel::detail {
         static constexpr util::in_out_result<InIter, OutIter> invoke_default(
             InIter first, Sent last, OutIter dest, Conv&& conv, T init, Op&& op)
         {
-            if constexpr (std::sized_sentinel_for<Sent, InIter>)
+            if constexpr (scan_takes_count_v<InIter, Sent, OutIter>)
             {
                 auto const count = last - first;
                 sequential_transform_exclusive_scan_n_t<ExPolicy>{}(first,
