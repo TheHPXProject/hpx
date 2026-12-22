@@ -45,6 +45,7 @@ if(HPX_WITH_DATAPAR)
       for_loop_datapar
       generate_datapar
       generaten_datapar
+      iota_datapar
       is_heap_datapar
       is_heap_until_datapar
       is_partitioned_datapar
