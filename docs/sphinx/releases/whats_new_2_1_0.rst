@@ -65,6 +65,12 @@ Breaking changes
   ``hpx::threads::thread_state`` stays in ``coroutines``. Code that included
   ``hpx/coroutines/thread_enums.hpp`` directly for the enumerations has to
   include ``hpx/modules/thread_support.hpp`` instead.
+- ``hpx::optional`` and ``hpx::variant`` are now always ``std::optional`` and
+  ``std::variant``. |hpx| doesn't have its own implementations anymore. The
+  configuration tests ``HPX_WITH_CXX17_COPY_ELISION`` and
+  ``HPX_WITH_CXX17_OPTIONAL_COPY_ELISION`` and the CMake option
+  ``HPX_DATASTRUCTURES_WITH_ADAPT_STD_VARIANT`` were removed. Code that used
+  ``hpx::optional_ns`` or ``hpx::variant_ns`` has to use ``std`` instead.
 - The CMake option ``HPX_COROUTINES_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD``
   is now ``HPX_THREAD_SUPPORT_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD``, and the
   macro it defines is now

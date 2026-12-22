@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -53,6 +54,10 @@ namespace hpx::components::server {
             // managed id the component refers to. They are given back if the
             // data is discarded instead of being de-serialized.
             std::vector<naming::gid_type> credits;
+
+            // where the data holds global ids (managed or unmanaged), see
+            // serialization::detail::saved_gid_types
+            std::vector<std::uint64_t> id_positions;
         };
 
         // Serialize the given component into a byte stream.
@@ -69,6 +74,7 @@ namespace hpx::components::server {
             using serialization::detail::preprocess_container;
             using serialization::detail::preprocess_futures;
             using serialization::detail::preprocess_gid_types;
+            using serialization::detail::saved_gid_types;
 
             // The preprocessing archive is allocated on its own: the futures
             // it has seen refer to it until they are ready (see below).
@@ -155,8 +161,13 @@ namespace hpx::components::server {
                         .set_split_gids(
                             preprocess_gid_types::split_gids_type(split_gids));
                 }
+
+                // The ids record their positions in the data here. All of it
+                // is written to one buffer, as this archive has no chunks.
+                auto& saved = archive.get_extra_data<saved_gid_types>();
                 archive << ptr;
                 archive.flush();
+                result.id_positions = saved.move_positions();
             }
             catch (...)
             {
@@ -319,17 +330,20 @@ namespace hpx::components::server {
         {
             using action_type = component_storage::store_action;
 
-            // All errors are reported through the future, see
-            // component_storage_policy::async.
+            // All errors are reported through the future: the migration undoes
+            // its changes to the object only then. Prepare everything that has
+            // to be allocated first. If this fails, nothing was sent and the
+            // credits are still owned here.
             std::shared_ptr<store_operation> op;
+            component_data data;
             try
             {
                 op = std::make_shared<store_operation>(
                     storage, s.credits, id, addr);
+                data = component_data(HPX_MOVE(s.data));
             }
             catch (...)
             {
-                // nothing was sent
                 component_storage::return_credits(s.credits);
                 return hpx::make_exceptional_future<hpx::id_type>(
                     std::current_exception());
@@ -337,8 +351,10 @@ namespace hpx::components::server {
 
             try
             {
-                return hpx::async<action_type>(storage, HPX_MOVE(s.data),
-                    HPX_MOVE(s.credits), id, addr, op->attempt())
+                return hpx::async<action_type>(storage, HPX_MOVE(data),
+                    HPX_MOVE(s.credits),
+                    std::make_optional(HPX_MOVE(s.id_positions)), id, addr,
+                    op->attempt())
                     .then(hpx::launch::sync,
                         [op](hpx::future<hpx::id_type>&& f)
                             -> hpx::future<hpx::id_type> {

@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -65,12 +66,6 @@ struct test_server
       : base_type(rhs)
       , value_(rhs.value_)
       , ref_(rhs.ref_)
-    {
-    }
-    test_server(test_server&& rhs) noexcept
-      : base_type(std::move(rhs))
-      , value_(rhs.value_)
-      , ref_(std::move(rhs.ref_))
     {
     }
     test_server& operator=(test_server const&) = delete;
@@ -313,6 +308,16 @@ void test_create_stored(hpx::id_type const& storage_locality)
     HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
 }
 
+hpx::components::server::component_data make_data()
+{
+    return hpx::components::server::component_data(std::vector<char>(8));
+}
+
+std::optional<std::vector<std::uint64_t>> no_positions()
+{
+    return std::nullopt;
+}
+
 // Ask the storage while it is still storing the object, it answers only once it
 // knows the outcome
 void test_ask_early(hpx::id_type const& storage_locality)
@@ -329,9 +334,9 @@ void test_ask_early(hpx::id_type const& storage_locality)
     std::uint64_t const attempt = server::next_store_attempt();
     block_store_action()(storage_locality);
 
-    hpx::future<hpx::id_type> stored =
-        hpx::async<server::store_action>(storage.get_id(), std::vector<char>(8),
-            std::vector<hpx::naming::gid_type>(), unmanaged, addr, attempt);
+    hpx::future<hpx::id_type> stored = hpx::async<server::store_action>(
+        storage.get_id(), make_data(), std::vector<hpx::naming::gid_type>(),
+        no_positions(), unmanaged, addr, attempt);
     wait_until_blocked_action()(storage_locality);
 
     hpx::future<bool> confirmed = hpx::async<server::confirm_store_action>(
@@ -345,11 +350,38 @@ void test_ask_early(hpx::id_type const& storage_locality)
 
     // the object was never migrated, bind the id to it again
     HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
-    server::migrate_from_here_action()(
-        storage.get_id(), id.get_gid(), std::uint64_t(0));
+    server::migrate_from_here_action()(storage.get_id(), id.get_gid());
     HPX_TEST(hpx::agas::bind(
         hpx::launch::sync, unmanaged.get_gid(), addr, addr.locality_));
     test_single_instance(id, 1);
+}
+
+// The object is re-created elsewhere before the storage is asked: the storage
+// must not bind the id to itself again
+void test_ask_after_recreation(hpx::id_type const& storage_locality)
+{
+    using server = hpx::components::server::component_storage;
+
+    hpx::id_type const here = hpx::find_here();
+    component_storage const storage(storage_locality);
+    hpx::id_type const id = hpx::new_<test_server>(here, 1).get();
+    hpx::id_type const unmanaged(
+        id.get_gid(), hpx::id_type::management_type::unmanaged);
+    hpx::naming::address const addr = hpx::agas::resolve(hpx::launch::sync, id);
+
+    std::uint64_t const attempt = server::next_store_attempt();
+    server::store_action()(storage.get_id(), make_data(),
+        std::vector<hpx::naming::gid_type>(), no_positions(), unmanaged, addr,
+        attempt);
+    HPX_TEST(hpx::agas::bind(
+        hpx::launch::sync, unmanaged.get_gid(), addr, addr.locality_));
+
+    HPX_TEST(server::confirm_store_action()(
+        storage.get_id(), id.get_gid(), attempt));
+    test_single_instance(id, 1);
+
+    server::migrate_from_here_action()(storage.get_id(), id.get_gid());
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
 }
 
 // The data arrives after the caller has given up
@@ -373,8 +405,8 @@ void test_late_data(hpx::id_type const& storage_locality)
     {
         hpx::id_type const unmanaged(
             id.get_gid(), hpx::id_type::management_type::unmanaged);
-        server::store_action()(storage.get_id(), std::vector<char>(8),
-            std::vector<hpx::naming::gid_type>(), unmanaged,
+        server::store_action()(storage.get_id(), make_data(),
+            std::vector<hpx::naming::gid_type>(), no_positions(), unmanaged,
             hpx::agas::resolve(hpx::launch::sync, id), attempt);
     }
     catch (hpx::exception const& e)
@@ -424,6 +456,7 @@ int hpx_main()
         test_stored(locality);
         test_create_stored(locality);
         test_ask_early(locality);
+        test_ask_after_recreation(locality);
         test_late_data(locality);
         test_unknown_outcome(locality, store_stage::received);
         test_unknown_outcome(locality, store_stage::bound);

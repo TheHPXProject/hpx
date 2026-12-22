@@ -303,6 +303,45 @@ namespace hpx::supervision::server {
         /// not call it.
         void cancel_all_waiters();
 
+        /// \brief Records that this locality has started to shut down.
+        ///
+        /// Called by the runtime as soon as this locality learns that the
+        /// application is shutting down: on the root locality when
+        /// hpx::finalize() starts shutting down all localities, on every
+        /// other locality when the first termination detection token
+        /// arrives, and on any locality when it stops (e.g. when it
+        /// disconnects). This is before any pre-shutdown function runs, see
+        /// is_shutting_down(). Idempotent, local-only, not exposed as a
+        /// remote action. Meant for the runtime only, applications must not
+        /// call it.
+        ///
+        /// \param removed Whether this locality has been removed by another
+        ///                one (hpx::force_disconnect()), see was_removed().
+        ///                Once recorded, a later call doesn't clear it.
+        void start_shutdown(bool removed = false) noexcept;
+
+        /// \brief Returns whether start_shutdown() has been called.
+        ///
+        /// Long-running supervision services, such as the periodic loops of
+        /// the supervision dispatcher, check this to end on their own once
+        /// the runtime shuts down. The runtime's termination detection (and
+        /// a locality stopping) waits until no HPX thread is left, so a loop
+        /// that keeps running on a locality whose application never
+        /// finalized supervision would otherwise keep the whole application
+        /// from shutting down.
+        [[nodiscard]] bool is_shutting_down() const noexcept;
+
+        /// \brief Returns whether this locality shuts down because another
+        ///        one removed it with hpx::force_disconnect(), see
+        ///        start_shutdown().
+        ///
+        /// A removed locality can't reach the others anymore: services that
+        /// shut down with the runtime skip the remote calls they would make
+        /// otherwise (they would wait for answers that never come), e.g. the
+        /// supervision dispatcher doesn't unregister its registry name, which
+        /// is kept on locality 0.
+        [[nodiscard]] bool was_removed() const noexcept;
+
         /// \brief Refuses (or accepts again) new per-target and activity
         ///        observers.
         ///
@@ -845,6 +884,16 @@ namespace hpx::supervision::server {
         // setting this only runs once that runtime is going down, so there is
         // no point after which await_terminal() would have to work again.
         bool waiters_closed_ = false;
+
+        // Set by start_shutdown() once this locality has started to shut
+        // down, read by is_shutting_down() without any lock. Never reset, for
+        // the same reason as waiters_closed_.
+        std::atomic<bool> shutdown_started_{false};
+
+        // Set by start_shutdown(true) if this locality was removed by another
+        // one, read by was_removed() without any lock. Never reset, for the
+        // same reason as waiters_closed_.
+        std::atomic<bool> removed_{false};
 
         // Set by the destructor, under mtx_, before waiting for any
         // sweep_timer_callback() invocation already in flight (tracked by

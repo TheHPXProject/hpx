@@ -41,8 +41,13 @@ HPX_REGISTER_ACTION(
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::migrate_from_here_action,
     component_storage_migrate_component_from_here_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::remove_data_action,
+    component_storage_remove_data_action)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::get_data_action,
     component_storage_get_data_action)
+HPX_REGISTER_ACTION(hpx::components::server::component_storage::get_info_action,
+    component_storage_get_info_action)
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::renew_credits_action,
     component_storage_renew_credits_action)

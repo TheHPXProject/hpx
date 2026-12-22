@@ -58,6 +58,7 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -137,20 +138,120 @@ namespace hpx::components::server {
       : stop_called_(false)
       , stop_done_(false)
       , terminated_(false)
+      , force_disconnected_(false)
       , main_thread_id_(std::this_thread::get_id())
       , shutdown_all_invoked_(false)
 #if defined(HPX_HAVE_NETWORKING)
       , dijkstra_color_(false)
 #endif
       , modules_(cfg.modules())
+      , shutdown_sequence_(shutdown_sequence_state::none)
     {
     }
+
+    static void notify_supervision_of_shutdown(bool removed = false) noexcept;
+
+    // How long the locality that removes another one with
+    // hpx::force_disconnect() waits for the removed locality to run its
+    // (pre-)shutdown functions and to stop, see remove_locality(). The
+    // removed locality knows that it is removed from then on, see
+    // shutdown().
+    // Not used in builds without networking.
+    [[maybe_unused]] constexpr std::chrono::seconds
+        force_disconnect_notify_timeout(5);
 
     // function to be called during shutdown
     // Action: shut down this runtime system instance
     void runtime_support::shutdown(double const timeout,
         hpx::id_type const& respond_to, bool const force_disconnect)
     {
+        // A locality that another one removes with hpx::force_disconnect()
+        // stops without hpx::disconnect() or hpx::finalize() having run on
+        // it, so nothing has run its (pre-)shutdown functions: run them here,
+        // in the same order hpx::disconnect() does. Whatever a library or an
+        // application registered to be done when the runtime ends (e.g. the
+        // supervision dispatcher resetting its process-wide state, so that a
+        // later runtime in the same process can initialize it again) would
+        // be skipped otherwise. A locality that is shutting down already
+        // has run them (or runs them), see call_shutdown_functions(), which
+        // advances the runtime's state. The state check alone can't keep
+        // them from running twice: the locality may start hpx::disconnect()
+        // right now, which passes its own check of the state as well.
+        // call_shutdown_functions() lets only one of the two run each list
+        // and makes the other wait for it to finish. For the same reason
+        // this calls it as well if another path has started running the
+        // lists already (the state is past 'running' then): it waits for
+        // them to finish, so that this doesn't stop the locality underneath
+        // callbacks still running. A runtime that is past 'running' without
+        // running the lists (e.g. hpx::stop()) doesn't run them here either.
+        // The state is read first: call_shutdown_functions() advances it only
+        // after claiming the lists, and reading the state (sequentially
+        // consistent) synchronizes with that store, so the claim is visible
+        // to the load of shutdown_sequence_ that follows.
+        //
+        // Supervision is told first, as when the termination detection of
+        // hpx::finalize() reaches this locality: a shutdown function may wait
+        // for its services to end, which they do only once told.
+        //
+        // Once the lists have run, a concurrent hpx::disconnect() may reach
+        // stop() before this does. The locality has been removed by then,
+        // which stop() has to know: see force_disconnected_.
+        if (force_disconnect)
+        {
+            std::lock_guard<std::mutex> l(mtx_);
+            force_disconnected_ = true;
+        }
+
+        if (force_disconnect &&
+            (get_runtime().get_state() < hpx::state::pre_shutdown ||
+                shutdown_sequence_.load(std::memory_order_acquire) !=
+                    shutdown_sequence_state::none))
+        {
+            // The remover waits for this locality to run the functions and
+            // to stop for force_disconnect_notify_timeout only (see
+            // remove_locality()), then removes it from the other localities'
+            // connection caches and from AGAS. From then on, no reply reaches
+            // this locality anymore: a function still waiting for one (e.g.
+            // the result of an action it called on the console) would wait
+            // forever, and this locality would never stop. So once that time
+            // has passed, all calls still waiting for a reply are completed
+            // with hpx::error::locality_was_disconnected, as for a locality
+            // that left all others (see stop()). The timer ends as soon as
+            // the functions have run, so it doesn't keep stop() from ending.
+            hpx::promise<void> functions_done;
+            hpx::future<void> timer;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            timer = hpx::async([done = functions_done.get_future()]() {
+                if (done.wait_for(force_disconnect_notify_timeout) ==
+                    hpx::future_status::timeout)
+                {
+                    parcelset::detail::abandon_all_outstanding_calls();
+                }
+            });
+#endif
+            auto end_timer = hpx::experimental::scope_exit([&]() noexcept {
+                functions_done.set_value();
+                if (timer.valid())
+                {
+                    timer.wait();
+                }
+            });
+
+            notify_supervision_of_shutdown(true);
+            call_shutdown_functions(true);
+            call_shutdown_functions(false);
+        }
+
+        // A locality that is removed tells the remover as soon as its
+        // (pre-)shutdown functions have run, see remove_locality(): the
+        // remover doesn't need to wait for the threads to end in stop().
+        if (force_disconnect && respond_to)
+        {
+            hpx::trigger_lco_event(respond_to, false);
+            stop(timeout, hpx::invalid_id, false, force_disconnect);
+            return;
+        }
+
         // initiate system shutdown
         stop(timeout, respond_to, false, force_disconnect);
     }
@@ -368,6 +469,25 @@ namespace {
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {
+
+    // Tell this locality's supervision manager that the locality is shutting
+    // down. Supervision services that run until they are told to stop (the
+    // periodic loops of the supervision dispatcher) end on their own once
+    // this has been called. They have to: termination detection and stop()
+    // both wait until no HPX thread is left on a locality, and a locality's
+    // application may well never finalize supervision itself (a connecting
+    // worker, for instance, can't know when the application ends). Called
+    // before the first termination detection runs, so before any
+    // pre-shutdown function. 'removed' tells it that another locality has
+    // removed this one (hpx::force_disconnect()), see
+    // supervision_manager::was_removed().
+    static void notify_supervision_of_shutdown(
+        [[maybe_unused]] bool const removed) noexcept
+    {
+#if defined(HPX_HAVE_SUPERVISION)
+        supervision::get_supervision_manager().start_shutdown(removed);
+#endif
+    }
 
     void runtime_support::check_termination_detection_settings()
     {
@@ -708,6 +828,10 @@ namespace hpx::components::server {
         agas::addressing_service& agas_client = naming::get_agas_client();
 
         agas_client.start_shutdown();
+
+        // The first token to arrive is how this locality learns that the
+        // application is shutting down.
+        notify_supervision_of_shutdown();
 
         parcelset::parcelhandler const& ph = appl.get_parcel_handler();
         ph.flush_parcels();
@@ -1215,6 +1339,7 @@ namespace hpx::components::server {
         agas_client.start_shutdown(ec);
 
         stop_evaluating_counters(true);
+        notify_supervision_of_shutdown();
 
         // wake up suspended pus
         threads::threadmanager const& tm = appl.get_thread_manager();
@@ -1383,7 +1508,14 @@ namespace hpx::components::server {
         stop_called_ = false;
         stop_done_ = false;
         terminated_ = false;
+        force_disconnected_ = false;
         shutdown_all_invoked_.store(false);
+
+        // A runtime that runs again runs its shutdown functions again.
+        // Relaxed is enough: nothing runs them before the runtime has been
+        // started, which happens after this.
+        shutdown_sequence_.store(
+            shutdown_sequence_state::none, std::memory_order_relaxed);
     }
 
     void runtime_support::wait()
@@ -1398,7 +1530,7 @@ namespace hpx::components::server {
     }
 
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
-        bool const remove_from_remote_caches, bool const force_disconnect)
+        bool remove_from_remote_caches, bool force_disconnect)
     {
         // Push pending logs before taking the mutex, as cleanup can suspend.
         components::cleanup_logging();
@@ -1408,6 +1540,18 @@ namespace hpx::components::server {
         {
             HPX_ASSERT(!terminated_);
 
+            // A locality that has been removed by another one stops as
+            // removed, also if a concurrent hpx::disconnect() of its own gets
+            // here first (see shutdown()): the removing locality has
+            // unregistered it, so it can't reach the others anymore to have
+            // itself removed from their caches and from AGAS (it would wait
+            // for answers that never come).
+            if (force_disconnected_)
+            {
+                remove_from_remote_caches = false;
+                force_disconnect = true;
+            }
+
             applier::applier& appl = hpx::applier::get_applier();
             threads::threadmanager& tm = appl.get_thread_manager();
             agas::addressing_service& agas_client = naming::get_agas_client();
@@ -1415,6 +1559,11 @@ namespace hpx::components::server {
             error_code ec(throwmode::lightweight);
 
             stop_called_ = true;
+
+            // Waiting for all threads below requires supervision services
+            // to have ended, this locality may not have been part of any
+            // termination detection (e.g. if it disconnects).
+            notify_supervision_of_shutdown(force_disconnected_);
 
             {
                 unlock_guard<std::mutex> ul(mtx_);
@@ -1691,26 +1840,57 @@ namespace hpx::components::server {
             resolved_endpoints ? *resolved_endpoints : no_endpoints;
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
-        // try to inform the locality that it has been disconnected (ignore any
-        // errors)
+        // Try to inform the locality that it has been disconnected (ignore
+        // any errors), and wait for it to run its (pre-)shutdown functions: it
+        // answers stopped once they have run (see shutdown()). Until it is
+        // removed below, the functions can still call other localities and
+        // get their replies. A locality that removes itself isn't waited for,
+        // it can't answer while it waits here.
         using action_type = server::runtime_support::shutdown_action;
+
+        bool const removes_itself = locality == hpx::find_here();
+        auto stopped = std::make_shared<hpx::distributed::promise<void>>();
+        hpx::future<void> stopped_future = stopped->get_future();
+        hpx::id_type const respond_to =
+            removes_itself ? hpx::invalid_id : stopped->get_id();
 
         // Sent on a thread of its own, see post_notification: the locality
         // that is removed is the one most likely not to answer at all
-        future<void> callback =
-            post_notification([locality](indirect_packaged_task&& ipt) {
+        future<void> sent = post_notification(
+            [locality, respond_to](indirect_packaged_task&& ipt) {
                 hpx::post_cb(action_type(), locality, HPX_MOVE(ipt), -1.0,
-                    hpx::invalid_id, true);
+                    respond_to, true);
             });
 
         // Bounded wait: don't let an unreachable/partitioned locality block
         // forced cleanup indefinitely. Best-effort - ignore timeout/errors.
-        constexpr std::chrono::seconds shutdown_notify_timeout(5);
-        if (callback.wait_for(shutdown_notify_timeout) ==
-            hpx::future_status::ready)
+        // The removed locality uses the same limit, see shutdown().
+        auto const deadline =
+            std::chrono::steady_clock::now() + force_disconnect_notify_timeout;
+        if (sent.wait_until(deadline) == hpx::future_status::ready)
         {
             error_code cb_ec(throwmode::lightweight);
-            callback.get(cb_ec);    // swallow any errors
+            sent.get(cb_ec);    // swallow any errors
+
+            if (!cb_ec && !removes_itself &&
+                stopped_future.wait_until(deadline) ==
+                    hpx::future_status::ready)
+            {
+                error_code stop_ec(throwmode::lightweight);
+                stopped_future.get(stop_ec);    // swallow any errors
+            }
+        }
+
+        // The removed locality may still answer after the wait timed out:
+        // keep the promise alive until it does, so that its answer doesn't
+        // reach a promise that is gone. If it never answers, the promise is
+        // released with the runtime. The future isn't valid anymore once its
+        // answer was taken above.
+        if (!removes_itself && stopped_future.valid() &&
+            !stopped_future.is_ready())
+        {
+            stopped_future.then(hpx::launch::sync,
+                [stopped = HPX_MOVE(stopped)](hpx::future<void>&&) {});
         }
 #endif
 
@@ -1850,11 +2030,92 @@ namespace hpx::components::server {
 
     void runtime_support::call_shutdown_functions(bool const pre_shutdown)
     {
+        // The pre-shutdown functions finish before the shutdown functions
+        // start, whoever runs them. Every caller runs the pre-shutdown phase
+        // first already, for them this finds it done (or waits for it).
+        run_shutdown_phase(true);
+        if (!pre_shutdown)
+        {
+            run_shutdown_phase(false);
+        }
+    }
+
+    void runtime_support::run_shutdown_phase(bool const pre_shutdown)
+    {
+        // Several shutdown paths can reach a locality at the same time:
+        // hpx::finalize() (shutdown_all() calls call_shutdown_functions on
+        // every locality, once per phase), hpx::disconnect() of this
+        // locality, and hpx::force_disconnect() of another one removing this
+        // locality (see shutdown()). Each of them checks the runtime's state
+        // first, but the checks can't exclude each other. Claim the phase
+        // instead: only the caller that moves shutdown_sequence_ from the
+        // state before the phase to the phase's 'running' state runs the
+        // list, exactly once.
+        auto const running = pre_shutdown ?
+            shutdown_sequence_state::pre_shutdown_running :
+            shutdown_sequence_state::shutdown_running;
+        auto const done = pre_shutdown ?
+            shutdown_sequence_state::pre_shutdown_done :
+            shutdown_sequence_state::shutdown_done;
+        auto expected = pre_shutdown ?
+            shutdown_sequence_state::none :
+            shutdown_sequence_state::pre_shutdown_done;
+
+        // Acquire on success: the owner of the previous phase released its
+        // effects with its 'done' store, this phase's callbacks have to see
+        // them. Acquire on failure as well, it may already read 'done' and
+        // skip the wait below.
+        if (!shutdown_sequence_.compare_exchange_strong(expected, running,
+                std::memory_order_acquire, std::memory_order_acquire))
+        {
+            // Another caller runs (or has run) this phase. Wait for it
+            // instead of returning right away: the callers continue tearing
+            // down the runtime (hpx::disconnect() and hpx::force_disconnect()
+            // stop it next), which must not happen while the callbacks still
+            // run. Yield (and suspend) while waiting, the owner may need this
+            // worker thread. No lock is held here. Acquire pairs with the
+            // owner's release store, so the waiter sees all the callbacks
+            // did. Callers always run the pre-shutdown phase first, so
+            // 'expected' is past 'none' only if the phase has been claimed.
+            if (expected < done)
+            {
+                hpx::util::yield_while(
+                    [&] {
+                        return shutdown_sequence_.load(
+                                   std::memory_order_acquire) < done;
+                    },
+                    "runtime_support::call_shutdown_functions");
+            }
+            return;
+        }
+
         runtime& rt = get_runtime();
-        if (pre_shutdown)
+        rt.set_state(
+            pre_shutdown ? hpx::state::pre_shutdown : hpx::state::shutdown);
+
+        // Functions can still be registered while the list runs: a function
+        // of the list may register one, and another thread may, e.g. a
+        // supervision init() running while this locality disconnects. They
+        // are added under globals_mtx_ (see add_shutdown_function()), so the
+        // list is taken out under the same lock and run outside of it (a
+        // function may register another one, which takes the lock). Repeat
+        // until nothing was added meanwhile: a function registered while the
+        // list runs still runs in this phase, after the ones before it.
+        std::list<shutdown_function_type>& functions =
+            pre_shutdown ? pre_shutdown_functions_ : shutdown_functions_;
+        while (true)
         {
-            rt.set_state(hpx::state::pre_shutdown);
-            for (shutdown_function_type& f : pre_shutdown_functions_)
+            std::list<shutdown_function_type> to_run;
+            {
+                std::lock_guard<hpx::spinlock> l(globals_mtx_);
+                if (functions.empty())
+                {
+                    break;
+                }
+                to_run.splice(to_run.end(), functions);
+            }
+
+            for (shutdown_function_type& f : to_run)
             {
                 try
                 {
@@ -1866,21 +2127,10 @@ namespace hpx::components::server {
                 }
             }
         }
-        else
-        {
-            rt.set_state(hpx::state::shutdown);
-            for (shutdown_function_type& f : shutdown_functions_)
-            {
-                try
-                {
-                    f();
-                }
-                catch (...)
-                {
-                    rt.report_error(std::current_exception());
-                }
-            }
-        }
+
+        // Release: whoever waits for this phase (or claims the next one)
+        // sees everything the callbacks did.
+        shutdown_sequence_.store(done, std::memory_order_release);
     }
 
     void runtime_support::remove_locality_from_connection_cache(
