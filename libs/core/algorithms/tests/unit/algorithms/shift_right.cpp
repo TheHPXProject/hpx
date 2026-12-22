@@ -290,6 +290,44 @@ void shift_right_return_iterator_test()
     test_shift_right_cross_policy();
 }
 
+void test_shift_right_negative_n()
+{
+    std::vector<int> const expected{1, 2, 3, 4, 5};
+
+    for (int n : {-1, -2, -100})
+    {
+        {
+            std::vector<int> v = expected;
+            auto it = hpx::shift_right(v.begin(), v.end(), n);
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it =
+                hpx::shift_right(hpx::execution::seq, v.begin(), v.end(), n);
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it =
+                hpx::shift_right(hpx::execution::par, v.begin(), v.end(), n);
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it =
+                hpx::shift_right(hpx::execution::par(hpx::execution::task),
+                    v.begin(), v.end(), n)
+                    .get();
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -301,6 +339,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     shift_right_test();
     shift_right_return_iterator_test();
+    test_shift_right_negative_n();
     return hpx::local::finalize();
 }
 
