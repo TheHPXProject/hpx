@@ -211,6 +211,7 @@ The failure-detection timeout
 -----------------------------
 
 .. cpp:var:: constexpr std::chrono::milliseconds hpx::supervision::default_failure_detection_timeout
+.. cpp:var:: constexpr std::chrono::milliseconds hpx::supervision::max_failure_detection_timeout
 .. cpp:function:: std::chrono::milliseconds hpx::supervision::get_failure_detection_timeout() noexcept
 .. cpp:function:: void hpx::supervision::set_failure_detection_timeout(std::chrono::milliseconds timeout) noexcept
 
@@ -233,7 +234,9 @@ The failure-detection timeout
     on the calling locality only, and takes precedence over the
     configuration from then on; call it before
     :hpx:func:`hpx::supervision::init()` so that the heartbeat uses it from
-    the start. A timeout that isn't positive is ignored.
+    the start. A timeout that isn't positive is ignored. A timeout longer
+    than ``max_failure_detection_timeout`` (a day) is used as that one, so
+    that the deadlines supervision computes from it can be represented.
 
     An application whose calls to supervised localities may take long (a
     long computation, for instance) waits for their results with a timeout

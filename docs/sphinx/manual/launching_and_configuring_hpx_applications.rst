@@ -1966,7 +1966,8 @@ This section exists only if |hpx| was built with ``HPX_WITH_SUPERVISION=ON``.
        same value. Raise it if a locality can be busy for longer than the
        default, for instance with long computations on |hpx| threads that
        don't yield. Values that aren't positive integers are ignored, and the
-       default is used instead. Defaults to ``60000`` ms. This property can be
+       default is used instead, and values above a day (``86400000`` ms) are
+       used as a day. Defaults to ``60000`` ms. This property can be
        configured at startup (e.g.,
        ``--hpx:ini=hpx.supervision.failure_detection_timeout=val``), set
        through the ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT`` environment

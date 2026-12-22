@@ -63,8 +63,23 @@ namespace {
     template <typename F>
     void complete_waiters(F&& f)
     {
-        // shared, as f holds promises and is still needed if post() fails
-        auto complete = std::make_shared<std::decay_t<F>>(HPX_FORWARD(F, f));
+        // Shared, as f holds promises and is still needed if post() fails.
+        // The waiters must be completed whatever fails here: the caller may
+        // have counted them as in flight (see callbacks_in_flight_), and
+        // takes them off only once they are complete.
+        std::shared_ptr<std::decay_t<F>> complete;
+        try
+        {
+            complete = std::make_shared<std::decay_t<F>>(HPX_FORWARD(F, f));
+        }
+        catch (...)
+        {
+            // No memory for it: complete them here. make_shared allocates
+            // before it moves f there, so f is still whole.
+            f();
+            return;
+        }
+
         try
         {
             hpx::post([complete]() { (*complete)(); });

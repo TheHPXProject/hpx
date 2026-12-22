@@ -48,9 +48,27 @@ void test_configured_on_every_locality()
 }
 
 // set_failure_detection_timeout() changes the timeout of this locality only,
-// and ignores a timeout that isn't positive
+// ignores a timeout that isn't positive, and bounds one that is too long
 void test_set_changes_this_locality_only()
 {
+    // more than a day, and more than a steady clock counting nanoseconds can
+    // hold: used as the longest timeout
+    hpx::supervision::set_failure_detection_timeout(
+        std::chrono::milliseconds(9223372036855));
+    HPX_TEST_EQ(get_timeout_ms(),
+        hpx::supervision::max_failure_detection_timeout.count());
+
+    // and so is a waiter that waits for that long
+    {
+        hpx::id_type const here = hpx::find_here();
+        hpx::id_type const target = make_test_target();
+        reach_running(here, target);
+        auto f = hpx::supervision::await_terminal(here, target);
+        HPX_TEST(f.wait_for(std::chrono::milliseconds(100)) ==
+            hpx::future_status::timeout);
+        hpx::supervision::remove_target(here, target).get();
+    }
+
     hpx::supervision::set_failure_detection_timeout(
         std::chrono::milliseconds(1234));
     HPX_TEST_EQ(get_timeout_ms(), std::int64_t(1234));

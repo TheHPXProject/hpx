@@ -23,6 +23,7 @@
 
 using hpx::supervision::server::supervision_manager;
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -734,14 +735,18 @@ namespace hpx::supervision {
     std::chrono::milliseconds get_failure_detection_timeout() noexcept
     {
         // a timeout set explicitly takes precedence over the configuration
-        if (std::int64_t const ms = set_failure_detection_timeout_ms.load(
-                std::memory_order_relaxed);
-            ms > 0)
+        std::int64_t ms =
+            set_failure_detection_timeout_ms.load(std::memory_order_relaxed);
+        if (ms <= 0)
         {
-            return std::chrono::milliseconds(ms);
+            ms = configured_failure_detection_timeout();
         }
-        return std::chrono::milliseconds(
-            configured_failure_detection_timeout());
+
+        // Bounded, so that the deadlines computed from it (in the steady
+        // clock's units, which may be nanoseconds) can't overflow, wherever
+        // the timeout is used.
+        return (std::min) (std::chrono::milliseconds(ms),
+            max_failure_detection_timeout);
     }
 
     void set_failure_detection_timeout(

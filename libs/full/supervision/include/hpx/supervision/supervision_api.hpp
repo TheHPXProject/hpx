@@ -1034,6 +1034,14 @@ namespace hpx::supervision {
     HPX_CXX_EXPORT inline constexpr std::chrono::milliseconds
         default_failure_detection_timeout{60000};
 
+    /// The longest failure-detection timeout: a longer one, configured or
+    /// set, is used as this one. Supervision computes deadlines from the
+    /// timeout (in the steady clock's units, which may be nanoseconds); this
+    /// bound keeps them representable. A day is far more than failure
+    /// detection needs.
+    HPX_CXX_EXPORT inline constexpr std::chrono::milliseconds
+        max_failure_detection_timeout{std::chrono::hours(24)};
+
     /// \brief Returns this locality's failure-detection timeout.
     ///
     /// The failure-detection timeout sets supervision's timing on this
@@ -1047,7 +1055,8 @@ namespace hpx::supervision {
     /// the configuration entry \c hpx.supervision.failure_detection_timeout
     /// of the current runtime (in milliseconds; set it, for instance, with
     /// \c --hpx:ini) each time it is needed. Without a runtime or without a
-    /// valid entry it is \a default_failure_detection_timeout.
+    /// valid entry it is \a default_failure_detection_timeout. A timeout
+    /// longer than \a max_failure_detection_timeout is used as that one.
     ///
     /// \note All localities should use the same timeout: each one judges its
     ///       peers by its own timeout, but sends heartbeats at the rate its own
