@@ -12,12 +12,14 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/naming.hpp>
 
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -31,6 +33,35 @@ namespace hpx::parcelset::detail {
 
     using write_handlers_type = std::vector<parcelport::write_handler_type>;
     using written_parcels_type = std::vector<parcelset::parcel>;
+
+    // Credits already written to a message are no longer owned by its
+    // parcels. Return them if encoding or writing that message fails before
+    // the receiver can decode the archive. A TCP zero-copy receiver can
+    // decode the archive before the remaining chunks have arrived.
+    struct message_credits
+    {
+        using split_gids_type =
+            serialization::detail::preprocess_gid_types::split_gids_type;
+
+        split_gids_type gids_;
+        std::shared_ptr<std::atomic<bool>> receiver_may_own_ =
+            std::make_shared<std::atomic<bool>>(false);
+
+        ~message_credits()
+        {
+            if (!receiver_may_own_->load(std::memory_order_acquire) &&
+                hpx::get_runtime_ptr() != nullptr)
+            {
+                serialization::detail::preprocess_gid_types::return_credits(
+                    gids_);
+            }
+        }
+
+        void written() noexcept
+        {
+            receiver_may_own_->store(true, std::memory_order_release);
+        }
+    };
 
     // calls the write handlers of a message's parcels
     inline void call_write_handlers(write_handlers_type& handlers,
@@ -141,11 +172,15 @@ namespace hpx::parcelset::detail {
         // chunks (see encode_parcels)
         std::shared_ptr<conduit_sends> sends_;
 
+        std::shared_ptr<message_credits> credits_;
+
         call_for_each(handlers_type&& handlers, parcels_type&& parcels,
-            std::shared_ptr<conduit_sends> sends = nullptr) noexcept
+            std::shared_ptr<conduit_sends> sends = nullptr,
+            std::shared_ptr<message_credits> credits = nullptr) noexcept
           : handlers_(HPX_MOVE(handlers))
           , parcels_(HPX_MOVE(parcels))
           , sends_(HPX_MOVE(sends))
+          , credits_(HPX_MOVE(credits))
         {
         }
 
@@ -154,6 +189,10 @@ namespace hpx::parcelset::detail {
 
         void operator()(std::error_code const& e)
         {
+            if (!e && credits_ != nullptr)
+            {
+                credits_->written();
+            }
             if (sends_ != nullptr)
             {
                 // the handlers run once the conduit has sent its chunks too
