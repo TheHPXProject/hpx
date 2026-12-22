@@ -13,8 +13,11 @@
 //
 // The test registers a name on this locality and one on a worker locality,
 // kills the worker and asks for the names. That request to the worker can't
-// be answered anymore and stays pending until the worker is disconnected,
-// which makes it fail with locality_was_disconnected.
+// be answered anymore: its send fails, or it stays pending until the worker
+// is disconnected. Either way it fails with locality_was_disconnected, and
+// the error names the worker (see hpx::parcelset::is_locality_lost_error(
+// std::exception_ptr const&, std::uint32_t)), which is checked with a plain
+// request to the worker as well.
 
 #define HPX_HAVE_FORCE_NO_CXX_MODULES
 
@@ -25,10 +28,13 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/process.hpp>
 #include <hpx/modules/filesystem.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <iostream>
 #include <map>
 #include <string>
@@ -79,20 +85,51 @@ void test_find_symbols_lost_locality(
     HPX_TEST_EQ(hpx::agas::find_symbols(hpx::launch::sync, pattern).size(),
         std::size_t(2));
 
+    // Kill the worker, and wait until it has exited: terminate() returns once
+    // the kill is requested, and until the worker has exited it may still
+    // answer.
+    hpx::future<int> exited = worker.wait_for_exit();
     worker.terminate(hpx::launch::sync);
+    bool const gone =
+        exited.wait_for(step_timeout) == hpx::future_status::ready;
+    HPX_TEST(gone);
+    if (!gone)
+    {
+        return;
+    }
 
     // The worker is still listed, so it is asked as well. Nothing answers
-    // that request anymore, so the query waits until the worker is
-    // disconnected.
+    // that request anymore: it fails right away if its send fails, else it
+    // is pending until the worker is disconnected.
     hpx::future<std::map<std::string, hpx::id_type>> names =
         hpx::agas::find_symbols(pattern);
-    HPX_TEST(
-        names.wait_for(std::chrono::seconds(1)) == hpx::future_status::timeout);
 
-    // Disconnecting the worker makes the pending request fail with
+    // a plain request to the worker, to check the error it fails with
+    hpx::future<std::string> name = hpx::get_locality_name(worker_locality);
+
+    // Disconnecting the worker makes a pending request fail with
     // locality_was_disconnected.
     hpx::force_disconnect(worker_locality);
     HPX_TEST(!is_known(worker_locality));
+
+    // The request fails with the error of a lost locality that names the
+    // worker, and no other locality.
+    bool const failed =
+        name.wait_for(step_timeout) == hpx::future_status::ready;
+    HPX_TEST(failed);
+    if (failed)
+    {
+        HPX_TEST(name.has_exception());
+        if (name.has_exception())
+        {
+            std::exception_ptr const e = name.get_exception_ptr();
+            std::uint32_t const worker_id =
+                hpx::naming::get_locality_id_from_id(worker_locality);
+            HPX_TEST(hpx::parcelset::is_locality_lost_error(e, worker_id));
+            HPX_TEST(!hpx::parcelset::is_locality_lost_error(
+                e, hpx::get_locality_id()));
+        }
+    }
 
     // The query still has the name held here, the worker's is gone with it
     bool const ready =

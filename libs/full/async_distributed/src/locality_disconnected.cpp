@@ -8,6 +8,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/async_distributed/detail/locality_disconnected.hpp>
 
@@ -35,19 +36,21 @@ namespace hpx::detail {
     [[noreturn]] void throw_locality_disconnected(hpx::id_type const& id,
         char const* func, std::source_location const& location)
     {
-        hpx::detail::throw_exception(hpx::error::locality_was_disconnected,
-            locality_disconnected_message(id),
-            locality_disconnected_function(func, location),
-            location.file_name(), static_cast<long>(location.line()));
+        std::rethrow_exception(
+            get_locality_disconnected_exception(id, func, location));
     }
 
     std::exception_ptr get_locality_disconnected_exception(
         hpx::id_type const& id, char const* func,
         std::source_location const& location)
     {
-        return hpx::detail::get_exception(hpx::error::locality_was_disconnected,
-            locality_disconnected_message(id), hpx::throwmode::plain,
-            locality_disconnected_function(func, location),
-            location.file_name(), static_cast<long>(location.line()));
+        // names the locality, see parcelset::is_locality_lost_error(
+        // std::exception_ptr const&, std::uint32_t)
+        return parcelset::with_lost_locality(
+            hpx::detail::get_exception(hpx::error::locality_was_disconnected,
+                locality_disconnected_message(id), hpx::throwmode::plain,
+                locality_disconnected_function(func, location),
+                location.file_name(), static_cast<long>(location.line())),
+            naming::get_locality_id_from_id(id));
     }
 }    // namespace hpx::detail

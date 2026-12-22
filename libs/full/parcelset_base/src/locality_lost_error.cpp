@@ -8,8 +8,10 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/parcelset_base/locality_lost_error.hpp>
 
+#include <cstdint>
 #include <exception>
 #include <system_error>
+#include <utility>
 
 namespace hpx::parcelset {
 
@@ -65,6 +67,86 @@ namespace hpx::parcelset {
         catch (hpx::exception const& he)
         {
             return is_locality_lost_error(he);
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
+    std::exception_ptr with_lost_locality(
+        std::exception_ptr const& e, std::uint32_t const locality_id) noexcept
+    {
+        // only the error of a lost locality names one
+        if (!is_locality_lost_error(e))
+        {
+            return e;
+        }
+
+        // The information of an exception can't be changed once it is
+        // thrown: make a new one with a copy of it, the locality added.
+        try
+        {
+            std::rethrow_exception(e);
+        }
+        catch (hpx::exception const& he)
+        {
+            try
+            {
+                hpx::exception_info xi;
+                if (hpx::exception_info const* info =
+                        hpx::get_exception_info(he))
+                {
+                    xi = *info;
+                }
+                xi.set(detail::lost_locality(locality_id));
+
+                hpx::throw_with_info(hpx::exception(he), HPX_MOVE(xi));
+            }
+            catch (...)
+            {
+                // the copy, or the error of making it (no memory)
+                std::exception_ptr made = std::current_exception();
+                return is_locality_lost_error(made) ? made : e;
+            }
+        }
+        catch (...)
+        {
+            // is_locality_lost_error() accepts hpx::exception only
+        }
+        return e;
+    }
+
+    bool is_locality_lost_error(
+        hpx::exception const& e, std::uint32_t const locality_id) noexcept
+    {
+        if (!is_locality_lost_error(e))
+        {
+            return false;
+        }
+
+        hpx::exception_info const* xi = hpx::get_exception_info(e);
+        std::uint32_t const* lost =
+            xi != nullptr ? xi->get<detail::lost_locality>() : nullptr;
+        return lost != nullptr && *lost == locality_id;
+    }
+
+    bool is_locality_lost_error(
+        std::exception_ptr const& e, std::uint32_t const locality_id) noexcept
+    {
+        if (!e)
+        {
+            return false;
+        }
+
+        // as in is_locality_lost_error(std::exception_ptr const&)
+        try
+        {
+            std::rethrow_exception(e);
+        }
+        catch (hpx::exception const& he)
+        {
+            return is_locality_lost_error(he, locality_id);
         }
         catch (...)
         {

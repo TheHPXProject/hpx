@@ -23,6 +23,7 @@
 #include <hpx/agas_base/symbol_namespace.hpp>
 
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <map>
@@ -354,19 +355,27 @@ namespace hpx::agas {
         }
 
         return hpx::dataflow(
-            [](std::vector<hpx::future<return_type>>&& data) {
+            [ids](std::vector<hpx::future<return_type>>&& data) {
                 std::map<std::string, hpx::id_type> result;
-                for (auto& f : data)
+                for (std::size_t i = 0; i != data.size(); ++i)
                 {
+                    auto& f = data[i];
+
                     // A locality that was lost meanwhile is still listed
                     // until its loss has been handled everywhere. The names
                     // its part of the symbol namespace held are gone with
                     // it: it adds none, instead of failing the whole query.
-                    // Any other error is passed on.
+                    // Only if the error names that locality, though: its
+                    // part may also fail because of another locality that
+                    // is lost (e.g. when it asks that one for credits of an
+                    // id). That error comes back from the locality that was
+                    // asked and names none, and skipping it would drop that
+                    // locality's names without notice. Any other error is
+                    // passed on.
                     if (f.has_exception())
                     {
                         std::exception_ptr const e = f.get_exception_ptr();
-                        if (parcelset::is_locality_lost_error(e))
+                        if (parcelset::is_locality_lost_error(e, ids[i]))
                         {
                             continue;
                         }
