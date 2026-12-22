@@ -54,6 +54,11 @@ clients with the customization points ``hpx::util::save_component_state`` and
 of its own there, so a storage is saved from any locality as well.
 ``save_checkpoint`` now fails if the state of a client's component can't be
 taken, instead of writing the error to the checkpoint.
+``hpx::util::save_checkpoint_to_file`` writes the checkpoint of a client's
+component to a file on the locality where the component lives, and
+``hpx::util::restore_checkpoint_from_file`` restores it from a file on a given
+locality, which creates the component there: the checkpoint's bytes don't
+travel between the localities.
 
 Breaking changes
 ================

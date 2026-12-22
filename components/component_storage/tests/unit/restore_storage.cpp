@@ -18,7 +18,11 @@
 #include <hpx/modules/checkpoint.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <chrono>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <ios>
 #include <string>
 #include <utility>
 #include <vector>
@@ -553,6 +557,71 @@ void test_remote(hpx::id_type const& here, hpx::id_type const& there)
     refer(b, {});
 }
 
+// A storage on another locality is saved to a file there and restored from
+// it there: the file holds what save_checkpoint returns, and the restored
+// storage lives on the locality that read the file.
+void test_file(hpx::id_type const& here, hpx::id_type const& there)
+{
+    component_storage const storage = hpx::new_<component_storage>(there);
+
+    hpx::id_type const a = make_node(there, "a");
+    hpx::id_type const b = make_node(here, "b");
+    refer(a, {b, there});
+    refer(b, {a});
+    store(a, storage);
+    store(b, storage);
+
+    // All localities of this test run on one machine, so they all see the
+    // file under the same absolute path
+    std::string const path = (std::filesystem::temp_directory_path() /
+        ("restore_storage_" +
+            std::to_string(hpx::naming::get_locality_id_from_id(there)) + "_" +
+            std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()) +
+            ".ckp"))
+                                 .string();
+
+    hpx::util::save_checkpoint_to_file(storage, path).get();
+    {
+        hpx::util::checkpoint from_file;
+        std::ifstream in(path, std::ios::binary);
+        in >> from_file;
+        HPX_TEST(in.good());
+        HPX_TEST(from_file ==
+            hpx::util::save_checkpoint(hpx::launch::sync, storage));
+    }
+
+    component_storage const restored =
+        hpx::util::restore_checkpoint_from_file<component_storage>(there, path)
+            .get();
+    HPX_TEST_EQ(
+        hpx::get_colocation_id(hpx::launch::sync, restored.get_id()), there);
+
+    restored_ids translations;
+    if (here != there)
+    {
+        translations.emplace(stripped(there), there);
+    }
+    restored_ids const ids = restored.bind_restored(translations).get();
+    HPX_TEST_EQ(ids.size(), std::size_t(2));
+    hpx::id_type const ra = restored_of(ids, a);
+    hpx::id_type const rb = restored_of(ids, b);
+    recreate(ra);
+    recreate(rb);
+    check_refs(ra, {rb, there});
+    check_refs(rb, {ra});
+    HPX_TEST_EQ(name_action()(rb), std::string("b"));
+
+    std::filesystem::remove(path);
+
+    refer(ra, {});
+    refer(rb, {});
+    recreate(a);
+    refer(a, {});
+    recreate(b);
+    refer(b, {});
+}
+
 int main()
 {
     hpx::id_type const here = hpx::find_here();
@@ -563,6 +632,7 @@ int main()
         test_translations(here, there);
         test_discarded_copy(here, there);
         test_remote(here, there);
+        test_file(here, there);
     }
     test_refused(here);
     return hpx::util::report_errors();

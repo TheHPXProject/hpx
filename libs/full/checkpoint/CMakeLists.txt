@@ -11,7 +11,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # Default location is $HPX_ROOT/libs/checkpoint/include
-set(checkpoint_headers hpx/checkpoint/checkpoint.hpp)
+set(checkpoint_headers hpx/checkpoint/checkpoint.hpp
+                       hpx/checkpoint/checkpoint_file.hpp
+)
 
 # Default location is $HPX_ROOT/libs/checkpoint/include_compatibility
 # cmake-format: off
