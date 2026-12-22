@@ -369,7 +369,9 @@ namespace hpx::detail {
         if (policy == launch::deferred)
         {
             return async_remote_impl<Action>(
-                launch::deferred, id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
+                launch::deferred_policy(
+                    policy.priority(), policy.stacksize(), policy.hint()),
+                id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
         }
 
         using result_type =
