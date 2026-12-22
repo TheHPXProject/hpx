@@ -47,26 +47,27 @@
 
 namespace {
 
-    // Defaults to hpx::supervision::default_discovery_timeout; overridable only
-    // for tests, via testing::set_failure_detection_poll_timeout_for_testing.
-    // Relaxed atomic is sufficient: this is a coarse test knob, not something
-    // failure_detection_loop() needs strict ordering against other state for.
-    std::atomic<std::int64_t> failure_detection_poll_timeout_ms{
-        hpx::supervision::default_discovery_timeout.count()};
-
+    // This locality's failure-detection timeout: set by the configuration
+    // (hpx.supervision.failure_detection_timeout) or by
+    // hpx::supervision::set_failure_detection_timeout, see
+    // hpx::supervision::get_failure_detection_timeout. Read anew by each
+    // sweep and heartbeat, so a changed timeout applies from the next one.
     std::chrono::milliseconds current_failure_detection_poll_timeout()
     {
-        return std::chrono::milliseconds(
-            failure_detection_poll_timeout_ms.load(std::memory_order_relaxed));
+        return hpx::supervision::get_failure_detection_timeout();
     }
 
     // Interval must stay comfortably below the detector's poll_timeout so a
     // stale-sweep counter (once added) reliably observes progress before
     // fencing. A fourth of the poll_timeout gives at least one heartbeat per
     // sweep even under scheduling jitter.
+    //
+    // At least a millisecond: a timeout of less than four would give none,
+    // and the heartbeats would be sent without pause.
     std::chrono::milliseconds current_heartbeat_interval()
     {
-        return current_failure_detection_poll_timeout() / 4;
+        return (std::max) (current_failure_detection_poll_timeout() / 4,
+            std::chrono::milliseconds(1));
     }
 
     // The four states of the supervision-dispatch lifecycle. Transitions are
@@ -926,9 +927,11 @@ namespace {
         // Each retry should only wait long enough to observe a fresh
         // heartbeat/terminal event, not the full detection window - otherwise
         // fencing is delayed by up to max_consecutive_silent_windows *
-        // poll_timeout instead of one detection window.
+        // poll_timeout instead of one detection window. At least a
+        // millisecond, so that each window waits at all.
         auto const grace_interval =
-            poll_timeout / max_consecutive_silent_windows;
+            (std::max) (poll_timeout / max_consecutive_silent_windows,
+                std::chrono::milliseconds(1));
 
         dispatch_state const& ds = get_dispatch_state();
 
@@ -1846,11 +1849,9 @@ namespace hpx::supervision {
         void set_failure_detection_poll_timeout_for_testing(
             hpx::chrono::steady_duration const& timeout)
         {
-            auto const timeout_ms =
+            hpx::supervision::set_failure_detection_timeout(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
-                    timeout.value());
-            failure_detection_poll_timeout_ms.store(
-                timeout_ms.count(), std::memory_order_relaxed);
+                    timeout.value()));
         }
 
         void suspend_heartbeat_for_testing()
