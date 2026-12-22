@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <exception>
+#include <string>
 #include <thread>
 
 void throw_always()
@@ -147,6 +148,19 @@ int main()
                 "HPX(no_success)");
         }
         HPX_TEST(exception_caught);
+    }
+
+    {
+        // HPX_GET_EXCEPTION records the function, file and line as
+        // HPX_THROW_EXCEPTION does
+        long const line = __LINE__ + 1;
+        std::exception_ptr const e = HPX_GET_EXCEPTION(
+            hpx::error::no_success, "get_exception_function", "made");
+        HPX_TEST_EQ(hpx::get_error_function_name(e),
+            std::string("get_exception_function"));
+        HPX_TEST_EQ(hpx::get_error_line_number(e), line);
+        HPX_TEST(hpx::get_error_file_name(e).find("exception.cpp") !=
+            std::string::npos);
     }
 
     return hpx::util::report_errors();

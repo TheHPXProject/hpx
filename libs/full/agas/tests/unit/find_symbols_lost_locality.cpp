@@ -90,8 +90,10 @@ void test_find_symbols_lost_locality(
     // answer.
     hpx::future<int> exited = worker.wait_for_exit();
     worker.terminate(hpx::launch::sync);
+    // (an exception in exited means the exit couldn't be collected)
     bool const gone =
-        exited.wait_for(step_timeout) == hpx::future_status::ready;
+        exited.wait_for(step_timeout) == hpx::future_status::ready &&
+        !exited.has_exception();
     HPX_TEST(gone);
     if (!gone)
     {

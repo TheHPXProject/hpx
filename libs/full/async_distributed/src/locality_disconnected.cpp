@@ -36,8 +36,20 @@ namespace hpx::detail {
     [[noreturn]] void throw_locality_disconnected(hpx::id_type const& id,
         char const* func, std::source_location const& location)
     {
-        std::rethrow_exception(
-            get_locality_disconnected_exception(id, func, location));
+        // throw_exception() calls the pre-exception handler (e.g. to attach
+        // a debugger); the locality is added to the error it throws
+        try
+        {
+            hpx::detail::throw_exception(hpx::error::locality_was_disconnected,
+                locality_disconnected_message(id),
+                locality_disconnected_function(func, location),
+                location.file_name(), static_cast<long>(location.line()));
+        }
+        catch (...)
+        {
+            std::rethrow_exception(parcelset::with_lost_locality(
+                std::current_exception(), naming::get_locality_id_from_id(id)));
+        }
     }
 
     std::exception_ptr get_locality_disconnected_exception(
