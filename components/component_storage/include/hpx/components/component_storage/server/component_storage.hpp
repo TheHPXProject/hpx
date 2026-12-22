@@ -12,6 +12,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
