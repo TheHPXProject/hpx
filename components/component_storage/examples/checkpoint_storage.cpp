@@ -178,16 +178,17 @@ int hpx_main(hpx::program_options::variables_map& vm)
         restored.bind_restored().get();
 
     // Re-create the cells from the restored storage
-    std::vector<hpx::id_type> restored_cells;
     for (auto const& [saved, id] : ids)
     {
         hpx::components::migrate_from_storage<cell_server>(id).get();
-        restored_cells.push_back(id);
     }
+
+    // The restored cell that stands for the first saved one
+    hpx::id_type const first = ids.find(cells.front());
     //]
 
-    // The restored ring holds the same values (it may start at another cell)
-    print_ring("restored", restored_cells.front());
+    // The restored ring holds the same values
+    print_ring("restored", first);
 
     // The saved cells weren't touched, they can be re-created as well
     for (hpx::id_type const& cell : cells)

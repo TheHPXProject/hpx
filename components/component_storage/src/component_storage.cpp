@@ -156,7 +156,7 @@ namespace hpx { namespace components {
                 result.merge(f.get());
             }
 
-            for (auto& [saved, id] : translations)
+            for (auto const& [saved, id] : translations)
             {
                 if (result.contains(saved))
                 {
@@ -167,7 +167,7 @@ namespace hpx { namespace components {
                         saved);
                 }
             }
-            translations.insert(result.begin(), result.end());
+            translations.merge(result);
 
             // Nothing changes in any of them, unless all references can be
             // translated (each storage checks its own components only).

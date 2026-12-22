@@ -15,6 +15,7 @@
 
 #include <hpx/components/component_storage/export_definitions.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -74,10 +75,103 @@ namespace hpx::components::server {
         std::vector<external_reference> external;
     };
 
-    // Maps the ids a checkpoint holds (the ids as they were when it was taken,
-    // without credits, see naming::detail::get_stripped_gid) to the ids they
-    // stand for after restoring it. See component_storage::bind_restored.
-    using restored_ids = std::map<naming::gid_type, hpx::id_type>;
+    // What the ids a checkpoint holds (the ids as they were when it was
+    // taken) stand for after restoring it: bind_restored returns the new ids
+    // of the restored components, and is given the ids of anything else they
+    // refer to (see component_storage::bind_restored). The saved ids are kept
+    // without their credits (see naming::detail::get_stripped_gid), so a
+    // managed and an unmanaged id of the same component are the same key.
+    class restored_ids
+    {
+    public:
+        restored_ids() = default;
+
+        // The id that stands for the saved one now, or an empty id if there
+        // is none
+        hpx::id_type find(hpx::id_type const& saved) const
+        {
+            return find(saved.get_gid());
+        }
+        // The same for a gid, e.g. the one of an external_reference (see
+        // component_storage::untranslated)
+        hpx::id_type find(naming::gid_type const& saved) const
+        {
+            auto const it = ids_.find(key_of(saved));
+            return it != ids_.end() ? it->second : hpx::id_type();
+        }
+
+        bool contains(hpx::id_type const& saved) const
+        {
+            return contains(saved.get_gid());
+        }
+        bool contains(naming::gid_type const& saved) const
+        {
+            return ids_.contains(key_of(saved));
+        }
+
+        // References to the saved id refer to the given one after
+        // bind_restored. It has to be a managed id if the saved references
+        // were managed. Returns the id as it is kept here.
+        hpx::id_type& add(hpx::id_type const& saved, hpx::id_type now)
+        {
+            return add(saved.get_gid(), HPX_MOVE(now));
+        }
+        hpx::id_type& add(naming::gid_type const& saved, hpx::id_type now)
+        {
+            return ids_.insert_or_assign(key_of(saved), HPX_MOVE(now))
+                .first->second;
+        }
+
+        // Adds the entries of the given ids whose saved ids aren't here yet,
+        // the others are dropped with it
+        void merge(restored_ids other)
+        {
+            ids_.merge(other.ids_);
+        }
+
+        void clear() noexcept
+        {
+            ids_.clear();
+        }
+
+        std::size_t size() const noexcept
+        {
+            return ids_.size();
+        }
+        bool empty() const noexcept
+        {
+            return ids_.empty();
+        }
+
+        // Pairs of a saved id (without credits) and the id it stands for now
+        auto begin() const noexcept
+        {
+            return ids_.begin();
+        }
+        auto end() const noexcept
+        {
+            return ids_.end();
+        }
+
+    private:
+        static naming::gid_type key_of(naming::gid_type const& gid) noexcept
+        {
+            return naming::detail::get_stripped_gid(gid);
+        }
+
+        // Not an aggregate: the keys are kept without credits
+        friend class hpx::serialization::access;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            // clang-format off
+            ar & ids_;
+            // clang-format on
+        }
+
+        std::map<naming::gid_type, hpx::id_type> ids_;
+    };
 
     ///////////////////////////////////////////////////////////////////////////
     // A component that was serialized on its locality while it goes on living,

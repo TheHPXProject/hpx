@@ -274,7 +274,7 @@ void restore_from(std::string const& file, int saved_type)
     std::size_t in_use = 0;
     for (hpx::id_type const& decoy : decoys)
     {
-        in_use += ids.contains(stripped(decoy)) ? 1 : 0;
+        in_use += ids.contains(decoy) ? 1 : 0;
     }
     HPX_TEST_NEQ(in_use, std::size_t(0));
 

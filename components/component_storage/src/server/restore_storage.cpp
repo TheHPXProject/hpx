@@ -71,40 +71,38 @@ namespace hpx::components::server {
             return naming::detail::get_stripped_gid(gid);
         }
 
-        // Looks up what the saved id stands for in this run. Returns nullptr
-        // if it isn't known.
-        hpx::id_type const* translate(restored_ids const& translations,
+        // Looks up what the saved id stands for in this run. Returns an empty
+        // id if it isn't known.
+        hpx::id_type translate(restored_ids const& translations,
             std::map<naming::gid_type, external_reference const*> const&
                 external,
             hpx::id_type const& console, naming::gid_type const& saved)
         {
-            naming::gid_type const key = key_of(saved);
-            if (auto const it = translations.find(key);
-                it != translations.end())
+            if (hpx::id_type id = translations.find(saved))
             {
-                return &it->second;
+                return id;
             }
 
             // The console is the console of this run, also if it is a
             // different process. The number of any other locality means
             // nothing in this run.
-            if (auto const it = external.find(key);
+            if (auto const it = external.find(key_of(saved));
                 it != external.end() && it->second->is_console)
             {
-                return &console;
+                return console;
             }
-            return nullptr;
+            return hpx::id_type();
         }
 
         // Whether the saved id can be replaced by the given one: it has to
         // be valid, and a managed reference needs a managed id, its credits
         // are taken from it.
         bool can_replace(
-            naming::gid_type const& saved, hpx::id_type const* id) noexcept
+            naming::gid_type const& saved, hpx::id_type const& id) noexcept
         {
-            return id != nullptr && *id &&
+            return id &&
                 (!naming::detail::has_credits(saved) ||
-                    id->get_management_type() ==
+                    id.get_management_type() ==
                         hpx::id_type::management_type::managed);
         }
 
@@ -116,22 +114,21 @@ namespace hpx::components::server {
         bool is_chosen(restored_ids const& translations,
             naming::gid_type const& gid, naming::gid_type const& saved)
         {
-            auto const it = translations.find(key_of(saved));
-            return it == translations.end() ||
-                key_of(it->second.get_gid()) == key_of(gid);
+            hpx::id_type const id = translations.find(saved);
+            return !id || key_of(id.get_gid()) == key_of(gid);
         }
 
         // The same, for an id that has to be known (see untranslated)
-        hpx::id_type const& translated(restored_ids const& translations,
+        hpx::id_type translated(restored_ids const& translations,
             std::map<naming::gid_type, external_reference const*> const&
                 external,
             hpx::id_type const& console, naming::gid_type const& saved)
         {
-            if (hpx::id_type const* id =
+            if (hpx::id_type id =
                     translate(translations, external, console, saved);
                 can_replace(saved, id))
             {
-                return *id;
+                return id;
             }
 
             // HPX_THROW_EXCEPTION doesn't return
@@ -247,7 +244,7 @@ namespace hpx::components::server {
                 entry.emplace(
                     key, pending_entry{.saved = c, .type = type, .host = host});
                 auto node = entry.extract(key);
-                hpx::id_type& restored_id = result[key_of(c.id)];
+                hpx::id_type& restored_id = result.add(c.id, hpx::id_type());
                 hpx::id_type id(gid, hpx::id_type::management_type::managed);
 
                 // The address has no instance, but the locality to re-create
@@ -460,7 +457,7 @@ namespace hpx::components::server {
                 {
                     naming::gid_type const saved =
                         serialization::detail::read_saved_gid(data, position);
-                    hpx::id_type const& id =
+                    hpx::id_type const id =
                         translated(translations, known, console, saved);
 
                     // A managed id was saved with credits: it owns credits

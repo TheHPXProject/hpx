@@ -176,12 +176,19 @@ bool fails_with(hpx::error error, F&& f)
 }
 
 // The restored component that stands for the saved one
-hpx::id_type const& restored_of(restored_ids const& ids, hpx::id_type const& id)
+hpx::id_type restored_of(restored_ids const& ids, hpx::id_type const& id)
 {
-    static hpx::id_type const none;
-    auto const it = ids.find(stripped(id));
-    HPX_TEST(it != ids.end());
-    return it == ids.end() ? none : it->second;
+    hpx::id_type restored = ids.find(id);
+    HPX_TEST(restored);
+    return restored;
+}
+
+// Translations of a single id
+restored_ids translation(hpx::id_type const& saved, hpx::id_type now)
+{
+    restored_ids translations;
+    translations.add(saved, HPX_MOVE(now));
+    return translations;
 }
 
 // Checks what a restored component refers to: the restored components, or
@@ -238,7 +245,7 @@ void test_restore(hpx::id_type const& here, hpx::id_type const& there)
     restored_ids translations;
     if (here != there)
     {
-        translations.emplace(stripped(there), there);
+        translations.add(there, there);
     }
     restored_ids const ids = restored.bind_restored(translations).get();
 
@@ -409,9 +416,8 @@ void test_translations(hpx::id_type const& here, hpx::id_type const& there)
     for (hpx::id_type const& wrong : {hpx::id_type(), hpx::unmanaged(plain)})
     {
         component_storage const attempt = restore(saved);
-        HPX_TEST(fails_with(hpx::error::bad_parameter, [&]() {
-            attempt.bind_restored({{stripped(plain), wrong}}).get();
-        }));
+        HPX_TEST(fails_with(hpx::error::bad_parameter,
+            [&]() { attempt.bind_restored(translation(plain, wrong)).get(); }));
         HPX_TEST_EQ(attempt.size(hpx::launch::sync), std::size_t(0));
     }
 
@@ -430,7 +436,7 @@ void test_translations(hpx::id_type const& here, hpx::id_type const& there)
             restore(saved_other), restore(saved)};
         HPX_TEST(fails_with(hpx::error::bad_parameter, [&]() {
             hpx::components::bind_restored(
-                attempt, {{stripped(plain), hpx::unmanaged(plain)}})
+                attempt, translation(plain, hpx::unmanaged(plain)))
                 .get();
         }));
         HPX_TEST_EQ(attempt[0].size(hpx::launch::sync), std::size_t(0));
@@ -440,7 +446,7 @@ void test_translations(hpx::id_type const& here, hpx::id_type const& there)
     }
 
     restored_ids const ids =
-        restored.bind_restored({{stripped(plain), plain}}).get();
+        restored.bind_restored(translation(plain, plain)).get();
     HPX_TEST_EQ(ids.size(), std::size_t(1));
     hpx::id_type const ra = restored_of(ids, a);
     recreate(ra);
@@ -537,7 +543,7 @@ void test_remote(hpx::id_type const& here, hpx::id_type const& there)
     restored_ids translations;
     if (here != there)
     {
-        translations.emplace(stripped(there), there);
+        translations.add(there, there);
     }
     restored_ids const ids = restored.bind_restored(translations).get();
     HPX_TEST_EQ(ids.size(), std::size_t(2));
@@ -600,7 +606,7 @@ void test_file(hpx::id_type const& here, hpx::id_type const& there)
     restored_ids translations;
     if (here != there)
     {
-        translations.emplace(stripped(there), there);
+        translations.add(there, there);
     }
     restored_ids const ids = restored.bind_restored(translations).get();
     HPX_TEST_EQ(ids.size(), std::size_t(2));
@@ -622,6 +628,40 @@ void test_file(hpx::id_type const& here, hpx::id_type const& there)
     refer(b, {});
 }
 
+// The saved ids are found without their credits: a managed and an unmanaged
+// id of the same component are the same key
+void test_restored_ids(hpx::id_type const& here)
+{
+    hpx::id_type const a = make_node(here, "a");
+    hpx::id_type const b = make_node(here, "b");
+
+    restored_ids ids;
+    HPX_TEST(ids.empty());
+    HPX_TEST(!ids.find(a));
+    ids.add(hpx::unmanaged(a), b);
+    HPX_TEST(ids.contains(a));
+    HPX_TEST(ids.contains(a.get_gid()));
+    HPX_TEST(ids.find(a) == b);
+    HPX_TEST(ids.find(hpx::unmanaged(a)) == b);
+
+    // Adding again replaces
+    ids.add(a, a);
+    HPX_TEST_EQ(ids.size(), std::size_t(1));
+    HPX_TEST(ids.find(a) == a);
+
+    // Merging keeps what is there already
+    restored_ids other;
+    other.add(a, b);
+    other.add(b, b);
+    ids.merge(HPX_MOVE(other));
+    HPX_TEST_EQ(ids.size(), std::size_t(2));
+    HPX_TEST(ids.find(a) == a);
+    HPX_TEST(ids.find(b) == b);
+
+    ids.clear();
+    HPX_TEST(ids.empty());
+}
+
 int main()
 {
     hpx::id_type const here = hpx::find_here();
@@ -635,6 +675,7 @@ int main()
         test_file(here, there);
     }
     test_refused(here);
+    test_restored_ids(here);
     return hpx::util::report_errors();
 }
 #endif
