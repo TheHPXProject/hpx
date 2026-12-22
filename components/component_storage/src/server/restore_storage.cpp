@@ -102,15 +102,17 @@ namespace hpx::components::server {
                 external,
             hpx::id_type const& console, naming::gid_type const& saved)
         {
-            hpx::id_type const* id =
-                translate(translations, external, console, saved);
-            if (id == nullptr || !*id)
+            if (hpx::id_type const* id =
+                    translate(translations, external, console, saved);
+                id != nullptr && *id)
             {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "component_storage::bind_restored",
-                    "the id {} can't be translated", key_of(saved));
+                return *id;
             }
-            return *id;
+
+            // HPX_THROW_EXCEPTION doesn't return
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "component_storage::bind_restored",
+                "the id {} can't be translated", key_of(saved));
         }
     }    // namespace
 
