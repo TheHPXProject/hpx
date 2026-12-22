@@ -10,10 +10,12 @@
 # from a module of another repository: its sources register the area with
 # HPX_TUNE_REGISTER_AREA (tools/tuners/area.hpp) and are compiled into the tool,
 # so they include area.hpp and child.hpp by name. Relative paths are relative to
-# the calling directory. The tool may be configured before or after the caller:
-# the sources go into the tool if it exists already, and are kept for it
-# otherwise (the global property HPX_TUNER_AREA_SOURCES). Without the tool
-# (HPX_WITH_TUNING_TOOL=OFF) nothing is built.
+# the calling directory. The files have to exist when CMake runs: a generated
+# file's GENERATED property may not reach the tool's directory. The tool may be
+# configured before or after the caller: the sources go into the tool if it
+# exists already, and are kept for it otherwise (the global property
+# HPX_TUNER_AREA_SOURCES). Without the tool (HPX_WITH_TUNING_TOOL=OFF) nothing
+# is built.
 function(hpx_add_tuner_area name)
   set(multi_value_args SOURCES HEADERS)
   cmake_parse_arguments(area "" "" "${multi_value_args}" ${ARGN})
