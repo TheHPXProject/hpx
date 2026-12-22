@@ -14,8 +14,7 @@
 
 #include <hpx/config.hpp>
 
-#if defined(HPX_HAVE_DATAPAR) && !defined(HPX_HAVE_DATAPAR_EVE) &&             \
-    !defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR)
 
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 #include <hpx/execution/traits/vector_pack_get_set.hpp>
@@ -24,6 +23,12 @@
 #include <cstddef>
 
 namespace hpx::parallel::traits::detail {
+
+    // Whether the packs of type Vector are scanned with these shifts: the
+    // backends without a scan of their own specialize this for their packs
+    // (more than one backend may be configured).
+    template <typename Vector>
+    inline constexpr bool vector_pack_scans_by_shifts_v = false;
 
     // lane i holds v[i - Shift], the lanes below Shift hold fill
     template <std::size_t Shift, typename Vector>
@@ -66,7 +71,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Op>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::vector_pack_scans_by_shifts_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_inclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
@@ -74,7 +79,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Op>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::vector_pack_scans_by_shifts_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_exclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
@@ -83,7 +88,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::vector_pack_scans_by_shifts_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_broadcast_last(
         Vector v) noexcept
     {

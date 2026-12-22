@@ -32,7 +32,7 @@ namespace hpx::parallel::detail {
     // the combination up to and including its element, exclusive the one
     // before it.
     //
-    // Whole packs of N lanes, then the remaining elements one by one as packs
+    // Whole packs (of Packs, see traits::datapar_packs), then the remaining elements one by one as packs
     // of one lane (as the datapar loops call the functions). conv is applied
     // to each pack (or element) before it is combined. With ByElement, conv
     // is called with each element instead (for conversions that don't take
@@ -52,12 +52,12 @@ namespace hpx::parallel::detail {
     // and into the next carry with another, so the chain from one pack to
     // the next is a single op. A pack is loaded before it is stored, so dest
     // may be first (in place).
-    HPX_CXX_CORE_EXPORT template <bool Inclusive, typename T, std::size_t N,
+    HPX_CXX_CORE_EXPORT template <bool Inclusive, typename T, typename Packs,
         typename Inverse = void, bool ByElement = false>
     struct datapar_scan_n
     {
-        using V = traits::vector_pack_type_t<T, N>;
-        using V1 = traits::vector_pack_type_t<T, 1>;
+        using V = traits::datapar_pack_t<Packs, T>;
+        using V1 = traits::datapar_pack_t<Packs, T, 1>;
 
         // The prefix of the lanes of a pack and their combination. Exclusive:
         // the inclusive prefix with each lane taken out again where the
@@ -128,7 +128,7 @@ namespace hpx::parallel::detail {
                         [&conv](
                             InIter const& it) { return HPX_INVOKE(conv, *it); })
                         .first;
-                init = datapar_scan_n<Inclusive, T, N, Inverse>::call(
+                init = datapar_scan_n<Inclusive, T, Packs, Inverse>::call(
                     dest, n, dest, init, op, hpx::identity_v, identity);
                 std::advance(dest, n);
                 count -= n;
@@ -260,19 +260,20 @@ namespace hpx::parallel::detail {
                 util::detail::iterator_datapar_compatible_v<InIter>;
 
             if constexpr (std::is_same_v<out_type, T> &&
-                datapar_kernel_value_type_v<T> &&
+                datapar_kernel_value_type_v<T,
+                    traits::policy_datapar_backend_t<policy_type>> &&
                 datapar_scan_operation<std::decay_t<Op>, T>::value &&
                 util::detail::iterator_datapar_compatible_v<OutIter> &&
                 (is_vectorpack || std::is_integral_v<T>) )
             {
                 // (nested, the packs are named only for value types the
                 // backend puts into packs)
-                if constexpr (traits::is_vector_pack_v<
-                                  traits::vector_pack_type_t<T, 0>>)
+                if constexpr (traits::is_vector_pack_v<traits::datapar_pack_t<
+                                  datapar_native_packs_t<policy_type>, T>>)
                 {
-                    using V = traits::vector_pack_type_t<T,
-                        hpx::execution::policy_traits<policy_type>::num_lanes>;
-                    using V1 = traits::vector_pack_type_t<T, 1>;
+                    using packs = datapar_kernel_packs_t<policy_type>;
+                    using V = traits::datapar_pack_t<packs, T>;
+                    using V1 = traits::datapar_pack_t<packs, T, 1>;
 
                     // integers in packs of fewer than 4 lanes stay with the
                     // scalar loop: the carry adds one pack per step, which
@@ -352,15 +353,14 @@ namespace hpx::parallel::detail {
         std::size_t count, OutIter dest, T init, Op&&, Conv&& conv)
     {
         using operation = datapar_scan_operation<std::decay_t<Op>, T>;
-        constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
+        using packs = datapar_kernel_packs_t<ExPolicy>;
 
         constexpr bool by_element =
             datapar_scan_conversion<ExPolicy, InIter, OutIter, T, Op,
                 std::decay_t<Conv>>() == datapar_scan_conversion_kind::elements;
 
         typename operation::pack_operation pack_op{};
-        return datapar_scan_n<Inclusive, T, num_lanes,
+        return datapar_scan_n<Inclusive, T, packs,
             typename operation::inverse_operation, by_element>::call(first,
             count, dest, init, pack_op, conv, operation::identity());
     }
@@ -415,13 +415,13 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // Step 3 of the parallel scans: combines val with each of count elements
-    // from dest (*dest = op(val, *dest)), whole packs of N lanes, then the
+    // from dest (*dest = op(val, *dest)), whole packs of Packs, then the
     // remaining elements as packs of one lane.
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N>
+    HPX_CXX_CORE_EXPORT template <typename T, typename Packs>
     struct datapar_scan_update_n
     {
-        using V = traits::vector_pack_type_t<T, N>;
-        using V1 = traits::vector_pack_type_t<T, 1>;
+        using V = traits::datapar_pack_t<Packs, T>;
+        using V1 = traits::datapar_pack_t<Packs, T, 1>;
 
         // (flattened, as datapar_scan_n::call_packs)
         template <typename Iter, typename Op>
@@ -474,12 +474,13 @@ namespace hpx::parallel::detail {
         {
             using value_type = std::remove_cv_t<std::iter_value_t<Iter>>;
             if constexpr (std::is_same_v<value_type, T> &&
-                datapar_kernel_value_type_v<T> &&
+                datapar_kernel_value_type_v<T,
+                    traits::policy_datapar_backend_t<policy_type>> &&
                 datapar_scan_operation<std::decay_t<Op>, T>::value &&
                 util::detail::iterator_datapar_compatible_v<Iter>)
             {
-                return traits::is_vector_pack_v<
-                    traits::vector_pack_type_t<T, 0>>;
+                return traits::is_vector_pack_v<traits::datapar_pack_t<
+                    datapar_native_packs_t<policy_type>, T>>;
             }
         }
         return false;
@@ -498,11 +499,8 @@ namespace hpx::parallel::detail {
         if constexpr (datapar_scan_update_applies<ExPolicy, Iter, T, Op>())
         {
             using operation = datapar_scan_operation<std::decay_t<Op>, T>;
-            constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-                datapar_kernel_policy_t<ExPolicy>>::num_lanes;
-
             typename operation::pack_operation pack_op{};
-            datapar_scan_update_n<T, num_lanes>::call(
+            datapar_scan_update_n<T, datapar_kernel_packs_t<ExPolicy>>::call(
                 dest, count, val, pack_op);
         }
         else

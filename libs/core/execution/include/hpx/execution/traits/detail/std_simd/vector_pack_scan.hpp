@@ -12,6 +12,14 @@
 
 // std::simd has no lane shifts; they are built with vector_pack_generate
 // (the generator constructor)
+#include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
 #include <hpx/execution/traits/detail/vector_pack_scan_shifts.hpp>
+
+namespace hpx::parallel::traits::detail {
+
+    template <typename Vector>
+        requires(is_std_simd_pack_v<Vector>)
+    inline constexpr bool vector_pack_scans_by_shifts_v<Vector> = true;
+}    // namespace hpx::parallel::traits::detail
 
 #endif

@@ -22,7 +22,7 @@ namespace hpx::parallel::traits {
     // identity shifted in) and combines; on x86 it shifts within the 128 bit
     // halves first
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Op>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_inclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
@@ -30,7 +30,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Op>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_exclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
@@ -42,7 +42,7 @@ namespace hpx::parallel::traits {
     // eve::broadcast_lane copies one lane of a pack into all of its lanes
     // (a single shuffle)
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_broadcast_last(
         Vector v) noexcept
     {
