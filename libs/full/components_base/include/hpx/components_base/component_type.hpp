@@ -192,7 +192,8 @@ namespace hpx::components {
     // The component goes on living (see server::save_component). This is
     // registered for all types that can be saved to a checkpoint (see
     // traits::component_supports_checkpoint), it is nullptr for others.
-    using component_saver_type = serialized_component (*)(hpx::id_type const&);
+    HPX_CXX_EXPORT using component_saver_type =
+        serialized_component (*)(hpx::id_type const&);
     HPX_CXX_EXPORT HPX_EXPORT component_saver_type& saver(component_type type);
 
     HPX_CXX_EXPORT HPX_EXPORT bool enumerate_instance_counts(
