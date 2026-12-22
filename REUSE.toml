@@ -80,3 +80,10 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "NONE"
 SPDX-License-Identifier = "LicenseRef-PublicDomain"
+
+# Seed inputs of the fuzz targets (binary serialized data)
+[[annotations]]
+path = "libs/core/serialization/tests/fuzz/corpus/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Janay Bhanushali"
+SPDX-License-Identifier = "BSL-1.0"

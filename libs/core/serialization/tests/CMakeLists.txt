@@ -32,6 +32,10 @@ if(HPX_WITH_TESTS)
     add_subdirectory(performance)
   endif()
 
+  if(HPX_WITH_FUZZING)
+    add_subdirectory(fuzz)
+  endif()
+
   if(HPX_WITH_TESTS_HEADERS)
     add_hpx_header_tests(
       modules.serialization
