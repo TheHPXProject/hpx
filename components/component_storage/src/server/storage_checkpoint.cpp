@@ -318,7 +318,7 @@ namespace hpx::components::server {
             // Restored components that aren't bound yet would be missing from
             // the checkpoint (see bind_restored).
             std::unique_lock<mutex_type> l(mtx_);
-            if (restored_ || !pending_.empty())
+            if (holds_unbound_restored())
             {
                 l.unlock();
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
@@ -340,19 +340,19 @@ namespace hpx::components::server {
             // An entry can be left over from a re-creation that couldn't
             // remove it (see trigger_migrate_from_storage_here). The component
             // lives elsewhere then, and is saved only if another one refers to
-            // it.
+            // it, or it is gone: AGAS doesn't know the id anymore (the host is
+            // empty then). That AGAS can't be asked is an error, though: the
+            // checkpoint would miss a component that may be stored here.
             // Stored components are migratable, the storage keeps only the plain
             // ids.
             naming::gid_type migratable = gid;
             naming::detail::set_is_migratable(migratable);
             naming::detail::set_dont_store_in_cache(migratable);
 
-            error_code ec(throwmode::lightweight);
             hpx::id_type const host = agas::get_colocation_id(launch::sync,
                 hpx::id_type(
-                    migratable, hpx::id_type::management_type::unmanaged),
-                ec);
-            if (ec || !host ||
+                    migratable, hpx::id_type::management_type::unmanaged));
+            if (!host ||
                 naming::detail::get_stripped_gid(host.get_gid()) !=
                     naming::detail::get_stripped_gid(this->gid_))
             {

@@ -94,7 +94,7 @@ namespace hpx::components::server {
         std::uint64_t last_generation = 0;
         {
             std::unique_lock<mutex_type> l(mtx_);
-            if (restored_ || !pending_.empty())
+            if (holds_unbound_restored())
             {
                 l.unlock();
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,

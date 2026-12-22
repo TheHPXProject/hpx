@@ -434,6 +434,19 @@ namespace hpx::components::server {
         std::vector<external_reference> restored_external_;
         std::map<naming::gid_type, pending_entry> pending_;
 
+        // Whether allocate_restored runs, guarded by mtx_. It has taken the
+        // restored components out of restored_ then, and puts them into
+        // pending_ one by one.
+        bool allocating_ = false;
+
+        // Whether this storage holds restored components that aren't bound
+        // yet (see bind_restored). It can't be saved or migrated then, those
+        // would be missing. Needs mtx_ to be locked.
+        [[nodiscard]] bool holds_unbound_restored() const noexcept
+        {
+            return restored_ || allocating_ || !pending_.empty();
+        }
+
         // The generation of the entry stored last, guarded by mtx_. Starts
         // with 1 for the first entry.
         std::uint64_t last_generation_ = 0;

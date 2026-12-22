@@ -202,6 +202,7 @@ namespace hpx::components::server {
             }
             restored = HPX_MOVE(*restored_);
             restored_.reset();
+            allocating_ = true;
         }
 
         restored_ids result;
@@ -232,13 +233,42 @@ namespace hpx::components::server {
                 naming::detail::set_is_migratable(gid);
                 naming::detail::set_dont_store_in_cache(gid);
 
+                // The id has to be released through AGAS: as it has never been
+                // split, it would be deleted directly otherwise, but there is
+                // no instance (see detail::decrement_refcnt).
+                naming::detail::set_credit_split_mask_for_gid(gid);
+
+                // Everything that allocates is done before the id is bound:
+                // once it is, nothing may fail until the id and the pending
+                // entry own it. The entry is created in a map of its own, its
+                // node is moved into pending_ without allocating.
+                naming::gid_type const key = key_of(gid);
+                std::map<naming::gid_type, pending_entry> entry;
+                entry.emplace(
+                    key, pending_entry{.saved = c, .type = type, .host = host});
+                auto node = entry.extract(key);
+                hpx::id_type& restored_id = result[key_of(c.id)];
+                hpx::id_type id(gid, hpx::id_type::management_type::managed);
+
                 // The address has no instance, but the locality to re-create
                 // the component on by default, as for a stored component (see
                 // store).
-                naming::gid_type const key = key_of(gid);
-                if (!agas::bind(launch::sync, key,
-                        naming::address(here, type, nullptr), this->gid_))
+                bool bound = false;
+                try
                 {
+                    bound = agas::bind(launch::sync, key,
+                        naming::address(here, type, nullptr), this->gid_);
+                }
+                catch (...)
+                {
+                    // the id must not be released through AGAS, as it may not
+                    // be bound
+                    id.make_unmanaged();
+                    throw;
+                }
+                if (!bound)
+                {
+                    id.make_unmanaged();
                     HPX_THROW_EXCEPTION(hpx::error::duplicate_component_address,
                         "component_storage::allocate_restored",
                         "failed to bind the new id {} to storage {}", key,
@@ -249,16 +279,9 @@ namespace hpx::components::server {
                 // once nothing refers to it anymore (see destroy_component).
                 {
                     std::lock_guard<mutex_type> l(mtx_);
-                    pending_.emplace(key,
-                        pending_entry{.saved = c, .type = type, .host = host});
+                    pending_.insert(HPX_MOVE(node));
                 }
-
-                // The id has to be released through AGAS: as it has never been
-                // split, it would be deleted directly otherwise, but there is
-                // no instance (see detail::decrement_refcnt).
-                naming::detail::set_credit_split_mask_for_gid(gid);
-                result.emplace(key_of(c.id),
-                    hpx::id_type(gid, hpx::id_type::management_type::managed));
+                restored_id = HPX_MOVE(id);
             }
         }
         catch (...)
@@ -275,6 +298,7 @@ namespace hpx::components::server {
             {
                 std::lock_guard<mutex_type> l(mtx_);
                 restored_ = HPX_MOVE(restored);
+                allocating_ = false;
             }
             std::rethrow_exception(error);
         }
@@ -282,6 +306,7 @@ namespace hpx::components::server {
         // needed for translating the references to the console later
         std::lock_guard<mutex_type> l(mtx_);
         restored_external_ = HPX_MOVE(restored.external);
+        allocating_ = false;
         return result;
     }
 
@@ -405,9 +430,10 @@ namespace hpx::components::server {
 
         // The new data of each component. If something fails in the middle,
         // all credits taken so far are given back, also those of the
-        // component that was being handled.
-        std::vector<std::pair<naming::gid_type, entry>> ready;
-        ready.reserve(pending.size());
+        // component that was being handled. The nodes of this map are moved
+        // into data_ below, which doesn't allocate.
+        std::map<naming::gid_type, entry> ready;
+        std::vector<entry> dropped;
         std::vector<naming::gid_type> taken;
         std::exception_ptr error;
         try
@@ -420,6 +446,7 @@ namespace hpx::components::server {
                 positions += p.saved.id_positions.size();
             }
             taken.reserve(positions);
+            dropped.reserve(pending.size());
 
             for (auto& [gid, p] : pending)
             {
@@ -460,7 +487,7 @@ namespace hpx::components::server {
                 e.info = stored_info{.type = p.type,
                     .id_positions = HPX_MOVE(p.saved.id_positions)};
                 e.host = HPX_MOVE(p.host);
-                ready.emplace_back(gid, HPX_MOVE(e));
+                ready.emplace(gid, HPX_MOVE(e));
             }
         }
         catch (...)
@@ -477,19 +504,20 @@ namespace hpx::components::server {
         }
 
         // A component may have been deleted meanwhile, as nothing referred to
-        // it anymore: its data is dropped.
-        std::vector<entry> dropped;
+        // it anymore: its data is dropped. Nothing in here allocates (the room
+        // for the dropped ones was made above), the credits can't get lost.
         {
             std::lock_guard<mutex_type> l(mtx_);
-            for (auto& [gid, e] : ready)
+            while (!ready.empty())
             {
-                if (pending_.erase(gid) == 0)
+                auto node = ready.extract(ready.begin());
+                if (pending_.erase(node.key()) == 0)
                 {
-                    dropped.push_back(HPX_MOVE(e));
+                    dropped.push_back(HPX_MOVE(node.mapped()));
                     continue;
                 }
-                e.info.generation = ++last_generation_;
-                data_.emplace(gid, HPX_MOVE(e));
+                node.mapped().info.generation = ++last_generation_;
+                data_.insert(HPX_MOVE(node));
             }
         }
         for (entry& e : dropped)
