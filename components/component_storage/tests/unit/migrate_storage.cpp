@@ -167,7 +167,7 @@ void check(
 // here is this locality, there may be another one
 void test_migrate(hpx::id_type const& here, hpx::id_type const& there)
 {
-    component_storage const storage(here);
+    component_storage const storage = hpx::new_<component_storage>(here);
 
     hpx::id_type const a = make_node(here, "a");
     hpx::id_type const b = make_node(there, "b");
@@ -219,7 +219,7 @@ void test_migrate(hpx::id_type const& here, hpx::id_type const& there)
 // negative reference count.
 void test_rolled_back(hpx::id_type const& here, hpx::id_type const& there)
 {
-    component_storage const storage(here);
+    component_storage const storage = hpx::new_<component_storage>(here);
 
     hpx::id_type const a = make_node(here, "a");
     hpx::id_type const b = make_node(there, "b");

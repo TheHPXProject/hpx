@@ -25,13 +25,33 @@
 #include <hpx/config/warnings_prefix.hpp>
 
 namespace hpx { namespace components {
-    component_storage::component_storage(hpx::id_type target_locality)
-      : base_type(hpx::new_<server::component_storage>(target_locality))
+    namespace {
+
+        // A locality gets a new storage (deprecated), any other id is the id
+        // of the storage. Telling them apart needs no AGAS call.
+        hpx::future<hpx::id_type> storage_id(hpx::id_type&& id)
+        {
+            if (naming::is_locality(id))
+            {
+                return hpx::new_<server::component_storage>(id);
+            }
+            return hpx::make_ready_future(HPX_MOVE(id));
+        }
+    }    // namespace
+
+    component_storage::component_storage(hpx::id_type id)
+      : base_type(storage_id(HPX_MOVE(id)))
     {
     }
 
     component_storage::component_storage(hpx::future<hpx::id_type>&& f)
       : base_type(HPX_MOVE(f))
+    {
+    }
+
+    component_storage::component_storage(
+        hpx::shared_future<hpx::id_type> const& f)
+      : base_type(f)
     {
     }
 

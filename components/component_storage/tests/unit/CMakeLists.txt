@@ -4,14 +4,21 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests migrate_component_to_storage migrate_storage restore_storage
-          save_storage stored_info stored_policy
+set(tests
+    migrate_component_to_storage
+    migrate_storage
+    restore_storage
+    save_storage
+    storage_client
+    stored_info
+    stored_policy
 )
 
 set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
 set(migrate_storage_FLAGS DEPENDENCIES component_storage_component)
 set(restore_storage_FLAGS DEPENDENCIES component_storage_component)
 set(save_storage_FLAGS DEPENDENCIES component_storage_component)
+set(storage_client_FLAGS DEPENDENCIES component_storage_component)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
 set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
 
@@ -27,6 +34,9 @@ set(migrate_storage_PARAMETERS LOCALITIES 2)
 # The components it restores refer to those on both localities, and to both
 # localities
 set(restore_storage_PARAMETERS LOCALITIES 2)
+
+# Creates storages on both localities
+set(storage_client_PARAMETERS LOCALITIES 2)
 
 # Uses a storage on each locality
 set(stored_info_PARAMETERS LOCALITIES 2)

@@ -28,8 +28,27 @@ repositories with additional modules that are built as a part of |hpx|, includin
 parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
 skeleton of such a module. See :ref:`external_modules`.
 
+Checkpoints of a component storage
+==================================
+
+A ``hpx::components::component_storage`` can be saved with
+``hpx::util::save_checkpoint`` and restored with
+``hpx::util::restore_checkpoint``, also in a new run of the application
+(:hpx-issue:`8858`). Components that the stored ones refer to are saved with
+it and go on living. ``component_storage::bind_restored`` gives the restored
+components new ids and makes them refer to each other as before. A storage can
+be migrated itself, with the components stored in it.
+
 Breaking changes
 ================
+
+- A ``hpx::components::component_storage`` client created from the id of a
+  storage refers to that storage, like any other client. Before, it created a
+  new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
+  several storages, ``hpx::local_new``, ``hpx::util::restore_checkpoint``).
+  Created from the id of a locality, it still creates a new storage there, but
+  this is deprecated: use ``hpx::new_<hpx::components::component_storage>``
+  instead.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,

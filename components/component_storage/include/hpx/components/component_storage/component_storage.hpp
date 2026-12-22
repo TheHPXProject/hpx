@@ -31,8 +31,18 @@ namespace hpx { namespace components {
     public:
         component_storage() = default;
 
-        component_storage(hpx::id_type target_locality);
+        // Refers to the given storage, like any other client. make_client and
+        // make_clients create clients this way, e.g. for
+        // hpx::new_<component_storage[]>, hpx::local_new and
+        // hpx::util::restore_checkpoint.
+        //
+        // Given the id of a locality instead (which is never the id of a
+        // storage), this creates a new storage there, as it did before. This
+        // is deprecated: use hpx::new_<component_storage>(locality).
+        explicit component_storage(hpx::id_type id);
+
         component_storage(hpx::future<hpx::id_type>&& f);
+        component_storage(hpx::shared_future<hpx::id_type> const& f);
 
         hpx::future<hpx::id_type> migrate_to_here(std::vector<char> const&,
             hpx::id_type const&, naming::address const&);

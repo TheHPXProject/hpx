@@ -189,7 +189,7 @@ void check_refs(hpx::id_type const& id, std::vector<hpx::id_type> const& refs)
 // here is this locality (the console), there may be another one
 void test_restore(hpx::id_type const& here, hpx::id_type const& there)
 {
-    component_storage const storage(here);
+    component_storage const storage = hpx::new_<component_storage>(here);
 
     hpx::id_type const a = make_node(here, "a");
     hpx::id_type const b = make_node(there, "b");
@@ -286,8 +286,8 @@ void test_restore_together(hpx::id_type const& here, hpx::id_type const& there)
 {
     // A storage can be saved only on its locality (for now), the components
     // are on both.
-    component_storage const first(here);
-    component_storage const second(here);
+    component_storage const first = hpx::new_<component_storage>(here);
+    component_storage const second = hpx::new_<component_storage>(here);
 
     hpx::id_type const a = make_node(here, "a");
     hpx::id_type const b = make_node(there, "b");
@@ -345,7 +345,7 @@ void test_restore_together(hpx::id_type const& here, hpx::id_type const& there)
 void test_refused(hpx::id_type const& here)
 {
     hpx::id_type const a = make_node(here, "a");
-    component_storage const storage(here);
+    component_storage const storage = hpx::new_<component_storage>(here);
     store(a, storage);
 
     storage_checkpoint c =

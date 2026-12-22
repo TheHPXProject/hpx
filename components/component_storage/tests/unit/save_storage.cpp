@@ -270,8 +270,10 @@ void check(storage_checkpoint const& c, hpx::id_type const& id,
 // here is this locality, there may be another one
 void test_save(hpx::id_type const& here, hpx::id_type const& there)
 {
-    hpx::components::component_storage const storage(here);
-    hpx::components::component_storage const other_storage(there);
+    hpx::components::component_storage const storage =
+        hpx::new_<hpx::components::component_storage>(here);
+    hpx::components::component_storage const other_storage =
+        hpx::new_<hpx::components::component_storage>(there);
 
     hpx::id_type const a = make_node(here, "stored-a");
     hpx::id_type const b = make_node(there, "stored-b");
@@ -367,7 +369,8 @@ void test_save(hpx::id_type const& here, hpx::id_type const& there)
 // callers don't notice.
 void test_save_busy(hpx::id_type const& here, hpx::id_type const& there)
 {
-    hpx::components::component_storage const storage(here);
+    hpx::components::component_storage const storage =
+        hpx::new_<hpx::components::component_storage>(here);
 
     hpx::id_type const a = make_node(here, "stored-a");
     hpx::id_type const busy = make_node(there, "busy");
@@ -418,7 +421,8 @@ void test_save_busy(hpx::id_type const& here, hpx::id_type const& there)
 // Components are found also if they are moving while the checkpoint is taken
 void test_save_migrating(hpx::id_type const& here, hpx::id_type const& there)
 {
-    hpx::components::component_storage const storage(here);
+    hpx::components::component_storage const storage =
+        hpx::new_<hpx::components::component_storage>(here);
 
     hpx::id_type const a = make_node(here, "stored-a");
     hpx::id_type const moving = make_node(there, "direct");
@@ -445,7 +449,8 @@ void test_save_migrating(hpx::id_type const& here, hpx::id_type const& there)
 // It isn't known where data stored this way has ids.
 void test_unknown_positions(hpx::id_type const& here)
 {
-    hpx::components::component_storage storage(here);
+    hpx::components::component_storage storage =
+        hpx::new_<hpx::components::component_storage>(here);
 
     hpx::id_type const a = make_node(here, "stored-a");
     store(a, storage);
