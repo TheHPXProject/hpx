@@ -64,6 +64,8 @@ namespace hpx::process::posix {
         // opening and probing a pidfd, but deny the signal itself. The id
         // (negative for a group) is used then, but only while the child
         // hasn't been collected: it can't belong to another process before.
+        // Another thread collecting the child between the check and the kill
+        // can't be excluded, the alternative is not to stop the child at all.
         // Only async-signal-safe calls.
         int send_signal(int fd, pid_t id, int sig, unsigned flags) noexcept
         {
@@ -169,9 +171,16 @@ namespace hpx::process::posix {
         if (fd_ >= 0)
         {
             // PIDFD_SIGNAL_PROCESS_GROUP (Linux 6.9). Probe the running
-            // kernel, including when built with older UAPI headers.
-            if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1)
+            // kernel, including when built with older UAPI headers. Older
+            // kernels can signal the group by its id only. Keep the pidfd if
+            // the probe fails for any other reason (e.g. a seccomp filter):
+            // the id is used only until the child has been collected then
+            // (see send_signal).
+            if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1 &&
+                errno == EINVAL)
+            {
                 return pid;
+            }
             return (static_cast<std::int64_t>(fd_) + 1) << 32 | pid;
         }
         if (error_ != ENOSYS)
