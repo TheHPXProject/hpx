@@ -2119,8 +2119,9 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // find_last_if
 
-    // The chunk function of hpx::find_last_if: finds the last element of a part that satisfies
-    // the predicate and records its position in the token.
+    // The chunk function of hpx::find_last_if: finds the last element of a
+    // part that satisfies the predicate and records its position in the
+    // token.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename DifferenceType,
         typename F, typename Proj>
     struct find_last_if_iteration
@@ -2231,8 +2232,9 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // find_last_if_not
 
-    // The chunk function of hpx::find_last_if_not: finds the last element of a part that doesn't
-    // satisfy the predicate and records its position in the token.
+    // The chunk function of hpx::find_last_if_not: finds the last element of
+    // a part that doesn't satisfy the predicate and records its position in
+    // the token.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename DifferenceType,
         typename F, typename Proj>
     struct find_last_if_not_iteration
