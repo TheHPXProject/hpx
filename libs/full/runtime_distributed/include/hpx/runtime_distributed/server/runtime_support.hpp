@@ -203,6 +203,14 @@ namespace hpx::components::server {
         /// if the object was deleted already, the home then has to unbind
         /// the id again.
         bool confirm_named_component(naming::gid_type const& id);
+
+        /// \brief Deletes a named object created here whose home failed to bind
+        ///        its id or to confirm that
+        ///
+        /// Does nothing if the object was deleted already, as its home was
+        /// taken for lost.
+        void discard_named_component(
+            naming::gid_type const& id, naming::address const& addr);
 #endif
 
         /// \brief Gracefully shutdown this runtime system instance
@@ -1215,6 +1223,18 @@ namespace hpx::components::server {
                                    naming::gid_type const&),
             &runtime_support::confirm_named_component,
             confirm_named_component_action<Component>>
+    {
+    };
+
+    // Deletes the object if the home can't use it (see
+    // discard_named_component)
+    HPX_CXX_EXPORT template <typename Component>
+    struct discard_named_component_action
+      : ::hpx::actions::action<void (runtime_support::*)(
+                                   naming::gid_type const&,
+                                   naming::address const&),
+            &runtime_support::discard_named_component,
+            discard_named_component_action<Component>>
     {
     };
 #endif

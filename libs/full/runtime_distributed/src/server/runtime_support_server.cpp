@@ -1425,8 +1425,10 @@ namespace hpx::components::server {
             hpx::spinlock mtx;
             registry_type entries;
 
-            // lets destroy_component skip the lookup if nothing is pending
-            std::atomic<std::size_t> count{0};
+            // The objects deleted because their home was lost. The home may
+            // be back and ask to discard the object, which must not delete it
+            // again. The ids are never reused.
+            std::set<naming::gid_type> deleted;
         };
 
         static registry& get_registry()
@@ -1439,9 +1441,6 @@ namespace hpx::components::server {
             naming::gid_type const& id)
         {
             auto& r = get_registry();
-            if (r.count.load(std::memory_order_relaxed) == 0)
-                return nullptr;
-
             std::lock_guard<hpx::spinlock> l(r.mtx);
             auto const it =
                 r.entries.find(naming::detail::get_stripped_gid(id));
@@ -1454,6 +1453,7 @@ namespace hpx::components::server {
         {
             HPX_ASSERT(!done);
             done = true;
+            kept = keep;
             naming::address const discard = keep ? naming::address() : address;
             address = naming::address();
             l.unlock();
@@ -1461,8 +1461,9 @@ namespace hpx::components::server {
             auto& r = get_registry();
             {
                 std::lock_guard<hpx::spinlock> rl(r.mtx);
-                if (r.entries.erase(id) != 0)
-                    r.count.fetch_sub(1, std::memory_order_relaxed);
+                if (discard && home_lost)
+                    r.deleted.insert(id);
+                r.entries.erase(id);
             }
 
             if (discard)
@@ -1487,6 +1488,7 @@ namespace hpx::components::server {
         naming::address address;    // set once the object is constructed
         bool home_lost = false;
         bool done = false;
+        bool kept = false;    // valid if done
     };
 
     std::shared_ptr<runtime_support::pending_named_component>
@@ -1501,7 +1503,6 @@ namespace hpx::components::server {
             auto& r = pending_named_component::get_registry();
             std::lock_guard<hpx::spinlock> l(r.mtx);
             r.entries.emplace(pending->id, pending);
-            r.count.fetch_add(1, std::memory_order_relaxed);
         }
 
         try
@@ -1531,17 +1532,13 @@ namespace hpx::components::server {
             return addr;
         }
 
-        // The home was lost while the object was constructed.
+        // The home was lost while the object was constructed. It gets the
+        // error below and doesn't ask to discard the object.
         if (!pending->done)
-        {
-            pending->address = addr;
             pending->resolve(l, false);
-        }
         else
-        {
             l.unlock();
-            components::server::destroy_component(pending->id, addr);
-        }
+        components::server::destroy_component(pending->id, addr);
         HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
             "runtime_support::create_named_component",
             "the home of the object was lost before its id was bound");
@@ -1572,7 +1569,43 @@ namespace hpx::components::server {
         std::unique_lock<hpx::spinlock> l(pending->mtx);
         if (pending->done)
             return false;
-        return pending->resolve(l, !home_lost && !pending->home_lost);
+        if (home_lost)
+            pending->home_lost = true;
+        return pending->resolve(l, !pending->home_lost);
+    }
+
+    void runtime_support::discard_named_component(
+        naming::gid_type const& id, naming::address const& addr)
+    {
+        naming::gid_type const gid = naming::detail::get_stripped_gid(id);
+
+        std::shared_ptr<pending_named_component> pending;
+        {
+            auto& r = pending_named_component::get_registry();
+            std::lock_guard<hpx::spinlock> l(r.mtx);
+            if (r.deleted.erase(gid) != 0)
+                return;
+
+            auto const it = r.entries.find(gid);
+            if (it != r.entries.end())
+                pending = it->second;
+        }
+
+        if (pending)
+        {
+            (void) pending->claim_lost();
+            std::unique_lock<hpx::spinlock> l(pending->mtx);
+            if (!pending->done)
+            {
+                pending->resolve(l, false);
+                return;
+            }
+            if (!pending->kept)
+                return;    // being deleted right now
+        }
+
+        // The object was confirmed, but its home didn't get the answer.
+        components::server::destroy_component(gid, addr);
     }
 #endif
 
@@ -1580,20 +1613,6 @@ namespace hpx::components::server {
     void runtime_support::destroy_component(
         naming::gid_type const& gid, naming::address const& addr)
     {
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        // An object whose creation fails after it was constructed is deleted
-        // here by its home, while it is still pending.
-        if (auto const pending = pending_named_component::find(gid))
-        {
-            std::unique_lock<hpx::spinlock> l(pending->mtx);
-            if (!pending->done)
-            {
-                (void) pending->claim_lost();
-                pending->resolve(l, false);
-                return;
-            }
-        }
-#endif
         // this deletes it locally, as the component lives here
         components::server::destroy_component(gid, addr);
     }

@@ -191,6 +191,67 @@ void test_committed_component(
                  "released normally.\n";
 }
 
+// A new id of the locality this runs on, as create_named_async makes it
+hpx::naming::gid_type make_id()
+{
+    hpx::naming::gid_type id = hpx::detail::get_next_id();
+    hpx::naming::detail::set_dont_store_in_cache(id);
+    hpx::naming::detail::set_is_migratable(id);
+    hpx::naming::detail::strip_credits_from_gid(id);
+    return id;
+}
+HPX_PLAIN_ACTION(make_id, make_id_action)
+
+// The home can't bind the id or gets no answer when confirming that: the object
+// is deleted exactly once, whatever has happened to it at the target meanwhile
+void test_discard(hpx::id_type const& home, hpx::id_type const& target)
+{
+    namespace server = hpx::components::server;
+    using create_action =
+        server::create_named_component_action<test_server, hpx::id_type, bool>;
+    using confirm_action = server::confirm_named_component_action<test_server>;
+    using discard_action = server::discard_named_component_action<test_server>;
+
+    enum class state
+    {
+        pending,
+        confirmed,
+        deleted
+    };
+
+    // another object, deleting an object twice would change the count
+    hpx::id_type other =
+        hpx::new_<test_server>(target, hpx::id_type{}, false).get();
+    wait_for_instances(target, 1);
+
+    auto const home_id = hpx::naming::get_locality_id_from_id(home);
+    for (state const s : {state::pending, state::confirmed, state::deleted})
+    {
+        hpx::naming::gid_type const id = make_id_action()(home);
+        hpx::naming::address const addr =
+            hpx::async<create_action>(target, id, hpx::id_type{}, false).get();
+        wait_for_instances(target, 2);
+
+        if (s == state::confirmed)
+        {
+            HPX_TEST(hpx::async<confirm_action>(target, id).get());
+        }
+        else if (s == state::deleted)
+        {
+            lose_locality_action()(target, home_id);
+            wait_for_instances(target, 1);
+            rejoin_locality_action()(target, home_id);
+            HPX_TEST(!hpx::async<confirm_action>(target, id).get());
+        }
+
+        hpx::async<discard_action>(target, id, addr).get();
+        HPX_TEST_EQ(get_instances_action()(target), 1);
+    }
+    other = hpx::invalid_id;
+    wait_for_instances(target, 0);
+    std::cout << "Discarded objects were deleted exactly once.\n";
+}
+
 int test_already_lost(hpx::id_type const& caller, hpx::id_type const& home,
     hpx::id_type const& target)
 {
@@ -299,6 +360,7 @@ int main()
     {
         test_constructor_failure(localities[1], localities[2]);
         test_committed_component(localities[1], localities[2]);
+        test_discard(localities[1], localities[2]);
         HPX_TEST_EQ(test_already_lost_action()(localities[1], localities[0],
                         localities[1], localities[2]),
             0);

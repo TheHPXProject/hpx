@@ -43,6 +43,9 @@ namespace hpx::components {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         template <typename Component>
         struct confirm_named_component_action;
+
+        template <typename Component>
+        struct discard_named_component_action;
 #endif
     }    // namespace server
 
@@ -151,7 +154,23 @@ namespace hpx::components {
                     // is not reported, the failure to bind is.
                     auto const discard = [&]() noexcept {
                         hpx::detail::try_catch_exception_ptr(
-                            [&]() { agas::destroy_component(id, addr); },
+                            [&]() {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                                // The target may have deleted the object
+                                // already, only the target knows.
+                                if (naming::get_locality_id_from_gid(
+                                        addr.locality_) !=
+                                    agas::get_locality_id())
+                                {
+                                    hpx::async<
+                                        server::discard_named_component_action<
+                                            Component>>(target, target_id, addr)
+                                        .get();
+                                    return;
+                                }
+#endif
+                                agas::destroy_component(id, addr);
+                            },
                             [](std::exception_ptr const&) {});
                     };
 
