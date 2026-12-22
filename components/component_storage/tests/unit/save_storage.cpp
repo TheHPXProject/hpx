@@ -90,9 +90,7 @@ struct node_server
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & name_ & refs_ & begun_ & ended_;
-        // clang-format on
     }
 
     std::string name_;
@@ -127,9 +125,7 @@ struct config_server : hpx::components::component_base<config_server>
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & value_;
-        // clang-format on
     }
 
     int value_ = 0;

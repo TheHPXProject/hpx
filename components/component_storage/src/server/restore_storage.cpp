@@ -91,7 +91,7 @@ namespace hpx::components::server {
             {
                 return console;
             }
-            return hpx::id_type();
+            return hpx::invalid_id;
         }
 
         // Whether the saved id can be replaced by the given one: it has to
@@ -244,7 +244,7 @@ namespace hpx::components::server {
                 entry.emplace(
                     key, pending_entry{.saved = c, .type = type, .host = host});
                 auto node = entry.extract(key);
-                hpx::id_type& restored_id = result.add(c.id, hpx::id_type());
+                hpx::id_type& restored_id = result.add(c.id, hpx::invalid_id);
                 hpx::id_type id(gid, hpx::id_type::management_type::managed);
 
                 // The address has no instance, but the locality to re-create

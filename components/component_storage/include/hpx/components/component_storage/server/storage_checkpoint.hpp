@@ -97,7 +97,7 @@ namespace hpx::components::server {
         hpx::id_type find(naming::gid_type const& saved) const
         {
             auto const it = ids_.find(key_of(saved));
-            return it != ids_.end() ? it->second : hpx::id_type();
+            return it != ids_.end() ? it->second : hpx::invalid_id;
         }
 
         bool contains(hpx::id_type const& saved) const
@@ -126,7 +126,7 @@ namespace hpx::components::server {
         // the others are dropped with it
         void merge(restored_ids other)
         {
-            ids_.merge(other.ids_);
+            ids_.merge(HPX_MOVE(other.ids_));
         }
 
         void clear() noexcept
@@ -134,11 +134,11 @@ namespace hpx::components::server {
             ids_.clear();
         }
 
-        std::size_t size() const noexcept
+        [[nodiscard]] std::size_t size() const noexcept
         {
             return ids_.size();
         }
-        bool empty() const noexcept
+        [[nodiscard]] bool empty() const noexcept
         {
             return ids_.empty();
         }
@@ -165,9 +165,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & ids_;
-            // clang-format on
         }
 
         std::map<naming::gid_type, hpx::id_type> ids_;

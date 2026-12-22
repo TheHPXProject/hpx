@@ -84,9 +84,7 @@ struct cell_server
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & value_ & neighbor_;
-        // clang-format on
     }
 
 private:

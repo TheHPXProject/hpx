@@ -97,9 +97,7 @@ struct node_server
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & name_ & refs_;
-        // clang-format on
     }
 
     std::string name_;
@@ -328,7 +326,7 @@ void restore_from(std::string const& file, int saved_type)
     HPX_TEST_EQ(decoy_storage.size(hpx::launch::sync), std::size_t(0));
 
     // break the cycles, otherwise the components are never deleted
-    for (std::string const& name : {"a", "b", "living"})
+    for (char const* name : {"a", "b", "living"})
     {
         refer(nodes[name], {});
     }

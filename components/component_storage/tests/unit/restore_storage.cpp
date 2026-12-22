@@ -87,9 +87,7 @@ struct node_server
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & name_ & refs_;
-        // clang-format on
     }
 
     std::string name_;
