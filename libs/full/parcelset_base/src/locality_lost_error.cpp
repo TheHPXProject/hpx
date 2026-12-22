@@ -113,6 +113,7 @@ namespace hpx::parcelset {
         catch (...)
         {
             // is_locality_lost_error() accepts hpx::exception only
+            return e;
         }
         return e;
     }

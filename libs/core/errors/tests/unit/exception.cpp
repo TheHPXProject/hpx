@@ -153,12 +153,16 @@ int main()
     {
         // HPX_GET_EXCEPTION records the function, file and line as
         // HPX_THROW_EXCEPTION does
-        long const line = __LINE__ + 1;
+        // (compilers differ in which line of a macro call that spans
+        // several lines __LINE__ names)
+        long const first = __LINE__ + 1;
         std::exception_ptr const e = HPX_GET_EXCEPTION(
             hpx::error::no_success, "get_exception_function", "made");
+        long const last = __LINE__ - 1;
         HPX_TEST_EQ(hpx::get_error_function_name(e),
             std::string("get_exception_function"));
-        HPX_TEST_EQ(hpx::get_error_line_number(e), line);
+        HPX_TEST_LTE(first, hpx::get_error_line_number(e));
+        HPX_TEST_LTE(hpx::get_error_line_number(e), last);
         HPX_TEST(hpx::get_error_file_name(e).find("exception.cpp") !=
             std::string::npos);
     }
