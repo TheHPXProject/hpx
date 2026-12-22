@@ -47,15 +47,30 @@ namespace {
     // short ones (5 attempts, at least 500 ms) on a busy machine.
     constexpr std::chrono::seconds time_limit{20};
 
-    // A port on this host that nothing listens on: bound by an acceptor,
-    // which is closed again before the port is used.
-    std::uint16_t refusing_port()
+    // A port on this host that refuses connects: a socket is bound to it
+    // but doesn't listen. It keeps the port taken as long as it lives, so
+    // that a connect can't get the port as its own source port (and connect
+    // to itself), and nothing else can listen on it meanwhile.
+    class refusing_port
     {
-        asio::io_context io;
-        asio::ip::tcp::acceptor const acceptor(io,
-            asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
-        return acceptor.local_endpoint().port();
-    }
+    public:
+        refusing_port()
+          : socket_(io_)
+        {
+            socket_.open(asio::ip::tcp::v4());
+            socket_.bind(asio::ip::tcp::endpoint(
+                asio::ip::make_address("127.0.0.1"), 0));
+        }
+
+        std::uint16_t port() const
+        {
+            return socket_.local_endpoint().port();
+        }
+
+    private:
+        asio::io_context io_;
+        asio::ip::tcp::socket socket_;
+    };
 
     // What a connect returned, and how long it took
     struct connect_result
@@ -133,9 +148,11 @@ int hpx_main()
     HPX_TEST(pp != nullptr);
     if (pp != nullptr)
     {
+        // taken until both connects are done
+        refusing_port const refusing;
         hpx::parcelset::locality const destination(
             hpx::parcelset::policies::tcp::locality(
-                "127.0.0.1", refusing_port()));
+                "127.0.0.1", refusing.port()));
 
 #if defined(HPX_HAVE_IO_POOL)
         test_refused_connect_on_io_thread(*pp, destination);
