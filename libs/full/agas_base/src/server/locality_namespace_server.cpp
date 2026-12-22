@@ -267,16 +267,42 @@ namespace hpx::agas::server {
         // only if it isn't bound to another id yet. The id is bound without
         // credits, as the console's (see addressing_service::launch_bootstrap):
         // the name doesn't keep the locality alive.
-        naming::gid_type const id = naming::get_gid_from_locality_id(
-            naming::get_locality_id_from_gid(locality));
-        if (!symbol_->bind(locality_name_key(name), id))
+        std::uint32_t const locality_id =
+            naming::get_locality_id_from_gid(locality);
+        naming::gid_type const id =
+            naming::get_gid_from_locality_id(locality_id);
+
+        // The name is recorded before it is bound: a locality that is
+        // released meanwhile (freed, or found lost) takes the entry out, which
+        // is checked below. The lock can't be held while binding, the symbol
+        // namespace may suspend.
         {
-            return false;
+            std::lock_guard<mutex_type> l(mutex_);
+            names_.insert_or_assign(locality_id, name);
         }
 
-        std::lock_guard<mutex_type> l(mutex_);
-        names_.insert_or_assign(naming::get_locality_id_from_gid(id), name);
-        return true;
+        std::string const key = locality_name_key(name);
+        bool const bound = symbol_->bind(key, id);
+
+        bool released = false;
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+            auto const it = names_.find(locality_id);
+            released = it == names_.end();
+            if (!bound && !released)
+            {
+                names_.erase(it);
+            }
+        }
+
+        if (bound && released)
+        {
+            // The locality was released before its name was bound: the
+            // release found nothing to unbind yet, so it is done here
+            symbol_->unbind_if_equals(key, id);
+            return false;
+        }
+        return bound;
     }
 
     void locality_namespace::release_name(naming::gid_type const& locality)

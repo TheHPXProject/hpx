@@ -2097,6 +2097,12 @@ namespace hpx {
     // find the locality with the given explicit name
     hpx::id_type find_locality(std::string const& name, error_code& ec)
     {
+        // (the resolution below doesn't reset an earlier error)
+        if (&ec != &throws)
+        {
+            ec = make_success_code();
+        }
+
         if (name.empty())
         {
             HPX_THROWS_IF(ec, hpx::error::bad_parameter, "hpx::find_locality",

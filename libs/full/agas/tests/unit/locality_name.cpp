@@ -84,6 +84,8 @@ int worker_main(int, char**)
 std::pair<process::child, hpx::id_type> launch_worker(
     std::string const& name, std::uint64_t spawn_id)
 {
+    // (HPX_LOCALITY_NAME of the test's environment is cleared, see below: a
+    // worker without a name must not get one from there)
     std::vector<std::string> args = {"--hpx:threads=2"};
     if (!name.empty())
     {
@@ -95,7 +97,7 @@ std::pair<process::child, hpx::id_type> launch_worker(
     // locality() fails then)
     process::child worker = process::launch_connecting_locality(
         hpx::launch::async, hpx::util::get_executable_filename(), args,
-        {std::string(worker_variable) + "=1"}, spawn_id);
+        {std::string(worker_variable) + "=1", "HPX_LOCALITY_NAME="}, spawn_id);
 
     hpx::id_type new_locality;
     try

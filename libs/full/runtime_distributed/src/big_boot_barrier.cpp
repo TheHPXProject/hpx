@@ -510,6 +510,13 @@ namespace hpx::agas {
             return;
         }
 
+        // A repetition of a refused registration: the refusal may have been
+        // lost, it is sent again
+        if (bbb.repeat_refusal(header))
+        {
+            return;
+        }
+
         // ignore the repetitions of a registration that was handled before
         if (!bbb.add_registration(header.registration_id))
         {
@@ -840,17 +847,40 @@ namespace hpx::agas {
     void big_boot_barrier::send_refusal(registration_header const& header,
         std::uint32_t const target_locality_id, std::string const& reason)
     {
+        // The refusal is kept: the other locality repeats its registration
+        // until it gets an answer, and a repetition gets the refusal again
+        // (see repeat_refusal), also if this one gets lost
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            refusals.insert_or_assign(
+                header.registration_id, refusal{target_locality_id, reason});
+        }
+
         notification_header hdr;
         hdr.refused = reason;
 
-        // Repetitions of the registration are ignored (see add_registration),
-        // the answer is sent only once. If it gets lost, the other locality
-        // goes on repeating its registration until it gives up.
         apply_cb(
             0, target_locality_id,
             detail::get_bootstrap_endpoint(header.endpoints, here()),
             [](std::error_code const&, parcelset::parcel const&) {},
             notify_worker_action(), HPX_MOVE(hdr));
+    }
+
+    bool big_boot_barrier::repeat_refusal(registration_header const& header)
+    {
+        refusal r{};
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            auto const it = refusals.find(header.registration_id);
+            if (it == refusals.end())
+            {
+                return false;
+            }
+            r = it->second;
+        }
+
+        send_refusal(header, r.target_locality_id, r.reason);
+        return true;
     }
 
     void big_boot_barrier::refuse_registration(std::string const& reason)
