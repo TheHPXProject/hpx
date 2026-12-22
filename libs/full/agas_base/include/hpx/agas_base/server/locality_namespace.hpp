@@ -234,7 +234,7 @@ HPX_ACTION_USES_MEDIUM_STACK(hpx::agas::server::locality_namespace::free_action)
 
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::locality_namespace::free_action,
-    locality_namespace_allocate_action)
+    locality_namespace_free_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::locality_namespace::release_name_action)
