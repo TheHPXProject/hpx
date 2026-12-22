@@ -198,6 +198,17 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // The file was written by the last locality, it is removed there
     remove_file_action()(there, path);
 
+    // Each ring keeps itself alive, its cells refer to each other: the rings
+    // are broken, so that the cells are deleted
+    for (hpx::id_type const& cell : cells)
+    {
+        set_neighbor_action()(cell, hpx::invalid_id);
+    }
+    for (auto const& [saved, id] : ids)
+    {
+        set_neighbor_action()(id, hpx::invalid_id);
+    }
+
     return hpx::finalize();
 }
 
