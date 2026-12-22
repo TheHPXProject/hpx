@@ -17,7 +17,6 @@
 
 #elif defined(HPX_HAVE_DATAPAR_SVE)
 
-#include <hpx/execution/traits/detail/simd/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
 
@@ -26,34 +25,36 @@
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
-    // the SVE library's inclusive_scan: log2(size) steps of svext and
-    // svsplice; it needs no identity (the lower lanes are kept)
+    // the SVE library's inclusive_scan with the identity of op (v0.1.2 or
+    // newer): log2(size) steps of one svext (which moves in lanes of the
+    // identity) and one op
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Op>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_inclusive_scan(
-        Vector v, Op op, typename Vector::value_type) noexcept
+        Vector v, Op op, typename Vector::value_type identity) noexcept
     {
-        return hpx::datapar::experimental::inclusive_scan(v, op);
+        return hpx::datapar::experimental::inclusive_scan(v, op, identity);
     }
 
     // the library's exclusive_scan inserts the identity as lane 0 (svinsr)
-    // and scans that (TheHPXProject/sve b902f5c or newer passes op on)
+    // and scans that
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Op>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_exclusive_scan(
         Vector v, Op op, typename Vector::value_type identity) noexcept
     {
-        return hpx::datapar::experimental::exclusive_scan(v, op, identity);
+        return hpx::datapar::experimental::exclusive_scan(
+            v, op, identity, identity);
     }
 
+    // svdup_lane, without a scalar register in between
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(is_vector_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_broadcast_last(
         Vector v) noexcept
     {
-        using value_type = typename Vector::value_type;
-        return Vector(
-            static_cast<value_type>(get(v, vector_pack_size_v<Vector> - 1)));
+        return hpx::datapar::experimental::broadcast_lane(
+            v, vector_pack_size_v<Vector> - 1);
     }
 }    // namespace hpx::parallel::traits
 
