@@ -1000,8 +1000,18 @@ namespace datapar_benchmark {
                     // every policy starts from the same data (not timed)
                     inputs<container, T> in{target.make(values.a),
                         target.make(values.b), values.needle};
+                    // every name in --policies counts, known or not
+                    bool const is_first = std::exchange(first_policy, false);
+
+                    // -3 from the calls themselves: no such function for this
+                    // point (a deferred check's result is never taken for it)
                     std::ptrdiff_t result = 0;
+                    bool supported = false;
                     double t = 0.0;
+                    auto const timed = [&](auto const& f) {
+                        t = time_function(f, opts, result);
+                        supported = result != -3;
+                    };
                     bool const known = target.with_policy(policy,
                         [&](auto const& p, auto const opaque_ops,
                             auto const& mark) {
@@ -1009,13 +1019,13 @@ namespace datapar_benchmark {
                                 return call(
                                     target, algorithm, p, opaque_ops, mark, in);
                             };
-                            t = time_function(once, opts, result);
+                            timed(once);
 
                             // the check reads what the timed calls left,
                             // before measure may call once more
                             if (result == read_later)
                                 result = check(target, algorithm, in, size);
-                            if (result != -3)
+                            if (supported)
                             {
                                 target.measure(algorithm, type_name<T>(), size,
                                     policy, once);
@@ -1027,15 +1037,11 @@ namespace datapar_benchmark {
                         {
                             if (policy == "std")
                             {
-                                t = time_function(
-                                    [&] { return call_std(algorithm, in); },
-                                    opts, result);
+                                timed([&] { return call_std(algorithm, in); });
                             }
                             else if (policy == "libc")
                             {
-                                t = time_function(
-                                    [&] { return call_libc(algorithm, in); },
-                                    opts, result);
+                                timed([&] { return call_libc(algorithm, in); });
                             }
                             else
                             {
@@ -1051,10 +1057,8 @@ namespace datapar_benchmark {
                         }
                     }
 
-                    bool const is_first = std::exchange(first_policy, false);
-
                     // no such function for this point
-                    if (result == -3)
+                    if (!supported)
                         continue;
                     if (result == read_later)
                         result = check(target, algorithm, in, size);
@@ -1161,10 +1165,12 @@ namespace datapar_benchmark {
         options opts;
         int const min_exp = vm["min_exp"].as<int>();
         int const max_exp = vm["max_exp"].as<int>();
-        if (min_exp < 0 || max_exp >= std::numeric_limits<std::size_t>::digits)
+        if (min_exp < 0 || max_exp < min_exp ||
+            max_exp >= std::numeric_limits<std::size_t>::digits)
         {
             throw std::invalid_argument(
-                "--min_exp and --max_exp: from 0 to the bits of a size");
+                "--min_exp and --max_exp: 0 <= min_exp <= max_exp < the bits "
+                "of a size");
         }
         for (int e = min_exp; e <= max_exp; ++e)
             opts.sizes.push_back(std::size_t(1) << e);
