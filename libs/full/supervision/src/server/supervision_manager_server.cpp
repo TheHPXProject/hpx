@@ -83,6 +83,20 @@ namespace {
             (*complete)();
         }
     }
+
+    // Completes a single await_terminal() waiter on a thread of its own.
+    // Setting its promise runs the continuations attached to its future
+    // inline, and those may block, for instance until a call returns that
+    // completes only once the target is fenced. Completing all waiters one
+    // after the other on the same thread would hold up the remaining ones,
+    // among them the failure detector's own grace window waits for the same
+    // target, and with them the fencing the blocked continuation waits for.
+    template <typename Promise, typename F>
+    void complete_waiter(Promise& promise, F&& f)
+    {
+        complete_waiters([promise = HPX_MOVE(promise),
+                             f = HPX_FORWARD(F, f)]() mutable { f(promise); });
+    }
 }    // namespace
 
 namespace hpx::supervision::testing {
@@ -410,7 +424,8 @@ namespace hpx::supervision::server {
                     "superseded",
                     target, epoch));
 
-            promise.set_exception(exception);
+            complete_waiter(
+                promise, [exception](auto& p) { p.set_exception(exception); });
         }
     }
 
@@ -601,7 +616,8 @@ namespace hpx::supervision::server {
 
             for (auto& [promise, _] : promises)
             {
-                promise.set_exception(exception);
+                complete_waiter(promise,
+                    [exception](auto& p) { p.set_exception(exception); });
             }
         }
     }
@@ -627,7 +643,8 @@ namespace hpx::supervision::server {
 
         for (auto& [promise, _] : to_resolve)
         {
-            promise.set_value(resolved_state);
+            complete_waiter(promise,
+                [resolved_state](auto& p) { p.set_value(resolved_state); });
         }
     }
 
