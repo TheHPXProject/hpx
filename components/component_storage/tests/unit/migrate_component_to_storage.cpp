@@ -837,11 +837,9 @@ void test_remove_only_restored_entry(hpx::id_type const& here)
     HPX_TEST_NEQ(first, second);
 
     // A late removal of the earlier entry leaves the new one alone.
-    std::vector<char> const removed =
-        hpx::async<component_storage::migrate_from_here_action>(
-            storage.get_id(), gid, first)
-            .get();
-    HPX_TEST(removed.empty());
+    HPX_TEST(!hpx::async<component_storage::remove_data_action>(
+        storage.get_id(), gid, first)
+            .get());
     HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(1));
 
     // The object can still be re-created from the new entry.

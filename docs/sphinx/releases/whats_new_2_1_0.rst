@@ -65,6 +65,12 @@ Breaking changes
   ``hpx::threads::thread_state`` stays in ``coroutines``. Code that included
   ``hpx/coroutines/thread_enums.hpp`` directly for the enumerations has to
   include ``hpx/modules/thread_support.hpp`` instead.
+- ``hpx::optional`` and ``hpx::variant`` are now always ``std::optional`` and
+  ``std::variant``. |hpx| doesn't have its own implementations anymore. The
+  configuration tests ``HPX_WITH_CXX17_COPY_ELISION`` and
+  ``HPX_WITH_CXX17_OPTIONAL_COPY_ELISION`` and the CMake option
+  ``HPX_DATASTRUCTURES_WITH_ADAPT_STD_VARIANT`` were removed. Code that used
+  ``hpx::optional_ns`` or ``hpx::variant_ns`` has to use ``std`` instead.
 - The CMake option ``HPX_COROUTINES_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD``
   is now ``HPX_THREAD_SUPPORT_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD``, and the
   macro it defines is now
@@ -258,3 +264,12 @@ Supervision Module
   ``hpx::error::stale_state``. An epoch newer than the current one, and a
   target that is unknown locally, are still admitted (:hpx-issue:`7834`,
   :hpx-pr:`8439`).
+- The poll timeout of the failure detector can be configured with the new
+  setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
+  default ``60000``, also through the environment variable
+  ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT``) and changed at runtime with
+  ``hpx::supervision::set_failure_detection_timeout()``. The default timeout
+  of ``hpx::supervision::await_terminal()`` follows it, instead of a fixed
+  60 s. ``await_terminal()`` waiters are now completed each on a thread of
+  their own, so a continuation that blocks no longer holds up the other
+  waiters, among them the failure detector's (:hpx-pr:`8875`).

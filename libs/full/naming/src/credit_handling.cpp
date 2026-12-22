@@ -24,12 +24,14 @@
 #include <hpx/naming/credit_handling.hpp>
 #include <hpx/naming/detail/loaded_gid_types.hpp>
 #include <hpx/naming/detail/preprocess_gid_types.hpp>
+#include <hpx/naming/detail/saved_gid_types.hpp>
 #include <hpx/naming/split_gid.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -612,9 +614,23 @@ namespace hpx::naming {
             template <typename Archive>
             void serialize(Archive& ar, unsigned)
             {
-                // clang-format off
-                ar & gid_ & type_;
-                // clang-format on
+                ar & gid_;
+
+                // Tell whoever asked for it where the gid was written (see
+                // saved_gid_types): these are the last bytes in the archive.
+                if constexpr (std::is_same_v<Archive,
+                                  serialization::output_archive>)
+                {
+                    if (auto* saved = ar.template try_get_extra_data<
+                            serialization::detail::saved_gid_types>())
+                    {
+                        HPX_ASSERT(ar.enable_type_checking() &&
+                            !ar.endianess_differs());
+                        saved->add(ar.current_pos());
+                    }
+                }
+
+                ar & type_;
             }
         };
 

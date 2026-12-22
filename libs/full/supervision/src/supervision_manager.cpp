@@ -367,6 +367,25 @@ namespace hpx::supervision {
             });
     }
 
+    void supervision_manager::start_shutdown(bool const removed) const noexcept
+    {
+        if (server_)
+        {
+            server_->start_shutdown(removed);
+        }
+    }
+
+    bool supervision_manager::is_shutting_down() const noexcept
+    {
+        // Without a server there is nothing left to supervise.
+        return !server_ || server_->is_shutting_down();
+    }
+
+    bool supervision_manager::was_removed() const noexcept
+    {
+        return server_ && server_->was_removed();
+    }
+
     void supervision_manager::refuse_new_observers(
         bool const refuse, hpx::error_code& ec) const
     {

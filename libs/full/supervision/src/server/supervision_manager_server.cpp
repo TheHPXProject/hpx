@@ -57,22 +57,29 @@ namespace {
         return register_observer_snapshot_hook;
     }
 
-    // Default deadline (relative to registration time) given to
-    // await_terminal() waiters, bounding how long an abandoned waiter (dropped
-    // future, or target that never publishes another event) can remain in
-    // waiters_ before sweep_expired_waiters() erases it. Used whenever
-    // await_terminal() is called with its `timeout` parameter left at its
-    // sentinel value (see supervision_manager::await_terminal).
-    constexpr std::int64_t default_await_terminal_timeout_ms = 60000;
-
     // Completes await_terminal() waiters on a new thread. This may run
     // continuations inline, which may block: that must not hold up the thread
     // that publishes an event.
     template <typename F>
     void complete_waiters(F&& f)
     {
-        // shared, as f holds promises and is still needed if post() fails
-        auto complete = std::make_shared<std::decay_t<F>>(HPX_FORWARD(F, f));
+        // Shared, as f holds promises and is still needed if post() fails.
+        // The waiters must be completed whatever fails here: the caller may
+        // have counted them as in flight (see callbacks_in_flight_), and
+        // takes them off only once they are complete.
+        std::shared_ptr<std::decay_t<F>> complete;
+        try
+        {
+            complete = std::make_shared<std::decay_t<F>>(HPX_FORWARD(F, f));
+        }
+        catch (...)
+        {
+            // No memory for it: complete them here. make_shared allocates
+            // before it moves f there, so f is still whole.
+            f();
+            return;
+        }
+
         try
         {
             hpx::post([complete]() { (*complete)(); });
@@ -82,6 +89,34 @@ namespace {
             // no thread could be created
             (*complete)();
         }
+    }
+
+    // The given timeout as a duration of the steady clock, saturated at its
+    // largest value: the timeout may be any positive number of milliseconds,
+    // more than that duration can hold if it counts nanoseconds.
+    std::chrono::steady_clock::duration to_steady_duration(
+        std::chrono::milliseconds const timeout) noexcept
+    {
+        constexpr auto largest =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                (std::chrono::steady_clock::duration::max) ());
+        return timeout >= largest ?
+            (std::chrono::steady_clock::duration::max) () :
+            std::chrono::steady_clock::duration(timeout);
+    }
+
+    // Completes a single await_terminal() waiter on a thread of its own.
+    // Setting its promise runs the continuations attached to its future
+    // inline, and those may block, for instance until a call returns that
+    // completes only once the target is fenced. Completing all waiters one
+    // after the other on the same thread would hold up the remaining ones,
+    // among them the failure detector's own grace window waits for the same
+    // target, and with them the fencing the blocked continuation waits for.
+    template <typename Promise, typename F>
+    void complete_waiter(Promise& promise, F&& f)
+    {
+        complete_waiters([promise = HPX_MOVE(promise),
+                             f = HPX_FORWARD(F, f)]() mutable { f(promise); });
     }
 }    // namespace
 
@@ -397,20 +432,71 @@ namespace hpx::supervision::server {
     // set an opaque 'broken_promise' on the attached future). Must be called
     // with mtx_ not held.
     void supervision_manager::invalidate_expired_waiters(
-        expired_waiters_t& expired)
+        expired_waiters_t& expired, hpx::function<void()> const& on_completed)
     {
+        // Whatever fails here, each waiter is completed and on_completed is
+        // called for it: the caller may count the waiters as in flight until
+        // then (see callbacks_in_flight_), and shutdown waits for them.
         for (auto& [target, epoch, promise] : expired)
         {
-            auto exception = HPX_GET_EXCEPTION(hpx::error::future_cancelled,
-                "supervision_manager::invalidate_expired_waiters",
-                hpx::util::format(
-                    "await_terminal() waiter for target {} at epoch {} was "
-                    "invalidated: it timed out before the target reached a "
-                    "terminal event under that epoch or the epoch was "
-                    "superseded",
-                    target, epoch));
+            std::exception_ptr exception;
+            try
+            {
+                exception = HPX_GET_EXCEPTION(hpx::error::future_cancelled,
+                    "supervision_manager::invalidate_expired_waiters",
+                    hpx::util::format(
+                        "await_terminal() waiter for target {} at epoch {} "
+                        "was invalidated: it timed out before the target "
+                        "reached a terminal event under that epoch or the "
+                        "epoch was superseded",
+                        target, epoch));
+            }
+            catch (...)
+            {
+                // no memory for the message: the waiter gets that error
+                exception = std::current_exception();
+            }
 
-            promise.set_exception(exception);
+            try
+            {
+                complete_waiter(promise, [exception, on_completed](auto& p) {
+                    p.set_exception(exception);
+                    if (on_completed)
+                    {
+                        on_completed();
+                    }
+                });
+            }
+            catch (...)
+            {
+                // The completion couldn't be made (no memory for its copy of
+                // on_completed): complete the waiter here. If its promise
+                // was moved into the completion already, its future reports
+                // a broken promise once the completion is destroyed.
+                // NOLINTBEGIN(bugprone-empty-catch)
+                try
+                {
+                    promise.set_exception(exception);
+                }
+                catch (...)
+                {
+                    // the promise was moved, see above: nothing to do
+                }
+                // NOLINTEND(bugprone-empty-catch)
+                if (on_completed)
+                {
+                    on_completed();
+                }
+            }
+        }
+    }
+
+    void supervision_manager::callback_finished()
+    {
+        std::unique_lock<hpx::spinlock> l(mtx_);
+        if (--callbacks_in_flight_ == 0 && (shutting_down_ || waiters_closed_))
+        {
+            shutdown_cv_.notify_all(HPX_MOVE(l));
         }
     }
 
@@ -561,22 +647,23 @@ namespace hpx::supervision::server {
             expired = drain_expired_waiters_locked(
                 l, std::chrono::steady_clock::now());
 
+            // The drained waiters are completed on threads of their own:
+            // count each until its promise is set, so that the destructor and
+            // cancel_all_waiters() wait for them as they wait for this
+            // callback (this object outlives them for the same reason).
+            callbacks_in_flight_ += expired.size();
+
             // re-arm for whatever waiters remain, so a target that stays idle
             // keeps being bounded without further locality activity
             arm_sweep_timer_locked(HPX_MOVE(l));
         }
 
-        invalidate_expired_waiters(expired);
+        // (the callback holds a pointer only: making an hpx::function of it
+        // doesn't allocate, and so can't fail before the waiters are
+        // completed)
+        invalidate_expired_waiters(expired, [this] { callback_finished(); });
 
-        {
-            std::unique_lock<hpx::spinlock> l(mtx_);
-            if (--callbacks_in_flight_ == 0 &&
-                (shutting_down_ || waiters_closed_))
-            {
-                shutdown_cv_.notify_all(HPX_MOVE(l));
-            }
-        }
-
+        callback_finished();
         return true;
     }
 
@@ -601,7 +688,8 @@ namespace hpx::supervision::server {
 
             for (auto& [promise, _] : promises)
             {
-                promise.set_exception(exception);
+                complete_waiter(promise,
+                    [exception](auto& p) { p.set_exception(exception); });
             }
         }
     }
@@ -627,7 +715,8 @@ namespace hpx::supervision::server {
 
         for (auto& [promise, _] : to_resolve)
         {
-            promise.set_value(resolved_state);
+            complete_waiter(promise,
+                [resolved_state](auto& p) { p.set_value(resolved_state); });
         }
     }
 
@@ -2257,11 +2346,15 @@ namespace hpx::supervision::server {
         }
 
         // std::chrono::steady_clock::duration::max() (the default) defers to
-        // the live default_await_terminal_timeout_ms; any other value overrides
-        // the deadline for this call only.
+        // this locality's failure-detection timeout, which also bounds how
+        // long an abandoned waiter (dropped future, or target that never
+        // publishes another event) can remain in waiters_ before
+        // sweep_expired_waiters() erases it; any other value overrides the
+        // deadline for this call only.
         auto const effective_timeout =
             (timeout == (std::chrono::steady_clock::duration::max) ()) ?
-            std::chrono::milliseconds(default_await_terminal_timeout_ms) :
+            to_steady_duration(
+                hpx::supervision::get_failure_detection_timeout()) :
             timeout;
         auto const now = std::chrono::steady_clock::now();
         constexpr auto no_deadline =
@@ -2490,5 +2583,28 @@ namespace hpx::supervision::server {
                 promise.set_exception(exception);
             }
         }
+    }
+
+    void supervision_manager::start_shutdown(bool const removed) noexcept
+    {
+        // Relaxed for removed_: it publishes no other data, and the shutdown
+        // functions that read it run after this call on the same thread, see
+        // runtime_support::shutdown().
+        if (removed)
+        {
+            removed_.store(true, std::memory_order_relaxed);
+        }
+        shutdown_started_.store(true, std::memory_order_release);
+    }
+
+    bool supervision_manager::is_shutting_down() const noexcept
+    {
+        return shutdown_started_.load(std::memory_order_acquire);
+    }
+
+    bool supervision_manager::was_removed() const noexcept
+    {
+        // Relaxed, see start_shutdown().
+        return removed_.load(std::memory_order_relaxed);
     }
 }    // namespace hpx::supervision::server
