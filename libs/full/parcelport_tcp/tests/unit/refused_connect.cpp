@@ -134,8 +134,12 @@ namespace {
     {
         HPX_TEST(!result.connected);
         HPX_TEST_EQ(result.error, hpx::error::locality_was_disconnected);
+        // in milliseconds: HPX_TEST_LT prints its operands if it fails, and
+        // not every standard library can print a duration (C++20)
         HPX_TEST_LT(
-            result.took, std::chrono::steady_clock::duration(time_limit));
+            std::chrono::duration_cast<std::chrono::milliseconds>(result.took)
+                .count(),
+            std::chrono::milliseconds(time_limit).count());
     }
 }    // namespace
 
