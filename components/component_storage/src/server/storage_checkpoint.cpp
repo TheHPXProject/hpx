@@ -106,6 +106,32 @@ namespace hpx::components::server {
                     .id_positions = HPX_MOVE(id_positions)});
             }
 
+            // A stored component, either one of the storage this checkpoint is
+            // taken of or one a component refers to. Its type may not support
+            // checkpoints (it may even be a storage, whose entries hold ids
+            // that wouldn't be followed): it is reported as external then,
+            // like a living component of such a type.
+            //
+            // Which types can be saved is registered with each module (see
+            // components::saver): this expects the module of the type to be
+            // loaded on the locality of the storage, too.
+            void add_stored_entry(naming::gid_type const& id,
+                component_type const type,
+                serialization::serialize_buffer<char> data,
+                std::optional<std::vector<std::uint64_t>>&& id_positions)
+            {
+                if (components::saver(type) == nullptr)
+                {
+                    saved_.insert(id);
+                    result_.external.push_back(
+                        {.id = naming::detail::get_stripped_gid(id),
+                            .type_name = type_name(type)});
+                    return;
+                }
+                add(id, type, HPX_MOVE(data),
+                    positions_of(id, HPX_MOVE(id_positions)));
+            }
+
             // Follows the references until there is nothing new. This is done
             // one by one: each living component is held back only while it is
             // serialized itself.
@@ -224,8 +250,8 @@ namespace hpx::components::server {
                     // It may have been stored again in between.
                     if (info.generation == stored.generation)
                     {
-                        add(gid, info.type, stored.data.buffer(),
-                            positions_of(gid, HPX_MOVE(info.id_positions)));
+                        add_stored_entry(gid, info.type, stored.data.buffer(),
+                            HPX_MOVE(info.id_positions));
                         return;
                     }
                 }
@@ -289,7 +315,18 @@ namespace hpx::components::server {
         };
         std::vector<stored> entries;
         {
-            std::lock_guard<mutex_type> l(mtx_);
+            // Restored components that aren't bound yet would be missing from
+            // the checkpoint (see bind_restored).
+            std::unique_lock<mutex_type> l(mtx_);
+            if (restored_ || !pending_.empty())
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::take_checkpoint",
+                    "a component_storage can't be saved while it holds "
+                    "restored components that aren't bound yet (see "
+                    "bind_restored)");
+            }
             entries.reserve(data_.size());
             for (auto const& [gid, e] : data_)
             {
@@ -322,9 +359,8 @@ namespace hpx::components::server {
                 continue;
             }
 
-            collector.add(gid, info.type, data.buffer(),
-                checkpoint_collector::positions_of(
-                    gid, HPX_MOVE(info.id_positions)));
+            collector.add_stored_entry(
+                gid, info.type, data.buffer(), HPX_MOVE(info.id_positions));
         }
         return collector.collect();
     }

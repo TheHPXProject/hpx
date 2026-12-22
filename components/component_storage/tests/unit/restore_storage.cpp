@@ -108,6 +108,15 @@ using rename_action = node_server::rename_action;
 HPX_REGISTER_ACTION_DECLARATION(rename_action)
 HPX_REGISTER_ACTION(rename_action)
 
+// Can't be migrated, so it can't be saved: a reference to it has to be
+// translated when restoring
+struct plain_server : hpx::components::component_base<plain_server>
+{
+};
+
+using plain_type = hpx::components::component<plain_server>;
+HPX_REGISTER_COMPONENT(plain_type, plain_server)
+
 ///////////////////////////////////////////////////////////////////////////////
 using hpx::components::component_storage;
 using hpx::components::server::restored_ids;
@@ -374,6 +383,129 @@ void test_refused(hpx::id_type const& here)
     recreate(a);
 }
 
+// A translation has to fit: a managed reference needs a managed id. Nothing
+// is bound until all of them do. A restored storage can't be saved before.
+void test_translations(hpx::id_type const& here, hpx::id_type const& there)
+{
+    component_storage const storage = hpx::new_<component_storage>(here);
+    hpx::id_type const plain = hpx::new_<plain_server>(there).get();
+    hpx::id_type const a = make_node(here, "a");
+    refer(a, {plain});
+    store(a, storage);
+
+    hpx::util::checkpoint const saved =
+        hpx::util::save_checkpoint(hpx::launch::sync, storage);
+
+    // The restored components would be missing from a checkpoint
+    component_storage const restored = restore(saved);
+    HPX_TEST(fails_with(hpx::error::invalid_status,
+        [&]() { hpx::util::save_checkpoint(hpx::launch::sync, restored); }));
+
+    // Not a valid id, and an unmanaged one for a managed reference. The
+    // checkpoint has to be restored again after a failure.
+    for (hpx::id_type const& wrong : {hpx::id_type(), hpx::unmanaged(plain)})
+    {
+        component_storage const attempt = restore(saved);
+        HPX_TEST(fails_with(hpx::error::bad_parameter, [&]() {
+            attempt.bind_restored({{stripped(plain), wrong}}).get();
+        }));
+        HPX_TEST_EQ(attempt.size(hpx::launch::sync), std::size_t(0));
+    }
+
+    // Restored together with a storage that needs no translation: that one
+    // must not bind its components either. Its component refers to itself, a
+    // bound copy would keep itself alive.
+    {
+        component_storage const other = hpx::new_<component_storage>(here);
+        hpx::id_type const b = make_node(here, "b");
+        refer(b, {b});
+        store(b, other);
+        hpx::util::checkpoint const saved_other =
+            hpx::util::save_checkpoint(hpx::launch::sync, other);
+
+        std::vector<component_storage> const attempt{
+            restore(saved_other), restore(saved)};
+        HPX_TEST(fails_with(hpx::error::bad_parameter, [&]() {
+            hpx::components::bind_restored(
+                attempt, {{stripped(plain), hpx::unmanaged(plain)}})
+                .get();
+        }));
+        HPX_TEST_EQ(attempt[0].size(hpx::launch::sync), std::size_t(0));
+        HPX_TEST_EQ(attempt[1].size(hpx::launch::sync), std::size_t(0));
+        recreate(b);
+        refer(b, {});
+    }
+
+    restored_ids const ids =
+        restored.bind_restored({{stripped(plain), plain}}).get();
+    HPX_TEST_EQ(ids.size(), std::size_t(1));
+    hpx::id_type const ra = restored_of(ids, a);
+    recreate(ra);
+    check_refs(ra, {plain});
+
+    // Bound, it can be saved
+    HPX_TEST_EQ(restored.size(hpx::launch::sync), std::size_t(0));
+    hpx::util::save_checkpoint(hpx::launch::sync, restored);
+
+    refer(ra, {});
+    recreate(a);
+    refer(a, {});
+}
+
+// Restored together, a component saved with both checkpoints is restored from
+// the first one. Its copy in the other one isn't checked: here it refers to a
+// component that can't be saved, and that has no translation.
+void test_discarded_copy(hpx::id_type const& here, hpx::id_type const& there)
+{
+    component_storage const first = hpx::new_<component_storage>(here);
+    component_storage const second = hpx::new_<component_storage>(here);
+
+    hpx::id_type const plain = hpx::new_<plain_server>(there).get();
+    hpx::id_type const living = make_node(there, "living");
+    hpx::id_type const a = make_node(here, "a");
+    hpx::id_type const b = make_node(here, "b");
+
+    // The second checkpoint has the older state of the living component
+    refer(living, {plain});
+    refer(b, {living});
+    store(b, second);
+    hpx::util::checkpoint const saved_second =
+        hpx::util::save_checkpoint(hpx::launch::sync, second);
+
+    refer(living, {});
+    refer(a, {living});
+    store(a, first);
+    hpx::util::checkpoint const saved_first =
+        hpx::util::save_checkpoint(hpx::launch::sync, first);
+
+    // On its own, the second one needs a translation
+    HPX_TEST(fails_with(hpx::error::bad_parameter,
+        [&]() { restore(saved_second).bind_restored().get(); }));
+
+    std::vector<component_storage> const restored{
+        restore(saved_first), restore(saved_second)};
+    restored_ids const ids = hpx::components::bind_restored(restored).get();
+    HPX_TEST_EQ(ids.size(), std::size_t(3));
+
+    hpx::id_type const ra = restored_of(ids, a);
+    hpx::id_type const rb = restored_of(ids, b);
+    hpx::id_type const rliving = restored_of(ids, living);
+    for (hpx::id_type const& id : {ra, rb, rliving})
+    {
+        recreate(id);
+    }
+    check_refs(ra, {rliving});
+    check_refs(rb, {rliving});
+    check_refs(rliving, {});
+
+    refer(ra, {});
+    refer(rb, {});
+    recreate(a);
+    refer(a, {});
+    recreate(b);
+    refer(b, {});
+}
+
 int main()
 {
     hpx::id_type const here = hpx::find_here();
@@ -381,6 +513,8 @@ int main()
     {
         test_restore(here, there);
         test_restore_together(here, there);
+        test_translations(here, there);
+        test_discarded_copy(here, there);
     }
     test_refused(here);
     return hpx::util::report_errors();

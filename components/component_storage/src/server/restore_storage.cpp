@@ -96,6 +96,31 @@ namespace hpx::components::server {
             return nullptr;
         }
 
+        // Whether the saved id can be replaced by the given one: it has to
+        // be valid, and a managed reference needs a managed id, its credits
+        // are taken from it.
+        bool can_replace(
+            naming::gid_type const& saved, hpx::id_type const* id) noexcept
+        {
+            return id != nullptr && *id &&
+                (!naming::detail::has_credits(saved) ||
+                    id->get_management_type() ==
+                        hpx::id_type::management_type::managed);
+        }
+
+        // Whether the restored component bound to 'gid' is the one the saved
+        // id is translated to. Restored together with other storages, a
+        // component saved with several checkpoints is restored from one of
+        // them only (see hpx::components::bind_restored). The other copies are
+        // neither checked nor bound, they are deleted once their ids go away.
+        bool is_chosen(restored_ids const& translations,
+            naming::gid_type const& gid, naming::gid_type const& saved)
+        {
+            auto const it = translations.find(key_of(saved));
+            return it == translations.end() ||
+                key_of(it->second.get_gid()) == key_of(gid);
+        }
+
         // The same, for an id that has to be known (see untranslated)
         hpx::id_type const& translated(restored_ids const& translations,
             std::map<naming::gid_type, external_reference const*> const&
@@ -104,7 +129,7 @@ namespace hpx::components::server {
         {
             if (hpx::id_type const* id =
                     translate(translations, external, console, saved);
-                id != nullptr && *id)
+                can_replace(saved, id))
             {
                 return *id;
             }
@@ -264,13 +289,16 @@ namespace hpx::components::server {
     std::vector<external_reference> component_storage::untranslated(
         restored_ids const& translations) const
     {
-        std::vector<saved_component> pending;
+        std::vector<std::pair<naming::gid_type, saved_component>> pending;
         std::vector<external_reference> external;
         {
             std::lock_guard<mutex_type> l(mtx_);
             for (auto const& [gid, e] : pending_)
             {
-                pending.push_back(e.saved);
+                if (is_chosen(translations, gid, e.saved.id))
+                {
+                    pending.emplace_back(gid, e.saved);
+                }
             }
             external = restored_external_;
         }
@@ -281,17 +309,20 @@ namespace hpx::components::server {
             known.emplace(key_of(e.id), &e);
         }
 
-        // The console is known to be needed only if it is referred to
-        hpx::id_type const console;
+        // Exactly what bind_restored will check: a missing id fails as well
+        // as one that can't replace the saved one.
+        error_code ec(throwmode::lightweight);
+        hpx::id_type const console = agas::get_console_locality(ec);
         std::map<naming::gid_type, external_reference> result;
-        for (saved_component const& c : pending)
+        for (auto const& [gid, c] : pending)
         {
             std::span<char const> const data(c.data.data(), c.data.size());
             for (std::uint64_t const position : c.id_positions)
             {
                 naming::gid_type const saved =
                     serialization::detail::read_saved_gid(data, position);
-                if (translate(translations, known, console, saved) != nullptr)
+                if (can_replace(
+                        saved, translate(translations, known, console, saved)))
                 {
                     continue;
                 }
@@ -357,7 +388,10 @@ namespace hpx::components::server {
             std::lock_guard<mutex_type> l(mtx_);
             for (auto const& [gid, e] : pending_)
             {
-                pending.emplace_back(gid, e);
+                if (is_chosen(translations, gid, e.saved.id))
+                {
+                    pending.emplace_back(gid, e);
+                }
             }
             external = restored_external_;
         }
@@ -370,12 +404,23 @@ namespace hpx::components::server {
         hpx::id_type const console = agas::get_console_locality(ec);
 
         // The new data of each component. If something fails in the middle,
-        // the credits taken so far are given back.
+        // all credits taken so far are given back, also those of the
+        // component that was being handled.
         std::vector<std::pair<naming::gid_type, entry>> ready;
         ready.reserve(pending.size());
+        std::vector<naming::gid_type> taken;
         std::exception_ptr error;
         try
         {
+            // Room for all credits first: once taken, they must not get lost
+            // because a vector couldn't grow.
+            std::size_t positions = 0;
+            for (auto const& [gid, p] : pending)
+            {
+                positions += p.saved.id_positions.size();
+            }
+            taken.reserve(positions);
+
             for (auto& [gid, p] : pending)
             {
                 // The saved bytes may be shared, also with a checkpoint.
@@ -383,6 +428,7 @@ namespace hpx::components::server {
                     p.saved.data.data() + p.saved.data.size());
 
                 entry e;
+                e.credits.reserve(p.saved.id_positions.size());
                 for (std::uint64_t const position : p.saved.id_positions)
                 {
                     naming::gid_type const saved =
@@ -393,21 +439,13 @@ namespace hpx::components::server {
                     // A managed id was saved with credits: it owns credits
                     // of the new id then, which the data owns while the
                     // component is stored, like that of any stored component.
+                    // (translated has checked that the id is managed then)
                     naming::gid_type replacement = id.get_gid();
                     if (naming::detail::has_credits(saved))
                     {
-                        if (id.get_management_type() !=
-                            hpx::id_type::management_type::managed)
-                        {
-                            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                                "component_storage::bind_restored",
-                                "the id {} is translated to an unmanaged id, "
-                                "but the restored component holds a managed "
-                                "one",
-                                key_of(saved));
-                        }
                         replacement = naming::detail::split_gid_if_needed(
                             launch::sync, id.get_gid());
+                        taken.push_back(replacement);
                         e.credits.push_back(replacement);
                     }
                     else
@@ -434,10 +472,7 @@ namespace hpx::components::server {
         {
             // giving back credits may suspend, which must not happen in the
             // catch block
-            for (auto& [gid, e] : ready)
-            {
-                return_credits(e.credits);
-            }
+            return_credits(taken);
             std::rethrow_exception(error);
         }
 

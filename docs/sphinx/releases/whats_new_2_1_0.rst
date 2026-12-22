@@ -35,9 +35,12 @@ A ``hpx::components::component_storage`` can be saved with
 ``hpx::util::save_checkpoint`` and restored with
 ``hpx::util::restore_checkpoint``, also in a new run of the application
 (:hpx-issue:`8858`). Components that the stored ones refer to are saved with
-it and go on living. ``component_storage::bind_restored`` gives the restored
-components new ids and makes them refer to each other as before. A storage can
-be migrated itself, with the components stored in it.
+it and go on living, if they can be saved: migratable components with a
+serialization function. Other references, including those to localities other
+than the console, are listed in the checkpoint; ``bind_restored`` needs a
+translation for each of them. ``component_storage::bind_restored`` gives the
+restored components new ids and makes them refer to each other as before. A
+storage can be migrated itself, with the components stored in it.
 
 Breaking changes
 ================

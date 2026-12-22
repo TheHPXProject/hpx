@@ -173,6 +173,9 @@ struct opted_out_server
     }
 };
 
+using opted_out_type = hpx::components::component<opted_out_server>;
+HPX_REGISTER_COMPONENT(opted_out_type, opted_out_server)
+
 template <typename T>
 constexpr bool supports_checkpoint =
     hpx::traits::component_supports_checkpoint<T>::call();
@@ -472,6 +475,36 @@ void test_unknown_positions(hpx::id_type const& here)
     HPX_TEST(caught);
 }
 
+// A stored component whose type can't be saved is reported, like a living
+// one: here, a type that opted out.
+void test_stored_opted_out(hpx::id_type const& here)
+{
+    hpx::components::component_storage const storage =
+        hpx::new_<hpx::components::component_storage>(here);
+    hpx::id_type const opted_out = hpx::new_<opted_out_server>(here).get();
+    hpx::id_type const a = make_node(here, "stored-a");
+    refer(a, {opted_out});
+
+    hpx::components::migrate_to_storage<opted_out_server>(
+        opted_out, storage.get_id())
+        .get();
+    store(a, storage);
+
+    storage_checkpoint const c = take_checkpoint(storage);
+    HPX_TEST_EQ(c.components.size(), std::size_t(1));
+    HPX_TEST(find(c, a) != nullptr);
+    HPX_TEST(find(c, opted_out) == nullptr);
+
+    external_reference const* e = find_external(c, opted_out);
+    HPX_TEST(e != nullptr);
+    HPX_TEST(e != nullptr && !e->is_locality &&
+        e->type_name.find("opted_out_server") != std::string::npos);
+
+    hpx::components::migrate_from_storage<node_server>(a).get();
+    refer(a, {});
+    hpx::components::migrate_from_storage<opted_out_server>(opted_out).get();
+}
+
 int main()
 {
     hpx::id_type const here = hpx::find_here();
@@ -485,6 +518,7 @@ int main()
         }
     }
     test_unknown_positions(here);
+    test_stored_opted_out(here);
     return hpx::util::report_errors();
 }
 #endif

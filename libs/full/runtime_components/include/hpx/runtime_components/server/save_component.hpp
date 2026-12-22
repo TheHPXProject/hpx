@@ -60,15 +60,20 @@ namespace hpx::components {
                 hpx::detail::get_ptr_postproc<Component,
                     hpx::detail::get_ptr_deleter>(addr, id);
             hpx::future<void> unpinned = pinned->mark_as_migrated(id);
+            Component* const component = pinned.get();
             pinned.reset();
             unpinned.get();
 
-            // This shared_ptr doesn't pin the component. Unmarking it again
-            // doesn't suspend.
+            // From here on the component is unmarked again whatever happens,
+            // also if allocating the shared_ptr below fails. (Not before: the
+            // wait above fails if the component was destroyed meanwhile.)
+            // Unmarking doesn't suspend.
+            auto const unmark = hpx::experimental::scope_exit(
+                [component, &id]() { component->unmark_as_migrated(id); });
+
+            // This shared_ptr doesn't pin the component.
             std::shared_ptr<Component> const ptr =
                 hpx::detail::get_ptr_for_migration<Component>(addr, id);
-            auto const unmark = hpx::experimental::scope_exit(
-                [&ptr, &id]() { ptr->unmark_as_migrated(id); });
 
             if (ptr->pin_count() != 0)
             {
