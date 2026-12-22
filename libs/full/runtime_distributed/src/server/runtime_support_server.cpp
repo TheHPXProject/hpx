@@ -1561,6 +1561,7 @@ namespace hpx::components::server {
                     });
                 unlock_guard<std::mutex> ul(mtx_);
                 bool reply_sent = false;
+                std::exception_ptr failure;
                 try
                 {
                     notify_supervision_of_shutdown(removed);
@@ -1726,7 +1727,10 @@ namespace hpx::components::server {
                 }
                 catch (...)
                 {
-                    auto const failure = std::current_exception();
+                    failure = std::current_exception();
+                }
+                if (failure)
+                {
                     if (respond_to && !reply_sent)
                     {
                         // Preserve the shutdown failure if the initiator has
