@@ -18,7 +18,6 @@
 
 #include <cstddef>
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace hpx::components { namespace detail {
@@ -104,6 +103,10 @@ namespace hpx::components { namespace detail {
         serialized_component result;
         result.data.reserve(size.size());
 
+        // Created while the preprocessing archive still owns the split
+        // credits: if this fails, they are given back with it.
+        serialization::output_archive archive(result.data);
+
         // From here on this function owns the split credits, until the
         // data owns those it has written.
         preprocess_gid_types::split_gids_type split_gids;
@@ -113,24 +116,21 @@ namespace hpx::components { namespace detail {
         }
 
         // Everything that may fail until the result owns the credits is
-        // done in here, also creating the archive and making room for the
-        // credits in the result.
-        std::optional<serialization::output_archive> archive;
+        // done in here, also making room for them in the result.
         try
         {
             result.credits.reserve(split_gids.size());
-            archive.emplace(result.data);
             if (!split_gids.empty())
             {
-                archive->get_extra_data<preprocess_gid_types>().set_split_gids(
+                archive.get_extra_data<preprocess_gid_types>().set_split_gids(
                     preprocess_gid_types::split_gids_type(split_gids));
             }
 
             // The ids record their positions in the data here. All of it
             // is written to one buffer, as this archive has no chunks.
-            auto& saved = archive->get_extra_data<saved_gid_types>();
-            save(*archive);
-            archive->flush();
+            auto& saved = archive.get_extra_data<saved_gid_types>();
+            save(archive);
+            archive.flush();
             result.id_positions = saved.move_positions();
         }
         catch (...)
@@ -140,11 +140,8 @@ namespace hpx::components { namespace detail {
             // the rest out of the archive, which would return them again.
             if (!split_gids.empty())
             {
-                if (archive)
-                {
-                    archive->get_extra_data<preprocess_gid_types>()
-                        .move_split_gids();
-                }
+                archive.get_extra_data<preprocess_gid_types>()
+                    .move_split_gids();
                 preprocess_gid_types::return_credits(split_gids);
             }
             throw;
@@ -156,7 +153,7 @@ namespace hpx::components { namespace detail {
             // are invalid in its list now). The others aren't part of the
             // data, they are given back here.
             // (the room for these was made above, this doesn't throw)
-            auto left = archive->get_extra_data<preprocess_gid_types>()
+            auto left = archive.get_extra_data<preprocess_gid_types>()
                             .move_split_gids();
             HPX_ASSERT(left.size() == split_gids.size());
 
