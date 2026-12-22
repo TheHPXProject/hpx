@@ -35,6 +35,7 @@
 
 #include <cstdint>
 #include <tuple>
+#include <type_traits>
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -113,24 +114,26 @@ namespace hpx::supervision {
         // this action to the locality, not to the component. So pin it here;
         // migration waits until the pin is released at the end of this
         // function.
-        using component_type = typename Action::component_type;
+        using action_type = hpx::traits::extract_action_t<Action>;
+        using result_type = typename action_type::local_result_type;
+        using component_type = typename action_type::component_type;
 
         [[maybe_unused]] components::pinned_ptr pinned;
+        [[maybe_unused]] naming::address addr;
         if constexpr (traits::component_supports_migration<
                           component_type>::call())
         {
             if (naming::detail::is_migratable(target.get_gid()))
             {
-                // Find out whether the component lives here. A locality the
-                // component migrated to may not have its address cached: ask
-                // the locality managing its id then, which also waits for a
-                // migration in progress. Sending the call after the component
-                // without knowing it isn't here could send it back here.
-                naming::address addr;
-                if (!agas::is_local_address_cached(target, addr))
-                {
-                    addr = agas::resolve(hpx::launch::sync, target);
-                }
+                // Find out whether the component lives here. resolve() takes
+                // the address from the cache if it is there and the object
+                // isn't known to have migrated; otherwise it asks the
+                // locality managing its id, which also waits for a migration
+                // in progress. (A locality the component migrated to may not
+                // have its address cached. Sending the call after the
+                // component without knowing it isn't here could send it back
+                // here.)
+                addr = agas::resolve(hpx::launch::sync, target);
 
                 // AGAS checks under its lock that the component still lives
                 // at this address and isn't being migrated, and only then
@@ -186,6 +189,35 @@ namespace hpx::supervision {
                 "target has latched a terminal event for this epoch or has "
                 "moved on to a newer epoch; dispatch was fenced and the "
                 "wrapped action was not invoked");
+        }
+
+        if constexpr (traits::component_supports_migration<
+                          component_type>::call())
+        {
+            if (pinned)
+            {
+                // Call the pinned instance here directly, as hpx::sync does
+                // for a local component. hpx::sync would look the component
+                // up again: if its migration was requested after it was
+                // pinned, AGAS already reports it as migrated, so hpx::sync
+                // would send the call after it and wait for the migration,
+                // which waits for this pin to be released: a deadlock.
+                using remote_result_type =
+                    typename action_type::remote_result_type;
+                if constexpr (std::is_void_v<result_type>)
+                {
+                    action_type::execute_function(
+                        addr.address_, addr.type_, HPX_MOVE(ts)...);
+                    return;
+                }
+                else
+                {
+                    return traits::get_remote_result<result_type,
+                        remote_result_type>::
+                        call(action_type::execute_function(
+                            addr.address_, addr.type_, HPX_MOVE(ts)...));
+                }
+            }
         }
 
         // Admitted: forward straight into the wrapped Action. Note only
