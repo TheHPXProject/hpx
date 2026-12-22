@@ -13,6 +13,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -26,6 +27,7 @@ namespace {
     decltype(hpx::agas::detail::incref_async) original_incref;
     gid_type const earlier(0x3456, 0x9876);
     std::int64_t returned_credits = 0;
+    std::atomic<std::int64_t> abandoned_credits{0};
     decltype(hpx::agas::detail::decref) original_decref;
 
     void count_decref(
@@ -33,6 +35,8 @@ namespace {
     {
         if (gid == earlier)
             returned_credits += credits;
+        else if (gid == object)
+            abandoned_credits += credits;
         else
             original_decref(gid, credits, ec);
     }
@@ -51,7 +55,7 @@ namespace {
         return result;
     }
 
-    void test_unbind(bool conditional)
+    void test_unbind(bool conditional, bool interrupt = false)
     {
         hpx::agas::server::symbol_namespace names;
         auto bound = object;
@@ -65,7 +69,9 @@ namespace {
         auto resolved = hpx::async([&] { return names.resolve("test"); });
         entered.get_future().get();
 
+        hpx::promise<hpx::thread::id> waiter;
         auto removed = hpx::async([&] {
+            waiter.set_value(hpx::this_thread::get_id());
             if (!conditional)
                 return names.unbind("test");
 
@@ -90,14 +96,38 @@ namespace {
             rebound = names.bind("test", replacement);
         }
         HPX_TEST(rebound);
+        if (rebound && interrupt)
+        {
+            hpx::thread::interrupt(waiter.get_future().get());
+            HPX_TEST(removed.wait_for(std::chrono::seconds(5)) ==
+                hpx::future_status::ready);
+        }
         replenished.set_value(0);
 
         auto const split = resolved.get();
-        auto const leftover = removed.get();
+
         HPX_TEST_EQ(hpx::naming::detail::get_credit_from_gid(split),
             std::int64_t(HPX_GLOBALCREDIT_INITIAL));
-        HPX_TEST_EQ(hpx::naming::detail::get_credit_from_gid(leftover),
-            std::int64_t(HPX_GLOBALCREDIT_INITIAL));
+        if (rebound && interrupt)
+        {
+            bool interrupted = false;
+            try
+            {
+                removed.get();
+            }
+            catch (hpx::thread_interrupted const&)
+            {
+                interrupted = true;
+            }
+            HPX_TEST(interrupted);
+            HPX_TEST_EQ(abandoned_credits.load(),
+                std::int64_t(HPX_GLOBALCREDIT_INITIAL));
+        }
+        else
+        {
+            HPX_TEST_EQ(hpx::naming::detail::get_credit_from_gid(removed.get()),
+                std::int64_t(HPX_GLOBALCREDIT_INITIAL));
+        }
         if (rebound)
             HPX_TEST_EQ(names.unbind("test"), replacement);
     }
@@ -136,6 +166,7 @@ int hpx_main()
 {
     test_unbind(false);
     test_unbind(true);
+    test_unbind(false, true);
     test_failed_iteration();
     return hpx::local::finalize();
 }

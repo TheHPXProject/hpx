@@ -175,7 +175,8 @@ namespace hpx::agas::server {
         {
             if (unbound_)
             {
-                unbound_->set_value(*this);
+                unbound_->result.get_gid() = *this;
+                unbound_->ready.set_value();
             }
         }
 
@@ -184,7 +185,17 @@ namespace hpx::agas::server {
 
         // Only the thread removing this entry sets the promise. Its last
         // reader delivers the credits after completing any outstanding split.
-        std::optional<hpx::promise<naming::gid_type>> unbound_;
+        struct pending_unbind
+        {
+            explicit pending_unbind(naming::gid_type const& identity)
+              : result(identity, hpx::id_type::management_type::managed)
+            {
+            }
+
+            hpx::id_type result;
+            hpx::promise<void> ready;
+        };
+        std::optional<pending_unbind> unbound_;
     };
 
     naming::gid_type symbol_namespace::remove_binding(
@@ -198,10 +209,15 @@ namespace hpx::agas::server {
             return copy_gid(*entry);
         }
 
-        auto ready = it->second->unbound_.emplace().get_future();
+        auto& pending = it->second->unbound_.emplace(it->second->identity_);
+        auto result = pending.result;
+        auto ready = pending.ready.get_future();
         gids_.erase(it);
         lock.unlock();
-        return ready.get();
+        // If the waiter is interrupted, the last reader still owns the
+        // managed result and returns its credits when the binding is freed.
+        ready.get();
+        return naming::detail::move_gid(result.get_gid());
     }
 
     void symbol_namespace::register_server_instance(
