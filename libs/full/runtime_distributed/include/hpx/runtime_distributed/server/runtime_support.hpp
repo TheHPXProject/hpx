@@ -74,6 +74,22 @@ namespace hpx::components::server {
             {
             }
 
+            plugin_factory(plugin_factory const&) = default;
+            plugin_factory(plugin_factory&&) = default;
+            plugin_factory& operator=(plugin_factory const&) = default;
+            plugin_factory& operator=(plugin_factory&&) = default;
+
+            // The factory may be the last object that keeps its plugin's
+            // library loaded, and releases its reference from its destructor,
+            // code of that library. The library is kept loaded here until the
+            // factory is gone, so that it is unloaded by this code instead.
+            ~plugin_factory()
+            {
+                [[maybe_unused]] auto const module =
+                    first ? first->get_module() : util::plugin::dll_handle();
+                first.reset();
+            }
+
             std::shared_ptr<plugins::plugin_factory_base> first;
             bool isenabled;
         };

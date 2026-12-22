@@ -22,6 +22,32 @@ namespace hpx::plugins {
     HPX_CXX_EXPORT struct HPX_EXPORT plugin_factory_base
     {
         virtual ~plugin_factory_base() = default;
+
+        /// \brief Return the handle of the library the factory was loaded
+        ///        from
+        ///
+        /// A factory of a dynamically loaded plugin is an object of the
+        /// plugin's library, and keeps it loaded. Whoever releases the last
+        /// reference to a factory holds a copy of this handle while doing so:
+        /// the destructor of the factory is code of that library, which must
+        /// not be unloaded before the destructor has returned.
+        ///
+        /// \returns The handle, or an empty one for a factory of a static
+        ///          plugin (or one not created by the plugin layer).
+        [[nodiscard]] util::plugin::dll_handle get_module() const
+        {
+            // The plugin layer creates the factory as a plugin_wrapper,
+            // which derives from both the factory type and the holder of the
+            // handle (see hpx::util::plugin::plugin_wrapper). A cross-cast
+            // finds the holder without a virtual function, so that the layout
+            // of this class stays the same for plugins built before.
+            if (auto const* holder = dynamic_cast<
+                    util::plugin::detail::dll_handle_holder const*>(this))
+            {
+                return holder->get_dll_handle();
+            }
+            return {};
+        }
     };
 }    // namespace hpx::plugins
 

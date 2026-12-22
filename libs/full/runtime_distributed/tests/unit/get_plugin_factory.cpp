@@ -7,25 +7,29 @@
 // hpx::get_plugin_factory gives the factory of any plugin loaded on this
 // locality, so that an application can define kinds of plugins of its own
 // (their factory base class derives from hpx::plugins::plugin_factory_base).
-// This test checks that it hands out the factories of the plugins named in
-// the configuration (the sections hpx.plugins.<name>), always the same one
-// for the same name, and that it reports a plugin it doesn't know. The typed
-// hpx::get_plugin_factory<Factory> casts the factory to the factory type of a
-// kind of plugins, and reports a factory that is of another type.
+//
+// The plugin library get_plugin_factory_test_plugin has two plugins of the
+// kind test::test_factory_base (get_plugin_factory_test_base.hpp), which lives
+// in a library of its own, as it would in an application: one enabled, one
+// disabled by its section. This test checks that the enabled one is found and
+// can be cast to that kind, that the disabled one and unknown names are
+// reported, that a factory isn't cast to a kind it isn't of, and that a
+// factory kept after the runtime has stopped can still be used and released.
 
 #include <hpx/init.hpp>
 #include <hpx/modules/errors.hpp>
-#include <hpx/modules/runtime_local.hpp>
-#include <hpx/modules/string_util.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/runtime_distributed.hpp>
 
-#include <cstddef>
-#include <iostream>
+#include "get_plugin_factory_test_base.hpp"
+
 #include <memory>
 #include <string>
 
 namespace {
+
+    std::string const enabled = "get_plugin_factory_test_enabled";
+    std::string const disabled = "get_plugin_factory_test_disabled";
 
     // the factory base class of a kind of plugins no loaded plugin is of
     struct unknown_factory_base : hpx::plugins::plugin_factory_base
@@ -33,33 +37,23 @@ namespace {
         virtual int create() = 0;
     };
 
-    // whether the section of a plugin leaves it enabled, as the runtime reads
-    // it when it loads the plugins (see runtime_support::load_plugins)
-    bool is_enabled(hpx::util::section const& sect)
+    // a factory kept after the runtime has stopped, see main()
+    std::shared_ptr<test::test_factory_base> kept;
+
+    // checks that looking up the plugin with this name fails, with an error
+    // code and with an exception
+    template <typename Factory>
+    void test_not_found(std::string const& name)
     {
-        if (!sect.has_entry("enabled"))
-            return true;
-
-        std::string value = sect.get_entry("enabled");
-        hpx::string_util::to_lower(value);
-        return value != "no" && value != "false" && value != "0";
-    }
-
-    void test_unknown_plugin()
-    {
-        std::string const name = "no_such_plugin_for_get_plugin_factory";
-
-        // with an error code: no factory, and the error says why
         hpx::error_code ec(hpx::throwmode::lightweight);
-        HPX_TEST(!hpx::get_plugin_factory(name, ec));
-        HPX_TEST(ec);
+        HPX_TEST(!hpx::get_plugin_factory<Factory>(name, ec));
         HPX_TEST_EQ(hpx::get_error(ec), hpx::error::bad_plugin_type);
 
-        // without one, it throws
         bool caught = false;
         try
         {
-            [[maybe_unused]] auto const f = hpx::get_plugin_factory(name);
+            [[maybe_unused]] auto const f =
+                hpx::get_plugin_factory<Factory>(name);
         }
         catch (hpx::exception const& e)
         {
@@ -69,85 +63,63 @@ namespace {
         HPX_TEST(caught);
     }
 
-    // The plugins named in the configuration. A section may name a plugin
-    // whose library couldn't be loaded, which then has no factory either: what
-    // is checked is that a factory comes back for the others, and the same one
-    // each time.
-    void test_configured_plugins()
+    void test_enabled()
     {
-        hpx::util::section const* plugins =
-            hpx::get_runtime().get_config().get_section("hpx.plugins");
-        if (plugins == nullptr)
-        {
-            std::cout << "no plugins configured" << std::endl;
+        // of the kind of the test, and the right plugin of it
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        std::shared_ptr<test::test_factory_base> const f =
+            hpx::get_plugin_factory<test::test_factory_base>(enabled, ec);
+        HPX_TEST(!ec);
+        HPX_TEST(f != nullptr);
+        if (f == nullptr)
             return;
-        }
+        HPX_TEST_EQ(f->id(), 1);
 
-        std::size_t found = 0;
-        for (auto const& [name, sect] : plugins->get_sections())
-        {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            std::shared_ptr<hpx::plugins::plugin_factory_base> const f =
-                hpx::get_plugin_factory(name, ec);
+        // untyped, and again: the same factory
+        HPX_TEST(hpx::get_plugin_factory(enabled).get() == f.get());
+        HPX_TEST(
+            hpx::get_plugin_factory<test::test_factory_base>(enabled).get() ==
+            f.get());
 
-            if (!is_enabled(sect))
-            {
-                // a disabled plugin has no factory to hand out
-                HPX_TEST(!f);
-                HPX_TEST_EQ(hpx::get_error(ec), hpx::error::bad_plugin_type);
-                continue;
-            }
+        // it was loaded from a library, which it keeps loaded
+        HPX_TEST(f->get_module() != nullptr);
 
-            if (ec)
-            {
-                std::cout << "plugin " << name << ": not loaded" << std::endl;
-                HPX_TEST(!f);
-                continue;
-            }
-
-            HPX_TEST(f != nullptr);
-            HPX_TEST(hpx::get_plugin_factory(name) == f);
-
-            // typed: the base class itself gives the same factory, a factory
-            // type it isn't of an error
-            HPX_TEST(hpx::get_plugin_factory<hpx::plugins::plugin_factory_base>(
-                         name) == f);
-
-            hpx::error_code typed_ec(hpx::throwmode::lightweight);
-            HPX_TEST(
-                !hpx::get_plugin_factory<unknown_factory_base>(name, typed_ec));
-            HPX_TEST_EQ(hpx::get_error(typed_ec), hpx::error::bad_plugin_type);
-
-            bool caught = false;
-            try
-            {
-                [[maybe_unused]] auto const typed =
-                    hpx::get_plugin_factory<unknown_factory_base>(name);
-            }
-            catch (hpx::exception const& e)
-            {
-                caught = true;
-                HPX_TEST_EQ(e.get_error(), hpx::error::bad_plugin_type);
-            }
-            HPX_TEST(caught);
-
-            ++found;
-        }
-
-        std::cout << found << " plugins found" << std::endl;
-        HPX_TEST_LT(std::size_t(0), found);
+        kept = f;
     }
 }    // namespace
 
 int hpx_main(int, char**)
 {
-    test_unknown_plugin();
-    test_configured_plugins();
+    test_enabled();
+
+    // disabled by its section
+    test_not_found<test::test_factory_base>(disabled);
+    test_not_found<hpx::plugins::plugin_factory_base>(disabled);
+
+    // of another kind than the one asked for
+    test_not_found<unknown_factory_base>(enabled);
+
+    // no such plugin
+    test_not_found<hpx::plugins::plugin_factory_base>(
+        "no_such_plugin_for_get_plugin_factory");
+
     return hpx::finalize();
 }
 
 int main(int argc, char* argv[])
 {
     HPX_TEST_EQ(hpx::init(hpx_main, argc, argv), 0);
+
+    // The runtime has stopped and released its factories: the one kept here
+    // keeps its library loaded, so it can still be used. Releasing it drops
+    // the last reference to the library, which must not happen inside the
+    // factory's own destructor (see plugin_factory_base::get_module).
+    HPX_TEST(kept != nullptr);
+    if (kept != nullptr)
+    {
+        HPX_TEST_EQ(kept->id(), 1);
+        kept.reset();
+    }
+
     return hpx::util::report_errors();
 }
