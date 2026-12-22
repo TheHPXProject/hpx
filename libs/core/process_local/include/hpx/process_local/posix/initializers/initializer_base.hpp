@@ -48,6 +48,18 @@ namespace hpx::process::posix::initializers {
         void on_exec_error(PosixExecutor&) const
         {
         }
+
+        // In this process, once the launch has failed: an initializer's hook
+        // threw (on_fork_setup, on_fork_error or on_fork_success, the child
+        // is ended then), or fork failed. It is called for every initializer,
+        // also for one whose on_fork_setup wasn't called, after all other
+        // hooks, before an exception reaches the caller. An initializer
+        // releases here what it holds for the launch (it may be used for
+        // another one). It must not throw.
+        template <class PosixExecutor>
+        void on_launch_error(PosixExecutor&) const noexcept
+        {
+        }
     };
 
 }    // namespace hpx::process::posix::initializers

@@ -36,7 +36,7 @@ namespace {
     // a child that runs until the returned pipe's sink is closed
     struct waiting_child
     {
-        std::optional<hpx::process::child> child;
+        std::optional<hpx::process::process_handle> child;
         std::optional<file_descriptor_sink> release;
     };
 

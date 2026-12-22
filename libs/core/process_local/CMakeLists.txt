@@ -18,6 +18,7 @@ set(process_local_headers
     hpx/process_local/mitigate.hpp
     hpx/process_local/pipe.hpp
     hpx/process_local/process_group.hpp
+    hpx/process_local/process_handle.hpp
     hpx/process_local/read_pipe.hpp
     hpx/process_local/remote_launcher.hpp
     hpx/process_local/search_path.hpp
@@ -58,6 +59,7 @@ if(WIN32)
       hpx/process_local/windows/initializers/throw_on_error.hpp
       hpx/process_local/windows/pipe.hpp
       hpx/process_local/windows/process_group.hpp
+      hpx/process_local/windows/process_handle.hpp
       hpx/process_local/windows/search_path.hpp
       hpx/process_local/windows/shell_path.hpp
       hpx/process_local/windows/terminate.hpp
@@ -105,6 +107,7 @@ else()
       hpx/process_local/posix/initializers/throw_on_error.hpp
       hpx/process_local/posix/pipe.hpp
       hpx/process_local/posix/process_group.hpp
+      hpx/process_local/posix/process_handle.hpp
       hpx/process_local/posix/search_path.hpp
       hpx/process_local/posix/shell_path.hpp
       hpx/process_local/posix/terminate.hpp
@@ -155,6 +158,7 @@ add_hpx_module(
     "hpx/process_local/windows/initializers/throw_on_error.hpp"
     "hpx/process_local/windows/pipe.hpp"
     "hpx/process_local/windows/process_group.hpp"
+    "hpx/process_local/windows/process_handle.hpp"
     "hpx/process_local/windows/search_path.hpp"
     "hpx/process_local/windows/shell_path.hpp"
     "hpx/process_local/windows/terminate.hpp"
@@ -193,6 +197,7 @@ add_hpx_module(
     "hpx/process_local/posix/initializers/throw_on_error.hpp"
     "hpx/process_local/posix/pipe.hpp"
     "hpx/process_local/posix/process_group.hpp"
+    "hpx/process_local/posix/process_handle.hpp"
     "hpx/process_local/posix/search_path.hpp"
     "hpx/process_local/posix/shell_path.hpp"
     "hpx/process_local/posix/terminate.hpp"

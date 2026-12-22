@@ -54,10 +54,9 @@ namespace hpx::parallel::traits {
     using vector_pack_mask_type_t = vector_pack_mask_type<T>::type;
 }    // namespace hpx::parallel::traits
 
-#if !defined(__CUDACC__)
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_type.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_type.hpp>
 #include <hpx/execution/traits/detail/std_simd/vector_pack_type.hpp>
-#endif
 
 #endif

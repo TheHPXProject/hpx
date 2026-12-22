@@ -12,6 +12,7 @@ set(tests
     set_thread_affinity
     set_thread_state_timed_self
     sized_function
+    stack_size_launch
     stack_sized_function
     suspension_timeout
     task_size_annotations
@@ -27,6 +28,10 @@ set(tests
 
 if(HPX_WITH_TRACY)
   set(tests ${tests} task_sampling)
+endif()
+
+if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)
+  set(tests ${tests} suspended_thread_backtrace)
 endif()
 
 foreach(test ${tests})

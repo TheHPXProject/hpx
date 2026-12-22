@@ -925,6 +925,12 @@ namespace hpx {
     ///         future is not ready before \a timeout elapses (unless \a ec is
     ///         supplied, in which case the error is stored in \a ec).
     ///
+    /// \note The timeout bounds the wait for a value computed elsewhere. A
+    ///       future created with \a hpx::launch::deferred computes its value
+    ///       on the calling thread, when it is waited for, and that work can't
+    ///       be interrupted: it runs to its end first, and the timeout applies
+    ///       only to what is left to wait for afterwards.
+    ///
     /// \return The value held by the future, as returned by \a f.get().
     HPX_CXX_CORE_EXPORT template <typename T>
     decltype(auto) wait_or_handle_timeout(hpx::future<T>&& f,
@@ -932,12 +938,26 @@ namespace hpx {
         hpx::chrono::steady_duration const& timeout = hpx::get_future_timeout(),
         hpx::error_code& ec = hpx::throws)
     {
-        if (f.wait_for(timeout, ec) == hpx::future_status::timeout || ec)
+        // Binding f to the rvalue reference doesn't move from it: take it
+        // over, so that the future is consumed on every path, as documented,
+        // also if the wait times out or fails.
+        hpx::future<T> local = HPX_MOVE(f);
+
+        if (local.wait_for(timeout, ec) == hpx::future_status::timeout)
         {
             HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out, function_name,
                 "future.wait_for timed out");
         }
-        return f.get(ec);
+
+        // With a non-throwing ec, a timeout (or an error reported by
+        // wait_for itself, which is kept as it is) ends here. Calling get
+        // would wait for the future without bound, and would overwrite ec.
+        // Return what get returns for an error instead.
+        if (ec)
+        {
+            return lcos::detail::future_value<T>::get_default();
+        }
+        return local.get(ec);
     }
 
     /// \brief Overload of \a wait_or_handle_timeout that derives the reported

@@ -60,11 +60,6 @@ namespace hpx::agas {
         std::mutex mtx;
         std::size_t connected;
 
-        using thunk_type = hpx::move_only_function<void()>*;
-        hpx::lockfree::queue<thunk_type,
-            hpx::util::aligned_allocator<thunk_type>>
-            thunks;
-
         std::vector<parcelset::endpoints_type> localities;
 
         // root locality: ids of all registrations handled so far
@@ -106,12 +101,7 @@ namespace hpx::agas {
             parcelset::endpoints_type const& endpoints_,
             util::runtime_configuration const& ini_);
 
-        ~big_boot_barrier()
-        {
-            hpx::move_only_function<void()>* f;
-            while (thunks.pop(f))
-                delete f;
-        }
+        ~big_boot_barrier() = default;
 
         parcelset::locality here() const
         {
@@ -169,11 +159,6 @@ namespace hpx::agas {
             naming::address::address_type const& primary_ns_ptr,
             naming::address::address_type const& symbol_ns_ptr,
             bool is_connecting);
-
-        // no-op on non-bootstrap localities
-        void trigger();
-
-        void add_thunk(hpx::move_only_function<void()>* f);
 
         void add_locality_endpoints(std::uint32_t locality_id,
             parcelset::endpoints_type const& endpoints);
