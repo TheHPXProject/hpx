@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 
 #if defined(HPX_HAVE_DATAPAR_EMULATION)
 

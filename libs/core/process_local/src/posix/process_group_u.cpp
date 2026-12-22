@@ -118,6 +118,20 @@ namespace hpx::process::posix {
         }
     }
 
+    // Forgets the group of a child whose launch failed, see
+    // start_in_group_::on_launch_error: no signal reaches it anymore, neither
+    // from this object nor passed on to the groups.
+    void process_group::abandon() noexcept
+    {
+        if (slot_ != nullptr)
+        {
+            // relaxed: the slot only holds the id, it publishes no other data
+            slot_->store(0, std::memory_order_relaxed);
+            slot_ = nullptr;
+        }
+        pgid_ = -1;
+    }
+
     // The group's id is the child's pid: neither can be another process's
     // while the child hasn't been collected (wait_for_exit).
     void process_group::terminate() const noexcept

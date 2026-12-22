@@ -6,6 +6,7 @@
 
 /// \file hpx/supervision_dispatch/dispatch_api.hpp
 /// \page hpx::supervision::init, hpx::supervision::finalize, hpx::supervision::is_initialized
+/// \page hpx::supervision::init_params
 /// \headerfile hpx/supervision_dispatch.hpp
 
 #pragma once
@@ -24,6 +25,51 @@
 
 namespace hpx::supervision {
 
+    /// The parameters of init(), modeled after hpx::init_params: every member
+    /// has a default, so a caller names only the ones it changes, e.g.
+    ///
+    /// \code
+    ///     // on locality 0: supervise the localities started later as well
+    ///     hpx::supervision::init(hpx::launch::sync, {.auto_join = true});
+    ///
+    ///     // on a locality started later: discover only locality 0
+    ///     hpx::supervision::init(hpx::launch::sync,
+    ///         {.discovery = hpx::supervision::discovery_policy::only(
+    ///              {hpx::find_root_locality()})});
+    /// \endcode
+    struct init_params
+    {
+        /// The localities init()'s discovery pass looks at (see
+        /// discover_and_join()). Defaults to all remote localities.
+        discovery_policy discovery = discovery_policy::all();
+
+        /// The maximum duration init()'s discovery pass takes (see
+        /// discover_and_join()).
+        hpx::chrono::steady_duration discovery_timeout =
+            default_discovery_timeout;
+
+        /// Whether this locality joins the peers that announce themselves to
+        /// it, until finalize(). Every locality announces itself once its
+        /// init() succeeded, to the peers its discovery pass joined (see
+        /// \a discovery): its registry is registered then, and its
+        /// supervision runtime is active. So a locality started while the
+        /// application runs (e.g. with
+        /// hpx::components::process::launch_connecting_locality()) that
+        /// discovers locality 0 is joined by locality 0 right after its
+        /// init(), if locality 0 set \a auto_join, without locality 0 waiting
+        /// for its registry name. The same holds for a locality whose
+        /// registry this locality's own discovery pass did not find in time,
+        /// as long as that locality's discovery pass finds this one.
+        /// Announcements arriving while this locality is still initializing
+        /// are joined once its init() succeeded.
+        ///
+        /// Off by default: it makes this locality supervise, and so possibly
+        /// fence, localities it didn't supervise before, which existing
+        /// applications may not expect. The announcements themselves are
+        /// always sent; a locality that didn't set \a auto_join ignores them.
+        bool auto_join = false;
+    };
+
     /// Performs one-shot, idempotent initialization of the supervision-dispatch
     /// runtime for this locality. On the first successful call, this function
     /// atomically transitions the internal lifecycle state from
@@ -33,7 +79,10 @@ namespace hpx::supervision {
     /// locality *before* the registry's symbol name is registered (so that no
     /// peer can discover and join a not-yet-started locality), registers that
     /// symbol name, and finally performs a single discover_and_join() pass to
-    /// join every currently reachable peer registry. On success the state
+    /// join every currently reachable peer registry (the same as
+    /// init(init_params{.discovery_timeout = discovery_timeout}), see
+    /// init(init_params const&) for choosing the localities that pass looks
+    /// at, and for joining peers that show up later). On success the state
     /// transitions to \a active; if any step throws, all partial state is
     /// rolled back and the lifecycle reverts to \a uninitialized so that a
     /// subsequent call can retry from scratch.
@@ -99,6 +148,46 @@ namespace hpx::supervision {
         hpx::chrono::steady_duration const& discovery_timeout =
             default_discovery_timeout);
 
+    /// Performs one-shot, idempotent initialization of the supervision-dispatch
+    /// runtime for this locality, with the given parameters. The same as
+    /// \a init(hpx::chrono::steady_duration const&), except that the
+    /// discover_and_join() step looks only at the localities
+    /// \a params.discovery selects, and that, if \a params.auto_join is set,
+    /// this locality joins the peers announcing themselves to it, until
+    /// finalize() (see init_params).
+    ///
+    /// Like the other overloads, once the initialization succeeded this
+    /// announces this locality to every peer the discover_and_join() step
+    /// joined, so that those which set init_params::auto_join join it in
+    /// turn.
+    ///
+    /// \param params  The parameters of the initialization, see init_params.
+    ///                The parameters of a call that attaches to an init()
+    ///                call in flight, or that finds the runtime \a active
+    ///                already, are ignored.
+    ///
+    /// \return A shared future that becomes ready, holding the \a registry
+    ///         owned by this init() cycle, once the supervision runtime has
+    ///         reached the \a active state, or that becomes exceptional if
+    ///         initialization fails.
+    HPX_SUPERVISION_DISPATCH_EXPORT hpx::shared_future<registry> init(
+        init_params const& params);
+
+    /// Performs one-shot, idempotent initialization of the supervision-dispatch
+    /// runtime for this locality, with the given parameters, blocking the
+    /// calling thread until the operation completes. This is the synchronous
+    /// counterpart of \a init(init_params const&).
+    ///
+    /// \param policy  Tag selecting the blocking overload of \a init().
+    /// \param params  The parameters of the initialization, see init_params.
+    ///
+    /// \return The \a registry owned by this init() cycle.
+    ///
+    /// \throws hpx::exception if initialization could not complete (e.g. due to
+    ///         a concurrent finalize() still in progress).
+    HPX_SUPERVISION_DISPATCH_EXPORT registry init(
+        hpx::launch::sync_policy policy, init_params const& params);
+
     /// Performs one-shot, idempotent teardown of the supervision-dispatch
     /// runtime previously started by init(). On the first call observing the \a
     /// active state, this function atomically transitions the lifecycle to \a
@@ -109,6 +198,13 @@ namespace hpx::supervision {
     /// resetting the lifecycle back to \a uninitialized, allowing a subsequent
     /// init() call to re-arm the runtime from scratch.
     ///
+    /// As soon as it started, this locality's supervision manager refuses
+    /// new observers, and this locality's registry refuses new joins, both
+    /// with hpx::error::service_unavailable: a locality that is leaving starts
+    /// no new deliveries, which might have to wait for a locality that dies
+    /// meanwhile. Other localities treat that error as the locality leaving.
+    /// init() accepts them again.
+    ///
     /// Calling \a finalize() when the runtime is \a uninitialized, still \a
     /// initializing, or already \a finalizing is a documented no-op: it
     /// resolves immediately without publishing any event, unregistering any
@@ -117,6 +213,25 @@ namespace hpx::supervision {
     /// \note Because \a finalize() is a no-op unless the runtime is currently
     ///       \a active, it is always safe to call speculatively, e.g.
     ///       during shutdown, without first checking is_initialized().
+    ///
+    /// \note A locality doesn't have to call \a finalize() for the
+    ///       application to shut down: the background loops started by
+    ///       init() end on their own as soon as the locality learns that
+    ///       the application is shutting down (hpx::finalize() on the root
+    ///       locality, or this locality disconnecting, also if another one
+    ///       removes it with hpx::force_disconnect()). A connecting worker
+    ///       locality, for instance, can't know when the application ends.
+    ///       When the runtime shuts down without \a finalize() having been
+    ///       called, the dispatcher of this locality is reset as well,
+    ///       without publishing event::completed, so that a runtime started
+    ///       later in the same process can call init() again. Its registry
+    ///       ends with the runtime, so its name is unregistered then, as by
+    ///       finalize(). This happens in a shutdown function of the
+    ///       runtime: to depart gracefully, call \a finalize() before
+    ///       hpx::finalize() or hpx::disconnect(), or from a pre-shutdown
+    ///       function (see hpx::register_pre_shutdown_function()). Called
+    ///       from a shutdown function, it may find the dispatcher reset
+    ///       already.
     HPX_SUPERVISION_DISPATCH_EXPORT void finalize();
 
     /// Returns whether the supervision-dispatch runtime for this locality is
@@ -131,6 +246,17 @@ namespace hpx::supervision {
     ///       finalize() is concurrently in flight.
     ///
     HPX_SUPERVISION_DISPATCH_EXPORT bool is_initialized() noexcept;
+
+    namespace detail {
+
+        /// \cond NOINTERNAL
+        // Returns whether finalize() has started on this locality, and init()
+        // wasn't called again since, i.e. whether this locality is leaving or
+        // has left. The registries of this locality refuse joins then, also
+        // one whose handle was kept beyond finalize().
+        HPX_SUPERVISION_DISPATCH_EXPORT bool refuses_joins() noexcept;
+        /// \endcond
+    }    // namespace detail
 
     /// \brief Query the current dispatch-cycle epoch of the supervision-
     ///        dispatch runtime on a possibly remote locality.

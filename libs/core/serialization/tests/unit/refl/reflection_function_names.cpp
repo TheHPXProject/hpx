@@ -7,6 +7,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <string>
 
@@ -41,41 +42,43 @@ namespace outer::inner {
 
 int main()
 {
-    using hpx::serialization::detail::scope_builder;
+    using hpx::util::qualified_name_of_entity;
 
     // Simple namespace function
     {
-        constexpr auto name = scope_builder<^^app::compute>::value;
+        char const* name = qualified_name_of_entity<^^app::compute>::get();
         HPX_TEST_EQ(
-            std::string(name.data, name.size), std::string("app::compute"));
+            std::string(name), std::string("app::compute(double,double)"));
     }
 
     // Void return noexcept function
     {
-        constexpr auto name = scope_builder<^^app::broadcast>::value;
+        char const* name = qualified_name_of_entity<^^app::broadcast>::get();
         HPX_TEST_EQ(
-            std::string(name.data, name.size), std::string("app::broadcast"));
+            std::string(name), std::string("app::broadcast(std::int32_t)"));
     }
 
     // Multiple parameters
     {
-        constexpr auto name = scope_builder<^^app::transform>::value;
-        HPX_TEST_EQ(
-            std::string(name.data, name.size), std::string("app::transform"));
+        char const* name = qualified_name_of_entity<^^app::transform>::get();
+        HPX_TEST_EQ(std::string(name),
+            std::string("app::transform(float,std::int32_t)"));
     }
 
     // Nested namespace inline
     {
-        constexpr auto name = scope_builder<^^app::nested::deep_func>::value;
-        HPX_TEST_EQ(std::string(name.data, name.size),
-            std::string("app::nested::deep_func"));
+        char const* name =
+            qualified_name_of_entity<^^app::nested::deep_func>::get();
+        HPX_TEST_EQ(std::string(name),
+            std::string("app::nested::deep_func(std::int32_t)"));
     }
 
     // Nested namespace traditional
     {
-        constexpr auto name = scope_builder<^^outer::inner::my_func>::value;
-        HPX_TEST_EQ(std::string(name.data, name.size),
-            std::string("outer::inner::my_func"));
+        char const* name =
+            qualified_name_of_entity<^^outer::inner::my_func>::get();
+        HPX_TEST_EQ(std::string(name),
+            std::string("outer::inner::my_func(std::int32_t)"));
     }
 
     return hpx::util::report_errors();

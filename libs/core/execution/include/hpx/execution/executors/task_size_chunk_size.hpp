@@ -274,17 +274,17 @@ namespace hpx::execution::experimental {
                     return true;
                 }
 
-                if (bounds.core_cost.count() > 0 &&
-                    !(work < single_core_work({bounds.min_chunk_time,
-                                 bounds.core_cost, bounds.start_cost,
-                                 std::chrono::nanoseconds(0)})))
+                // named, as nvcc can't compile a braced list as the argument
+                chunking_costs costs{
+                    bounds.min_chunk_time, bounds.core_cost, bounds.start_cost};
+                if (costs.core_cost.count() > 0 &&
+                    !(work < single_core_work(costs)))
                 {
                     return false;
                 }
+                costs.core_cost = std::chrono::nanoseconds(0);
                 return !bounds.without_core_cost ||
-                    work < single_core_work({bounds.min_chunk_time,
-                               std::chrono::nanoseconds(0), bounds.start_cost,
-                               std::chrono::nanoseconds(0)});
+                    work < single_core_work(costs);
             }
             else
             {

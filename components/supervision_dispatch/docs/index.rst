@@ -39,6 +39,7 @@ Functions
    :hpx:func:`hpx::supervision::discover_peers`     :ref:`One-time discovery pull across localities. <supervision_dispatch_peer_discovery>`
    :hpx:func:`hpx::supervision::fan_out_join`       :ref:`Fan out join() calls to discovered peers. <supervision_dispatch_peer_discovery>`
    :hpx:func:`hpx::supervision::discover_and_join`  :ref:`Composed discovery-and-join pass. <supervision_dispatch_peer_discovery>`
+   :hpx:func:`hpx::supervision::registry_name`      :ref:`AGAS symbol name of a locality's registry. <supervision_dispatch_registry_client>`
    :hpx:func:`hpx::supervision::current_epoch`      :ref:`Dispatch-cycle epoch of a locality's runtime. <supervision_dispatch_state_query>`
    :hpx:func:`hpx::supervision::dispatch_work`      :ref:`Dispatch an action under supervision fencing. <supervision_dispatch_fenced_dispatch>`
    ===============================================  ===========================================================================================
@@ -55,9 +56,25 @@ Types
    :hpx:struct:`hpx::supervision::server::peer_snapshot`    :ref:`Point-in-time view of a joined peer. <supervision_dispatch_registry_client>`
    :hpx:struct:`hpx::supervision::joined_peer`              :ref:`Dispatch target and join epoch returned by join(). <supervision_dispatch_registry_client>`
    :hpx:struct:`hpx::supervision::discovered_peer`          :ref:`A discovered peer with locality and join epoch. <supervision_dispatch_peer_discovery>`
+   :hpx:class:`hpx::supervision::discovery_policy`          :ref:`The localities a discovery pass looks at. <supervision_dispatch_peer_discovery>`
+   :hpx:struct:`hpx::supervision::init_params`              :ref:`The parameters of init(). <supervision_dispatch_init>`
    :hpx:struct:`hpx::supervision::fenced_action`            :ref:`Action wrapper that runs the authoritative re-check. <supervision_dispatch_fenced_dispatch>`
    :hpx:struct:`hpx::supervision::make_fenced_action`       :ref:`Derives the fenced_action type for an action. <supervision_dispatch_fenced_dispatch>`
    =======================================================  ===============================================================================================
+
+Root locality
+-------------
+
+.. table:: `hpx::supervision` root locality functions and types
+
+   ==================================================================  ==============================================================================================
+   Function or type                                                    Description
+   ==================================================================  ==============================================================================================
+   :hpx:func:`hpx::supervision::set_root_locality_failed_handler`      :ref:`Set what happens once locality 0 was found failed. <supervision_dispatch_root_locality>`
+   :hpx:func:`hpx::supervision::default_root_locality_failed_handler`  :ref:`End the process, the default reaction. <supervision_dispatch_root_locality>`
+   :hpx:type:`hpx::supervision::root_locality_failed_handler_type`     :ref:`The type of the handler. <supervision_dispatch_root_locality>`
+   :hpx:var:`hpx::supervision::root_locality_failed_exit_code`         :ref:`The exit code of the default reaction (69). <supervision_dispatch_root_locality>`
+   ==================================================================  ==============================================================================================
 
 .. _supervision_dispatch_init:
 
@@ -70,9 +87,50 @@ Lifecycle initialization and shutdown
     Performs one-shot, idempotent initialization of the supervision-dispatch
     runtime for this locality: creates a local registry, publishes
     ``event::started`` before its symbol name is registered, registers that
-    name, and performs a single :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` pass. Calling
+    name, and performs a single :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` pass over all
+    remote localities. Once active, it announces itself to the peers it
+    joined (see ``init_params::auto_join``). Calling
     :hpx:func:`init() <hpx::supervision::init>` while already active is a no-op; concurrent callers during
     ``initializing`` attach to the in-flight operation instead of racing it.
+
+.. cpp:function:: hpx::shared_future<hpx::supervision::registry> hpx::supervision::init(hpx::supervision::init_params const& params)
+.. cpp:function:: hpx::supervision::registry hpx::supervision::init(hpx::launch::sync_policy, hpx::supervision::init_params const& params)
+
+    The same, with the given parameters: the :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>` pass looks
+    only at the localities ``params.discovery`` selects, and with
+    ``params.auto_join`` set this locality joins the peers announcing
+    themselves to it, until :hpx:func:`finalize() <hpx::supervision::finalize>`. Like the other overloads, a
+    successful call announces this locality to the peers it joined. The
+    parameters of a call that
+    attaches to an :hpx:func:`init() <hpx::supervision::init>` in flight, or that finds the runtime active
+    already, are ignored.
+
+.. cpp:struct:: hpx::supervision::init_params
+
+    The parameters of :hpx:func:`init() <hpx::supervision::init>`, modeled after ``hpx::init_params``; every
+    member has a default, so a caller names only the ones it changes, e.g.
+    ``init(hpx::launch::sync, {.auto_join = true})``.
+
+    .. cpp:member:: hpx::supervision::discovery_policy discovery
+
+        The localities the discovery pass looks at. Defaults to all remote
+        localities.
+
+    .. cpp:member:: hpx::chrono::steady_duration discovery_timeout = hpx::supervision::default_discovery_timeout
+
+        The maximum duration of the discovery pass.
+
+    .. cpp:member:: bool auto_join = false
+
+        Whether this locality joins the peers that announce themselves to it,
+        until :hpx:func:`finalize() <hpx::supervision::finalize>`. Every locality announces itself once its
+        :hpx:func:`init() <hpx::supervision::init>` succeeded, to the peers its discovery pass joined, so a
+        locality started later that discovers this one is joined right after
+        its :hpx:func:`init() <hpx::supervision::init>`. Announcements arriving while this locality is still
+        initializing are joined once its :hpx:func:`init() <hpx::supervision::init>` succeeded. Off by
+        default, since it makes this locality supervise, and so possibly
+        fence, localities it did not supervise before; the announcements are
+        always sent, and ignored by a locality that did not set it.
 
 .. cpp:function:: void hpx::supervision::finalize()
 
@@ -84,13 +142,110 @@ Lifecycle initialization and shutdown
     unresponsive peers, and ``hpx::disconnect()`` or ``hpx::stop()`` may
     follow right away: the sweep's outstanding waits are resolved at the
     latest during runtime shutdown and do no further work once the
-    supervision runtime has been finalized.
+    supervision runtime has been finalized. A locality doesn't have to call
+    :hpx:func:`finalize() <hpx::supervision::finalize>` for the application
+    to shut down: its failure detection and heartbeat loops end on their own
+    as soon as the locality learns that the application is shutting down
+    (with ``hpx::finalize()`` on the root locality, or when it disconnects,
+    also if another locality removes it with ``hpx::force_disconnect()``),
+    which matters for connecting localities that can't know when the
+    application ends. The dispatcher of such a locality is reset when its
+    runtime shuts down, without publishing ``event::completed``, so that a
+    runtime started later in the same process can call
+    :hpx:func:`init() <hpx::supervision::init>` again. Its registry ends with
+    the runtime, so its name is unregistered then, as by
+    :hpx:func:`finalize() <hpx::supervision::finalize>`.
 
 .. cpp:function:: bool hpx::supervision::is_initialized() noexcept
 
     Returns whether the runtime is currently ``active``. Never blocks; safe
     to call from any thread, including while :hpx:func:`init() <hpx::supervision::init>`/:hpx:func:`finalize() <hpx::supervision::finalize>` is in
     flight.
+
+.. _supervision_dispatch_root_locality:
+
+Losing the root locality
+------------------------
+
+Without locality 0, and AGAS there, no other locality can do anything useful
+anymore, but nothing in the runtime tells it that locality 0 is gone, and its
+shutdown would only wait for locality 0. A locality other than locality 0
+that has joined locality 0 under supervision (:hpx:func:`init() <hpx::supervision::init>` with discovery
+reaching locality 0, or an explicit :hpx:func:`registry::join() <hpx::supervision::registry::join>`) therefore
+watches it with its failure detection, as every other peer, and reacts once
+it fences it: by calling the handler the application has set, or, without
+one, by ending the process.
+
+.. cpp:var:: constexpr int hpx::supervision::root_locality_failed_exit_code = 69
+
+    The exit code of a process ended by the default handler. 69 is
+    ``EX_UNAVAILABLE`` of the BSD ``sysexits.h`` ("a service is
+    unavailable"), distinct from the codes an HPX application ends with
+    otherwise.
+
+.. cpp:type:: hpx::supervision::root_locality_failed_handler_type = hpx::function<void(hpx::supervision::lifecycle_state const&)>
+
+    The type of the handler. It is called with the lifecycle state this
+    locality recorded for locality 0: ``actor`` is locality 0,
+    ``last_event`` is ``event::failed``, and ``epoch`` is the epoch of
+    locality 0 that was found to have failed.
+
+.. cpp:function:: hpx::supervision::root_locality_failed_handler_type hpx::supervision::set_root_locality_failed_handler(hpx::supervision::root_locality_failed_handler_type f)
+
+    Sets the handler that is called once supervision on this locality finds
+    locality 0 failed, and returns the one set before (empty if none was
+    set). An empty function restores the default handler. Like
+    :hpx:func:`hpx::set_parcel_write_handler`, it may be called at any time,
+    also before the runtime is started or before :hpx:func:`init() <hpx::supervision::init>`: the handler is
+    looked up only right before it is called, shortly after locality 0 was
+    found failed: the one set then is called. Thread safe.
+
+    - The handler is called at most once in the lifetime of the process, on
+      an HPX thread of its own (on the thread of failure detection if no HPX
+      thread can be created anymore), with no lock of supervision held,
+      after the calls still waiting for a reply from locality 0 were made to
+      fail with ``hpx::error::locality_was_disconnected``. These calls are
+      completed on HPX threads of their own, some possibly only while the
+      handler runs; the handler can wait for them. This covers only the
+      calls the runtime tracks as waiting for locality 0: the future of an
+      ``hpx::async_continue``, or of a call to an object that supports
+      migration made while the caller didn't know the object's current
+      locality, may still wait forever, so the handler must not wait for
+      these. It may use HPX, but
+      nothing that needs locality 0 (AGAS, ``hpx::finalize()``,
+      ``hpx::disconnect()``, calls to locality 0), as that would wait
+      forever.
+    - It is meant to save what the application needs and to end the
+      process, for instance with :hpx:func:`default_root_locality_failed_handler() <hpx::supervision::default_root_locality_failed_handler>`.
+      If it returns, supervision does nothing more: the process keeps
+      running, locality 0 stays fenced and is no longer watched, and ending
+      the process is up to the application. An exception that escapes the
+      handler ends the process like the default handler.
+    - It is never called on locality 0 itself, nor if this locality leaves
+      supervision (:hpx:func:`finalize() <hpx::supervision::finalize>` has started) or its runtime is not running
+      anymore (``hpx::finalize()`` of the application or
+      ``hpx::disconnect()`` of this locality have started) by the time it
+      would be called, also if the failure was found before. A handler that
+      has started is not stopped by these. Whether the handler starts or
+      :hpx:func:`finalize() <hpx::supervision::finalize>` leaves first is
+      decided once, under a lock both take; a failure whose handler didn't
+      start is dropped then, and a failure found once supervision is
+      initialized again is reported anew.
+      A failure that locality 0 reports for itself, as opposed to one this
+      locality found, doesn't call it either.
+
+.. cpp:function:: void hpx::supervision::default_root_locality_failed_handler(hpx::supervision::lifecycle_state const& state)
+
+    The default handler: writes a message to ``std::cerr`` and the HPX log,
+    flushes the standard streams of C and C++, and ends the process with
+    ``std::quick_exit(root_locality_failed_exit_code)`` (``std::_Exit()``
+    where ``std::quick_exit()`` isn't available), without shutting down the
+    runtime, which would only wait for locality 0. Functions registered
+    with ``std::at_quick_exit()`` are called (only by ``std::quick_exit()``,
+    not by the ``std::_Exit()`` fallback), those registered with
+    ``std::atexit()`` or ``hpx::register_shutdown_function()`` aren't, and
+    static objects aren't destroyed. Log messages still queued for the
+    console (locality 0) are lost. Never returns.
 
 .. _supervision_dispatch_peer_discovery:
 
@@ -120,12 +275,57 @@ Peer discovery
     ``registry_client`` itself (see :hpx:func:`registry::get_locality() <hpx::supervision::registry::get_locality>`), since
     exactly one registry exists per locality.
 
+.. cpp:enum-class:: hpx::supervision::discovery_mode
+
+    The selections a :hpx:class:`discovery_policy <hpx::supervision::discovery_policy>` can make: ``all``, ``none``,
+    ``only``.
+
+.. cpp:class:: hpx::supervision::discovery_policy
+
+    Selects the localities a discovery pass (:hpx:func:`discover_peers() <hpx::supervision::discover_peers>`,
+    :hpx:func:`discover_and_join() <hpx::supervision::discover_and_join>`, :hpx:func:`init() <hpx::supervision::init>`) looks at. Whatever the
+    selection, a pass never looks at its own locality, and skips the
+    localities known to be lost: those whose local supervision state latched
+    ``event::failed`` and whose registry name is not registered.
+
+    .. cpp:function:: static discovery_policy all()
+
+        Every remote locality (the default).
+
+    .. cpp:function:: static discovery_policy none()
+
+        No locality at all.
+
+    .. cpp:function:: static discovery_policy only(std::vector<hpx::id_type> localities)
+
+        Only the given localities; this locality and duplicates are ignored,
+        and so is the order.
+
+    .. cpp:function:: discovery_mode mode() const noexcept
+    .. cpp:function:: std::vector<hpx::id_type> const& localities() const noexcept
+
+        The selection, and the localities given to ``only()``.
+
+    .. cpp:function:: std::vector<hpx::id_type> candidates() const
+
+        The localities a pass following this policy looks at right now,
+        without this locality, duplicates, and the localities known to be
+        gone, in ascending order of their locality ids.
+
+.. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::discover_peers(hpx::supervision::discovery_policy const& policy, hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 .. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::discover_peers(hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 
-    Performs a one-time discovery pull: concurrently resolves the pinned
-    registry name of every remote locality, bounded by a single wait for
-    ``timeout``. Localities that have not yet called :hpx:func:`init() <hpx::supervision::init>` are
-    silently excluded rather than causing a hang or failure.
+    Performs a one-time discovery pull: concurrently resolves the registry
+    name (see :hpx:func:`registry_name() <hpx::supervision::registry_name>`) of every locality ``policy``
+    selects (all remote localities for the second overload), bounded by a
+    single wait for ``timeout``. Localities that have not yet called
+    :hpx:func:`init() <hpx::supervision::init>` are silently excluded rather than causing a hang or failure.
+    Localities whose local supervision state latched ``event::failed`` and
+    whose registry name is not registered, i.e. that this locality knows to
+    be lost, are skipped without being looked up. A locality whose state
+    latched ``event::failed`` while its name is registered (it was fenced
+    while still alive, or initialized again since) is looked up as any
+    other.
 
 .. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::fan_out_join(hpx::supervision::registry const& local_registry, std::vector<hpx::supervision::discovered_peer> const& peers, hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 
@@ -144,15 +344,32 @@ Peer discovery
     it later succeeds; a join that failed has nothing to retract. Either way,
     :hpx:func:`snapshot_peers() <hpx::supervision::registry::snapshot_peers>` never reports a peer this call dropped.
 
+.. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::discover_and_join(hpx::supervision::registry const& local_registry, hpx::supervision::discovery_policy const& policy, hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 .. cpp:function:: std::vector<hpx::supervision::discovered_peer> hpx::supervision::discover_and_join(hpx::supervision::registry const& local_registry, hpx::chrono::steady_duration const& timeout = hpx::supervision::default_discovery_timeout)
 
-    Composes a single discovery-and-join pass: one :hpx:func:`discover_peers() <hpx::supervision::discover_peers>`
-    pull followed by one :hpx:func:`fan_out_join() <hpx::supervision::fan_out_join>` call, then a short poll of
-    ``local_registry.snapshot_peers()`` until every joined peer is visible
-    there. ``timeout`` is a single budget shared by all three steps.
-    Introduces no background thread, timer, or repeated broadcast.
+    Performs a single discovery-and-join pass over the localities ``policy``
+    selects (all remote localities for the second overload): looks up the
+    registry name of each of them and joins it to ``local_registry`` as soon
+    as its own name resolved, without waiting for the names of the others,
+    so one slow or dead locality doesn't delay the joins of the others
+    (whose lifecycle events are mirrored from then on). It does delay this
+    call, and so the failure detection and heartbeat loops
+    :hpx:func:`init() <hpx::supervision::init>` starts after its discovery
+    pass returned. While that pass runs, ``init()`` republishes
+    ``event::started`` at the heartbeat interval instead, so that peers
+    which joined the locality meanwhile don't take the pass for silence and
+    fence it, however long ``timeout`` is. Then polls
+    ``local_registry.snapshot_peers()`` shortly until every joined peer is
+    visible there. ``timeout`` is a single budget for all of that; a
+    locality whose name has not resolved within its first half is given up.
+    Introduces no background thread, timer, or repeated broadcast. Joins
+    that did not complete in time are retracted once they do, as
+    :hpx:func:`fan_out_join() <hpx::supervision::fan_out_join>` does. A
+    lookup that is given up keeps no reference to ``local_registry``, even
+    if it never completes.
 
-    Returns the :hpx:struct:`discovered_peer <hpx::supervision::discovered_peer>` vector produced by :hpx:func:`fan_out_join() <hpx::supervision::fan_out_join>`.
+    Returns a :hpx:struct:`discovered_peer <hpx::supervision::discovered_peer>` for every peer that was joined, in
+    ascending order of their locality ids, with ``join_epoch`` filled in.
     If the visibility poll runs out of time, the peers that did join are
     still returned, even though :hpx:func:`snapshot_peers() <hpx::supervision::registry::snapshot_peers>` may not list them yet.
 
@@ -272,9 +489,18 @@ Registry client
         that changes the state after that check, and is not being mirrored
         yet, ends as if it started right after the removal: it is not
         mirrored, and the peer has to be joined again, see the manual.
+        If the terminal state is ``event::failed`` and the peer doesn't
+        answer the unregistration of the observers either (the peer was
+        lost), the call also unregisters the peer's registry name,
+        fire-and-forget, since the lost peer cannot do that itself anymore.
+        A fenced peer that answers is alive and keeps its name.
 
     .. cpp:function:: hpx::future<bool> register_name()
     .. cpp:function:: bool register_name(hpx::launch::sync_policy, hpx::error_code& ec = hpx::throws)
+
+        Registers this registry under :hpx:func:`registry_name() <hpx::supervision::registry_name>` for the
+        locality hosting its component.
+
     .. cpp:function:: hpx::future<hpx::id_type> unregister_name() const
     .. cpp:function:: hpx::id_type unregister_name(hpx::launch::sync_policy, hpx::error_code& ec = hpx::throws) const
 
@@ -282,12 +508,24 @@ Registry client
 
         Returns the locality hosting this registry's component.
 
+.. cpp:function:: std::string hpx::supervision::registry_name(std::uint32_t locality_id)
+
+    Returns the AGAS symbol name the registry of the locality
+    ``locality_id`` is registered under:
+    ``/0/supervision_dispatch/registry/<locality_id>``. The leading ``/0/``
+    makes AGAS keep all registry names on locality 0 instead of on the
+    locality each registry lives on, so a name stays resolvable, and
+    removable, after its locality was lost.
+
 .. cpp:struct:: hpx::supervision::joined_peer
 
     Returned by :hpx:func:`registry::join() <hpx::supervision::registry::join>`. Holds ``target``, the peer's locality
-    (the value passed to :hpx:func:`join() <hpx::supervision::registry::join>`), and ``join_epoch``, the epoch the peer
-    was joined at. ``join_epoch`` is used by :hpx:func:`registry::leave() <hpx::supervision::registry::leave>` to tell a
-    join apart from a later re-join of the same locality. Note that
+    (the value passed to :hpx:func:`join() <hpx::supervision::registry::join>`), ``join_epoch``, the epoch the peer
+    was joined at, and ``generation``, the registry entry the join holds (see
+    ``peer_snapshot::generation``). ``generation`` is used by
+    :hpx:func:`registry::leave() <hpx::supervision::registry::leave>` to release
+    the join's reference on that very entry: the peer's epoch may have moved on
+    since, while a later re-join of the same locality has a new entry. Note that
     ``joined_peer::join_epoch`` defaults to ``0``, while
     ``discovered_peer::join_epoch`` defaults to :hpx:var:`unjoined_epoch <hpx::supervision::unjoined_epoch>`.
 

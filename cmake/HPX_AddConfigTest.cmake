@@ -4,7 +4,7 @@
 # Copyright (c) 2017 Google
 # Copyright (c) 2017 Taeguk Kwon
 # Copyright (c) 2020 Giannis Gonidelis
-# Copyright (c) 2021-2025 Hartmut Kaiser
+# Copyright (c) 2021-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -454,24 +454,6 @@ function(hpx_check_for_cxx17_std_scan)
 endfunction()
 
 # ##############################################################################
-function(hpx_check_for_cxx17_copy_elision)
-  add_hpx_config_test(
-    HPX_WITH_CXX17_COPY_ELISION
-    SOURCE cmake/tests/cxx17_copy_elision.cpp
-    FILE ${ARGN}
-  )
-endfunction()
-
-# ##############################################################################
-function(hpx_check_for_cxx17_optional_copy_elision)
-  add_hpx_config_test(
-    HPX_WITH_CXX17_OPTIONAL_COPY_ELISION
-    SOURCE cmake/tests/cxx17_optional_copy_elision.cpp
-    FILE ${ARGN}
-  )
-endfunction()
-
-# ##############################################################################
 function(hpx_check_for_cxx20_coroutines)
   if(NOT HPX_WITH_CXX20_COROUTINES)
     unset(HPX_CXX20_COROUTINES_FLAGS)
@@ -549,8 +531,9 @@ endfunction()
 # ##############################################################################
 function(hpx_check_for_cxx20_experimental_simd_packs result flags)
   hpx_check_for_all_configurations(
-    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS "${flags}" SOURCE
-    cmake/tests/cxx20_experimental_simd_packs.cpp FILE
+    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS "${flags}"
+    SOURCE cmake/tests/cxx20_experimental_simd_packs.cpp
+    FILE
   )
   set(${result}
       ${_supported}
@@ -562,8 +545,9 @@ endfunction()
 # (HPX_WITH_CXX20_EXPERIMENTAL_SIMD is the result without the instruction set)
 function(hpx_check_for_cxx20_experimental_simd_arch result flags)
   hpx_check_for_all_configurations(
-    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_ARCH "${flags}" SOURCE
-    cmake/tests/cxx20_experimental_simd.cpp FILE
+    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_ARCH "${flags}"
+    SOURCE cmake/tests/cxx20_experimental_simd.cpp
+    FILE
   )
   set(${result}
       ${_supported}

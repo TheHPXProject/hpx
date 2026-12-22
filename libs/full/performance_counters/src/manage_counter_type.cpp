@@ -1,5 +1,5 @@
 ////////////////////////////////////////////////////////////////////////////////
-//  Copyright (c) 2007-2012 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -36,7 +36,8 @@ namespace hpx::performance_counters {
 
         ~manage_counter_type()
         {
-            hpx::error_code ec;
+            // errors are ignored, don't collect a stack trace for them
+            hpx::error_code ec(throwmode::lightweight);
             uninstall(ec);
         }
 
@@ -73,8 +74,16 @@ namespace hpx::performance_counters {
 
         void uninstall(error_code& ec = throws)
         {
+            // The shutdown function uninstalls the counter type (see
+            // counter_type_shutdown()), the destructor does so again: only the
+            // first of them may remove it. Removing it once more would fail,
+            // or remove a type another runtime has installed since under the
+            // same name.
             if (counter_status::invalid_data != status_)
+            {
+                status_ = counter_status::invalid_data;
                 remove_counter_type(info_, ec);    // ignore errors
+            }
         }
 
     private:

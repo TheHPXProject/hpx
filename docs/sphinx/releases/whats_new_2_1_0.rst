@@ -65,6 +65,12 @@ Breaking changes
   ``hpx::threads::thread_state`` stays in ``coroutines``. Code that included
   ``hpx/coroutines/thread_enums.hpp`` directly for the enumerations has to
   include ``hpx/modules/thread_support.hpp`` instead.
+- ``hpx::optional`` and ``hpx::variant`` are now always ``std::optional`` and
+  ``std::variant``. |hpx| doesn't have its own implementations anymore. The
+  configuration tests ``HPX_WITH_CXX17_COPY_ELISION`` and
+  ``HPX_WITH_CXX17_OPTIONAL_COPY_ELISION`` and the CMake option
+  ``HPX_DATASTRUCTURES_WITH_ADAPT_STD_VARIANT`` were removed. Code that used
+  ``hpx::optional_ns`` or ``hpx::variant_ns`` has to use ``std`` instead.
 - The CMake option ``HPX_COROUTINES_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD``
   is now ``HPX_THREAD_SUPPORT_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD``, and the
   macro it defines is now
@@ -113,7 +119,24 @@ Breaking changes
   unversioned name: remove an earlier installation before installing this
   release into the same location, and rebuild the binaries built against it.
   Defining ``HPX_NO_VERSION_CHECK`` before including any |hpx| header leaves
-  out the reference to the symbol.
+  out the reference to the symbol and Boost's version header, for code that
+  uses |hpx| headers without linking with its libraries.
+- In builds with C++26 reflection (``HPX_WITH_CXX26_REFLECTION``), the names
+  that serialization and actions derive from types and functions are the same
+  for every compiler and platform now, with the exceptions below
+  (``hpx::util::qualified_name_of``, moved to the type_support module):
+  integer types are named by their size, for instance ``std::uint32_t``,
+  template arguments that aren't types are part of the name, and functions
+  are named with their parameter types, for instance
+  ``app::scale(std::int32_t)``, which changes the names of actions made with
+  ``hpx::actions::reflect_action``. Names that still depend on the compiler
+  are those of template arguments that are floating point numbers, class type
+  values, pointers or templates, and those of types without a name of their
+  own, such as closure types. These names differ from those of earlier
+  releases, so archives written by an earlier release can't be read with
+  types that are named automatically. Registering two types under the same
+  serialization name now throws a ``serialization_error``; give one of them
+  another name with ``HPX_SERIALIZATION_REGISTER_CLASS_NAME``.
 - The deprecated Vc backend of the data-parallel algorithms has been removed
   (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
   ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
@@ -173,6 +196,40 @@ Process launch
   back to this application via TCP.
 - The new function ``hpx::string_util::shell_quote`` quotes a string for a POSIX
   shell.
+- The handle of a process started by ``hpx::process::execute`` is now called
+  ``hpx::process::process_handle`` (declared in
+  ``hpx/process_local/process_handle.hpp``), to tell it apart from the client
+  of the process component, ``hpx::components::process::child``. The old name
+  ``hpx::process::child`` is deprecated; it stays the name of the class during
+  the deprecation period (``hpx::process::process_handle`` is an alias of it),
+  so that code that declares it with ``struct`` or ``class`` still compiles. On
+  Windows the member function that returns the handle of the process is now
+  called ``native_handle()``; its old name ``process_handle()`` is deprecated.
+  If a launch fails after the process was started (an initializer threw from
+  its ``on_fork_success``, on Windows ``on_CreateProcess_success``),
+  ``hpx::process::execute`` now ends the process before it throws, instead of
+  leaving it running without a handle.
+- The new member function ``hpx::components::process::child::locality()``
+  returns a future of the id of the locality a child process runs if it was
+  launched as a new locality of the application (by
+  ``hpx::components::process::launch_connecting_locality`` or with the
+  initializer ``hpx::components::process::wait_on_latch``), and of
+  ``hpx::invalid_id`` otherwise. As these wait until the new locality has
+  connected, the future is ready once they have returned the child: the id is
+  ``child.locality().get()``, or ``child.locality(hpx::launch::sync)``. The
+  new locality now sends its id to a promise the launcher registers under the
+  name given in ``HPX_ON_STARTUP_WAIT_ON_LATCH``
+  (``hpx.on_startup.wait_on_latch``), instead of arriving at a latch
+  registered under it. The launching and the launched locality therefore have
+  to use the same version of |hpx|. The name is registered before the process
+  is started, so a launch under a name that another launch holds fails without
+  starting a process, and it is unregistered once the id has arrived.
+- ``hpx::components::process::launch_connecting_locality`` with
+  ``hpx::launch::async`` as its first argument returns the child as soon as the
+  process has started, without waiting for it to connect. Its ``locality()``
+  becomes ready once the new locality has connected, and fails with
+  ``hpx::error::network_error`` if the process ended before, so a caller can
+  bound the wait and end the process if it doesn't connect in time.
 
 Supervision Module
 ==================

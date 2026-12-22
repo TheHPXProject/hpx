@@ -464,9 +464,8 @@ namespace hpx::supervision {
     ///          further callbacks will be invoked for the given observer).
     ///
     /// \note An exception thrown from the callback does not unregister the
-    ///       observer, but it is recorded as the observed target having
-    ///       failed: the target's lifecycle state becomes \c event::failed,
-    ///       with \c ec set from the exception (see \a register_observer()).
+    ///       observer, and it doesn't change the state of the observed
+    ///       target: it is logged (see \a register_observer()).
     /// \note The callback must not block indefinitely; local observers are
     ///       invoked synchronously from within the call that publishes the
     ///       event.
@@ -509,17 +508,19 @@ namespace hpx::supervision {
     ///                 semantics (e.g., 3 attempts over 500 ms before
     ///                 logging failure).
     /// \note           The callback must not throw. An exception thrown from
-    ///                 it does not unregister the observer, but it is
-    ///                 recorded as \a target having failed (see below).
-    /// \note           If \a locality differs from the locality the callback
+    ///                 it does not unregister the observer, and is logged
+    ///                 (see below).
+    /// \note           Events are published on the locality that tracks
+    ///                 \a target, and only redistributed to the observers
+    ///                 through their callbacks, so a failed delivery never
+    ///                 changes the lifecycle state recorded for \a target.
+    ///                 If \a locality differs from the locality the callback
     ///                 lives on, and sending a notification to the callback
-    ///                 fails with \c hpx::error::locality_was_disconnected
-    ///                 (e.g. its locality was killed), the observer is
-    ///                 unregistered. Such a failure does not change the
-    ///                 lifecycle state recorded for \a target. Any other
+    ///                 fails because the callback's locality is lost (see
+    ///                 \c hpx::parcelset::is_locality_lost_error(); e.g. it
+    ///                 was killed), the observer is unregistered. Any other
     ///                 delivery failure, including an exception thrown by
-    ///                 the callback itself, is recorded as \a target having
-    ///                 failed.
+    ///                 the callback itself, is logged.
     /// \note           A failed send is told apart from an exception thrown
     ///                 by the callback by the locality the error was raised
     ///                 on. A callback that rethrows a
@@ -528,6 +529,19 @@ namespace hpx::supervision {
     ///                 \a locality) is therefore taken for a failed send, and
     ///                 the observer is unregistered although it is still
     ///                 reachable.
+    /// \note           If \a target already has a lifecycle state, the
+    ///                 callback is invoked with it (see \a query_state()).
+    ///                 Registration does not wait for that: the callback may
+    ///                 be invoked after the returned future became ready.
+    ///                 It is invoked with the current state before it is
+    ///                 invoked for any event published later: when invoked
+    ///                 with the current state, it must not publish an event
+    ///                 for \a target with \a publish_event(), which would
+    ///                 wait for this invocation to return (use
+    ///                 \a publish_event_no_notify()).
+    /// \note           A locality that is leaving (see
+    ///                 \a hpx::supervision::finalize()) refuses new observers
+    ///                 with \c hpx::error::service_unavailable.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<hpx::id_type> register_observer(
         hpx::id_type const& locality, hpx::id_type const& target,
         lifecycle_callback const& callback,
@@ -598,8 +612,8 @@ namespace hpx::supervision {
     ///                 the publish call (best effort; the callback must
     ///                 not block indefinitely) and must not throw. An
     ///                 exception thrown from it does not unregister the
-    ///                 observer, but it is recorded as \a target having
-    ///                 failed.
+    ///                 observer, and doesn't change the state of \a target:
+    ///                 it is logged.
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type register_observer(
         hpx::id_type const& target, lifecycle_callback const& callback,
         std::optional<std::uint64_t> epoch_filter = std::nullopt,
