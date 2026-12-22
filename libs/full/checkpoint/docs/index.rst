@@ -1,5 +1,5 @@
 ..
-    Copyright (c) 2019-2020 The STE||AR-Group
+    Copyright (c) 2019-2026 The STE||AR-Group
 
     SPDX-License-Identifier: BSL-1.0
     Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -154,3 +154,101 @@ This technique is demonstrated below:
    :language: c++
    :start-after: //[shared_ptr_example
    :end-before: //]
+
+Components on other localities
+------------------------------
+
+A client can be passed to ``save_checkpoint`` on any locality. The state of
+its component is taken on the locality where the component lives, as
+``hpx::get_ptr`` can resolve it only there, and sent back if that is another
+locality. This needs the component to be default constructible and
+serializable. ``restore_checkpoint`` creates the component on the locality it
+is called on. If the state of a client's component can't be taken,
+``save_checkpoint`` fails.
+
+To write the checkpoint of a component where it lives, without its bytes
+traveling, use ``hpx::util::save_checkpoint_to_file``. It takes the checkpoint
+on the component's locality and writes it to a file there.
+``hpx::util::restore_checkpoint_from_file`` reads such a file on a given
+locality and creates the component there::
+
+    // written on the locality where the component of c lives
+    hpx::util::save_checkpoint_to_file(c, "data.ckp").get();
+
+    // read on the locality `where`, the component is created there
+    data_client d =
+        hpx::util::restore_checkpoint_from_file<data_client>(where, "data.ckp")
+            .get();
+
+A path that isn't absolute is relative to the working directory of the
+locality that writes or reads the file. A file that can't be written or read
+is reported as ``hpx::error::filesystem_error``. The file is written with
+``operator<<`` of ``checkpoint``, so ``operator>>`` reads it as well.
+
+Customizing what is saved for a component
+-----------------------------------------
+
+What ``save_checkpoint`` writes for a client and how ``restore_checkpoint``
+creates the component again are customization points:
+``hpx::util::save_component_state(client)`` returns a future of what is
+written, by default a ``shared_ptr`` to the component (see above), and
+``hpx::util::restore_component_state(std::type_identity<Client>, state,
+where)`` creates the component on the given locality from it and returns a
+client of it. A component customizes both together, as ``tag_invoke``
+overloads for its client type::
+
+    struct my_client
+      : hpx::components::client_base<my_client, my_server>
+    {
+        // ...
+
+    private:
+        // what is saved, wherever save_checkpoint is called
+        friend hpx::future<my_state> tag_invoke(
+            hpx::util::save_component_state_t, my_client const& c);
+
+        // creates the component on `where` from what was saved
+        friend my_client tag_invoke(hpx::util::restore_component_state_t,
+            std::type_identity<my_client>, my_state&& state,
+            hpx::id_type const& where);
+    };
+
+``save_component_state`` has to return the same wherever it is called, so
+that the checkpoint is the same. ``save_checkpoint_to_file`` and
+``restore_checkpoint_from_file`` use the customization as well.
+
+Checkpointing a component storage
+---------------------------------
+
+A ``hpx::components::component_storage`` holds components that were moved
+into it with ``hpx::components::migrate_to_storage``. It customizes the above:
+its checkpoint is taken on its locality, and holds the components it stores
+and the living components they refer to (those go on living). Only
+migratable components with a serialization function are saved.
+
+Restoring creates a new storage that holds the saved components, none of them
+with an id yet. ``bind_restored`` gives each of them a new id and replaces the
+ids in their data, so they refer to each other as the saved ones did. It
+returns the new ids, keyed by the ids the components had when they were
+saved. Anything else the components refer to has to be given its id in this
+run, except the console. The components can then be created again with
+``hpx::components::migrate_from_storage``. A checkpoint can be restored by
+another run of the application as well.
+
+The example below saves a storage on another locality to a file there:
+
+.. literalinclude:: ../../../../../components/component_storage/examples/checkpoint_storage.cpp
+   :language: c++
+   :start-after: //[checkpoint_storage_save
+   :end-before: //]
+
+and restores it from that file:
+
+.. literalinclude:: ../../../../../components/component_storage/examples/checkpoint_storage.cpp
+   :language: c++
+   :start-after: //[checkpoint_storage_restore
+   :end-before: //]
+
+Several storages whose components refer to each other are restored together
+with the free function ``hpx::components::bind_restored(storages,
+translations)``.

@@ -59,6 +59,9 @@ component to a file on the locality where the component lives, and
 ``hpx::util::restore_checkpoint_from_file`` restores it from a file on a given
 locality, which creates the component there: the checkpoint's bytes don't
 travel between the localities.
+The checkpoint documentation describes all of this, and the example
+``checkpoint_storage`` saves a storage to a file on another locality and
+restores it.
 
 Breaking changes
 ================
