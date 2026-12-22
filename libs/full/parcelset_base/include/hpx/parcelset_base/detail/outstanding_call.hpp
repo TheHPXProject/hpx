@@ -69,6 +69,7 @@ namespace hpx::parcelset::detail {
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
         friend HPX_EXPORT void abandon_all_outstanding_calls();
+        friend struct outstanding_call_fence;
 
         // Completes the tracked calls pred selects, see
         // abandon_outstanding_calls()
@@ -109,6 +110,10 @@ namespace hpx::parcelset::detail {
 
         // the object the call goes to (see track_object), if any
         naming::gid_type object_;
+        // A locality-bound call records the peer's supervision epoch. A call
+        // to a migratable object records when it joined its list, because
+        // its destination isn't known until the object is resolved.
+        std::uint64_t registration_epoch_ = 0;
         std::uint32_t locality_id_ = 0;
         bool tracked_ = false;
         bool linked_ = false;
