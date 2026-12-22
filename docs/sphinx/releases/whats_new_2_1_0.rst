@@ -101,8 +101,9 @@ Breaking changes
   (:hpx-issue:`8892`). A locality that asks for an id (``hpx.locality``, for
   instance from ``--hpx:node``) gets it only if no locality had it before,
   a new one otherwise, as it did already if the id was in use. A locality
-  that connects again therefore gets a new id; give it a name
-  (``hpx.locality_name``) to find it again with ``hpx::find_locality``. State
+  that connects again therefore gets a new id; give it an explicit name
+  (``hpx.locality_name``, see :hpx-issue:`8859`) to find it again with
+  ``hpx::find_locality(name)``. State
   that is kept per locality id and released asynchronously, such as the
   record of a lost locality or an explicit locality name, can't be taken for
   the state of a later locality this way.
