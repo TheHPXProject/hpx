@@ -20,6 +20,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -142,8 +143,15 @@ static_assert(!update_kernel<par_policy, int>);
 // all other backends have fast pack operations
 inline constexpr bool takes_kernel = true;
 
+// integers only in packs of at least 4 lanes (int64_t takes 2 lanes with
+// SSE2 and NEON)
+inline constexpr bool int64_kernel =
+    hpx::parallel::traits::vector_pack_size_v<
+        hpx::parallel::traits::vector_pack_type_t<std::int64_t, 0>> >= 4;
+
 static_assert(kernel<seq_policy, int>);
-static_assert(kernel<par_policy, std::int64_t>);
+static_assert(kernel<par_policy, std::int64_t> == int64_kernel);
+static_assert(kernel<simd_policy, std::int64_t> == int64_kernel);
 static_assert(kernel<par_unseq_policy, std::uint8_t>);
 static_assert(kernel<seq_policy, int, std::plus<int>>);
 static_assert(kernel<seq_policy, int, std::bit_xor<>>);
@@ -155,6 +163,18 @@ static_assert(kernel<seq_policy, int, my_add>);
 static_assert(update_kernel<par_policy, int, wrapped<std::plus<>>>);
 static_assert(update_kernel<par_policy, int, my_add>);
 
+// HPX's wrappers (a task size, a run time) show the operation they wrap
+static_assert(kernel<seq_policy, int, decltype(hpx::nano_task(std::plus<>{}))>);
+static_assert(
+    update_kernel<par_policy, int, decltype(hpx::nano_task(std::plus<>{}))>);
+
+// conversions marked with hpx::simd_safe are called with packs by the other
+// policies too
+static_assert(detail::datapar_scan_conversion<par_policy,
+                  std::vector<int>::iterator, std::vector<int>::iterator, int,
+                  std::plus<>, decltype(hpx::simd_safe(twice{}))>() ==
+    detail::datapar_scan_conversion_kind::packs);
+
 // conversions with integer results with the other policies too, called with
 // each element (never with packs), from ranges of other types as well
 static_assert(kernel<seq_policy, int, std::plus<>, twice>);
@@ -163,12 +183,14 @@ static_assert(
     detail::datapar_scan_conversion<par_policy, std::vector<int>::iterator,
         std::vector<int>::iterator, int, std::plus<>, twice>() ==
     detail::datapar_scan_conversion_kind::elements);
-static_assert(detail::datapar_scan_applies<par_policy,
-    std::vector<int>::iterator, std::vector<std::int64_t>::iterator,
-    std::int64_t, std::plus<>, widen>());
-static_assert(detail::datapar_scan_applies<seq_policy,
-    std::deque<int>::iterator, std::vector<std::int64_t>::iterator,
-    std::int64_t, std::plus<>, widen>());
+static_assert(
+    detail::datapar_scan_applies<par_policy, std::vector<int>::iterator,
+        std::vector<std::int64_t>::iterator, std::int64_t, std::plus<>,
+        widen>() == int64_kernel);
+static_assert(
+    detail::datapar_scan_applies<seq_policy, std::deque<int>::iterator,
+        std::vector<std::int64_t>::iterator, std::int64_t, std::plus<>,
+        widen>() == int64_kernel);
 
 // step 3 combines each element once: floating point too
 static_assert(update_kernel<par_policy, int>);
@@ -239,17 +261,17 @@ template <typename T>
 std::vector<T> make_values(std::size_t size)
 {
     std::vector<T> v(size);
-    for (std::size_t i = 0; i != size; ++i)
-    {
+    std::generate(v.begin(), v.end(), [i = std::size_t(0)]() mutable {
+        std::size_t const index = i++;
         if constexpr (std::is_unsigned_v<T> || sizeof(T) < sizeof(int))
         {
-            v[i] = static_cast<T>(i * 37 + 11);
+            return static_cast<T>(index * 37 + 11);
         }
         else
         {
-            v[i] = T(static_cast<int>(i % 7) - 3);
+            return T(static_cast<int>(index % 7) - 3);
         }
-    }
+    });
     return v;
 }
 
@@ -271,10 +293,7 @@ void test_scans(ExPolicy&& policy, std::vector<T> const& values,
     T const init = init_value<T>();
 
     std::vector<T> converted(first, last);
-    for (T& x : converted)
-    {
-        x = conv(x);
-    }
+    std::transform(converted.begin(), converted.end(), converted.begin(), conv);
 
     // inclusive_scan with and without init, its range form
     {
@@ -441,6 +460,10 @@ int hpx_main()
     test_type<double>(std::plus<double>{});
     test_type<int>(std::plus<>{}, twice{});
     test_type<double>(std::plus<>{}, twice{});
+
+    // marked conversions with packs, and operations with a task size
+    test_type<int>(std::plus<>{}, hpx::simd_safe(twice{}));
+    test_type<std::int64_t>(hpx::nano_task(std::plus<>{}));
 
     // conversions that take elements only: with each policy for integers,
     // with the vectorpack policies for floating point; and from a range of

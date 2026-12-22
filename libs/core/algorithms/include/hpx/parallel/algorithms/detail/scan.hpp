@@ -181,17 +181,17 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // The dispatch points of the scans. The datapar kernels add overloads to
-    // the _n forms and to sequential_scan_update_n (see datapar/scan.hpp);
-    // the forms of a range go through the _n forms where the size of the
-    // range is known. The parallel scans call the _n forms for step 1 of a
-    // part (the scan of the part, which returns its carry) and
-    // sequential_scan_update_n for step 3 (the carry of the parts before it
-    // combined with each element). The dispatch points are templates on the
-    // kind of the policy: the scans on policy_kind_no_unseq_t (they run no
-    // unseq loops, the unsequenced policies share the instantiations of the
-    // others), sequential_scan_update_n on policy_kind_t (the unsequenced
-    // policies keep their unseq loops).
+    // The dispatch points of the scans: other implementations add overloads
+    // to the _n forms and to sequential_scan_update_n; the forms of a range
+    // go through the _n forms where the size of the range is known. The
+    // parallel scans call the _n forms for step 1 of a part (the scan of the
+    // part, which returns its carry) and sequential_scan_update_n for step 3
+    // (the carry of the parts before it combined with each element). The
+    // dispatch points are templates on the kind of the policy: the scans on
+    // policy_kind_no_unseq_t (they run no unseq loops, the unsequenced
+    // policies share the instantiations of the others),
+    // sequential_scan_update_n on policy_kind_t (the unsequenced policies
+    // keep their unseq loops).
 
     // inclusive_scan of count elements: returns init combined with them
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -415,15 +415,7 @@ namespace hpx::parallel::detail {
         static constexpr void invoke_default(
             Iter dest, std::size_t count, T const& val, Op&& op)
         {
-#if defined(HPX_HAVE_DATAPAR)
-            // (the loop's body takes elements, not packs)
-            using loop_policy_type =
-                decltype(hpx::execution::experimental::to_non_simd(
-                    std::declval<ExPolicy>()));
-#else
-            using loop_policy_type = ExPolicy;
-#endif
-            util::const_loop_n<loop_policy_type>(
+            util::const_loop_n<ExPolicy>(
                 dest, count, [&val, &op](Iter it) -> void {
                     *it = HPX_INVOKE(op, val, *it);
                 });

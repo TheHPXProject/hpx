@@ -15,6 +15,7 @@
 #include <hpx/parallel/algorithms/detail/scan.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
+#include <hpx/parallel/util/transform_loop.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -58,6 +59,57 @@ namespace hpx::parallel::detail {
         using V = traits::vector_pack_type_t<T, N>;
         using V1 = traits::vector_pack_type_t<T, 1>;
 
+        // The prefix of the lanes of a pack and their combination. Exclusive:
+        // the inclusive prefix with each lane taken out again where the
+        // operation has an exact inverse, else the prefix of the lanes shifted
+        // up by one (one shift more, and the combination needs the last lane
+        // again). (Functions, not lambdas called in place: the compiler may
+        // leave those out of line in a large translation unit, a call per
+        // pack.)
+        static constexpr bool from_inclusive =
+            Inclusive || !std::is_void_v<Inverse>;
+
+        template <typename Op>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static V prefix(
+            V const& v, Op& op, T const& identity)
+        {
+            if constexpr (from_inclusive)
+            {
+                return traits::vector_pack_inclusive_scan(v, op, identity);
+            }
+            else
+            {
+                return traits::vector_pack_exclusive_scan(v, op, identity);
+            }
+        }
+
+        HPX_HOST_DEVICE HPX_FORCEINLINE static V lanes(V const& q, V const& v)
+        {
+            if constexpr (Inclusive || !from_inclusive)
+            {
+                return q;
+            }
+            else
+            {
+                return V(HPX_INVOKE(Inverse{}, q, v));
+            }
+        }
+
+        template <typename Op>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static V combination(
+            V const& q, V const& v, Op& op)
+        {
+            if constexpr (from_inclusive)
+            {
+                return traits::vector_pack_broadcast_last(q);
+            }
+            else
+            {
+                return traits::vector_pack_broadcast_last(
+                    V(HPX_INVOKE(op, q, v)));
+            }
+        }
+
         template <typename InIter, typename OutIter, typename Op, typename Conv>
         HPX_HOST_DEVICE HPX_FORCEINLINE static T call_elements(InIter first,
             std::size_t count, OutIter dest, T init, Op& op, Conv& conv,
@@ -69,13 +121,13 @@ namespace hpx::parallel::detail {
             while (count != 0)
             {
                 std::size_t const n = (std::min) (count, block_size);
-                OutIter out = dest;
-                for (std::size_t i = 0; i != n; ++i)
-                {
-                    *out = HPX_INVOKE(conv, *first);
-                    ++first;
-                    ++out;
-                }
+                // (a policy without packs: conv takes elements)
+                first =
+                    util::transform_loop_n<hpx::execution::sequenced_policy>(
+                        first, n, dest,
+                        [&conv](
+                            InIter const& it) { return HPX_INVOKE(conv, *it); })
+                        .first;
                 init = datapar_scan_n<Inclusive, T, N, Inverse>::call(
                     dest, n, dest, init, op, hpx::identity_v, identity);
                 std::advance(dest, n);
@@ -85,7 +137,9 @@ namespace hpx::parallel::detail {
         }
 
         template <typename InIter, typename OutIter, typename Op, typename Conv>
-        HPX_HOST_DEVICE HPX_FORCEINLINE static T call_packs(InIter first,
+        // (flattened: the pack operations of the backend are inlined into
+        // the loop, see HPX_FLATTEN)
+        HPX_HOST_DEVICE HPX_FLATTEN static T call_packs(InIter first,
             std::size_t count, OutIter dest, T init, Op& op, Conv& conv,
             T const& identity)
         {
@@ -101,47 +155,9 @@ namespace hpx::parallel::detail {
                             V(traits::vector_pack_load<V, T>::unaligned(
                                 first))));
 
-                        // the prefix of the lanes and their combination.
-                        // Exclusive: the inclusive prefix with each lane
-                        // taken out again where the operation has an exact
-                        // inverse, else the prefix of the lanes shifted up
-                        // by one (one shift more, and the combination needs
-                        // the last lane again).
-                        constexpr bool from_inclusive =
-                            Inclusive || !std::is_void_v<Inverse>;
-                        V const q = [&] {
-                            if constexpr (from_inclusive)
-                            {
-                                return traits::vector_pack_inclusive_scan(
-                                    v, op, identity);
-                            }
-                            else
-                            {
-                                return traits::vector_pack_exclusive_scan(
-                                    v, op, identity);
-                            }
-                        }();
-                        V const p = [&] {
-                            if constexpr (Inclusive || !from_inclusive)
-                            {
-                                return q;
-                            }
-                            else
-                            {
-                                return V(HPX_INVOKE(Inverse{}, q, v));
-                            }
-                        }();
-                        V const total = [&] {
-                            if constexpr (from_inclusive)
-                            {
-                                return traits::vector_pack_broadcast_last(q);
-                            }
-                            else
-                            {
-                                return traits::vector_pack_broadcast_last(
-                                    V(HPX_INVOKE(op, q, v)));
-                            }
-                        }();
+                        V const q = prefix(v, op, identity);
+                        V const p = lanes(q, v);
+                        V const total = combination(q, v, op);
 
                         // (the stores take the pack by reference)
                         V result(HPX_INVOKE(op, carry, p));
@@ -221,9 +237,9 @@ namespace hpx::parallel::detail {
     //    (datapar_policy_takes_kernel_v): only for integers (their operations
     //    give the same bits in any order: they wrap modulo 2^n), so the
     //    result can't differ from the scalar loop's. The identity conversion
-    //    gets packs, as above; any other conversion that returns T is called
-    //    with each element, as in the scalar loop (user code is never called
-    //    with packs).
+    //    and conversions marked with hpx::simd_safe (which promises that they
+    //    may be called with packs) get packs, as above; any other conversion
+    //    that returns T is called with each element, as in the scalar loop.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename OutIter, typename T, typename Op, typename Conv>
     constexpr datapar_scan_conversion_kind datapar_scan_conversion() noexcept
@@ -258,15 +274,26 @@ namespace hpx::parallel::detail {
                         hpx::execution::policy_traits<policy_type>::num_lanes>;
                     using V1 = traits::vector_pack_type_t<T, 1>;
 
-                    if constexpr (datapar_identity_v<Conv>)
+                    // integers in packs of fewer than 4 lanes stay with the
+                    // scalar loop: the carry adds one pack per step, which
+                    // takes 2 elements no faster than the scalar adds (x86)
+                    // or slower (Arm, whose vector adds take 2 cycles)
+                    if constexpr (std::is_integral_v<T> &&
+                        traits::vector_pack_size_v<V> < 4)
+                    {
+                        return datapar_scan_conversion_kind::none;
+                    }
+                    else if constexpr (datapar_identity_v<Conv>)
                     {
                         if constexpr (loads_packs)
                         {
                             return datapar_scan_conversion_kind::packs;
                         }
                     }
-                    else if constexpr (is_vectorpack && loads_packs &&
-                        std::is_invocable_r_v<V, Conv&, V> &&
+                    else if constexpr ((is_vectorpack ||
+                                           hpx::traits::is_simd_safe_v<Conv,
+                                               in_type>) &&
+                        loads_packs && std::is_invocable_r_v<V, Conv&, V> &&
                         std::is_invocable_r_v<V1, Conv&, V1>)
                     {
                         return datapar_scan_conversion_kind::packs;
@@ -379,8 +406,9 @@ namespace hpx::parallel::detail {
         using V = traits::vector_pack_type_t<T, N>;
         using V1 = traits::vector_pack_type_t<T, 1>;
 
+        // (flattened, as datapar_scan_n::call_packs)
         template <typename Iter, typename Op>
-        HPX_HOST_DEVICE HPX_FORCEINLINE static void call(
+        HPX_HOST_DEVICE HPX_FLATTEN static void call(
             Iter dest, std::size_t count, T const& val, Op& op)
         {
             constexpr std::size_t size = traits::vector_pack_size_v<V>;
@@ -440,19 +468,31 @@ namespace hpx::parallel::detail {
         return false;
     }
 
+    // The vectorpack policies run the default implementation without packs
+    // where the kernel doesn't apply (its loop's body takes elements).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename T,
         typename Op>
-        requires(datapar_scan_update_applies<ExPolicy, Iter, T, Op>())
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_scan_update_applies<ExPolicy, Iter, T, Op>())
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_scan_update_n_t<ExPolicy>, Iter dest, std::size_t count,
-        T const& val, Op&&)
+        T const& val, Op&& op)
     {
-        using operation = datapar_scan_operation<std::decay_t<Op>, T>;
-        constexpr std::size_t num_lanes = hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
+        if constexpr (datapar_scan_update_applies<ExPolicy, Iter, T, Op>())
+        {
+            using operation = datapar_scan_operation<std::decay_t<Op>, T>;
+            constexpr std::size_t num_lanes = hpx::execution::policy_traits<
+                datapar_kernel_policy_t<ExPolicy>>::num_lanes;
 
-        typename operation::pack_operation pack_op{};
-        datapar_scan_update_n<T, num_lanes>::call(dest, count, val, pack_op);
+            typename operation::pack_operation pack_op{};
+            datapar_scan_update_n<T, num_lanes>::call(
+                dest, count, val, pack_op);
+        }
+        else
+        {
+            sequential_scan_update_n<decltype(ExPolicy::to_non_simd())>(
+                dest, count, val, HPX_FORWARD(Op, op));
+        }
     }
 }    // namespace hpx::parallel::detail
 
