@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/async_base.hpp>
+#include <hpx/modules/checkpoint.hpp>
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -16,6 +17,7 @@
 
 #include <cstddef>
 #include <map>
+#include <type_traits>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -67,6 +69,31 @@ namespace hpx { namespace components {
         // restored again.
         hpx::future<server::restored_ids> bind_restored(
             server::restored_ids translations = {}) const;
+
+        // What hpx::util::save_checkpoint saves for this storage, taken on
+        // its locality, see server::component_storage::take_checkpoint.
+        hpx::future<server::storage_checkpoint> take_checkpoint() const;
+
+    private:
+        // hpx::util::save_checkpoint and restore_checkpoint use these. A
+        // storage is saved from any locality: the checkpoint holds what
+        // take_checkpoint returns, the same wherever it was called. It is
+        // restored on the given locality, its components get ids with
+        // bind_restored.
+        friend hpx::future<server::storage_checkpoint> tag_invoke(
+            hpx::util::save_component_state_t, component_storage const& storage)
+        {
+            return storage.take_checkpoint();
+        }
+
+        friend component_storage tag_invoke(
+            hpx::util::restore_component_state_t,
+            std::type_identity<component_storage>,
+            server::storage_checkpoint&& restored, hpx::id_type const& where)
+        {
+            return hpx::new_<server::component_storage>(
+                where, HPX_MOVE(restored));
+        }
     };
 
     // The same for several storages restored together: components may refer

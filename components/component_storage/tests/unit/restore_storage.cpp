@@ -293,10 +293,9 @@ void test_restore(hpx::id_type const& here, hpx::id_type const& there)
 // Components of several storages refer to each other
 void test_restore_together(hpx::id_type const& here, hpx::id_type const& there)
 {
-    // A storage can be saved only on its locality (for now), the components
-    // are on both.
+    // The storages and the components are on both localities
     component_storage const first = hpx::new_<component_storage>(here);
-    component_storage const second = hpx::new_<component_storage>(here);
+    component_storage const second = hpx::new_<component_storage>(there);
 
     hpx::id_type const a = make_node(here, "a");
     hpx::id_type const b = make_node(there, "b");
@@ -506,6 +505,54 @@ void test_discarded_copy(hpx::id_type const& here, hpx::id_type const& there)
     refer(b, {});
 }
 
+// Saves the given storage on this locality
+hpx::util::checkpoint save_here(component_storage const& storage)
+{
+    return hpx::util::save_checkpoint(hpx::launch::sync, storage);
+}
+HPX_PLAIN_ACTION(save_here, save_here_action)
+
+// A storage on another locality is saved from here: the checkpoint is the
+// same as one saved where the storage is, and it can be restored here.
+void test_remote(hpx::id_type const& here, hpx::id_type const& there)
+{
+    component_storage const storage = hpx::new_<component_storage>(there);
+
+    hpx::id_type const a = make_node(there, "a");
+    hpx::id_type const b = make_node(here, "b");
+    refer(a, {b, there});
+    refer(b, {a});
+    store(a, storage);
+    store(b, storage);
+
+    hpx::util::checkpoint const saved =
+        hpx::util::save_checkpoint(hpx::launch::sync, storage);
+    HPX_TEST(saved == save_here_action()(there, storage));
+
+    component_storage const restored = restore(saved);
+    restored_ids translations;
+    if (here != there)
+    {
+        translations.emplace(stripped(there), there);
+    }
+    restored_ids const ids = restored.bind_restored(translations).get();
+    HPX_TEST_EQ(ids.size(), std::size_t(2));
+    hpx::id_type const ra = restored_of(ids, a);
+    hpx::id_type const rb = restored_of(ids, b);
+    recreate(ra);
+    recreate(rb);
+    check_refs(ra, {rb, there});
+    check_refs(rb, {ra});
+    HPX_TEST_EQ(name_action()(ra), std::string("a"));
+
+    refer(ra, {});
+    refer(rb, {});
+    recreate(a);
+    refer(a, {});
+    recreate(b);
+    refer(b, {});
+}
+
 int main()
 {
     hpx::id_type const here = hpx::find_here();
@@ -515,6 +562,7 @@ int main()
         test_restore_together(here, there);
         test_translations(here, there);
         test_discarded_copy(here, there);
+        test_remote(here, there);
     }
     test_refused(here);
     return hpx::util::report_errors();

@@ -59,3 +59,6 @@ HPX_REGISTER_ACTION(
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::bind_restored_action,
     component_storage_bind_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::take_checkpoint_action,
+    component_storage_take_checkpoint_action)

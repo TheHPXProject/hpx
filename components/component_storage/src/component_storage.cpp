@@ -114,6 +114,13 @@ namespace hpx { namespace components {
         return size().get();
     }
 
+    hpx::future<server::storage_checkpoint> component_storage::take_checkpoint()
+        const
+    {
+        using action_type = server::component_storage::take_checkpoint_action;
+        return hpx::async<action_type>(this->get_id());
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<server::restored_ids> component_storage::bind_restored(
         server::restored_ids translations) const

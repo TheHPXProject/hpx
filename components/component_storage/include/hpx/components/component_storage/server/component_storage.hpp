@@ -296,43 +296,31 @@ namespace hpx::components::server {
         // change them meanwhile.
         storage_checkpoint take_checkpoint() const;
 
-        // A checkpoint and a migration save different things. For
-        // hpx::util::save_checkpoint (which has to run on the locality of this
-        // storage) and hpx::util::restore_checkpoint, it is what
-        // take_checkpoint returns: no credits, but also the components the
-        // stored ones refer to. A restored storage holds the saved components
-        // without ids, see bind_restored. For a migration, it is everything
-        // this storage holds, as it is, with the credits.
+        // This is what a migration saves: everything this storage holds, as
+        // it is, with the credits. A checkpoint saves what take_checkpoint
+        // returns instead (no credits, but also the components the stored ones
+        // refer to): hpx::util::save_checkpoint and restore_checkpoint do so
+        // for the client (see its tag_invoke overloads). Saving the server
+        // itself into a checkpoint would save the credits, it is refused.
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            bool const checkpoint =
-                ar.template try_get_extra_data<util::checkpointing_tag>() !=
-                nullptr;
+            if (ar.template try_get_extra_data<util::checkpointing_tag>() !=
+                nullptr)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::serialize",
+                    "a component_storage is saved to a checkpoint through its "
+                    "client, not as a server object");
+            }
             if constexpr (std::is_same_v<Archive,
                               serialization::output_archive>)
             {
-                if (checkpoint)
-                {
-                    ar << take_checkpoint();
-                }
-                else
-                {
-                    save_migrated(ar);
-                }
+                save_migrated(ar);
             }
             else
             {
-                if (checkpoint)
-                {
-                    storage_checkpoint restored;
-                    ar >> restored;
-                    set_restored(HPX_MOVE(restored));
-                }
-                else
-                {
-                    load_migrated(ar);
-                }
+                load_migrated(ar);
             }
         }
 
@@ -389,6 +377,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, allocate_restored)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, untranslated)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, bind_restored)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, take_checkpoint)
 
     private:
         struct entry
@@ -494,3 +483,6 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::bind_restored_action,
     component_storage_bind_restored_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::take_checkpoint_action,
+    component_storage_take_checkpoint_action)
