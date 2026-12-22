@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/actions.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
