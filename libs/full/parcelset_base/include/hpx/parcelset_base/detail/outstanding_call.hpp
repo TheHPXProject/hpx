@@ -162,8 +162,8 @@ namespace hpx::parcelset::detail {
     // The same, for a locality that failure detection has fenced in the
     // given epoch of its lifecycle. A loss of an epoch that a later one has
     // superseded already (locality_rejoined was called with a later epoch)
-    // is ignored: nothing is recorded, no handler is invoked, and no call is
-    // abandoned, the locality runs in the later epoch. The fence checks that
+    // can still complete calls bound to the fenced epoch. The current peer
+    // stays live and its loss handlers are skipped. The fence checks that
     // its epoch is the current one before, but the locality may join again
     // before the loss is recorded here; the order in which the two arrive
     // doesn't matter this way. Returns whether the loss was recorded.
