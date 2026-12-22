@@ -231,6 +231,13 @@ Process launch
   ``hpx::error::network_error`` if the process ended before, so a caller can
   bound the wait and end the process if it doesn't connect in time.
 
+AGAS
+====
+
+- ``hpx::agas::find_symbols`` returns the names held by the remaining
+  localities while a locality is being lost, instead of failing with
+  ``hpx::error::locality_was_disconnected`` (:hpx-pr:`8883`).
+
 Supervision Module
 ==================
 
