@@ -232,6 +232,17 @@ namespace hpx::supervision {
     ///       server-side fence in invoke_fenced_action(), giving callers a
     ///       single exception type to handle regardless of which side detected
     ///       the fence), and the wrapped action is not invoked.
+    ///
+    /// \note The locality the caller checks is the one \p target's id names.
+    ///       The id of a component that can migrate doesn't say where it
+    ///       lives, though: it names the locality that created it, or the
+    ///       one given as home in hpx::named_target. So for such a target
+    ///       the caller's check is left out, and only the authoritative
+    ///       check on the locality hpx::colocated resolves it to is made.
+    ///       If that locality is lost, nothing fences the call: the returned
+    ///       future gets another error once the loss is noticed, or may not
+    ///       become ready at all. Wait for it with a timeout, for instance
+    ///       with hpx::wait_or_handle_timeout.
     template <typename Action, typename... Ts>
     decltype(auto) dispatch_work(
         hpx::id_type const& target, std::uint64_t const epoch, Ts&&... ts)
@@ -240,9 +251,15 @@ namespace hpx::supervision {
         // the caller's local view already shows the target fenced. This does
         // NOT by itself close the race -- the authoritative re-check happens
         // later, inside invoke_fenced_action on the target's own locality.
-        dispatch_outcome const outcome = hpx::supervision::check_admission(
-            naming::get_locality_from_id(target), epoch);
-        if (outcome == dispatch_outcome::rejected_fenced)
+        //
+        // The locality checked is the one target's id names. The id of a
+        // component that can migrate names the locality managing it, though,
+        // not the one it lives on, so for such a target there is nothing to
+        // check here.
+        if (!naming::detail::is_migratable(target.get_gid()) &&
+            hpx::supervision::check_admission(
+                naming::get_locality_from_id(target), epoch) ==
+                dispatch_outcome::rejected_fenced)
         {
             // Same error code/message shape as the server-side fence, so
             // callers get one exception type to handle regardless of which side

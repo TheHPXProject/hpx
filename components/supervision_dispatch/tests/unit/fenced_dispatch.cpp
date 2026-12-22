@@ -42,6 +42,31 @@ void reset_invocation_count()
 }
 HPX_PLAIN_ACTION(reset_invocation_count, reset_invocation_count_action);
 
+// Fixture: a component that can migrate. Its id names the locality that
+// manages it (see hpx::named_target), not necessarily the one it lives on.
+struct migratable_counter
+  : hpx::components::migration_support<
+        hpx::components::component_base<migratable_counter>>
+{
+    // counts its own invocations, and returns the new count
+    int count()
+    {
+        return count_.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    HPX_DEFINE_COMPONENT_ACTION(migratable_counter, count)
+
+private:
+    std::atomic<int> count_{0};
+};
+
+using migratable_counter_component =
+    hpx::components::component<migratable_counter>;
+HPX_REGISTER_COMPONENT(migratable_counter_component, migratable_counter)
+
+using migratable_counter_count_action = migratable_counter::count_action;
+HPX_REGISTER_ACTION_AND_FENCED_DECLARATION(migratable_counter_count_action)
+HPX_REGISTER_ACTION_AND_FENCED(migratable_counter_count_action)
+
 // ============================================================================
 // Test Cases: Fenced Dispatch
 // ============================================================================
@@ -279,6 +304,85 @@ void test_fenced_error_code_consistent_across_paths(
     hpx::supervision::remove_target(hpx::find_here(), server_side_target);
 }
 
+// A component that can migrate, managed here but living on remote_locality:
+// its id names this locality. This locality has latched a terminal event for
+// itself, which must not fence dispatch to the component, as it doesn't live
+// here.
+void test_dispatch_migratable_not_fenced_by_home(
+    hpx::id_type const& remote_locality)
+{
+    HPX_TEST_NEQ(hpx::find_here(), remote_locality);
+
+    hpx::id_type const counter = hpx::new_<migratable_counter>(
+        hpx::named_target(remote_locality, hpx::find_here()))
+                                     .get();
+    HPX_TEST_EQ(hpx::naming::get_locality_from_id(counter), hpx::find_here());
+    HPX_TEST_EQ(hpx::get_colocation_id(hpx::launch::sync, counter),
+        remote_locality);
+
+    constexpr std::uint64_t epoch = 0;
+    hpx::id_type const home = hpx::find_here();
+    reach_running_at_epoch(home, home, epoch);
+    hpx::supervision::publish_event(hpx::launch::sync, home, home,
+        hpx::supervision::event::completed, epoch);
+    HPX_TEST(hpx::supervision::check_admission(home, epoch) ==
+        hpx::supervision::dispatch_outcome::rejected_fenced);
+
+    // The home locality isn't checked
+    try
+    {
+        HPX_TEST_EQ(
+            hpx::supervision::dispatch_work<migratable_counter_count_action>(
+                counter, epoch)
+                .get(),
+            1);
+    }
+    catch (hpx::exception const& e)
+    {
+        HPX_TEST_MSG(false, hpx::get_error_what(e).c_str());
+    }
+
+    hpx::supervision::remove_target(hpx::launch::sync, home, home);
+}
+
+// A component that can migrate, managed here but living on remote_locality,
+// whose locality has latched a terminal event: dispatch is fenced by the
+// authoritative check on remote_locality, where the component lives.
+void test_dispatch_migratable_fenced_where_it_lives(
+    hpx::id_type const& remote_locality)
+{
+    HPX_TEST_NEQ(hpx::find_here(), remote_locality);
+
+    hpx::id_type const counter = hpx::new_<migratable_counter>(
+        hpx::named_target(remote_locality, hpx::find_here()))
+                                     .get();
+
+    constexpr std::uint64_t epoch = 0;
+    reach_running_at_epoch(remote_locality, remote_locality, epoch);
+    hpx::supervision::publish_event(hpx::launch::sync, remote_locality,
+        remote_locality, hpx::supervision::event::completed, epoch);
+
+    bool caught = false;
+    try
+    {
+        hpx::supervision::dispatch_work<migratable_counter_count_action>(
+            counter, epoch)
+            .get();
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = true;
+        HPX_TEST(hpx::get_error(e) == hpx::error::target_fenced);
+    }
+    HPX_TEST(caught);
+
+    // The fenced dispatch didn't reach the component: this is its first call
+    HPX_TEST_EQ(hpx::sync<migratable_counter_count_action>(counter), 1);
+
+    hpx::supervision::remove_target(
+        hpx::launch::sync, remote_locality, remote_locality);
+}
+
 // ============================================================================
 // Main Test Entry Point
 // ============================================================================
@@ -302,6 +406,12 @@ int hpx_main()
     for (auto const& locality : hpx::find_remote_localities())
     {
         test_fenced_error_code_consistent_across_paths(locality);
+    }
+
+    for (auto const& locality : hpx::find_remote_localities())
+    {
+        test_dispatch_migratable_not_fenced_by_home(locality);
+        test_dispatch_migratable_fenced_where_it_lives(locality);
     }
     return hpx::finalize();
 }
