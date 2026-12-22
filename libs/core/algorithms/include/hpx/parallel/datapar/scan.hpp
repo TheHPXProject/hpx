@@ -37,15 +37,14 @@ namespace hpx::parallel::detail {
     // functions). conv is applied to each pack (or element) before it is
     // combined. With ByElement, conv is called with each element instead (for
     // conversions that don't take packs): a block of elements at a time is
-    // converted into dest, and the block is then scanned in place. (Lanes written one at a time and loaded
-    // right away as a pack would wait for the stores to reach the cache; a
-    // block written before it is loaded doesn't.) op is called with packs: it
-    // must be associative and commutative (the lanes are combined in another
-    // order than the scalar loop's), identity its neutral value. The elements
-    // (unless ByElement), the values conv returns and init have the same type
-    // T.
-    // Inverse is the operation that undoes op exactly (void if there is
-    // none).
+    // converted into dest, and the block is then scanned in place. (Lanes
+    // written one at a time and loaded right away as a pack would wait for the
+    // stores to reach the cache; a block written before it is loaded doesn't.)
+    // op is called with packs: it must be associative and commutative (the
+    // lanes are combined in another order than the scalar loop's), identity its
+    // neutral value. The elements (unless ByElement), the values conv returns
+    // and init have the same type T. Inverse is the operation that undoes op
+    // exactly (void if there is none).
     //
     // Per pack, the prefix of its lanes p and their combination total don't
     // depend on the carry; the carry goes into the stored values with one op
