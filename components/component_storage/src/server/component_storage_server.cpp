@@ -395,7 +395,8 @@ namespace hpx::components::server {
                 "component_storage::get_data",
                 "no component with the id {} is stored here", id);
         }
-        return stored_data{it->second.data, it->second.info.generation};
+        return stored_data{
+            it->second.data, it->second.info.generation, it->second.info.type};
     }
 
     stored_info component_storage::get_info(naming::gid_type const& id) const
