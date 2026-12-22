@@ -231,6 +231,15 @@ Process launch
   ``hpx::error::network_error`` if the process ended before, so a caller can
   bound the wait and end the process if it doesn't connect in time.
 
+Parcel transport
+================
+
+- The TCP parcelport gives up on a refused connect to a locality that went
+  away after a few attempts once the runtime runs, on any thread. On threads
+  other than |hpx| threads (an I/O thread, for instance) it used to retry for
+  up to 100 seconds, as for the connects at startup, which kept that thread
+  busy and stalled the parcel layer meanwhile (:hpx-pr:`8882`).
+
 Supervision Module
 ==================
 
