@@ -256,6 +256,15 @@ the original core by sending back work or passes the request on to the next
 possible core in the system. In general, this scheme avoids contention on the
 work queues as those are always accessed by their own cores only.
 
+A core answers requests only when it returns to its scheduling loop. A task
+that keeps its core busy while it waits, for instance by spinning on an atomic
+flag set by a task it has just created, holds up every request sent to that
+core, and the tasks in its queue stay there until it suspends or finishes. Such
+a task should wait with a primitive that suspends it (a future, a latch, or
+``hpx::this_thread::yield``). The ``sparse`` and ``batch`` cases of
+``scheduler_latency_report`` wait like this; they are skipped with the
+work-requesting policies unless ``--cases`` names them.
+
 Requests first try workers in the same NUMA domain. At level ``0`` all workers
 may request work across NUMA domains. At the default level ``1`` only boundary
 workers may request work from the nearest NUMA domains. At level ``2`` workers
