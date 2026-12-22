@@ -518,12 +518,6 @@ namespace hpx::parcelset::detail {
             [](outstanding_call const*) { return true; }, &make_left_exception);
     }
 
-    void resume_outstanding_calls() noexcept
-    {
-        // Publishes nothing: it only stops abandoning calls tracked later.
-        abandon_new_calls.store(false, std::memory_order_relaxed);
-    }
-
     namespace {
 
         // The localities that were lost and the functions to invoke for
@@ -617,6 +611,16 @@ namespace hpx::parcelset::detail {
             return true;
         }
     }    // namespace
+
+    void resume_outstanding_calls() noexcept
+    {
+        // A new runtime can reuse the locality ids of the previous run.
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> lock(lost.mtx);
+        if (lost.peers)
+            lost.publish({});
+        abandon_new_calls.store(false, std::memory_order_relaxed);
+    }
 
     void locality_lost(std::uint32_t const locality_id)
     {
