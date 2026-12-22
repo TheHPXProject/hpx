@@ -887,6 +887,27 @@ epoch ``0`` is fenced, as long as its state stays recorded (after
 next ``started`` event). A ``join_epoch`` is the epoch last observed for the
 peer; calling :hpx:func:`registry::join() <hpx::supervision::registry::join>` again for a peer that is already joined
 returns that same value rather than asking the peer.
+
+The locality :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>`'s local check uses is the one
+``target``'s id names. For a component that supports migration, that is the
+locality managing it - the one that created it, or the home given to
+:hpx:func:`hpx::named_target() <hpx::named_target>` - not the one it lives on, so the local check is left
+out for such a target. The remote re-check still runs where the component
+lives, as :hpx:func:`hpx::colocated() <hpx::colocated>` resolves it there; pass the epoch of that
+locality, for a peer its ``join_epoch``. If that locality is lost, the re-check
+can't run, and nothing fences the call: the returned future gets another error
+once the loss is noticed, or may not become ready at all. Wait for it with a
+timeout, for instance with :hpx:func:`hpx::wait_or_handle_timeout() <hpx::wait_or_handle_timeout>`, which throws
+``hpx::error::future_wait_timed_out`` once it has passed:
+
+.. code-block:: c++
+
+    // throws hpx::error::target_fenced, the error of a lost locality, or
+    // hpx::error::future_wait_timed_out after 60 s
+    int const result = hpx::wait_or_handle_timeout(
+        hpx::supervision::dispatch_work<worker::work_action>(worker, epoch),
+        "work", std::chrono::seconds(60));
+
 ``query_state(locality, locality)`` asks the locality itself for its current
 epoch, and even that epoch can be superseded before the dispatch arrives, in
 which case the dispatch is fenced. This is why both checks take an explicit
@@ -933,8 +954,10 @@ is the entry point callers use. It performs two distinct steps, on two different
    encoded in the GID of ``target``
    (``check_admission(get_locality_from_id(target), epoch)``) against the
    caller's own locally cached shadow state of that locality. For a component
-   that was migrated, this is the locality that created it, not necessarily
-   the one hosting it now. If this reports
+   that supports migration, that id names the locality managing it, not
+   necessarily the one hosting it, so this check is left out for such a
+   target (see "Epochs and when to change them" above), and only the
+   re-check described next is made. If this reports
    ``dispatch_outcome::rejected_fenced``, :hpx:func:`dispatch_work() <hpx::supervision::dispatch_work>` returns an
    already-exceptional future carrying ``hpx::error::target_fenced``
    immediately - no parcel is ever sent, and the wrapped action is never
@@ -986,7 +1009,7 @@ handle a single error regardless of which side detected the fence:
     caller locality                          target locality
     ----------------                         ---------------
     dispatch_work(action, target, epoch, args...)
-      check_admission(locality of target, epoch)
+      check_admission(locality of target, epoch)   (not if migratable)
                                        <-- reads local shadow (non-authoritative)
         rejected -> exceptional future, done (no dispatch sent)
         admitted -> hpx::async(fenced_action, hpx::colocated(target), ...)
