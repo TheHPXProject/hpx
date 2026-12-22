@@ -23,6 +23,7 @@
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/thread_pools.hpp>
+#include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
 
 #include <array>
@@ -195,6 +196,16 @@ std::ptrdiff_t current_stacksize()
 HPX_DECLARE_ACTION(current_stacksize, large_stack_plain_action)
 HPX_ACTION_USES_LARGE_STACK(large_stack_plain_action)
 HPX_PLAIN_ACTION(current_stacksize, large_stack_plain_action)
+
+// The same functions with a huge stack. hpx_main runs on a large stack, so
+// these can't run inline there, and a deferred call creates their thread
+HPX_DECLARE_ACTION(current_priority, huge_stack_priority_plain_action)
+HPX_ACTION_USES_HUGE_STACK(huge_stack_priority_plain_action)
+HPX_PLAIN_ACTION(current_priority, huge_stack_priority_plain_action)
+
+HPX_DECLARE_ACTION(current_stacksize, huge_stack_plain_action)
+HPX_ACTION_USES_HUGE_STACK(huge_stack_plain_action)
+HPX_PLAIN_ACTION(current_stacksize, huge_stack_plain_action)
 
 ///////////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_CXX26_REFLECTION)
@@ -550,6 +561,24 @@ void test_distribution_policy_actions()
     HPX_TEST_EQ(
         hpx::async(large_stack_plain_action(), hpx::default_layout).get(),
         large);
+
+    // a deferred policy keeps its priority and stack size too; the thread is
+    // created on get()
+    std::ptrdiff_t const huge =
+        hpx::threads::get_stack_size(hpx::threads::thread_stacksize::huge);
+    HPX_TEST_LT(hpx::this_thread::get_stack_size(), huge);
+
+    hpx::launch::deferred_policy const deferred(
+        hpx::threads::thread_priority::high,
+        hpx::threads::thread_stacksize::huge);
+    HPX_TEST_EQ(hpx::async<huge_stack_priority_plain_action>(
+                    deferred, hpx::default_layout)
+                    .get(),
+        high);
+    HPX_TEST_EQ(
+        hpx::async<huge_stack_plain_action>(deferred, hpx::default_layout)
+            .get(),
+        huge);
 }
 
 void test_reflected_actions()
