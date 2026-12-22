@@ -1854,6 +1854,13 @@ hpx_option(
 )
 
 hpx_option(
+  HPX_WITH_FUZZING BOOL
+  "Build the libFuzzer fuzz targets, Clang only (default: OFF)" OFF
+  CATEGORY "Debugging"
+  ADVANCED
+)
+
+hpx_option(
   HPX_WITH_VERIFY_LOCKS BOOL
   "Enable lock verification code (default: OFF, enabled in debug builds)" OFF
   CATEGORY "Debugging"
@@ -2803,6 +2810,14 @@ include(HPX_SetupStdexec)
 
 if(HPX_WITH_SANITIZERS)
   hpx_add_config_define(HPX_HAVE_SANITIZERS)
+endif()
+
+if(HPX_WITH_FUZZING)
+  if(NOT "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
+    hpx_error("HPX_WITH_FUZZING=ON requires Clang, which provides libFuzzer")
+  endif()
+  # coverage feedback for the fuzzers from the HPX code they call
+  hpx_add_compile_flag(-fsanitize=fuzzer-no-link)
 endif()
 
 if(HPX_WITH_VIM_YCM)
