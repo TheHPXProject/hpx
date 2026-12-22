@@ -1294,7 +1294,12 @@ should set that locale only after |hpx| has started.
        starting them costs less than starting the tasks of
        ``parallel_executor``. With one of these entries
        (as ``hpx_tune`` writes them), the general properties and their
-       defaults apply to the values it doesn't set.
+       defaults apply to the values it doesn't set. Executors of modules
+       outside the core library may register defaults of their own (with
+       ``register_executor_kind_defaults``), which apply in the same way.
+       Those of an executor that runs its chunks on a device (an
+       accelerator) apply instead of the general properties, which describe
+       the host, each where no entry of the executor sets the value.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
