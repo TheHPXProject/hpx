@@ -256,3 +256,12 @@ Supervision Module
   ``hpx::error::stale_state``. An epoch newer than the current one, and a
   target that is unknown locally, are still admitted (:hpx-issue:`7834`,
   :hpx-pr:`8439`).
+- The poll timeout of the failure detector can be configured with the new
+  setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
+  default ``60000``, also through the environment variable
+  ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT``) and changed at runtime with
+  ``hpx::supervision::set_failure_detection_timeout()``. The default timeout
+  of ``hpx::supervision::await_terminal()`` follows it, instead of a fixed
+  60 s. ``await_terminal()`` waiters are now completed each on a thread of
+  their own, so a continuation that blocks no longer holds up the other
+  waiters, among them the failure detector's (:hpx-pr:`8875`).
