@@ -124,7 +124,7 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
     )
     if(NOT _hpx_sve_blend_adjacent)
       hpx_error(
-        "The SVE library at ${_hpx_sve_header} doesn't provide swap_adjacent and blend_adjacent, update it to TheHPXProject/sve ef0711c75c or newer (or set HPX_WITH_FETCH_SVE=ON)"
+        "The SVE library at ${_hpx_sve_header} doesn't provide swap_adjacent and blend_adjacent, update it to TheHPXProject/sve v0.1.2 or newer (or set HPX_WITH_FETCH_SVE=ON)"
       )
     endif()
     unset(_hpx_sve_blend_adjacent)
@@ -135,7 +135,7 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
     )
     if(NOT _hpx_sve_exclusive_scan_op)
       hpx_error(
-        "The SVE library at ${_hpx_sve_header} has an exclusive_scan that ignores its operation, update it to TheHPXProject/sve b902f5c or newer (or set HPX_WITH_FETCH_SVE=ON)"
+        "The SVE library at ${_hpx_sve_header} has an exclusive_scan that ignores its operation, update it to TheHPXProject/sve v0.1.2 or newer (or set HPX_WITH_FETCH_SVE=ON)"
       )
     endif()
     unset(_hpx_sve_exclusive_scan_op)
