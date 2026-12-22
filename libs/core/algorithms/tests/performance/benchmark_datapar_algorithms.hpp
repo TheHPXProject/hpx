@@ -418,6 +418,11 @@ namespace datapar_benchmark {
     // for (needle_size) and the checks of the results fit
     constexpr std::size_t min_size = needle_size;
 
+    // The most elements for which minmax_element's two positions fit into
+    // one result (min * size + max stays below the largest std::ptrdiff_t)
+    constexpr std::size_t max_minmax_size = std::size_t(1)
+        << (std::numeric_limits<std::ptrdiff_t>::digits / 2);
+
     // One call; returns a position or a value that tells whether the result
     // is right, read_later, or -3 where the target can't run the algorithm.
     template <bool Opaque, typename Target, typename ExPolicy, typename Mark,
@@ -976,10 +981,19 @@ namespace datapar_benchmark {
                     continue;
                 }
 
+                if (algorithm == "minmax_element" && size > max_minmax_size)
+                {
+                    std::cout << "# " << algorithm << ',' << type_name<T>()
+                              << ',' << size << ": too large to check, at most "
+                              << max_minmax_size << " elements\n";
+                    continue;
+                }
+
                 auto const values = make_values<T>(algorithm, size);
                 using container = typename Target::template container<T>;
                 std::ptrdiff_t expected = 0;
                 bool have_expected = false;
+                bool first_policy = true;
 
                 for (auto const& policy : policies)
                 {
@@ -996,6 +1010,11 @@ namespace datapar_benchmark {
                                     target, algorithm, p, opaque_ops, mark, in);
                             };
                             t = time_function(once, opts, result);
+
+                            // the check reads what the timed calls left,
+                            // before measure may call once more
+                            if (result == read_later)
+                                result = check(target, algorithm, in, size);
                             if (result != -3)
                             {
                                 target.measure(algorithm, type_name<T>(), size,
@@ -1032,28 +1051,37 @@ namespace datapar_benchmark {
                         }
                     }
 
+                    bool const is_first = std::exchange(first_policy, false);
+
                     // no such function for this point
                     if (result == -3)
                         continue;
                     if (result == read_later)
                         result = check(target, algorithm, in, size);
 
-                    // an inconsistent point is wrong, and isn't the reference
+                    // an inconsistent point is wrong, and isn't the reference;
+                    // a reference other than the first policy says so, as its
+                    // row wasn't compared with anything
                     bool const consistent = result != inconsistent;
+                    char const* status = "WRONG";
                     if (consistent && !have_expected)
                     {
                         expected = result;
                         have_expected = true;
+                        status = is_first ? "ok" : "reference";
+                    }
+                    else if (consistent && result == expected)
+                    {
+                        status = "ok";
                     }
 
                     std::size_t const bytes =
                         (in.a.size() + in.b.size()) * sizeof(T);
-                    std::cout
-                        << algorithm << ',' << type_name<T>() << ',' << size
-                        << ',' << policy << ',' << target.threads() << ',' << t
-                        << ',' << (static_cast<double>(bytes) / t * 1e-9) << ','
-                        << (consistent && result == expected ? "ok" : "WRONG")
-                        << std::endl;
+                    std::cout << algorithm << ',' << type_name<T>() << ','
+                              << size << ',' << policy << ','
+                              << target.threads() << ',' << t << ','
+                              << (static_cast<double>(bytes) / t * 1e-9) << ','
+                              << status << std::endl;
                 }
             }
         }
@@ -1075,7 +1103,8 @@ namespace datapar_benchmark {
              "(fill and replace), elements")
             ("policies", value<std::string>()->default_value(policies),
              "comma separated policies (the first one gives the expected "
-             "result)")
+             "result; where it can't run an algorithm, the next one does, and "
+             "its row says reference instead of ok)")
             ("types", value<std::string>()->default_value(types),
              "comma separated value types (int8, uint8, int16, int32, int64, "
              "float, double)")
