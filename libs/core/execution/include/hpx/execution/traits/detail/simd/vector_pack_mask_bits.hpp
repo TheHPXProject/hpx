@@ -12,11 +12,13 @@
 
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
 
-#include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
+#include <bit>
+#endif
 
 namespace hpx::parallel::traits {
 

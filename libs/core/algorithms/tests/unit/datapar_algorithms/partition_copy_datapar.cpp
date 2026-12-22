@@ -184,15 +184,16 @@ void test_call(
     std::size_t const size = values.size();
     std::vector<Out> expected_true(size, untouched<Out>);
     std::vector<Out> expected_false(size, untouched<Out>);
-    auto const expected = std::partition_copy(values.begin(), values.end(),
-        expected_true.begin(), expected_false.begin(),
-        [&](auto const& value) -> bool {
-            return static_cast<bool>(HPX_INVOKE(pred, HPX_INVOKE(proj, value)));
-        });
+    auto const expected =
+        std::partition_copy(values.begin(), values.end(), expected_true.begin(),
+            expected_false.begin(), [&](auto const& value) -> bool {
+                return static_cast<bool>(
+                    std::invoke(pred, std::invoke(proj, value)));
+            });
 
     std::vector<Out> dest_true(size, untouched<Out>);
     std::vector<Out> dest_false(size, untouched<Out>);
-    auto const check = [&](auto const& result) {
+    auto const verify = [&](auto const& result) {
         HPX_TEST(result.in == values.end());
         HPX_TEST(result.out1 - dest_true.begin() ==
             expected.first - expected_true.begin());
@@ -204,13 +205,13 @@ void test_call(
 
     if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
     {
-        check(hpx::ranges::partition_copy(policy, values.begin(), values.end(),
+        verify(hpx::ranges::partition_copy(policy, values.begin(), values.end(),
             dest_true.begin(), dest_false.begin(), pred, proj)
                 .get());
     }
     else
     {
-        check(hpx::ranges::partition_copy(policy, values.begin(), values.end(),
+        verify(hpx::ranges::partition_copy(policy, values.begin(), values.end(),
             dest_true.begin(), dest_false.begin(), pred, proj));
     }
 }
