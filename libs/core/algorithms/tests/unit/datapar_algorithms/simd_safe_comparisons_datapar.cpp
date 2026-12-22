@@ -84,7 +84,7 @@ constexpr bool find_first_of_kernel =
     detail::datapar_find_first_of_applies<ExPolicy, std::vector<int>::iterator,
         std::vector<int>::iterator, Pred, hpx::identity, hpx::identity>();
 
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 constexpr bool takes_kernel = false;
 #else
 constexpr bool takes_kernel = true;

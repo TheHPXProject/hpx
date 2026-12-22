@@ -48,10 +48,13 @@ set(migrate_component_FLAGS DEPENDENCIES iostreams_component)
 # enough.
 set(tests ${tests} migrate_commit_invalid_binding)
 
-# This test needs a second locality, which exists with networking only.
+# These tests need a second locality, which exists with networking only.
 if(HPX_WITH_NETWORKING)
-  set(tests ${tests} migrate_component_refused)
+  set(tests ${tests} migrate_component_concurrently migrate_component_refused)
 
+  set(migrate_component_concurrently_PARAMETERS LOCALITIES 2
+                                                THREADS_PER_LOCALITY 2
+  )
   set(migrate_component_refused_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 endif()
 

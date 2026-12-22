@@ -28,6 +28,9 @@ if(HPX_WITH_DATAPAR)
       equal_mismatch_kernel_datapar
       fill_datapar
       fill_kernel_datapar
+      algorithms_backend_datapar
+      loops_backend_datapar
+      policy_datapar_backend_datapar
       filln_datapar
       find_datapar
       find_kernel_datapar
@@ -58,6 +61,7 @@ if(HPX_WITH_DATAPAR)
       min_max_element_kernel_datapar
       mismatch_binary_datapar
       mismatch_datapar
+      multiple_backends_datapar
       none_of_datapar
       order_kernel_datapar
       order_kernel_datapar_double

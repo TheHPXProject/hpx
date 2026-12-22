@@ -30,6 +30,10 @@ if(HPX_WITH_TRACY)
   set(tests ${tests} task_sampling)
 endif()
 
+if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)
+  set(tests ${tests} suspended_thread_backtrace)
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 
