@@ -518,6 +518,8 @@ namespace hpx {
     {
         bool caught_exception = false;
         bool new_exception = false;
+        bool rethrowing_stored_exception = false;
+        std::exception_ptr secondary_exception;
         try
         {
             lbt_ << "(2nd stage) runtime_distributed::run_helper: launching "
@@ -530,6 +532,7 @@ namespace hpx {
                 std::lock_guard<std::mutex> l(mtx_);
                 if (exception_)
                 {
+                    rethrowing_stored_exception = true;
                     std::rethrow_exception(exception_);
                 }
             }
@@ -545,6 +548,7 @@ namespace hpx {
                 std::lock_guard<std::mutex> l(mtx_);
                 if (exception_)
                 {
+                    rethrowing_stored_exception = true;
                     std::rethrow_exception(exception_);
                 }
             }
@@ -564,6 +568,7 @@ namespace hpx {
                 std::lock_guard<std::mutex> l(mtx_);
                 if (exception_)
                 {
+                    rethrowing_stored_exception = true;
                     std::rethrow_exception(exception_);
                 }
                 set_state(hpx::state::running);
@@ -587,12 +592,17 @@ namespace hpx {
         {
             // make sure exceptions thrown in hpx_main don't escape
             // unnoticed
+            std::exception_ptr const caught = std::current_exception();
             {
                 std::lock_guard<std::mutex> l(mtx_);
                 if (!exception_)
                 {
-                    exception_ = std::current_exception();
+                    exception_ = caught;
                     new_exception = true;
+                }
+                else if (!rethrowing_stored_exception)
+                {
+                    secondary_exception = caught;
                 }
             }
             result = -1;
@@ -605,6 +615,22 @@ namespace hpx {
             if (new_exception)
             {
                 report_error(exception_, false);
+            }
+            else if (secondary_exception)
+            {
+                // A secondary diagnostic is best-effort: it must not prevent
+                // finalize() or post_main_() from running.
+                try
+                {
+                    LRT_(error).format(
+                        "runtime_distributed::run_helper: caught a secondary "
+                        "exception while handling an earlier exception: {}",
+                        hpx::get_error_what(secondary_exception));
+                }
+                // NOLINTNEXTLINE(bugprone-empty-catch)
+                catch (...)
+                {
+                }
             }
             finalize(-1.0);    // make sure the application exits
             if (post_main_ != nullptr)
