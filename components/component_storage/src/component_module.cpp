@@ -38,10 +38,27 @@ HPX_REGISTER_ACTION(
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::migrate_from_here_action,
     component_storage_migrate_component_from_here_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::remove_data_action,
+    component_storage_remove_data_action)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::get_data_action,
     component_storage_get_data_action)
+HPX_REGISTER_ACTION(hpx::components::server::component_storage::get_info_action,
+    component_storage_get_info_action)
 HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::renew_credits_action,
     component_storage_renew_credits_action)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::size_action,
     component_storage_size_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::allocate_restored_action,
+    component_storage_allocate_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::untranslated_action,
+    component_storage_untranslated_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::bind_restored_action,
+    component_storage_bind_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::take_checkpoint_action,
+    component_storage_take_checkpoint_action)

@@ -75,8 +75,10 @@ void test_same_locality_mirroring_completes_without_recursion()
     hpx::id_type const& here = hpx::find_here();
     hpx::supervision::registry const r(here);
 
-    auto const [target, join_epoch] = r.join(hpx::launch::sync, here);
-    HPX_TEST_EQ(target, here);
+    hpx::supervision::joined_peer const joined =
+        r.join(hpx::launch::sync, here);
+    HPX_TEST_EQ(joined.target, here);
+    std::uint64_t const join_epoch = joined.join_epoch;
 
     hpx::future<void> f = hpx::async([here, join_epoch]() {
         hpx::supervision::publish_event(
@@ -99,7 +101,7 @@ void test_same_locality_mirroring_completes_without_recursion()
     // Surface any publish_event failure instead of discarding it.
     HPX_TEST_NO_THROW(f.get());
 
-    auto const shadow_state = hpx::supervision::query_state(target);
+    auto const shadow_state = hpx::supervision::query_state(joined.target);
     HPX_TEST(shadow_state.last_event == hpx::supervision::event::completed);
 }
 

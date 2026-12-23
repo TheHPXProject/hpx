@@ -10,6 +10,7 @@ set(tests
     supervision_await_terminal_shutdown
     supervision_check_activity
     supervision_check_admission
+    supervision_failure_detection_timeout
     supervision_observer_disconnected
     supervision_reentrant_callbacks
     supervision_remove_target
@@ -22,6 +23,14 @@ set(supervision_await_terminal_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_await_terminal_shutdown_PARAMETERS THREADS_PER_LOCALITY 4)
 set(supervision_check_activity_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_check_admission_PARAMETERS THREADS_PER_LOCALITY 4)
+
+# the timeout the test expects on every locality (configured_timeout in the
+# test)
+set(supervision_failure_detection_timeout_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4321
+)
+
 set(supervision_observer_disconnected_PARAMETERS LOCALITIES 2
                                                  THREADS_PER_LOCALITY 4
 )
@@ -34,8 +43,17 @@ set(supervision_tidy_remote_shutdown_PARAMETERS
 )
 set(supervision_tidy_teardown_PARAMETERS THREADS_PER_LOCALITY 4)
 
+# supervision_stuck_observer needs a second locality, which a build without
+# networking can't run
+if(HPX_WITH_NETWORKING)
+  list(APPEND tests supervision_stuck_observer)
+  set(supervision_stuck_observer_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
+endif()
+
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-  set(tests ${tests} supervision_observer_force_disconnect)
+  set(tests ${tests} supervision_observer_force_disconnect
+            supervision_observer_killed
+  )
 
   # add executable needed for the supervision_observer_force_disconnect test
   add_hpx_executable(
@@ -58,6 +76,17 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(supervision_observer_force_disconnect_FLAGS
       DEPENDENCIES process_component
   )
+
+  # an observer whose locality is killed, node faults not tolerated
+  set(supervision_observer_killed_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      --launch=$<TARGET_FILE:supervision_observer_force_disconnect_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(supervision_observer_killed_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
 
   # A leaving locality whose observer never answers still leaves
@@ -130,6 +159,10 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   add_hpx_pseudo_dependencies(
     tests.unit.modules.supervision.supervision_observer_force_disconnect
+    supervision_observer_force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.supervision.supervision_observer_killed
     supervision_observer_force_disconnect_worker
   )
 

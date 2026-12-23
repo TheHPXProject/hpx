@@ -15,6 +15,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
@@ -23,6 +24,7 @@
 #include <hpx/agas_base/server/primary_namespace.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -87,7 +89,7 @@ namespace hpx::agas::server {
 
     // start migration of the given object
     std::pair<hpx::id_type, naming::address> primary_namespace::begin_migration(
-        naming::gid_type id)
+        naming::gid_type id, std::uint32_t const locality_id)
     {
         util::scoped_timer<std::atomic<std::int64_t>> update(
             counter_data_.begin_migration_.time_,
@@ -110,6 +112,25 @@ namespace hpx::agas::server {
             return std::make_pair(hpx::invalid_id, naming::address());
         }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // The request may have been delayed until after the locality that
+        // sent it was lost. Its migrations were ended then (see
+        // end_migrations_of_locality), nobody would end this one: all requests
+        // for the object would wait forever. The loss is recorded before
+        // those migrations are ended, which happens under this lock: either
+        // the loss is seen here, or this migration is ended with the others.
+        if (parcelset::detail::was_locality_lost(locality_id))
+        {
+            l.unlock();
+
+            LAGAS_(info).format("primary_namespace::begin_migration, gid({1}), "
+                                "response(initiating_locality_lost)",
+                id);
+
+            return std::make_pair(hpx::invalid_id, naming::address());
+        }
+#endif
+
         auto it = migrating_objects_.find(id);
         if (it == migrating_objects_.end())
         {
@@ -124,8 +145,9 @@ namespace hpx::agas::server {
             HPX_ASSERT(!hpx::get<0>(it->second));
         }
 
-        // flag this id as being migrated
+        // flag this id as being migrated, by the given locality
         hpx::get<0>(it->second) = true;    //-V601
+        hpx::get<3>(it->second) = locality_id;
 
         gva const& g(hpx::get<1>(r));
         naming::address addr(g.prefix, g.type, g.lva());
@@ -168,6 +190,162 @@ namespace hpx::agas::server {
 
         return true;
     }
+
+    // A locality that has started migrations was lost. Nobody ends those
+    // migrations anymore, all requests for the objects would wait forever.
+    // The objects are lost with the locality, unless it has migrated them
+    // already: a migration is committed (see commit_migration) by this
+    // locality before it ends.
+    void primary_namespace::end_migrations_of_locality(
+        std::uint32_t const locality_id)
+    {
+        std::unique_lock<mutex_type> l(mutex_);
+
+        using hpx::get;
+
+        std::size_t ended = 0;
+        for (auto it = migrating_objects_.begin();
+            it != migrating_objects_.end();
+            /**/)
+        {
+            if (!get<0>(it->second) || get<3>(it->second) != locality_id)
+            {
+                ++it;
+                continue;
+            }
+
+            LAGAS_(warning).format(
+                "primary_namespace::end_migrations_of_locality, gid({1}), "
+                "locality({2})",
+                it->first, locality_id);
+
+            // flag this id as not being migrated anymore, the waiting
+            // requests remove the entry once they have all resumed
+            ++ended;
+            get<0>(it->second) = false;
+            if (get<1>(it->second) != 0)
+            {
+                get<2>(it->second).notify_all_no_unlock(l, hpx::throws);
+                ++it;
+            }
+            else
+            {
+                it = migrating_objects_.erase(it);
+            }
+        }
+
+        if (ended != 0)
+        {
+            l.unlock();
+            LAGAS_(warning).format(
+                "primary_namespace::end_migrations_of_locality, ended {1} "
+                "migration(s) started by the lost locality {2}",
+                ended, locality_id);
+        }
+    }
+
+    // commit the migration of the given object: rebind it and end the migration
+    bool primary_namespace::commit_migration(naming::gid_type const& id,
+        gva const& g, naming::gid_type const& locality)
+    {
+        util::scoped_timer<std::atomic<std::int64_t>> update(
+            counter_data_.end_migration_.time_,
+            counter_data_.end_migration_.enabled_);
+        counter_data_.increment_end_migration_count();
+
+        std::unique_lock<mutex_type> l(mutex_);
+
+        using hpx::get;
+
+        // The migration may have been ended already, because the locality it
+        // was started from was lost (see end_migrations_of_locality). The
+        // binding is left as it is then: the new instance is not used.
+        auto const it = migrating_objects_.find(id);
+        if (it == migrating_objects_.end() || !get<0>(it->second))
+        {
+            l.unlock();
+
+            LAGAS_(info).format(
+                "primary_namespace::commit_migration, gid({1}), "
+                "response(no_migration_in_progress)",
+                id);
+            return false;
+        }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Don't commit a migration to a locality that is known to be lost:
+        // the locality the object is migrated from still has the object, it
+        // keeps it and ends the migration instead (the new instance is lost
+        // with the target locality anyway).
+        if (parcelset::detail::was_locality_lost(
+                naming::get_locality_id_from_gid(g.prefix)))
+        {
+            l.unlock();
+
+            LAGAS_(info).format(
+                "primary_namespace::commit_migration, gid({1}), "
+                "response(target_locality_lost)",
+                id);
+            return false;
+        }
+#endif
+
+        // Refuse a new binding that bind_gid() would refuse as well: one with
+        // an invalid component type, or without the locality owning it. As
+        // for a lost target above, the migration stays in progress, the
+        // caller ends it (the object stays where it is).
+        if (HPX_UNLIKELY(
+                to_int(hpx::components::component_enum_type::invalid) ==
+                    g.type ||
+                !locality))
+        {
+            l.unlock();
+
+            LAGAS_(warning).format(
+                "primary_namespace::commit_migration, gid({1}), gva({2}), "
+                "locality({3}), response(invalid_binding)",
+                id, g, locality);
+            return false;
+        }
+
+        // Rebind the id to the new instance. The object was bound when the
+        // migration began. If it isn't anymore, the migration ends without a
+        // new binding.
+        naming::gid_type key = id;
+        naming::detail::strip_internal_bits_from_gid(key);
+
+        bool rebound = false;
+        if (auto const git = gvas_.find(key);
+            git != gvas_.end() && git->second.first.count == g.count)
+        {
+            gva& gaddr = git->second.first;
+            gaddr.prefix = g.prefix;
+            gaddr.type = g.type;
+            gaddr.lva(g.lva());
+            gaddr.offset = g.offset;
+            git->second.second = locality;
+            rebound = true;
+        }
+
+        // end the migration while still holding the lock: the requests held
+        // back see the new binding only
+        get<0>(it->second) = false;
+        if (get<1>(it->second) != 0)
+        {
+            get<2>(it->second).notify_all(HPX_MOVE(l), hpx::throws);
+        }
+        else
+        {
+            migrating_objects_.erase(it);
+            l.unlock();
+        }
+
+        LAGAS_(info).format("primary_namespace::commit_migration, gid({1}), "
+                            "gva({2}), locality({3}), rebound({4})",
+            id, g, locality, rebound);
+
+        return rebound;
+    }
 #if defined(HPX_MSVC)
 #pragma warning(pop)
 #endif
@@ -184,23 +362,25 @@ namespace hpx::agas::server {
         if (auto const it = migrating_objects_.find(id);
             it != migrating_objects_.end())
         {
-            if (get<0>(it->second))
-            {
-                ++get<1>(it->second);
+            // The entry isn't removed while requests are counted as waiting,
+            // so the iterator stays valid.
+            ++get<1>(it->second);
 
+            // The object may be migrated again after this request was woken
+            // up, but before it runs: the next migration reuses the entry.
+            // Wait for that one as well. Otherwise the entry would be removed
+            // below while the migration is in progress, which could not be
+            // committed anymore then (see commit_migration).
+            while (get<0>(it->second) && !ec)
+            {
                 get<2>(it->second).wait(l, ec);
-
-                if (--get<1>(it->second) == 0)    //-V516
-                {
-                    migrating_objects_.erase(it);
-                }
             }
-            else
+
+            // The last request removes the entry, unless waiting has failed
+            // while the migration is still in progress.
+            if (--get<1>(it->second) == 0 && !get<0>(it->second))    //-V516
             {
-                if (get<1>(it->second) == 0)
-                {
-                    migrating_objects_.erase(it);
-                }
+                migrating_objects_.erase(it);
             }
         }
     }

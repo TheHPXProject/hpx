@@ -117,7 +117,7 @@ constexpr bool applies_binary =
     detail::datapar_transform_applies<ExPolicy, F, T*, T const*, T const*>();
 
 ///////////////////////////////////////////////////////////////////////////////
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 inline constexpr bool takes_kernel = false;
 #else
 inline constexpr bool takes_kernel = true;

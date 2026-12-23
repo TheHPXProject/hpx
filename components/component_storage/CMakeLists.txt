@@ -17,15 +17,18 @@ set(component_storage_headers
     hpx/components/component_storage/server/component_storage.hpp
     hpx/components/component_storage/server/migrate_from_storage.hpp
     hpx/components/component_storage/server/migrate_to_storage.hpp
+    hpx/components/component_storage/server/storage_checkpoint.hpp
     hpx/components/component_storage/component_storage.hpp
     hpx/components/component_storage/export_definitions.hpp
     hpx/components/component_storage/migrate_from_storage.hpp
     hpx/components/component_storage/migrate_to_storage.hpp
+    hpx/components/component_storage/stored_distribution_policy.hpp
     hpx/include/component_storage.hpp
 )
 
-set(component_storage_sources server/component_storage_server.cpp
-                              component_module.cpp component_storage.cpp
+set(component_storage_sources
+    server/component_storage_server.cpp server/restore_storage.cpp
+    server/storage_checkpoint.cpp component_module.cpp component_storage.cpp
 )
 
 add_hpx_component(

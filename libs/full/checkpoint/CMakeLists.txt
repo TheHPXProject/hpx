@@ -11,7 +11,9 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # Default location is $HPX_ROOT/libs/checkpoint/include
-set(checkpoint_headers hpx/checkpoint/checkpoint.hpp)
+set(checkpoint_headers hpx/checkpoint/checkpoint.hpp
+                       hpx/checkpoint/checkpoint_file.hpp
+)
 
 # Default location is $HPX_ROOT/libs/checkpoint/include_compatibility
 # cmake-format: off
@@ -32,7 +34,13 @@ add_hpx_module(
   HEADERS ${checkpoint_headers}
   COMPAT_HEADERS ${checkpoint_compat_headers}
   DEPENDENCIES hpx_core
-  MODULE_DEPENDENCIES hpx_async_distributed hpx_actions_base hpx_components_base
-                      hpx_naming hpx_runtime_components hpx_runtime_distributed
+  MODULE_DEPENDENCIES
+    hpx_async_colocated
+    hpx_async_distributed
+    hpx_actions_base
+    hpx_components_base
+    hpx_naming
+    hpx_runtime_components
+    hpx_runtime_distributed
   CMAKE_SUBDIRS examples tests
 )

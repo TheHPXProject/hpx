@@ -199,6 +199,16 @@ With ``--report`` the results are also written to a JSON file.
 The areas
 =========
 
+The areas below are those of |hpx| itself. A module of another repository
+built with |hpx| can add an area of its own with the CMake function
+``hpx_add_tuner_area``: its sources register the area with
+``HPX_TUNE_REGISTER_AREA`` (see ``tools/tuners/area.hpp``) and are compiled
+into ``hpx_tune``, which offers it as any other area:
+
+.. code-block:: cmake
+
+   hpx_add_tuner_area(tensix SOURCES tensix_area.cpp HEADERS tensix_area.hpp)
+
 .. _hpx_tune_idle:
 
 The idle area (``--idle``)

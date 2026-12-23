@@ -127,45 +127,16 @@ namespace {
             before.insert(id);
         }
 
-        // launch_connecting_locality returns only once the worker has
-        // connected, and it doesn't notice a worker that exits before that:
-        // it would wait forever. A worker that keeps running without
-        // connecting couldn't be ended either, as its handle is returned only
-        // after it connected. So the steps launch_connecting_locality takes
-        // are taken here one by one: the worker is started without waiting
-        // for it, and is listed among the workers fail_now ends while the
-        // test waits for it to connect, which is bounded. The wait used here
-        // (the one of a launch on another host) also notices a worker that
-        // exits early.
-        //
-        // Temporary: the steps are internal functions of the process
-        // component. They go once launch_connecting_locality can return the
-        // worker before it has connected.
-        process::detail::connecting_locality_launch const launch =
-            process::detail::prepare_connecting_locality(
+        // The worker is started without waiting for it to connect, and is
+        // listed among the workers fail_now ends while the test waits for it
+        // to connect, which is bounded. A worker that exits before it
+        // connected makes its locality() fail.
+        process::child worker =
+            process::launch_connecting_locality(hpx::launch::async,
                 fs::to_string(exe), {"--hpx:threads=1"}, {}, spawn_id);
-
-        // The name the worker sends its id to is held from before the worker
-        // starts, as launch_connecting_locality does (see startup_name).
-        process::detail::startup_name startup(launch.latch);
-
-        // clang-format off
-        process::child worker = process::execute(hpx::find_here(),
-            process::run_exe(launch.executable),
-            process::set_args(launch.args),
-            process::set_env(launch.env),
-            process::start_in_dir(launch.directory),
-            process::throw_on_error());
-        // clang-format on
-        worker.wait();
         running_workers.push_back(&worker);
 
-        // On a thread of its own, so that the wait can be bounded. On timeout
-        // the thread that waits is abandoned: the process ends right away.
-        hpx::future<process::child> connected = hpx::async([&worker, &startup] {
-            return process::detail::wait_for_connecting_locality(
-                worker, startup);
-        });
+        hpx::future<hpx::id_type> connected = worker.locality();
         if (connected.wait_for(disconnect_deadline) !=
             hpx::future_status::ready)
         {
@@ -202,7 +173,34 @@ namespace {
         HPX_TEST(new_locality);
         if (new_locality)
         {
-            HPX_TEST(hpx::async<worker_is_running_action>(new_locality).get());
+            // The worker sends its id while its runtime is still starting:
+            // wait until it runs, for a limited time only.
+            auto const deadline =
+                std::chrono::steady_clock::now() + disconnect_deadline;
+
+            // Each answer is waited for until the deadline as well. A worker
+            // that doesn't answer is ended here: it isn't among the workers
+            // fail_now ends anymore (see above).
+            auto const is_running = [&]() {
+                hpx::future<bool> answer =
+                    hpx::async<worker_is_running_action>(new_locality);
+                if (answer.wait_until(deadline) != hpx::future_status::ready)
+                {
+                    worker.terminate().wait();
+                    fail_now("worker " + std::to_string(spawn_id) +
+                        " did not answer within " +
+                        std::to_string(disconnect_deadline.count()) + " s");
+                }
+                return answer.get();
+            };
+
+            bool running = is_running();
+            while (!running && std::chrono::steady_clock::now() < deadline)
+            {
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+                running = is_running();
+            }
+            HPX_TEST(running);
         }
         return std::make_pair(HPX_MOVE(worker), new_locality);
     }

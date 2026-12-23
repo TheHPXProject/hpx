@@ -28,6 +28,9 @@ if(HPX_WITH_DATAPAR)
       equal_mismatch_kernel_datapar
       fill_datapar
       fill_kernel_datapar
+      algorithms_backend_datapar
+      loops_backend_datapar
+      policy_datapar_backend_datapar
       filln_datapar
       find_datapar
       find_kernel_datapar
@@ -58,11 +61,13 @@ if(HPX_WITH_DATAPAR)
       min_max_element_kernel_datapar
       mismatch_binary_datapar
       mismatch_datapar
+      multiple_backends_datapar
       none_of_datapar
       order_kernel_datapar
       order_kernel_datapar_double
       order_kernel_datapar_int
       order_kernel_datapar_uint8
+      partition_copy_datapar
       reduce_datapar
       reduce_kernel_datapar
       replace_copy_if_datapar
@@ -72,6 +77,7 @@ if(HPX_WITH_DATAPAR)
       replace_kernel_datapar
       scan_datapar
       scalar_identity_projection_datapar
+      scan_kernel_datapar
       search_datapar
       search_kernel_datapar
       search_n_datapar

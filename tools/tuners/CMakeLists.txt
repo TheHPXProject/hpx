@@ -26,6 +26,15 @@ add_hpx_executable(
 )
 
 target_include_directories(hpx_tune PRIVATE ${PROJECT_BINARY_DIR})
+
+# the areas added from outside the tool with hpx_add_tuner_area before it was
+# configured (later ones go into it directly), for instance by modules of other
+# repositories; their sources include area.hpp and child.hpp from here
+get_property(external_area_sources GLOBAL PROPERTY HPX_TUNER_AREA_SOURCES)
+if(external_area_sources)
+  target_sources(hpx_tune PRIVATE ${external_area_sources})
+endif()
+target_include_directories(hpx_tune PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # the full library (the areas start the runtime with hpx/init.hpp, the parcel
 # area runs children of two localities), without wrapping main (NOLIBS): the
 # tool's own process doesn't start the runtime

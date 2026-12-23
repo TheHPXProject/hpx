@@ -21,6 +21,10 @@
 // (HPX_HAVE_DATAPAR_SVE, with compress() of the SVE library, or compact() of
 // older versions for elements of 4 and 8 bytes) compress with their pack
 // operations; the other backends store the lanes one at a time.
+//
+//   hpx::parallel::traits::vector_pack_compresses_v<Vector>
+//
+// is true for the packs that are compressed with pack operations.
 
 #pragma once
 
@@ -28,10 +32,17 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 
-#if !defined(__CUDACC__)
+namespace hpx::parallel::traits {
+
+    // (the backends specialize this for their packs; more than one backend
+    // may be configured)
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+    inline constexpr bool vector_pack_compresses_v = false;
+}    // namespace hpx::parallel::traits
+
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_compress.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_compress.hpp>
 #include <hpx/execution/traits/detail/std_simd/vector_pack_compress.hpp>
-#endif
 
 #endif
