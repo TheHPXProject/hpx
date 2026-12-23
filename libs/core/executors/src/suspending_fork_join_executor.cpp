@@ -1757,11 +1757,16 @@ namespace hpx::execution::experimental::detail {
         }
 
         std::size_t const n = region_shares(num_threads_, size, count);
-        // Multiword claims may temporarily reserve slots before rolling back.
-        // Let claim_any check availability under the claim lock in that case.
-        if (num_masks_ == 1 && free_slot_count() < n)
         {
-            return false;
+            // Check capacity before allocating, without observing provisional
+            // reservations from another multiword claim.
+            std::unique_lock lock(slot_claim_mtx_, std::defer_lock);
+            if (num_masks_ > 1)
+                lock.lock();
+            if (free_slot_count() < n)
+            {
+                return false;
+            }
         }
 
         region r;
