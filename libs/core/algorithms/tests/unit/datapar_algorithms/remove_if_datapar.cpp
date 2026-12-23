@@ -14,6 +14,7 @@
 #include <hpx/datapar.hpp>
 #include <hpx/functional.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
