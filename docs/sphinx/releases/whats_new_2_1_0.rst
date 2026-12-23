@@ -156,6 +156,16 @@ Breaking changes
   that is visible to their users only (not while compiling the library
   itself), which turns a second registration of these components into a
   compile time error as well.
+- A locality id is no longer given out again once its locality has left
+  (:hpx-issue:`8892`). A locality that asks for an id (``hpx.locality``, for
+  instance from ``--hpx:node``) gets it only if no locality had it before,
+  a new one otherwise, as it did already if the id was in use. A locality
+  that connects again therefore gets a new id; give it an explicit name
+  (``hpx.locality_name``, see :hpx-issue:`8859`) to find it again with
+  ``hpx::find_locality(name)``. State
+  that is kept per locality id and released asynchronously, such as the
+  record of a lost locality or an explicit locality name, can't be taken for
+  the state of a later locality this way.
 - The ``HPX_WITH_DYNAMIC_HPX_MAIN`` CMake option has been removed
   (:hpx-issue:`8071`, :hpx-pr:`8081`). On Linux and macOS the program's entry
   point is now always redirected at link time, all other platforms keep
@@ -297,6 +307,29 @@ Process launch
   becomes ready once the new locality has connected, and fails with
   ``hpx::error::network_error`` if the process ended before, so a caller can
   bound the wait and end the process if it doesn't connect in time.
+
+AGAS
+====
+
+- ``hpx::agas::find_symbols`` returns the names held by the remaining
+  localities while a locality is being lost, instead of failing with
+  ``hpx::error::locality_was_disconnected`` (:hpx-pr:`8883`).
+- The error HPX reports for a call to a lost locality names that locality:
+  ``hpx::parcelset::is_locality_lost_error(e, locality_id)`` tells whether
+  ``e`` reports the loss of ``locality_id``, and
+  ``hpx::parcelset::with_lost_locality`` adds the locality to such an error.
+  An error that came back from another locality names none, so a caller that
+  gathers results from several localities can tell a lost locality from one
+  whose answer failed because of another (:hpx-pr:`8883`).
+
+Parcel transport
+================
+
+- The TCP parcelport gives up on a refused connect to a locality that went
+  away after a few attempts once the runtime runs, on any thread. On threads
+  other than |hpx| threads (an I/O thread, for instance) it used to retry for
+  up to 100 seconds, as for the connects at startup, which kept that thread
+  busy and stalled the parcel layer meanwhile (:hpx-pr:`8882`).
 
 Supervision Module
 ==================

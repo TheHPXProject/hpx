@@ -79,6 +79,16 @@ namespace hpx::agas::server {
 
         partition_table_type partitions_;
         std::uint32_t prefix_counter_;
+
+        // The ids of the localities that were freed. A locality id is never
+        // given out again: state that is kept per locality id elsewhere (the
+        // record of a lost locality, an explicit name, ...) and released
+        // asynchronously can't be confused with the state of a later locality
+        // this way. A locality that registers again gets a new id, and is
+        // found by its name (hpx.locality_name) if it needs to be found
+        // again. (The set grows by one entry per locality that left.)
+        std::set<std::uint32_t> freed_;
+
         primary_namespace* primary_;
 
         // The explicit names of the localities that have one (see

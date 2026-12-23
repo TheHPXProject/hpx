@@ -266,7 +266,7 @@ if("SVE" IN_LIST HPX_DATAPAR_BACKENDS)
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "master"
+    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "v0.1.1"
     CATEGORY "Build Targets"
     ADVANCED
   )

@@ -28,6 +28,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -107,40 +108,38 @@ namespace hpx::agas::server {
                 "primary namespace has been exhausted");
         }
 
-        // Compute the locality's prefix.
-        std::uint32_t prefix = naming::invalid_locality_id;
+        // A locality id can be given out if no locality has it, and if no
+        // locality had it before (see freed_)
+        auto const available = [this](std::uint32_t const id) {
+            return !partitions_.contains(id) && !freed_.contains(id);
+        };
 
-        // check if the suggested prefix can be used instead of the next
-        // free one
-        std::uint32_t const suggested_locality_id =
+        // Compute the locality's prefix: the suggested one (hpx.locality, e.g.
+        // from --hpx:node), if it can be given out, the next one that can be
+        // otherwise.
+        std::uint32_t const suggested =
             naming::get_locality_id_from_gid(suggested_prefix);
-
-        partition_table_type::iterator it = partitions_.end();
-        if (suggested_locality_id != naming::invalid_locality_id)
-        {
-            it = partitions_.find(suggested_locality_id);
-
-            if (it == partitions_.end())
-            {
-                prefix = suggested_locality_id;
-            }
-            else
-            {
-                do
-                {
-                    prefix = prefix_counter_++;
-                    it = partitions_.find(prefix);
-                } while (it != partitions_.end());
-            }
-        }
-        else
+        std::uint32_t prefix = suggested;
+        if (prefix == naming::invalid_locality_id || !available(prefix))
         {
             do
             {
                 prefix = prefix_counter_++;
-                it = partitions_.find(prefix);
-            } while (it != partitions_.end());
+            } while (!available(prefix));
+
+            if (suggested != naming::invalid_locality_id)
+            {
+                LAGAS_(info).format(
+                    "locality_namespace::allocate, the suggested locality id "
+                    "{} is {}, given out {} instead",
+                    suggested,
+                    freed_.contains(suggested) ? "of a locality that left" :
+                                                 "in use",
+                    prefix);
+            }
         }
+
+        partition_table_type::iterator it = partitions_.end();
 
         // We need to create an entry in the partition table for this
         // locality.
@@ -236,6 +235,9 @@ namespace hpx::agas::server {
         {
             // now remove it from the main partition table
             partitions_.erase(pit);
+
+            // the id isn't given out again (see allocate)
+            freed_.insert(prefix);
 
             if (primary_)
             {
