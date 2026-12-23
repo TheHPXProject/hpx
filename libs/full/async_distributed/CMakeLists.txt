@@ -1,4 +1,4 @@
-# Copyright (c) 2019-2024 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -21,6 +21,7 @@ set(async_headers
     hpx/async_distributed/async.hpp
     hpx/async_distributed/base_lco.hpp
     hpx/async_distributed/base_lco_with_value.hpp
+    hpx/async_distributed/component_host.hpp
     hpx/async_distributed/bind_action.hpp
     hpx/async_distributed/continuation_fwd.hpp
     hpx/async_distributed/continuation.hpp
@@ -114,9 +115,9 @@ set(async_sources
     base_lco_with_value_1.cpp
     base_lco_with_value_2.cpp
     base_lco_with_value_3.cpp
+    component_host.cpp
     continuation.cpp
     locality_disconnected.cpp
-    packaged_action.cpp
     promise.cpp
     trigger_lco.cpp
 )

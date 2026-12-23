@@ -95,6 +95,26 @@ namespace hpx {
         }
 #endif
 
+        // Sends the collected requests to give credits back. This runs as
+        // background work on a scheduler thread: an exception leaving it ends
+        // the scheduling loop of that thread. A locality with a single worker
+        // thread can't run anything anymore then, not even its own shutdown.
+        // Nobody waits for the requests, so a failure to send them (e.g. a
+        // timeout while asking the console for the address of a locality that
+        // is gone) is only logged, as in send_refcnt_requests().
+        void release_pending_credits(runtime_distributed& rt)
+        {
+            error_code ec(throwmode::lightweight);
+            rt.get_agas_client().garbage_collect_non_blocking(ec);
+            if (ec)
+            {
+                LAGAS_(error).format(
+                    "network_background_callback: sending decref requests "
+                    "failed: {}",
+                    ec.get_message());
+            }
+        }
+
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         bool network_background_callback(
@@ -134,7 +154,7 @@ namespace hpx {
 #endif
             if (0 == num_thread)
             {
-                rt->get_agas_client().garbage_collect_non_blocking();
+                release_pending_credits(*rt);
             }
 
             return result;
@@ -154,7 +174,7 @@ namespace hpx {
 #endif
             if (0 == num_thread)
             {
-                rt->get_agas_client().garbage_collect_non_blocking();
+                release_pending_credits(*rt);
             }
 
             return result;
@@ -400,6 +420,14 @@ namespace hpx {
         // unload libraries
         runtime_support_->tidy();
 
+#if defined(HPX_HAVE_NETWORKING)
+        // The ids were agreed on with the localities of this runtime, the next
+        // one in this process may have others.
+        hpx::actions::detail::action_registry::instance().reset_assigned_ids();
+        hpx::serialization::detail::id_registry::instance()
+            .reset_assigned_ids();
+#endif
+
         LRT_(debug).format("~runtime_distributed(finished)");
 
         LPROGRESS_;
@@ -541,9 +569,14 @@ namespace hpx {
                 "threadmanager";
         // }}}
 
-        // invoke the AGAS v2 notifications
 #if defined(HPX_HAVE_NETWORKING)
-        agas::get_big_boot_barrier().trigger();
+        // Threads can be created now: do the work that was held until then,
+        // the actions that were received before (the parcelports run since
+        // the construction of the runtime, and a locality that connects to a
+        // running application is known to the others since its registration
+        // with AGAS) and, on the AGAS root, the notifications of the
+        // localities that have registered while it started.
+        parcel_handler_.release_held();
 #endif
 
         // {{{ launch main
@@ -1924,9 +1957,18 @@ namespace hpx {
             return hpx::invalid_id;
         }
 
-        static hpx::id_type here =
-            naming::get_id_from_locality_id(rt->get_locality_id(ec));
-        return here;
+        std::uint32_t const locality_id = rt->get_locality_id(ec);
+
+        // Creating the id allocates memory, so keep the one of the first
+        // runtime. A later runtime in the same process may be a different
+        // locality.
+        static hpx::id_type const here =
+            naming::get_id_from_locality_id(locality_id);
+        if (naming::get_locality_id_from_id(here) == locality_id)
+        {
+            return here;
+        }
+        return naming::get_id_from_locality_id(locality_id);
     }
 
     hpx::id_type find_root_locality(error_code& ec)

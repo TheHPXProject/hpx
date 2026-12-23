@@ -19,7 +19,7 @@
 #include <type_traits>
 #endif
 
-namespace hpx::datapar::experimental {
+namespace hpx::datapar::std_simd {
 
     // the ABI tag of the native pack of T
     HPX_CXX_CORE_EXPORT template <typename T>
@@ -55,6 +55,34 @@ namespace hpx::datapar::experimental {
 
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool is_simd_v = is_simd<T>::value;
+}    // namespace hpx::datapar::std_simd
+
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
+// the names of hpx::datapar::experimental, for the code using HPX: those of
+// the configured backend
+namespace hpx::datapar::experimental {
+
+    HPX_CXX_CORE_EXPORT using namespace hpx::datapar::std_simd;
 }    // namespace hpx::datapar::experimental
+#endif
+
+namespace hpx::parallel::traits::detail {
+
+    // Whether T is a pack (Mask a mask) of this backend: the traits of the
+    // other backends don't take them.
+    template <typename T>
+    inline constexpr bool is_std_simd_pack_v = false;
+
+    template <typename T, typename Abi>
+    inline constexpr bool is_std_simd_pack_v<std::simd::basic_vec<T, Abi>> =
+        true;
+
+    template <typename Mask>
+    inline constexpr bool is_std_simd_mask_v = false;
+
+    template <std::size_t Bytes, typename Abi>
+    inline constexpr bool
+        is_std_simd_mask_v<std::simd::basic_mask<Bytes, Abi>> = true;
+}    // namespace hpx::parallel::traits::detail
 
 #endif

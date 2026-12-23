@@ -23,7 +23,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_min(
         Vector const& lhs, Vector const& rhs) noexcept
     {
@@ -31,7 +31,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_max(
         Vector const& lhs, Vector const& rhs) noexcept
     {
@@ -42,7 +42,7 @@ namespace hpx::parallel::traits {
     // the generator constructor; it passes the lane as an integral_constant
     // of std::simd's signed size type, gen takes one of std::size_t
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Generator>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_generate(
         Generator&& gen) noexcept
     {
@@ -54,22 +54,23 @@ namespace hpx::parallel::traits {
     }
 
     ///////////////////////////////////////////////////////////////////////
-    // the shuffles with fixed patterns, built with vector_pack_generate (the
-    // generator constructor, which compiles to shuffles). The packs are
-    // taken by value, as for std::experimental::simd
+    // the shuffles with fixed patterns. The permutations of one pack use
+    // std::simd's permute: built with vector_pack_generate the sort networks
+    // take about twice as long with AVX-512 (GCC 16), and GCC warns about
+    // uninitialized packs there. The blend uses vector_pack_generate, which
+    // is faster in the networks than std::simd's select. The packs are taken
+    // by value, as for std::experimental::simd
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
         Vector v) noexcept
     {
-        constexpr std::size_t size = vector_pack_size_v<Vector>;
-        return vector_pack_generate<Vector>([&](auto i) {
-            return hpx::parallel::traits::get(v, size - 1 - decltype(i)::value);
-        });
+        return std::simd::permute(
+            v, [](int i, int size) { return size - 1 - i; });
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_swap_adjacent(
         Vector v) noexcept
     {
@@ -77,13 +78,12 @@ namespace hpx::parallel::traits {
                 vector_pack_size_v<Vector> % (2 * Group) == 0,
             "vector_pack_swap_adjacent needs 0 < Group < the pack size and "
             "the pack size a multiple of 2 * Group");
-        return vector_pack_generate<Vector>([&](auto i) {
-            return hpx::parallel::traits::get(v, decltype(i)::value ^ Group);
-        });
+        return std::simd::permute(
+            v, [](int i) { return i ^ static_cast<int>(Group); });
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_blend_adjacent(
         Vector lhs, Vector rhs) noexcept
     {
@@ -104,12 +104,10 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     // a[0], b[0], a[1], b[1], ...: built with the generator constructor, as
     // for std::experimental::simd, which is no faster than the scalar loops
-    // using it (see vector_pack_permute.hpp)
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        false;
+    // using it (datapar_backend_traits' has_fast_interleave is false)
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_interleave_low(
         Vector const& lhs, Vector const& rhs) noexcept
     {

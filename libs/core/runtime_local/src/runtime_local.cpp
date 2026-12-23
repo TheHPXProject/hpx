@@ -191,60 +191,26 @@ namespace hpx {
 namespace hpx {
 
     ///////////////////////////////////////////////////////////////////////////
+    // The handler of the fatal signals (see set_error_handlers). The signal
+    // may have interrupted a thread at any point, possibly while it held a
+    // lock in malloc, in the logging or in the thread manager, so the handler
+    // only reports the signal with what is safe in a signal handler and ends
+    // the process; see coroutines::terminate_on_signal. This form, without
+    // the siginfo, can't tell where the signal comes from.
     [[noreturn]] HPX_CORE_EXPORT void termination_handler(int signum)
     {
-        if (signum != SIGINT &&
-            hpx::threads::coroutines::attach_debugger_on_sigv)
-        {
-            util::attach_debugger();
-        }
-
-        // The stack trace below may still block on a lock held by the thread
-        // that received the signal (for instance in malloc), end the process
-        // anyway
-        hpx::threads::coroutines::start_signal_handler_watchdog();
-
-        if (hpx::threads::coroutines::diagnostics_on_terminate)
-        {
-            int const verbosity = hpx::threads::coroutines::exception_verbosity;
-            char const* reason = strsignal(signum);
-
-            // built in set_error_handlers, building it here may need locks
-            // held by the thread that received the signal
-            std::string const& build_string =
-                hpx::threads::coroutines::build_string_on_terminate;
-            if (verbosity >= 2 && !build_string.empty())
-            {
-                hpx::threads::coroutines::write_on_terminate(
-                    build_string.c_str());
-                hpx::threads::coroutines::write_on_terminate("\n");
-            }
-
-#if defined(HPX_HAVE_STACKTRACES)
-            if (verbosity >= 1)
-            {
-                // set in set_error_handlers, reading the configuration here
-                // may need locks
-                std::string const trace =
-                    hpx::util::trace(hpx::threads::coroutines::trace_depth);
-                hpx::threads::coroutines::write_on_terminate("{stack-trace}: ");
-                hpx::threads::coroutines::write_on_terminate(trace.c_str());
-                hpx::threads::coroutines::write_on_terminate("\n");
-            }
-#endif
-
-#if defined(HPX_HAVE_LOGGING)
-            LRT_(debug).format("Terminating due to system signal({})", signum);
-            hpx::detail::try_log_runtime_threads();
-#endif
-
-            hpx::threads::coroutines::write_on_terminate("{what}: ");
-            hpx::threads::coroutines::write_on_terminate(
-                reason ? reason : "Unknown reason");
-            hpx::threads::coroutines::write_on_terminate("\n");
-        }
-        std::abort();
+        hpx::threads::coroutines::terminate_on_signal(signum, nullptr);
     }
+
+    namespace detail {
+
+        // installed with SA_SIGINFO to report the address of a fault
+        [[noreturn]] void termination_handler_siginfo(
+            int signum, siginfo_t* info, void*)
+        {
+            hpx::threads::coroutines::terminate_on_signal(signum, info);
+        }
+    }    // namespace detail
 }    // namespace hpx
 
 #endif
@@ -327,12 +293,17 @@ namespace hpx {
                     full_build_string();
             }
 
-            struct sigaction new_action;
-            new_action.sa_handler = hpx::termination_handler;
+            // collect what else the handlers print, but can't find out
+            // safely
+            hpx::threads::coroutines::prepare_signal_handlers();
+
+            struct sigaction new_action = {};
+            new_action.sa_sigaction = detail::termination_handler_siginfo;
             sigemptyset(&new_action.sa_mask);
-            // a second signal while printing the diagnostics ends the process
-            // instead of entering the handler again
-            new_action.sa_flags = SA_RESETHAND;
+            // a second signal of the same kind (for instance a fault while
+            // printing the diagnostics) ends the process instead of entering
+            // the handler again
+            new_action.sa_flags = SA_SIGINFO | SA_RESETHAND;
 
             sigaction(SIGINT, &new_action, nullptr);    // Interrupted
             sigaction(SIGBUS, &new_action, nullptr);    // Bus error
@@ -859,10 +830,15 @@ namespace hpx {
         }
 
         // The rates from which a loop's run time and so its cores follow: that
-        // of the last cache level above the first processing unit, if the
-        // cores of the workers share it (is_cache_shared_by_pool), for loops
-        // whose whole footprint fits that cache, and that of memory for the
-        // others; a level without a configured rate takes copy_bytes_per_ns.
+        // of the last cache level above the first processing unit, if more
+        // than one core shares it, and that of memory; a level without a
+        // configured rate takes copy_bytes_per_ns. Which loops take the rate
+        // of the last level depends on the cores of the workers (see
+        // get_cache_rate_level): if they share it, all whose whole footprint
+        // fits it; if each few cores have a last level of their own, only
+        // those that fit the largest cache a core has to itself, as most of
+        // the data that other cores of the pool wrote is in other caches, as
+        // slow to reach as memory.
         // The rates of the levels a core has to itself (L1 and L2 on most
         // machines) don't take part: a loop's data is in them only if the same
         // cores touched it last, which a loop doesn't know, and with their
@@ -870,13 +846,10 @@ namespace hpx {
         // cores. The two errors cost very differently: a core too many costs
         // about a quarter to half a microsecond to start, while too few cores
         // for data that other cores wrote can make the loop two to five times
-        // slower. So a loop's rate is never one that only data in a core's own
-        // caches reaches, nor one that only data in the cache of a few of the
-        // pool's cores does. Each level and memory also has a rate for loops
-        // that change their data in place (in_place_bytes_per_ns_<level>),
-        // which takes that level's copy rate where it isn't configured.
-        // Without a rate for the last level and memory, copy_bytes_per_ns is
-        // the only rate.
+        // slower. Each level and memory also has a rate for loops that change
+        // their data in place (in_place_bytes_per_ns_<level>), which takes
+        // that level's copy rate where it isn't configured. Without a rate for
+        // the last level and memory, copy_bytes_per_ns is the only rate.
         void configure_memory_rates(hpx::util::runtime_configuration const& cfg)
         {
             auto const level_rate = [&](std::string const& key) {
@@ -889,26 +862,13 @@ namespace hpx {
             std::string const in_place_prefix =
                 "hpx.task_size_chunk_size.in_place_bytes_per_ns_";
 
-            // the last level, if the workers' cores share it
+            // the last level, for the loops that take its rates
             auto const& topo = threads::get_topology();
-            std::size_t const pool_cores =
-                resource::get_partitioner().get_num_worker_cores();
-            threads::cache_info shared;
-            int shared_level = 0;
-            for (int level = 3; level >= 1; --level)
-            {
-                threads::cache_info const info = topo.get_cache_info(0, level);
-                if (info.size != 0 && info.cores != 0)
-                {
-                    if (ex::detail::is_cache_shared_by_pool(
-                            info.cores, pool_cores))
-                    {
-                        shared = info;
-                        shared_level = level;
-                    }
-                    break;
-                }
-            }
+            auto const [shared_level, max_footprint] =
+                ex::detail::get_cache_rate_level(
+                    {{topo.get_cache_info(0, 1), topo.get_cache_info(0, 2),
+                        topo.get_cache_info(0, 3)}},
+                    resource::get_partitioner().get_num_worker_cores());
 
             std::size_t const shared_rate = shared_level != 0 ?
                 level_rate(prefix + "l" + std::to_string(shared_level)) :
@@ -930,7 +890,7 @@ namespace hpx {
                         .copy_bytes_per_ns;
                 if (shared_level != 0)
                 {
-                    rates.push_back({shared.size,
+                    rates.push_back({max_footprint,
                         shared_rate != 0 ? shared_rate : copy_bytes_per_ns,
                         shared_in_place});
                 }

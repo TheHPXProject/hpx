@@ -77,7 +77,7 @@ namespace hpx::parallel::util {
                 "only");
 
             return const_cast<char*>(
-                hpx::bit_cast<char const volatile*>(&*ptr));
+                hpx::bit_cast<char const volatile*>(std::addressof(*ptr)));
         }
 
         HPX_CXX_CORE_EXPORT template <typename Iter>
@@ -90,7 +90,7 @@ namespace hpx::parallel::util {
                 "only");
 
             return const_cast<char const*>(
-                hpx::bit_cast<char const volatile*>(&*ptr));
+                hpx::bit_cast<char const volatile*>(std::addressof(*ptr)));
         }
         // NOLINTEND(bugprone-bitwise-pointer-cast)
 

@@ -16,6 +16,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/process_local/remote_launcher.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
@@ -94,6 +95,28 @@ namespace hpx::process {
         explicit start_in_dir(std::string const& dir);
     };
 
+    /// Runs the program on another host, by starting a launcher on this one
+    /// (see \a hpx::process::execute). The child process is the launcher: its
+    /// standard streams are the ones of the program, and its exit code is the
+    /// one of the program. Ending it doesn't always end the program, this
+    /// depends on the launcher.
+    ///
+    /// The other initializers describe the program on the other host, which
+    /// needs a POSIX shell. \a start_in_dir is its directory there. The
+    /// variables of \a set_env are added to its environment there (other users
+    /// of both hosts may read them, they are part of the command lines), the
+    /// ones of \a inherit_env aren't sent (but \a hpx::process::srun does so
+    /// itself). The first argument, its name, is the path of the program. It
+    /// reads its standard input only if that was given by an initializer.
+    ///
+    /// \param host     The name of the host.
+    /// \param launcher What runs the program there: \a hpx::process::ssh (the
+    ///                 default), \a hpx::process::srun, or
+    ///                 \a hpx::process::launcher_command.
+    ///
+    /// \returns        The initializer.
+    unspecified on_host(std::string host, remote_launcher launcher = ssh());
+
     /// Throws an hpx::exception from \a hpx::process::execute if the child
     /// process couldn't be started (on POSIX systems also if its program
     /// couldn't be run).
@@ -122,6 +145,15 @@ namespace hpx::process::initializers {
 }    // namespace hpx::process::initializers
 
 #endif
+
+// (the launchers of on_host are used together with the initializers)
+namespace hpx::process::initializers {
+
+    HPX_CXX_CORE_EXPORT using hpx::process::launcher_command;
+    HPX_CXX_CORE_EXPORT using hpx::process::remote_launcher;
+    HPX_CXX_CORE_EXPORT using hpx::process::srun;
+    HPX_CXX_CORE_EXPORT using hpx::process::ssh;
+}    // namespace hpx::process::initializers
 
 namespace hpx::process {
 

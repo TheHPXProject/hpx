@@ -18,6 +18,7 @@
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
 #include <cstdint>
+#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
@@ -34,7 +35,7 @@ namespace hpx::parcelset {
     /// Where a destination is seen from the sender: on the sender's node or
     /// on another one (see locality_capabilities::node). Some settings of
     /// the parcel layer have a value per class, for example
-    /// hpx.parcel.<parcelport>.same_node.conduit_host_chunks.
+    /// hpx.parcel.\<parcelport\>.same_node.conduit_host_chunks.
     HPX_CXX_EXPORT enum class destination_class : std::uint8_t {
         same_node,
         other_nodes
@@ -112,6 +113,9 @@ namespace hpx::parcelset {
         template <typename Impl>
         class impl;
 
+        // the endpoint of a parcelport that is not active in this process
+        class inactive_impl;
+
         class impl_base
         {
         public:
@@ -127,17 +131,37 @@ namespace hpx::parcelset {
             virtual impl_base* clone() const = 0;
             virtual impl_base* move() = 0;
 
+            // Whether this is the endpoint of a parcelport that isn't active
+            // in this process (inactive_impl): it has the name of its type,
+            // but none of the parcelport's types, so get<Impl>() must not be
+            // used on it, whatever its name.
+            virtual bool inactive() const noexcept
+            {
+                return false;
+            }
+
+            // Compares the types of two localities by their names. Their
+            // addresses can differ although the names are the same: a
+            // module that instantiates get<Impl>() (e.g. a program that
+            // uses a parcelport's locality type) has its own copy of the
+            // string literal Impl::type() returns, and the dynamic linker
+            // may bind the library's calls to that module's instance.
+            static bool same_type(char const* lhs, char const* rhs) noexcept
+            {
+                return lhs == rhs || std::strcmp(lhs, rhs) == 0;
+            }
+
             template <typename Impl>
             Impl& get()
             {
-                HPX_ASSERT(Impl::type() == type());
+                HPX_ASSERT(same_type(Impl::type(), type()));
                 return static_cast<impl<Impl>*>(this)->impl_;
             }
 
             template <typename Impl>
             Impl const& get() const
             {
-                HPX_ASSERT(Impl::type() == type());
+                HPX_ASSERT(same_type(Impl::type(), type()));
                 return static_cast<impl<Impl> const*>(this)->impl_;
             }
         };
@@ -238,15 +262,29 @@ namespace hpx::parcelset {
 
             bool equal(impl_base const& rhs) const override
             {
-                if (type() != rhs.type())
+                // this is a typed endpoint; an inactive one compares in
+                // inactive_impl
+                if (rhs.inactive() || !same_type(type(), rhs.type()))
                     return false;
                 return impl_ == rhs.get<Impl>();
             }
 
+            // Ordered by the names of the types (see same_type()), then the
+            // endpoint of an active parcelport before an inactive one of the
+            // same name (see inactive_impl::less_than()), then by the
+            // endpoints.
             bool less_than(impl_base const& rhs) const override
             {
-                return type() < rhs.type() ||
-                    (type() == rhs.type() && impl_ < rhs.get<Impl>());
+                if (int const order = std::strcmp(type(), rhs.type());
+                    order != 0)
+                {
+                    return order < 0;
+                }
+                if (rhs.inactive())
+                {
+                    return true;
+                }
+                return impl_ < rhs.get<Impl>();
             }
 
             bool valid() const override

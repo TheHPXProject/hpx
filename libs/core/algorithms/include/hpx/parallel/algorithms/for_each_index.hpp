@@ -406,7 +406,7 @@ namespace hpx::parallel::detail {
             if (r != Extent)
                 calls *= static_cast<std::size_t>(m.extents().extent(r));
         }
-        return hpx::threads::bulk_task_size(task_size_of_call<>(f), calls);
+        return hpx::threads::bulk_task_size(task_size_of_call<>(f).size, calls);
     }
 
     ///////////////////////////////////////////////////////////////////////////

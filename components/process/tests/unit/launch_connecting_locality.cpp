@@ -7,7 +7,9 @@
 // This test verifies that hpx::components::process::launch_connecting_locality
 // can be used to launch a new locality that connects back to this (bootstrap)
 // locality, and that it is properly removed from AGAS again once it
-// disconnects.
+// disconnects. It also checks that an additional argument that would change
+// the name the new locality reports its id under is refused, and that a
+// process that ends before it has connected fails the launch.
 
 #include <hpx/config.hpp>
 
@@ -40,6 +42,40 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     std::size_t const before = hpx::find_all_localities().size();
 
+    // An argument that would change the name under which the new locality
+    // reports its id is refused, before anything is started.
+    {
+        bool refused = false;
+        try
+        {
+            process::launch_connecting_locality(hpx::filesystem::to_string(exe),
+                {"--hpx:ini=hpx.on_startup.wait_on_latch=another_launch"});
+        }
+        catch (hpx::exception const& e)
+        {
+            refused = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(refused);
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+    }
+
+    // A process that ends before it has connected fails the launch, instead
+    // of leaving it waiting for an id that never arrives
+    {
+        bool failed = false;
+        try
+        {
+            process::launch_connecting_locality(hpx::filesystem::to_string(exe),
+                {}, {"HPX_TEST_EXIT_BEFORE_CONNECTING=1"});
+        }
+        catch (hpx::exception const& e)
+        {
+            failed = e.get_error() == hpx::error::network_error;
+        }
+        HPX_TEST(failed);
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+    }
+
     // Launch the worker as a connecting locality; this blocks (via an
     // internally-managed startup latch) until the worker has connected back.
     process::child c =
@@ -48,8 +84,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     c.wait();
     HPX_TEST(c);
 
-    // the launched executable should have connected back as a new locality
-    HPX_TEST(hpx::find_all_localities().size() > before);
+    // the launched executable has connected back as a new locality: the
+    // launch returned its id. (Counting the localities here would race with
+    // the worker, which disconnects right after it has sent its id.)
+    hpx::id_type const worker = c.locality(hpx::launch::sync);
+    HPX_TEST_NEQ(worker, hpx::invalid_id);
+    HPX_TEST_NEQ(worker, hpx::find_here());
 
     // wait for the worker to exit, it disconnects and returns 0
     int const exit_code = c.wait_for_exit(hpx::launch::sync);

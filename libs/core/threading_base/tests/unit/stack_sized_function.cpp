@@ -213,30 +213,41 @@ void test_nesting()
 ///////////////////////////////////////////////////////////////////////////////
 void test_set_stack_size()
 {
+    using hpx::threads::detail::set_stack_size;
+    using hpx::threads::detail::set_stack_size_keep_stack;
+
     auto lambda = [] {};
 
     // a function's stack size replaces the given one
-    thread_stacksize stacksize = thread_stacksize::small_;
-    hpx::threads::detail::set_stack_size(stacksize, no_stack(lambda));
-    HPX_TEST(stacksize == thread_stacksize::nostack);
-
-    stacksize = thread_stacksize::current;
-    hpx::threads::detail::set_stack_size(stacksize, huge_stack(lambda));
-    HPX_TEST(stacksize == thread_stacksize::huge);
+    HPX_TEST(set_stack_size(thread_stacksize::small_, no_stack(lambda)) ==
+        thread_stacksize::nostack);
+    HPX_TEST(set_stack_size(thread_stacksize::current, huge_stack(lambda)) ==
+        thread_stacksize::huge);
 
     // through the task size wrapper too
-    stacksize = thread_stacksize::default_;
-    hpx::threads::detail::set_stack_size(
-        stacksize, nano_task(large_stack(lambda)));
-    HPX_TEST(stacksize == thread_stacksize::large);
+    HPX_TEST(set_stack_size(thread_stacksize::default_,
+                 nano_task(large_stack(lambda))) == thread_stacksize::large);
 
     // a function without one keeps the given one, unlike set_task_size
-    stacksize = thread_stacksize::medium;
-    hpx::threads::detail::set_stack_size(stacksize, lambda);
-    HPX_TEST(stacksize == thread_stacksize::medium);
+    HPX_TEST(set_stack_size(thread_stacksize::medium, lambda) ==
+        thread_stacksize::medium);
+    HPX_TEST(set_stack_size(thread_stacksize::medium, nano_task(lambda)) ==
+        thread_stacksize::medium);
 
-    hpx::threads::detail::set_stack_size(stacksize, nano_task(lambda));
-    HPX_TEST(stacksize == thread_stacksize::medium);
+    // a thread that runs code of its own after the function keeps a stack,
+    // whether the function needs none or none was given
+    HPX_TEST(set_stack_size_keep_stack(thread_stacksize::medium,
+                 no_stack(lambda)) == thread_stacksize::medium);
+    HPX_TEST(set_stack_size_keep_stack(thread_stacksize::nostack, lambda) ==
+        thread_stacksize::default_);
+    HPX_TEST(set_stack_size_keep_stack(thread_stacksize::nostack,
+                 no_stack(lambda)) == thread_stacksize::default_);
+
+    // every other stack size of the function wins as before
+    HPX_TEST(set_stack_size_keep_stack(thread_stacksize::nostack,
+                 large_stack(lambda)) == thread_stacksize::large);
+    HPX_TEST(set_stack_size_keep_stack(thread_stacksize::medium, lambda) ==
+        thread_stacksize::medium);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -465,9 +476,8 @@ void test_type_erased()
     HPX_TEST(stacksize_of_object(sized) == thread_stacksize::huge);
 
     // and set_stack_size takes the stack size from the function object
-    thread_stacksize stack_size = thread_stacksize::small_;
-    hpx::threads::detail::set_stack_size(stack_size, f);
-    HPX_TEST(stack_size == thread_stacksize::nostack);
+    HPX_TEST(hpx::threads::detail::set_stack_size(
+                 thread_stacksize::small_, f) == thread_stacksize::nostack);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

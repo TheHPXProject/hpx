@@ -82,7 +82,7 @@ namespace hpx {
     protected:
         explicit runtime(hpx::util::runtime_configuration rtcfg);
 
-        /// Check whether the current caller owns the active exit callback batch.
+        /// Check whether the caller owns the active exit callback batch.
         bool is_current_on_exit_functions_owner() const;
 
         void set_notification_policies(notification_policy_type&& notifier,

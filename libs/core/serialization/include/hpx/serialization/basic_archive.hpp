@@ -128,6 +128,9 @@ namespace hpx::serialization {
             char16 = 16,
             char32 = 17,
 #endif
+            // 'char' is signed on some platforms and unsigned on others, a
+            // type of its own lets them exchange strings
+            char_ = 18,
             array = 0x80
         };
 
@@ -152,8 +155,7 @@ namespace hpx::serialization {
 
         template <>
         inline constexpr auto fundamental_type_v<char> =
-            std::is_signed_v<char> ? fundamental_types::int8 :
-                                     fundamental_types::uint8;
+            fundamental_types::char_;
 
         template <>
         inline constexpr auto fundamental_type_v<signed char> =

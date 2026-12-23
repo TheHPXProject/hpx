@@ -9,6 +9,7 @@ set(tests
     serialization_array
     serialization_valarray
     serialization_builtins
+    serialization_char
     serialization_chrono
     serialization_complex
     serialization_chunk_memory

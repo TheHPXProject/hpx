@@ -35,12 +35,12 @@ namespace hpx::parallel::util::detail {
             hpx::threads::task_size) noexcept
         {
             using iterator_type = std::decay_t<Iter>;
-            if constexpr (iterator_datapar_compatible_v<iterator_type>)
+            if constexpr (iterator_datapar_compatible_v<iterator_type,
+                              traits::policy_datapar_backend_t<ExPolicy>>)
             {
-                constexpr std::size_t num_lanes =
-                    hpx::execution::policy_traits<ExPolicy>::num_lanes;
-                using pack_type = hpx::parallel::traits::vector_pack_type_t<
-                    std::iter_value_t<iterator_type>, num_lanes>;
+                using pack_type = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<ExPolicy>,
+                    std::iter_value_t<iterator_type>>;
                 return hpx::parallel::traits::vector_pack_size_v<pack_type>;
             }
             else
@@ -53,18 +53,23 @@ namespace hpx::parallel::util::detail {
     // A datapar policy copies elements in packs if both iterators can be put
     // into packs and their packs have the same width (see datapar_copy_n);
     // all other elements are copied one by one. datapar_copy_n always uses
-    // simd_policy, so the packs have the native width, whatever number of
-    // lanes the policy asks for.
+    // the native packs of the policy's backend, whatever number of lanes the
+    // policy asks for.
     template <typename ExPolicy, typename InIter, typename OutIter>
     struct copy_pack_size<ExPolicy, InIter, OutIter,
         std::enable_if_t<hpx::is_vectorpack_execution_policy_v<ExPolicy>>>
     {
         static constexpr std::size_t value = [] {
-            if constexpr (iterators_datapar_compatible_v<InIter, OutIter> &&
-                iterator_datapar_compatible_v<InIter> &&
-                iterator_datapar_compatible_v<OutIter>)
+            if constexpr (iterators_datapar_compatible_v<InIter, OutIter,
+                              traits::policy_datapar_backend_t<ExPolicy>> &&
+                iterator_datapar_compatible_v<InIter,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
+                iterator_datapar_compatible_v<OutIter,
+                    traits::policy_datapar_backend_t<ExPolicy>>)
             {
-                using pack_type = hpx::parallel::traits::vector_pack_type_t<
+                using pack_type = traits::datapar_pack_t<
+                    traits::datapar_packs<0,
+                        traits::policy_datapar_backend_t<ExPolicy>>,
                     std::iter_value_t<InIter>>;
                 return hpx::parallel::traits::vector_pack_size_v<pack_type>;
             }

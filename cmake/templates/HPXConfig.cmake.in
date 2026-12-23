@@ -117,11 +117,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_GASNET)
   hpx_setup_gasnet()
 endif()
 
+# OpenSHMEM: recreate the imported OpenSHMEM::openshmem target from the values
+# cached at HPX build time (the consumer needs neither pkg-config nor the
+# oshmem module files themselves).
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_OPENSHMEM)
+  include(HPX_SetupOpenSHMEM)
+  hpx_setup_openshmem()
+endif()
+
+# the datapar backends HPX was built with
+set(HPX_DATAPAR_BACKENDS @HPX_DATAPAR_BACKENDS@)
+
 # Eve can be installed by HPX or externally installed. In the first case we use
 # exported targets, in the second we find Eve again using find_package (also
 # where HPX_WITH_FETCH_EVE was set but a parent project defined eve::eve, which
 # HPX then took instead of fetching EVE: the code using HPX doesn't fetch it).
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_EVE_TARGET_EXPORTED)
     include("${CMAKE_CURRENT_LIST_DIR}/HPXEveTarget.cmake")
   else()
@@ -134,12 +145,21 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   endif()
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
+if("SVE" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_FETCH_SVE)
     include("${CMAKE_CURRENT_LIST_DIR}/HPXSVETarget.cmake")
   else()
     set(Sve_ROOT "@Sve_ROOT@")
     include(HPX_SetupSVE)
+  endif()
+endif()
+
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
+  if(HPX_WITH_FETCH_RVV)
+    include("${CMAKE_CURRENT_LIST_DIR}/HPXRVVTarget.cmake")
+  else()
+    set(Rvv_ROOT "@Rvv_ROOT@")
+    include(HPX_SetupRVV)
   endif()
 endif()
 
@@ -166,6 +186,29 @@ else()
   include(HPX_SetupBoost)
   include(HPX_SetupBoostFilesystem)
 endif()
+
+# CMake files of external modules (see HPX_WITH_EXTERNAL_MODULES). They are
+# included by their path, so that a file of the same name in the module path of
+# the consumer can't take their place. The installed ones are next to this file.
+if("@HPX_CONFIG_IS_INSTALL@")
+  set(_hpx_external_includes "@HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES@")
+  list(TRANSFORM _hpx_external_includes PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
+  list(TRANSFORM _hpx_external_includes APPEND ".cmake")
+else()
+  set(_hpx_external_includes "@HPX_EXTERNAL_MODULES_PACKAGE_INCLUDE_FILES@")
+endif()
+
+foreach(_hpx_external_include IN LISTS _hpx_external_includes)
+  include("${_hpx_external_include}")
+
+  # find_dependency() leaves only the included file if a dependency is missing:
+  # HPX isn't found then, and its targets mustn't be imported
+  if(DEFINED ${CMAKE_FIND_PACKAGE_NAME}_FOUND
+     AND NOT ${CMAKE_FIND_PACKAGE_NAME}_FOUND
+  )
+    return()
+  endif()
+endforeach()
 
 include("${CMAKE_CURRENT_LIST_DIR}/HPXInternalTargets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/HPXTargets.cmake")
