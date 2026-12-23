@@ -656,6 +656,23 @@ function(add_hpx_module libname modulename)
     if(UNIX OR MINGW)
       if(APPLE)
         set(_module_target "-Wl,-all_load" "hpx_${modulename}")
+      elseif(
+        HPX_WITH_STATIC_LINKING
+        AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+             OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+             OR MINGW)
+      )
+        # CMake can move a module linked transitively out of a separate pair of
+        # --whole-archive flags. Keep the archive and flags together and load it
+        # before the ordinary library list at the final link step.
+        set(_module_target hpx_${modulename})
+        string(
+          CONCAT _whole_archive_option
+                 "$<HOST_LINK:SHELL:-Wl$<COMMA>--whole-archive "
+                 "\"$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>\" "
+                 "-Wl$<COMMA>--no-whole-archive>"
+        )
+        target_link_options(hpx_${libname} INTERFACE "${_whole_archive_option}")
       else()
         # not apple, regular linux
         set(_module_target "-Wl,--whole-archive" "hpx_${modulename}"
