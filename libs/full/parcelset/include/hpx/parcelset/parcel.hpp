@@ -132,6 +132,9 @@ namespace hpx::parcelset::detail {
         std::size_t size() const override;
         std::size_t& size() override;
 
+        std::size_t buffer_size() const override;
+        std::size_t& buffer_size() override;
+
         bool schedule_action(std::size_t num_thread) override;
 
         // returns true if parcel was migrated, false if scheduled locally
@@ -171,6 +174,7 @@ namespace hpx::parcelset::detail {
         std::shared_ptr<serialization::detail::receive_completion>
             receive_completion_;
         std::size_t size_;
+        std::size_t buffer_size_;
         std::size_t num_chunks_;
     };
 

@@ -15,6 +15,7 @@
 #include <hpx/serialization/basic_archive.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
+#include <hpx/serialization/detail/preprocess_zero_copy_chunks.hpp>
 #include <hpx/serialization/detail/raw_ptr.hpp>
 #include <hpx/serialization/output_container.hpp>
 #include <hpx/serialization/traits/is_serialization_supported.hpp>
@@ -445,6 +446,19 @@ namespace hpx::serialization {
             {
                 // device memory must not be copied on the host
                 HPX_ASSERT(memory == chunk_memory::host);
+
+                // The preprocessing archive has no chunk list, so it counts
+                // the data of a chunk that the archive it precedes sends
+                // zero-copy as written into the archive. It records that
+                // chunk separately as well (see preprocess_zero_copy_chunks).
+                if (is_preprocessing() && !disable_array_optimization() &&
+                    count >= buffer_->get_zero_copy_serialization_threshold())
+                {
+                    auto& chunks =
+                        get_extra_data<detail::preprocess_zero_copy_chunks>();
+                    chunks.bytes += count;
+                    ++chunks.count;
+                }
                 size_ += buffer_->save_binary(t, address, count);
             }
             else

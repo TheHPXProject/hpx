@@ -203,6 +203,17 @@ namespace hpx::serialization {
                 chunker_.set_chunk_size(
                     current_ - chunker_.get_chunk_data_index());
             }
+
+            // The container may have been sized beforehand for what is
+            // written (see encode_parcels): it keeps only the bytes written
+            // if that was too much
+            if constexpr (requires { cont_.resize(current_); })
+            {
+                if (access_traits::size(cont_) > current_)
+                {
+                    cont_.resize(current_);
+                }
+            }
         }
 
         [[nodiscard]] std::size_t get_num_chunks() const noexcept override

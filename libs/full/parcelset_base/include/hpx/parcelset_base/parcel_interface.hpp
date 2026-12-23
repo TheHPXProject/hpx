@@ -112,6 +112,13 @@ namespace hpx::parcelset::detail {
         virtual std::size_t size() const = 0;
         virtual std::size_t& size() = 0;
 
+        // The bytes the parcel itself writes into the message buffer if the
+        // parcelport sends large chunks zero-copy: size() less the archive's
+        // header and the data of those chunks (see
+        // preprocess_zero_copy_chunks)
+        virtual std::size_t buffer_size() const = 0;
+        virtual std::size_t& buffer_size() = 0;
+
         virtual bool schedule_action(std::size_t num_thread) = 0;
 
         virtual bool load_schedule(serialization::input_archive& ar,
@@ -203,6 +210,9 @@ namespace hpx::parcelset {
 
         [[nodiscard]] std::size_t size() const;
         std::size_t& size();
+
+        [[nodiscard]] std::size_t buffer_size() const;
+        std::size_t& buffer_size();
 
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;

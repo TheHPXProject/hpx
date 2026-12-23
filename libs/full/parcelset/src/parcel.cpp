@@ -185,6 +185,7 @@ namespace hpx::parcelset::detail {
 
     parcel::parcel()
       : size_(0)
+      , buffer_size_(0)
       , num_chunks_(0)
     {
     }
@@ -208,6 +209,7 @@ namespace hpx::parcelset::detail {
       : data_(HPX_MOVE(dest), HPX_MOVE(addr), act->has_continuation())
       , action_(HPX_MOVE(act))
       , size_(0)
+      , buffer_size_(0)
       , num_chunks_(0)
     {
     }
@@ -415,6 +417,16 @@ namespace hpx::parcelset::detail {
     std::size_t& parcel::size()
     {
         return size_;
+    }
+
+    std::size_t parcel::buffer_size() const
+    {
+        return buffer_size_;
+    }
+
+    std::size_t& parcel::buffer_size()
+    {
+        return buffer_size_;
     }
 
     std::pair<naming::address_type, naming::component_type>

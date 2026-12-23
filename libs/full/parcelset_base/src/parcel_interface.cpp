@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -209,6 +209,16 @@ namespace hpx::parcelset {
     std::size_t& parcel::size()
     {
         return data_->size();
+    }
+
+    std::size_t parcel::buffer_size() const
+    {
+        return data_->buffer_size();
+    }
+
+    std::size_t& parcel::buffer_size()
+    {
+        return data_->buffer_size();
     }
 
     bool parcel::schedule_action(std::size_t num_thread) const

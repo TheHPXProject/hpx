@@ -117,6 +117,7 @@ set(serialization_headers
     hpx/serialization/detail/post_receive_actions.hpp
     hpx/serialization/detail/preprocess_container.hpp
     hpx/serialization/detail/preprocess_keep_alive.hpp
+    hpx/serialization/detail/preprocess_zero_copy_chunks.hpp
     hpx/serialization/detail/raw_ptr.hpp
     hpx/serialization/detail/receive_device.hpp
     hpx/serialization/detail/serialize_collection.hpp
@@ -247,6 +248,7 @@ set(serialization_sources
     detail/polymorphic_nonintrusive_factory.cpp
     detail/post_receive_actions.cpp
     detail/preprocess_keep_alive.cpp
+    detail/preprocess_zero_copy_chunks.cpp
     detail/receive_device.cpp
     exception_ptr.cpp
 )
@@ -280,6 +282,7 @@ add_hpx_module(
     hpx/serialization/detail/post_receive_actions.hpp
     hpx/serialization/detail/preprocess_container.hpp
     hpx/serialization/detail/preprocess_keep_alive.hpp
+    hpx/serialization/detail/preprocess_zero_copy_chunks.hpp
     hpx/serialization/detail/receive_device.hpp
   CMAKE_SUBDIRS examples tests
 )
