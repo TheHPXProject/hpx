@@ -369,10 +369,6 @@ namespace hpx::parcelset {
                 {
                     archive >> parcel_count;    //-V128
                 }
-                if (parcel_count > 1 || deferred_data)
-                {
-                    deferred_parcels.reserve(parcel_count);
-                }
 
                 for (std::size_t i = 0; i != parcel_count; ++i)
                 {
@@ -424,7 +420,12 @@ namespace hpx::parcelset {
                     }
                     else if (deferred_schedule || deferred_data)
                     {
-                        // store parcel if needed
+                        // store parcel if needed; the vector is allocated
+                        // only once a parcel is kept, for the parcels left
+                        if (deferred_parcels.empty())
+                        {
+                            deferred_parcels.reserve(parcel_count - i);
+                        }
                         deferred_parcels.emplace_back(HPX_MOVE(p));
                     }
 
