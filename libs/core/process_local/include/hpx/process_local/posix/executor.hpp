@@ -3,7 +3,7 @@
 // Copyright (c) 2009 Boris Schaeling
 // Copyright (c) 2010 Felipe Tanus, Boris Schaeling
 // Copyright (c) 2011, 2012 Jeff Flinn, Boris Schaeling
-// Copyright (c) 2016-2022 Hartmut Kaiser
+// Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,12 +14,16 @@
 #include <hpx/config.hpp>
 
 #if !defined(HPX_WINDOWS)
+// (process_handle, and the deprecated aliases that code including this
+// header got before the rename)
 #include <hpx/process_local/child.hpp>
 
 #include <cerrno>
 #include <cstdlib>
 
+#include <signal.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace hpx::process::posix {
@@ -155,8 +159,51 @@ namespace hpx::process::posix {
             }
         };
 
+        // Calls on_launch_error of an initializer that has one (see
+        // initializer_base::on_launch_error)
+        struct call_on_launch_error
+        {
+            executor& e_;
+
+            explicit call_on_launch_error(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <class Arg>
+            void operator()(Arg& arg) const noexcept
+            {
+                if constexpr (requires { arg.on_launch_error(e_); })
+                    arg.on_launch_error(e_);
+            }
+        };
+
+        // Starts the child. If the launch fails, also by an exception of an
+        // initializer, the initializers get on_launch_error once all other
+        // hooks are done, before the exception (if any) reaches the caller.
         template <typename... Ts>
-        child operator()(Ts&&... ts)
+        process_handle operator()(Ts&&... ts)
+        {
+            try
+            {
+                process_handle h = launch(ts...);
+                if (child_pid <= 0)
+                {
+                    // fork failed, and no initializer threw for it
+                    (call_on_launch_error(*this)(ts), ...);
+                }
+                return h;
+            }
+            catch (...)
+            {
+                (call_on_launch_error(*this)(ts), ...);
+                throw;
+            }
+        }
+
+    private:
+        template <typename... Ts>
+        process_handle launch(Ts&... ts)
         {
             (call_on_fork_setup(*this)(ts), ...);
 
@@ -164,8 +211,16 @@ namespace hpx::process::posix {
             if (pid == -1)
             {
                 (call_on_fork_error(*this)(ts), ...);
+
+                // No child was started: the success hooks don't run, an
+                // initializer waiting for the child to start (wait_on_latch)
+                // would wait forever. The initializers get on_launch_error
+                // instead (see operator()).
+                child_pid = -1;
+                return process_handle(pid);
             }
-            else if (pid == 0)
+
+            if (pid == 0)
             {
                 exec_error = 0;
                 exec_error_origin = error_origin::none;
@@ -190,12 +245,41 @@ namespace hpx::process::posix {
             }
 
             child_pid = pid;
-            (call_on_fork_success(*this)(ts), ...);
+            try
+            {
+                (call_on_fork_success(*this)(ts), ...);
+            }
+            catch (...)
+            {
+                // The launch fails, so the caller gets no handle of the child:
+                // it is ended and collected, rather than left running out of
+                // anybody's control. An initializer that waits for the child
+                // to start (wait_on_latch) relies on it: a child the launch
+                // has failed for doesn't run anymore. An initializer that has
+                // collected the child already (throw_on_error, if the child
+                // couldn't run the program) resets child_pid, as the pid may
+                // belong to another process then.
+                end_child();
+                throw;
+            }
 
-            return child(pid);
+            return process_handle(pid);
         }
 
-    private:
+        // ends and collects the child of a launch that failed after the
+        // child was started (see operator())
+        void end_child() noexcept
+        {
+            if (child_pid <= 0)
+                return;    // collected already
+
+            ::kill(child_pid, SIGKILL);
+            while (::waitpid(child_pid, nullptr, 0) == -1 && errno == EINTR)
+            {
+            }
+            child_pid = -1;
+        }
+
         // In the child: the candidates in their order, as execvp(3) tries
         // them; the next one after one that isn't there or can't be run
         // (the error of the last, or EACCES if one was there but couldn't be
@@ -244,6 +328,8 @@ namespace hpx::process::posix {
         // Preserve child setup errors until the error initializers report them.
         int exec_error = 0;
         error_origin exec_error_origin = error_origin::none;
+        // the child once it was started; an initializer that collects it
+        // (throw_on_error) resets this to -1
         pid_t child_pid = -1;
     };
 

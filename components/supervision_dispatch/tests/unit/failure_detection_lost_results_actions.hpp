@@ -52,9 +52,22 @@ inline std::size_t get_calls_started()
 }
 HPX_PLAIN_ACTION(get_calls_started, get_calls_started_action)
 
-// Ends the process without telling anybody.
+// Ends the process without telling anybody, and without running any code in
+// it, like a real crash would.
 inline void crash()
 {
+#if defined(HPX_WINDOWS)
+    // std::_Exit ends in ExitProcess on Windows, which still runs the
+    // DLL_PROCESS_DETACH handlers of all loaded modules on the calling thread,
+    // here an HPX thread. Those run the destructors of the modules' static
+    // objects (see get_dispatch_state() in supervision_dispatch), which may
+    // suspend the HPX thread while waiting for a remote locality. Nothing
+    // resumes it anymore, so the process would never finish exiting, and the
+    // test would wait for it forever. TerminateProcess ends the process at
+    // once, as std::_Exit does on POSIX systems. The exit code is still 0.
+    ::TerminateProcess(::GetCurrentProcess(), 0);
+#else
     std::_Exit(0);
+#endif
 }
 HPX_PLAIN_ACTION(crash, crash_action)

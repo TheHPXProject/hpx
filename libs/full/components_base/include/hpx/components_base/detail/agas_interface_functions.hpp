@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -19,6 +19,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -48,6 +49,10 @@ namespace hpx::agas::detail {
 
     HPX_CXX_EXPORT extern HPX_EXPORT future<hpx::id_type> (
         *unregister_name_async)(std::string const& name);
+
+    HPX_CXX_EXPORT extern HPX_EXPORT future<bool> (
+        *unregister_name_if_equals_async)(
+        std::string const& name, hpx::id_type const& expected);
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT extern HPX_EXPORT hpx::id_type (*resolve_name)(
@@ -90,8 +95,9 @@ namespace hpx::agas::detail {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    HPX_CXX_EXPORT extern HPX_EXPORT parcelset::endpoints_type const& (
-        *resolve_locality)(naming::gid_type const& gid, error_code& ec);
+    HPX_CXX_EXPORT extern HPX_EXPORT
+        std::shared_ptr<parcelset::endpoints_type const> (*resolve_locality)(
+            naming::gid_type const& gid, error_code& ec);
 
     HPX_CXX_EXPORT extern HPX_EXPORT void (*remove_resolved_locality)(
         naming::gid_type const& gid);
@@ -219,11 +225,16 @@ namespace hpx::agas::detail {
 
     HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration)(
         hpx::id_type const& id);
+    HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration_with_address)(
+        hpx::id_type const& id, naming::address const& addr);
 
     HPX_CXX_EXPORT extern HPX_EXPORT hpx::future<void> (*mark_as_migrated)(
         naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating);
+    HPX_CXX_EXPORT extern HPX_EXPORT bool (*mark_as_migrated_with_lva)(
+        naming::gid_type const& gid, naming::address_type lva,
+        hpx::move_only_function<bool()>&& f);
 
     HPX_CXX_EXPORT extern HPX_EXPORT std::pair<bool, components::pinned_ptr> (
         *was_object_migrated)(naming::gid_type const& gid,

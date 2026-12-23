@@ -66,6 +66,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -710,7 +711,13 @@ namespace hpx {
                 return rt.run(hpx::bind_front(f, vm));
 
             // Run this runtime instance without a hpx_main
-            return rt.run();
+            int const result = rt.run();
+
+            // Every process counts its failing tests (HPX_TEST, etc.)
+            // separately. Usually, hpx_main reports those, but it doesn't run
+            // here. Report the tests that failed in actions on this locality,
+            // otherwise nobody would notice them.
+            return result != 0 ? result : hpx::util::report_errors();
         }
 
         static int start(hpx::runtime& rt,
@@ -875,6 +882,22 @@ namespace hpx {
                     return result;
                 }
 
+#if !defined(HPX_WINDOWS)
+                // The handlers of fatal signals print the locality, but can't
+                // ask for it. A runtime started before in this process may
+                // have set it: it isn't known until this one sets it (a
+                // distributed runtime once AGAS assigned it). Reset here,
+                // before init_environment() installs the handlers and before
+                // params.rp_callback runs, so that a crash anywhere during
+                // this startup isn't reported as one of the locality of an
+                // earlier runtime. (Only once no runtime is up, the locality
+                // of a running one stays.)
+                // (no locality: the value of naming::invalid_locality_id,
+                // which isn't available in a local build)
+                hpx::threads::coroutines::set_locality_id_on_terminate(
+                    ~static_cast<std::uint32_t>(0));
+#endif
+
 #if defined(HPX_HAVE_NETWORKING)
                 hpx::util::command_line_handling cmdline{
                     hpx::util::runtime_configuration(argv[0], params.mode,
@@ -1006,6 +1029,11 @@ namespace hpx {
                     {
                         LPROGRESS_ << "creating local runtime";
                         rt.reset(new hpx::runtime(cmdline.rtcfg_, true));
+#if !defined(HPX_WINDOWS)
+                        // a local runtime is locality 0
+                        hpx::threads::coroutines::set_locality_id_on_terminate(
+                            0);
+#endif
                     }
                     else
                     {
@@ -1263,7 +1291,14 @@ namespace hpx {
             return -1;
         }
 
-        if (!is_running())
+        // A locality may also be removed from a pre-shutdown function. These
+        // run between the two rounds of termination detection of
+        // hpx::finalize(), and each of the following steps asks for the
+        // localities that exist by then. Later, the localities are being
+        // shut down already, and a removal would race with that.
+        if (runtime const* rt = get_runtime_ptr(); rt == nullptr ||
+            (rt->get_state() != hpx::state::running &&
+                rt->get_state() != hpx::state::pre_shutdown))
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "hpx::force_disconnect",

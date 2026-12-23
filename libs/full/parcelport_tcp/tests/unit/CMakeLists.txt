@@ -4,8 +4,12 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests locality_addresses zero_copy_null_chunk)
+set(tests locality_addresses refused_connect zero_copy_null_chunk)
 set(zero_copy_null_chunk_PARAMETERS TIMEOUT 30)
+
+# two localities, so that the TCP parcelport runs, and with that parcelport
+# only: the test takes it as the bootstrap parcelport
+set(refused_connect_PARAMETERS LOCALITIES 2 PARCELPORTS tcp TIMEOUT 120)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
@@ -53,13 +57,12 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
     EXECUTABLE multiple_addresses
     PSEUDO_DEPS_NAME multiple_addresses
     RUN_SERIAL
-    TIMEOUT
-    300
-    --addresses=192.0.2.1,127.0.0.1
-    --launch=$<TARGET_FILE:multiple_addresses_worker>
-    # Force use of the TCP parcelport
-    --hpx:ini=hpx.parcel.tcp.priority=1000
-    --hpx:ini=hpx.parcel.bootstrap=tcp
+    TIMEOUT 300
+    ARGS --addresses=192.0.2.1,127.0.0.1
+         --launch=$<TARGET_FILE:multiple_addresses_worker>
+         # Force use of the TCP parcelport
+         --hpx:ini=hpx.parcel.tcp.priority=1000
+         --hpx:ini=hpx.parcel.bootstrap=tcp
   )
 
   # both addresses can be reached: the loopback address and the one of the name
@@ -69,13 +72,12 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
     EXECUTABLE multiple_addresses
     PSEUDO_DEPS_NAME multiple_addresses
     RUN_SERIAL
-    TIMEOUT
-    300
-    --addresses=127.0.0.1,public
-    --launch=$<TARGET_FILE:multiple_addresses_worker>
-    # Force use of the TCP parcelport
-    --hpx:ini=hpx.parcel.tcp.priority=1000
-    --hpx:ini=hpx.parcel.bootstrap=tcp
+    TIMEOUT 300
+    ARGS --addresses=127.0.0.1,public
+         --launch=$<TARGET_FILE:multiple_addresses_worker>
+         # Force use of the TCP parcelport
+         --hpx:ini=hpx.parcel.tcp.priority=1000
+         --hpx:ini=hpx.parcel.bootstrap=tcp
   )
 
   add_hpx_pseudo_dependencies(

@@ -101,10 +101,18 @@ function(
           if("${dep_type}" STREQUAL "STATIC_LIBRARY" OR "${dep_type}" STREQUAL
                                                         "SHARED_LIBRARY"
           )
-            set(_libraries
-                ${_libraries}
-                $<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}/$<TARGET_FILE_NAME:$<TARGET_NAME:${target}>>>$<BUILD_INTERFACE:$<TARGET_FILE:${target}>>
-            )
+            # The file of the dependency, not of ${target}: that is an object
+            # library if it is a module, which has no file. An imported library
+            # isn't installed with HPX, so it is where it is found now.
+            get_target_property(dep_imported ${dep_target} IMPORTED)
+            if(dep_imported)
+              set(_libraries ${_libraries} $<TARGET_FILE:${dep_target}>)
+            else()
+              set(_libraries
+                  ${_libraries}
+                  $<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}/$<TARGET_FILE_NAME:$<TARGET_NAME:${dep_target}>>>$<BUILD_INTERFACE:$<TARGET_FILE:${dep_target}>>
+              )
+            endif()
           endif()
         elseif("${dep_target}" MATCHES "^-l")
           set(_libraries ${_libraries} ${dep_target})

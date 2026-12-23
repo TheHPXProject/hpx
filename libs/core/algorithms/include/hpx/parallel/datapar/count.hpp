@@ -54,11 +54,13 @@ namespace hpx::parallel::detail {
             using value_type = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
-                datapar_kernel_value_type_v<value_type> &&
-                util::detail::iterator_datapar_compatible_v<Iter>)
+                datapar_kernel_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    traits::policy_datapar_backend_t<ExPolicy>>)
             {
-                using pack = traits::vector_pack_type_t<value_type,
-                    hpx::execution::policy_traits<ExPolicy>::num_lanes>;
+                using pack = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<ExPolicy>, value_type>;
                 if constexpr (traits::is_vector_pack_v<pack>)
                 {
                     if constexpr (traits::vector_pack_counter<pack>::is_fast)
@@ -157,8 +159,9 @@ namespace hpx::parallel::detail {
         sequential_count_t<ExPolicy>, Iter part_begin, std::size_t part_size,
         Pred& pred, Proj& proj)
     {
-        using pack = traits::vector_pack_type_t<std::iter_value_t<Iter>,
-            hpx::execution::policy_traits<ExPolicy>::num_lanes>;
+        using pack =
+            traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                std::iter_value_t<Iter>>;
         return static_cast<
             typename std::iterator_traits<Iter>::difference_type>(
             datapar_count_kernel<pack>(

@@ -191,60 +191,26 @@ namespace hpx {
 namespace hpx {
 
     ///////////////////////////////////////////////////////////////////////////
+    // The handler of the fatal signals (see set_error_handlers). The signal
+    // may have interrupted a thread at any point, possibly while it held a
+    // lock in malloc, in the logging or in the thread manager, so the handler
+    // only reports the signal with what is safe in a signal handler and ends
+    // the process; see coroutines::terminate_on_signal. This form, without
+    // the siginfo, can't tell where the signal comes from.
     [[noreturn]] HPX_CORE_EXPORT void termination_handler(int signum)
     {
-        if (signum != SIGINT &&
-            hpx::threads::coroutines::attach_debugger_on_sigv)
-        {
-            util::attach_debugger();
-        }
-
-        // The stack trace below may still block on a lock held by the thread
-        // that received the signal (for instance in malloc), end the process
-        // anyway
-        hpx::threads::coroutines::start_signal_handler_watchdog();
-
-        if (hpx::threads::coroutines::diagnostics_on_terminate)
-        {
-            int const verbosity = hpx::threads::coroutines::exception_verbosity;
-            char const* reason = strsignal(signum);
-
-            // built in set_error_handlers, building it here may need locks
-            // held by the thread that received the signal
-            std::string const& build_string =
-                hpx::threads::coroutines::build_string_on_terminate;
-            if (verbosity >= 2 && !build_string.empty())
-            {
-                hpx::threads::coroutines::write_on_terminate(
-                    build_string.c_str());
-                hpx::threads::coroutines::write_on_terminate("\n");
-            }
-
-#if defined(HPX_HAVE_STACKTRACES)
-            if (verbosity >= 1)
-            {
-                // set in set_error_handlers, reading the configuration here
-                // may need locks
-                std::string const trace =
-                    hpx::util::trace(hpx::threads::coroutines::trace_depth);
-                hpx::threads::coroutines::write_on_terminate("{stack-trace}: ");
-                hpx::threads::coroutines::write_on_terminate(trace.c_str());
-                hpx::threads::coroutines::write_on_terminate("\n");
-            }
-#endif
-
-#if defined(HPX_HAVE_LOGGING)
-            LRT_(debug).format("Terminating due to system signal({})", signum);
-            hpx::detail::try_log_runtime_threads();
-#endif
-
-            hpx::threads::coroutines::write_on_terminate("{what}: ");
-            hpx::threads::coroutines::write_on_terminate(
-                reason ? reason : "Unknown reason");
-            hpx::threads::coroutines::write_on_terminate("\n");
-        }
-        std::abort();
+        hpx::threads::coroutines::terminate_on_signal(signum, nullptr);
     }
+
+    namespace detail {
+
+        // installed with SA_SIGINFO to report the address of a fault
+        [[noreturn]] void termination_handler_siginfo(
+            int signum, siginfo_t* info, void*)
+        {
+            hpx::threads::coroutines::terminate_on_signal(signum, info);
+        }
+    }    // namespace detail
 }    // namespace hpx
 
 #endif
@@ -327,12 +293,17 @@ namespace hpx {
                     full_build_string();
             }
 
-            struct sigaction new_action;
-            new_action.sa_handler = hpx::termination_handler;
+            // collect what else the handlers print, but can't find out
+            // safely
+            hpx::threads::coroutines::prepare_signal_handlers();
+
+            struct sigaction new_action = {};
+            new_action.sa_sigaction = detail::termination_handler_siginfo;
             sigemptyset(&new_action.sa_mask);
-            // a second signal while printing the diagnostics ends the process
-            // instead of entering the handler again
-            new_action.sa_flags = SA_RESETHAND;
+            // a second signal of the same kind (for instance a fault while
+            // printing the diagnostics) ends the process instead of entering
+            // the handler again
+            new_action.sa_flags = SA_SIGINFO | SA_RESETHAND;
 
             sigaction(SIGINT, &new_action, nullptr);    // Interrupted
             sigaction(SIGBUS, &new_action, nullptr);    // Bus error

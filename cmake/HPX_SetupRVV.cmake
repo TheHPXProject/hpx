@@ -95,8 +95,7 @@ function(hpx_check_rvv_supported)
 #error \"no vector extension\"
 #endif
 int main() { return 0; }"
-    FLAGS
-    ${_flags}
+    FLAGS ${_flags}
   )
   if(NOT HPX_RVV_VECTOR_EXTENSION)
     hpx_error(
@@ -110,8 +109,7 @@ int main() { return 0; }"
 #error \"no fixed vector length\"
 #endif
 int main() { return 0; }"
-    FLAGS
-    ${_flags}
+    FLAGS ${_flags}
   )
   if(NOT HPX_RVV_FIXED_LENGTH)
     hpx_error(
@@ -143,11 +141,8 @@ int main()
         test(ex::native_simd<signed char>(1), ex::native_simd<signed char>(2)) +
         test(wide(1), wide(2)));
 }"
-    FLAGS
-    ${CMAKE_CXX${HPX_CXX_STANDARD}_STANDARD_COMPILE_OPTION}
-    ${_flags}
-    INCLUDE_DIRECTORIES
-    ${_include_dirs}
+    FLAGS ${CMAKE_CXX${HPX_CXX_STANDARD}_STANDARD_COMPILE_OPTION} ${_flags}
+    INCLUDE_DIRECTORIES ${_include_dirs}
   )
   if(NOT HPX_RVV_LIBRARY)
     string(REPLACE ";" " " _flags "${CMAKE_CXX_FLAGS};${_flags}")
@@ -184,8 +179,7 @@ function(hpx_check_rvv_fixed_length result arch)
 #include <riscv_vector.h>
 vint32m1_t add(vint32m1_t a, vint32m1_t b) { return __riscv_vadd(a, b, 4); }
 int main() { return 0; }"
-    FLAGS
-    ${_flags}
+    FLAGS ${_flags}
   )
   set(${result}
       ${HPX_RVV_USABLE}
@@ -357,11 +351,11 @@ function(hpx_check_rvv_default result arch)
   endif()
 endfunction()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_check_rvv_compiler()
 endif()
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV") AND NOT TARGET RVV::rvv)
+if(("RVV" IN_LIST HPX_DATAPAR_BACKENDS) AND NOT TARGET RVV::rvv)
 
   if(RVV_ROOT AND NOT Rvv_ROOT)
     set(Rvv_ROOT

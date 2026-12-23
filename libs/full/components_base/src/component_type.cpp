@@ -33,6 +33,7 @@ namespace hpx::components {
                   : enabled_(false)
                   , instance_count_(0)
                   , deleter_(nullptr)
+                  , saver_(nullptr)
                 {
                 }
 
@@ -43,6 +44,7 @@ namespace hpx::components {
                   : enabled_(false)
                   , instance_count_(0)
                   , deleter_(nullptr)
+                  , saver_(nullptr)
                 {
                 }
 
@@ -51,6 +53,7 @@ namespace hpx::components {
                 bool enabled_;
                 util::atomic_count instance_count_;
                 component_deleter_type deleter_;
+                component_saver_type saver_;
             };
 
         private:
@@ -123,6 +126,11 @@ namespace hpx::components {
     component_deleter_type& deleter(component_type type)
     {
         return detail::component_database::get_entry(type).deleter_;
+    }
+
+    component_saver_type& saver(component_type type)
+    {
+        return detail::component_database::get_entry(type).saver_;
     }
 
     bool enumerate_instance_counts(
