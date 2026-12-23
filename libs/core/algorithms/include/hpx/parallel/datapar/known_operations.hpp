@@ -345,7 +345,7 @@ namespace hpx::parallel::detail {
         }
     };
 
-    template <typename F, typename T>
+    HPX_CXX_CORE_EXPORT template <typename F, typename T>
     inline constexpr bool datapar_bound_comparison_v =
         datapar_bound_comparison<std::decay_t<F>, T>::value;
 

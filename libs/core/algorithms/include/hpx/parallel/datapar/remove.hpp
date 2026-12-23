@@ -30,7 +30,7 @@
 namespace hpx::parallel::detail {
 
     // The packs of elements of Iter the kernels run with for ExPolicy.
-    template <typename ExPolicy, typename Iter>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
     using datapar_remove_pack_t =
         traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
             std::iter_value_t<Iter>>;
