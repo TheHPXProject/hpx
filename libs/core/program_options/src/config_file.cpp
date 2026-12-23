@@ -94,7 +94,7 @@ namespace hpx::program_options::detail {
                 if (*s.begin() == '[' && *s.rbegin() == ']')
                 {
                     m_prefix = s.substr(1, s.size() - 2);
-                    if (*m_prefix.rbegin() != '.')
+                    if (!m_prefix.empty() && *m_prefix.rbegin() != '.')
                         m_prefix += '.';
                 }
                 // NOLINTNEXTLINE(bugprone-assignment-in-if-condition)

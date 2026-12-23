@@ -6,9 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/algorithm.hpp>
-#if defined(HPX_HAVE_DATAPAR)
 #include <hpx/execution.hpp>
-#endif
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
@@ -16,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -35,8 +34,21 @@ enum class ALGORITHM
     UNIQUE_COPY
 };
 
-void measureScanAlgorithms()
+constexpr char const* algorithm_names[] = {"exclusive_scan", "inclusive_scan",
+    "transform_exclusive_scan", "transform_inclusive_scan", "copy_if",
+    "unique_copy"};
+
+// the parallel runs use par (and par_simd) on exec; algorithm is one of
+// algorithm_names or "all"; the sizes double from start up to till
+template <typename Executor>
+void measureScanAlgorithms(Executor const& exec, std::string const& algorithm,
+    std::size_t const start, std::size_t const till, int const iterations)
 {
+    auto const par_policy = hpx::execution::par.on(exec);
+#if defined(HPX_HAVE_DATAPAR)
+    auto const par_simd_policy = hpx::execution::par_simd.on(exec);
+#endif
+
 #if defined(OUTPUT_TO_CSV)
     std::map<ALGORITHM, std::string> filenames = {
         {ALGORITHM::EXCLUSIVE_SCAN, "exclusiveScanCompare.csv"},
@@ -53,10 +65,12 @@ void measureScanAlgorithms()
     for (int alg = (int) ALGORITHM::EXCLUSIVE_SCAN;
         alg <= (int) ALGORITHM::UNIQUE_COPY; alg++)
     {
-        std::size_t start = 32;
-        std::size_t till = 1 << 10;
+        if (algorithm != "all" && algorithm != algorithm_names[alg])
+        {
+            continue;
+        }
 
-        auto const NUM_ITERATIONS = 5;
+        auto const NUM_ITERATIONS = iterations;
 
 #if defined(OUTPUT_TO_CSV)
 #if defined(HPX_HAVE_DATAPAR)
@@ -68,8 +82,15 @@ void measureScanAlgorithms()
 
         for (std::size_t s = start; s <= till; s *= 2)
         {
+            // values whose sums stay small: 1, -1, 2, -2, 3, -3, 4, -4 over
+            // and over, so that every prefix sum lies between 0 and 4 and
+            // the scans of any input size don't overflow an int
             std::vector<int> arr(s);
-            std::iota(std::begin(arr), std::end(arr), 1);
+            for (std::size_t i = 0; i != s; ++i)
+            {
+                int const v = static_cast<int>(i % 8 / 2) + 1;
+                arr[i] = (i % 2 == 0) ? v : -v;
+            }
 
             double seqTime = 0;
             double parTime = 0;
@@ -130,31 +151,30 @@ void measureScanAlgorithms()
                 switch ((ALGORITHM) alg)
                 {
                 case ALGORITHM::INCLUSIVE_SCAN:
-                    hpx::inclusive_scan(hpx::execution::par, arr.begin(),
-                        arr.end(), res1.begin(), std::plus<int>(), 0);
+                    hpx::inclusive_scan(par_policy, arr.begin(), arr.end(),
+                        res1.begin(), std::plus<int>(), 0);
                     break;
                 case ALGORITHM::EXCLUSIVE_SCAN:
-                    hpx::exclusive_scan(hpx::execution::par, arr.begin(),
-                        arr.end(), res1.begin(), 10, std::plus<int>{});
+                    hpx::exclusive_scan(par_policy, arr.begin(), arr.end(),
+                        res1.begin(), 10, std::plus<int>{});
                     break;
                 case ALGORITHM::TRANSFORM_EXCLUSIVE_SCAN:
-                    hpx::transform_exclusive_scan(hpx::execution::par,
-                        arr.begin(), arr.end(), res1.begin(), 10,
-                        std::plus<int>{}, [](int x) { return x * 10; });
+                    hpx::transform_exclusive_scan(par_policy, arr.begin(),
+                        arr.end(), res1.begin(), 10, std::plus<int>{},
+                        [](int x) { return x * 10; });
                     break;
                 case ALGORITHM::TRANSFORM_INCLUSIVE_SCAN:
                     hpx::transform_inclusive_scan(
-                        hpx::execution::par, arr.begin(), arr.end(),
-                        res1.begin(), std::plus<int>{},
-                        [](int x) { return x * 10; }, 10);
+                        par_policy, arr.begin(), arr.end(), res1.begin(),
+                        std::plus<int>{}, [](int x) { return x * 10; }, 10);
                     break;
                 case ALGORITHM::COPY_IF:
-                    hpx::copy_if(hpx::execution::par, arr.begin(), arr.end(),
+                    hpx::copy_if(par_policy, arr.begin(), arr.end(),
                         res1.begin(), [](int x) { return (x % 2) != 0; });
                     break;
                 case ALGORITHM::UNIQUE_COPY:
-                    hpx::unique_copy(hpx::execution::par, arr.begin(),
-                        arr.end(), res1.begin(), std::equal_to<int>{});
+                    hpx::unique_copy(par_policy, arr.begin(), arr.end(),
+                        res1.begin(), std::equal_to<int>{});
                     break;
                 };
                 auto end2 = std::chrono::high_resolution_clock::now();
@@ -218,14 +238,12 @@ void measureScanAlgorithms()
                     switch ((ALGORITHM) alg)
                     {
                     case ALGORITHM::INCLUSIVE_SCAN:
-                        hpx::inclusive_scan(hpx::execution::par_simd,
-                            arr.begin(), arr.end(), res3.begin(),
-                            std::plus<int>(), 0);
+                        hpx::inclusive_scan(par_simd_policy, arr.begin(),
+                            arr.end(), res3.begin(), std::plus<int>(), 0);
                         break;
                     case ALGORITHM::EXCLUSIVE_SCAN:
-                        hpx::exclusive_scan(hpx::execution::par_simd,
-                            arr.begin(), arr.end(), res3.begin(), 10,
-                            std::plus<int>{});
+                        hpx::exclusive_scan(par_simd_policy, arr.begin(),
+                            arr.end(), res3.begin(), 10, std::plus<int>{});
                         break;
                     default:
                         break;
@@ -290,18 +308,71 @@ void measureScanAlgorithms()
     }
 }
 
-int hpx_main(hpx::program_options::variables_map&)
+int hpx_main(hpx::program_options::variables_map& vm)
 {
-    measureScanAlgorithms();
+    auto const executor = vm["executor"].as<std::string>();
+    auto const algorithm = vm["algorithm"].as<std::string>();
+    auto const start = vm["start"].as<std::size_t>();
+    auto const till = vm["till"].as<std::size_t>();
+    auto const iterations = vm["iterations"].as<int>();
+
+    if (start == 0 || till < start || iterations <= 0)
+    {
+        std::cerr << "start and iterations have to be positive, and till "
+                     "no smaller than start\n";
+        hpx::local::finalize();
+        return EXIT_FAILURE;
+    }
+
+    if (executor == "parallel")
+    {
+        measureScanAlgorithms(hpx::execution::parallel_executor(), algorithm,
+            start, till, iterations);
+    }
+    else if (executor == "fork_join")
+    {
+        hpx::execution::experimental::fork_join_executor const exec;
+        measureScanAlgorithms(exec, algorithm, start, till, iterations);
+    }
+    else if (executor == "suspending_fork_join")
+    {
+        hpx::execution::experimental::suspending_fork_join_executor const exec;
+        measureScanAlgorithms(exec, algorithm, start, till, iterations);
+    }
+    else
+    {
+        std::cerr << "unknown executor: " << executor << '\n';
+    }
 
     return hpx::local::finalize();
 }
 
 int main(int argc, char* argv[])
 {
+    using hpx::program_options::value;
+    hpx::program_options::options_description desc_commandline(
+        "usage: benchmark_scan_algorithms [options]");
+    // clang-format off
+    desc_commandline.add_options()
+        ("executor", value<std::string>()->default_value("parallel"),
+            "the executor of the parallel runs (parallel, fork_join, "
+            "suspending_fork_join)")
+        ("algorithm", value<std::string>()->default_value("all"),
+            "the algorithm to measure (exclusive_scan, inclusive_scan, "
+            "transform_exclusive_scan, transform_inclusive_scan, copy_if, "
+            "unique_copy, all)")
+        ("start", value<std::size_t>()->default_value(32),
+            "the smallest number of elements")
+        ("till", value<std::size_t>()->default_value(1024),
+            "the largest number of elements (the sizes double from start)")
+        ("iterations", value<int>()->default_value(5),
+            "the number of timed runs of each case, after 5 untimed ones");
+    // clang-format on
+
     std::vector<std::string> cfg;
     cfg.push_back("hpx.os_threads=all");
     hpx::local::init_params init_args;
+    init_args.desc_cmdline = desc_commandline;
     init_args.cfg = cfg;
 
     // Initialize and run HPX.

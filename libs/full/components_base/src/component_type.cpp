@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -33,6 +33,7 @@ namespace hpx::components {
                   : enabled_(false)
                   , instance_count_(0)
                   , deleter_(nullptr)
+                  , saver_(nullptr)
                 {
                 }
 
@@ -43,6 +44,7 @@ namespace hpx::components {
                   : enabled_(false)
                   , instance_count_(0)
                   , deleter_(nullptr)
+                  , saver_(nullptr)
                 {
                 }
 
@@ -51,6 +53,7 @@ namespace hpx::components {
                 bool enabled_;
                 util::atomic_count instance_count_;
                 component_deleter_type deleter_;
+                component_saver_type saver_;
             };
 
         private:
@@ -125,6 +128,11 @@ namespace hpx::components {
         return detail::component_database::get_entry(type).deleter_;
     }
 
+    component_saver_type& saver(component_type type)
+    {
+        return detail::component_database::get_entry(type).saver_;
+    }
+
     bool enumerate_instance_counts(
         hpx::move_only_function<bool(component_type)> const& f)
     {
@@ -150,6 +158,8 @@ namespace hpx::components {
             "component_agas_primary_namespace",   /*  9 */
             "component_agas_component_namespace", /* 10 */
             "component_agas_symbol_namespace",    /* 11 */
+            "component_supervision_manager",      /* 12 */
+            "component_host",                     /* 13 */
         };
     }    // namespace detail
 

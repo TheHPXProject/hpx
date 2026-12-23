@@ -83,64 +83,43 @@ namespace hpx::execution::experimental {
         // from the task size of the loop body.
         using uses_task_size = std::true_type;
 
-        // The run time of one iteration as given by the loop body: from the
-        // bytes it reads and writes if it gives them (the library's
-        // operations on builtin elements) at the rate for the loop's whole
-        // footprint (from the footprint of an iteration if it gives one, see
-        // hpx::task_size_and_time::footprint, else from its bytes), else its
-        // time if it gives one (see hpx::timed_task), else the time its size
-        // stands for; f is not invoked. null_duration if none is known.
+        // The run time of one iteration as given by the loop body f, which is
+        // not invoked; null_duration if none is known:
+        //  - for a body that gives the bytes it reads and writes (the
+        //    library's operations on builtin elements), the time of those
+        //    bytes at the rate for the loop's data (get_loop_bytes_per_ns),
+        //    for an iteration that calls a function on them times its factor
+        //    and at least the minimal time of an iteration, and at least the
+        //    time of its operations (see detail::iteration_time);
+        //  - else the time it gives (see hpx::timed_task);
+        //  - else the time its size stands for.
         template <typename Executor, typename F>
         hpx::chrono::steady_duration measure_iteration(
             Executor&&, F&& f, std::size_t const count) const
         {
+            using function_type = std::decay_t<F>;
             if (std::size_t const bytes =
-                    hpx::traits::get_task_bytes<std::decay_t<F>>::call(f);
+                    hpx::traits::get_task_bytes<function_type>::call(f);
                 bytes != 0 && count != 0)
             {
-                // the time of an element: that of its bytes at the rate for
-                // the loop's footprint, or for an iteration that calls a
-                // function on them (a factor above zero) factor times the
-                // larger of that and the minimal time of an iteration. The
-                // rate is that of the cache the whole loop's data fits (or
-                // of memory), whatever cores it runs on: a core's share of
-                // the data is in its own caches only if it touched it last,
-                // which the loop doesn't know. A loop that writes the
-                // elements it reads touches fewer bytes than it moves (a
-                // footprint below its bytes): its footprint picks the rate,
-                // the one at which a core changes data in place, its bytes
-                // give the time.
-                float const factor =
-                    hpx::traits::get_task_bytes_factor<std::decay_t<F>>::call(
-                        f);
-                std::size_t const footprint =
-                    hpx::traits::get_task_footprint<std::decay_t<F>>::call(f);
-                auto const floor = static_cast<hpx::chrono::picoseconds::rep>(
-                    detail::get_min_iteration_time_ps());
-                std::size_t const rate = footprint != 0 && footprint < bytes ?
-                    detail::get_in_place_bytes_per_ns(count * footprint) :
-                    detail::get_copy_bytes_per_ns(
-                        count * (footprint != 0 ? footprint : bytes));
-                auto const of_bytes =
-                    static_cast<hpx::chrono::picoseconds::rep>(
-                        (bytes * 1000 + rate) / (2 * rate));
-                if (factor <= 0)
-                {
-                    return hpx::chrono::picoseconds(of_bytes);
-                }
-                return hpx::chrono::picoseconds(
-                    static_cast<hpx::chrono::picoseconds::rep>(std::llround(
-                        static_cast<double>(factor) *
-                        static_cast<double>((std::max) (of_bytes, floor)))));
+                std::size_t const rate = detail::get_loop_bytes_per_ns(count,
+                    bytes,
+                    hpx::traits::get_task_footprint<function_type>::call(f));
+                return detail::iteration_time(
+                    detail::time_of_bytes(bytes, rate),
+                    hpx::traits::get_task_bytes_factor<function_type>::call(f),
+                    detail::get_min_iteration_time(),
+                    hpx::traits::get_task_operations_time<function_type>::call(
+                        f));
             }
             if (auto const time =
-                    hpx::traits::get_task_time<std::decay_t<F>>::call(f);
+                    hpx::traits::get_task_time<function_type>::call(f);
                 time.count() > 0)
             {
                 return time;
             }
             auto const size =
-                hpx::traits::get_task_size<std::decay_t<F>>::call(f);
+                hpx::traits::get_task_size<function_type>::call(f);
             if (size == hpx::threads::task_size::unknown)
             {
                 return hpx::chrono::null_duration;
@@ -295,17 +274,17 @@ namespace hpx::execution::experimental {
                     return true;
                 }
 
-                if (bounds.core_cost.count() > 0 &&
-                    !(work < single_core_work({bounds.min_chunk_time,
-                                 bounds.core_cost, bounds.start_cost,
-                                 std::chrono::nanoseconds(0)})))
+                // named, as nvcc can't compile a braced list as the argument
+                chunking_costs costs{
+                    bounds.min_chunk_time, bounds.core_cost, bounds.start_cost};
+                if (costs.core_cost.count() > 0 &&
+                    !(work < single_core_work(costs)))
                 {
                     return false;
                 }
+                costs.core_cost = std::chrono::nanoseconds(0);
                 return !bounds.without_core_cost ||
-                    work < single_core_work({bounds.min_chunk_time,
-                               std::chrono::nanoseconds(0), bounds.start_cost,
-                               std::chrono::nanoseconds(0)});
+                    work < single_core_work(costs);
             }
             else
             {

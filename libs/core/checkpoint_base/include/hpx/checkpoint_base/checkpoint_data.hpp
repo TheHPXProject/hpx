@@ -101,6 +101,10 @@ namespace hpx::util {
         // Create serialization archive
         hpx::serialization::input_archive ar(cont, cont.size());
 
+        // Like for saving: a type that saves something else to a checkpoint
+        // than for a migration has to know what to read
+        ar.get_extra_data<checkpointing_tag>();
+
         // De-serialize data
         (hpx::serialization::detail::serialize_one(ar, ts), ...);
     }
@@ -112,6 +116,10 @@ namespace hpx::util {
     {
         // Create serialization archive
         hpx::serialization::input_archive ar(cont, cont.size());
+
+        // Like for saving: a type that saves something else to a checkpoint
+        // than for a migration has to know what to read
+        ar.get_extra_data<checkpointing_tag>();
 
         // De-serialize data
         (f(ar, ts), ...);

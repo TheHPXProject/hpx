@@ -46,7 +46,7 @@ namespace hpx::traits {
     /// std::integral_constant<binary_operation, binary_operation::...>. A
     /// function object that converts its arguments to another type first (as
     /// std::plus<U> does) may change the result, it counts only for its own
-    /// type. Wrappers of function objects (see wrapped_function_traits) apply
+    /// type. Wrappers of function objects (see underlying_function) apply
     /// the operation of the function object they wrap.
     ///
     /// The result is the result of the operation converted to \a T, which is
@@ -99,8 +99,9 @@ namespace hpx::traits {
     ///////////////////////////////////////////////////////////////////////////
     // wrappers apply the operation of the function object they wrap
     template <typename Op, typename T>
-    struct binary_operation_of<Op, T, std::enable_if_t<wrapping_function<Op>>>
-      : binary_operation_of<wrapped_function_t<Op>, T>
+    struct binary_operation_of<Op, T,
+        std::enable_if_t<has_underlying_function<Op>>>
+      : binary_operation_of<underlying_function_t<Op>, T>
     {
     };
 }    // namespace hpx::traits

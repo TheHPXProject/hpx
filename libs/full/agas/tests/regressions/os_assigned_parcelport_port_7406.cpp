@@ -153,12 +153,14 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // this locality on port zero.
     {
         hpx::error_code ec;
-        auto const& endpoints = hpx::naming::get_agas_client().resolve_locality(
+        auto const endpoints = hpx::naming::get_agas_client().resolve_locality(
             launched.get_gid(), ec);
         HPX_TEST(!ec);
-        HPX_TEST(!endpoints.empty());
+        HPX_TEST(endpoints && !endpoints->empty());
 
-        for (auto const& ep : endpoints)
+        // null if the locality couldn't be resolved (reported above)
+        for (auto const& ep :
+            endpoints ? *endpoints : hpx::parcelset::endpoints_type{})
         {
             std::ostringstream os;
             os << ep.second;

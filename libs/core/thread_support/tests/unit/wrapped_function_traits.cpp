@@ -5,8 +5,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // A wrapper of a function (see hpx::traits::wrapped_function_traits) has the
-// task size, time and bytes of the function it wraps, and performs the same
-// builtin operation.
+// task size, time, bytes, footprint, operations' time, core cost and stack size
+// of the function it wraps, and performs the same builtin operation. It also
+// has an underlying function (see hpx::traits::underlying_function), the one it
+// wraps.
 
 #include <hpx/config.hpp>
 #include <hpx/modules/testing.hpp>
@@ -146,7 +148,52 @@ struct hpx::traits::get_task_bytes_factor<sized_function>
     }
 };
 
+template <>
+struct hpx::traits::get_task_footprint<sized_function>
+{
+    static constexpr std::size_t call(sized_function const& f) noexcept
+    {
+        return f.bytes * 4;
+    }
+};
+
+template <>
+struct hpx::traits::get_task_operations_time<sized_function>
+{
+    static constexpr hpx::chrono::picoseconds call(
+        sized_function const& f) noexcept
+    {
+        return hpx::chrono::picoseconds(
+            static_cast<hpx::chrono::picoseconds::rep>(f.bytes * 500));
+    }
+};
+
+template <>
+struct hpx::traits::get_task_core_cost<sized_function>
+{
+    static constexpr std::chrono::nanoseconds call(
+        sized_function const& f) noexcept
+    {
+        return std::chrono::nanoseconds(
+            static_cast<std::chrono::nanoseconds::rep>(f.bytes * 10));
+    }
+};
+
+template <hpx::threads::thread_stacksize Default>
+struct hpx::traits::get_stack_size<sized_function, Default>
+{
+    static constexpr threads::thread_stacksize value =
+        threads::thread_stacksize::large;
+
+    static constexpr threads::thread_stacksize call(
+        sized_function const&) noexcept
+    {
+        return value;
+    }
+};
+
 using hpx::threads::task_size;
+using hpx::threads::thread_stacksize;
 
 ///////////////////////////////////////////////////////////////////////////////
 static_assert(hpx::traits::wrapping_function<wrapper<std::less<>>>);
@@ -220,6 +267,29 @@ static_assert(
     hpx::traits::get_task_size_v<wrapper<std::less<>>, task_size::small_> ==
     task_size::small_);
 
+// the stack size of the wrapped function
+static_assert(hpx::traits::get_stack_size_v<wrapper<sized_function>> ==
+    thread_stacksize::large);
+static_assert(
+    hpx::traits::get_stack_size_v<member_wrapper<sized_function> const&> ==
+    thread_stacksize::large);
+static_assert(hpx::traits::get_stack_size_v<wrapper<std::less<>>> ==
+    thread_stacksize::unknown);
+static_assert(hpx::traits::get_stack_size_v<wrapper<std::less<>>,
+                  thread_stacksize::huge> == thread_stacksize::huge);
+
+// the underlying function of a declared wrapper is the one it wraps
+static_assert(hpx::traits::has_underlying_function<wrapper<std::less<>>>);
+static_assert(
+    !hpx::traits::has_underlying_function<wrapper<std::less<>> const>);
+static_assert(!hpx::traits::has_underlying_function<std::less<>>);
+static_assert(std::is_same_v<
+    hpx::traits::underlying_function_t<wrapper<std::plus<int> const&>>,
+    std::plus<int>>);
+static_assert(
+    std::is_same_v<hpx::traits::underlying_function_t<overridden_wrapper>,
+        std::less<int>>);
+
 ///////////////////////////////////////////////////////////////////////////////
 void test_run_time_values()
 {
@@ -247,6 +317,19 @@ void test_run_time_values()
         hpx::traits::get_task_bytes_factor<wrapper<sized_function>>::call(w),
         2.f);
 
+    HPX_TEST_EQ(
+        hpx::traits::get_task_footprint<wrapper<wrapper<sized_function>>>::call(
+            ww),
+        64u);
+    HPX_TEST(hpx::traits::get_task_operations_time<
+                 wrapper<wrapper<sized_function>>>::call(ww) ==
+        hpx::chrono::picoseconds(8000));
+    HPX_TEST(
+        hpx::traits::get_task_core_cost<wrapper<wrapper<sized_function>>>::call(
+            ww) == std::chrono::nanoseconds(160));
+    HPX_TEST(hpx::traits::get_stack_size<wrapper<sized_function>>::call(w) ==
+        thread_stacksize::large);
+
     member_wrapper<sized_function> const m(
         sized_function{task_size::small_, 8});
     HPX_TEST(hpx::traits::get_task_size<member_wrapper<sized_function>>::call(
@@ -258,6 +341,10 @@ void test_run_time_values()
 
     overridden_wrapper const o{};
     HPX_TEST_EQ(&hpx::traits::unwrap_function(o), &o.g);
+
+    HPX_TEST_EQ(
+        &hpx::traits::get_underlying_function(m), &m.wrapped_function());
+    HPX_TEST_EQ(&hpx::traits::get_underlying_function(o), &o.g);
 }
 
 int main()

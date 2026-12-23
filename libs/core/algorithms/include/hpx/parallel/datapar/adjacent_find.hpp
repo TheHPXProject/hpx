@@ -74,8 +74,10 @@ namespace hpx::parallel::detail {
     // The vectorpack policies take the kernel where the iterators and the
     // predicate allow it (datapar_zip_predicate_applies). The other policies
     // take it, with datapar_kernel_policy_t<ExPolicy>, where
-    // datapar_equality_applies accepts the call; the predicate is then
-    // replaced by hpx::parallel::detail::equal_to.
+    // datapar_equality_applies accepts the call; a known comparison is then
+    // replaced by the operation of hpx::parallel::detail that compares packs,
+    // a predicate marked with hpx::simd_safe is called with packs (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent_, typename PredProj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||

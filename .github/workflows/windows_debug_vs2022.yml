@@ -46,7 +46,7 @@ jobs:
               -DHPX_WITH_DATAPAR=On \
               -DHPX_WITH_DATAPAR_BACKEND=EVE \
               -DHPX_WITH_FETCH_EVE=ON \
-              -DHPX_WITH_Eve_TAG=main
+              -DHPX_WITH_DATAPAR_BACKENDS=EMULATE
     - name: Build
       shell: bash
       run: |
@@ -57,6 +57,7 @@ jobs:
           --target autolink_test auto_wrap_main_test \
           --target chunk_size_iterator_test chunk_size_idx_iterator_test \
           --target unwrap_nested_containers_7945_test \
+          --target multiple_backends_datapar_test \
           -- -maxcpucount:2 -verbosity:minimal -nologo
     - name: Install
       shell: bash
@@ -70,5 +71,5 @@ jobs:
           ctest `
           --output-on-failure `
             --build-config Debug `
-            --tests-regex 'tests\.examples|tests\.unit\.modules\.config\.autolink|tests\.unit\.init\.auto_wrap_main|tests\.unit\.modules\.algorithms\.detail\.chunk_size_(idx_)?iterator|tests\.regressions\.modules\.pack_traversal\.unwrap_nested_containers_7945' `
+            --tests-regex 'tests\.examples|tests\.unit\.modules\.config\.autolink|tests\.unit\.init\.auto_wrap_main|tests\.unit\.modules\.algorithms\.detail\.chunk_size_(idx_)?iterator|tests\.regressions\.modules\.pack_traversal\.unwrap_nested_containers_7945|tests\.unit\.modules\.algorithms\.datapar_algorithms\.multiple_backends_datapar' `
             --exclude-regex $exclude_regex

@@ -94,10 +94,9 @@ namespace {
         run_bursts();
 
         // the pool's cap, and the runs of rounds its workers measured: the
-        // workers measure their runs in fast idle mode only and write their
-        // counters without synchronization, as all of their scheduling
-        // counters, so the counters are read after every worker has run a
-        // task in normal mode
+        // workers measure their runs in fast idle mode only, so the counters
+        // are read after every worker has run a task in normal mode, when
+        // all of the runs they measured are counted
         synchronize_with_workers();
         auto& pool = hpx::resource::get_thread_pool("default");
         HPX_TEST_EQ(pool.get_fast_idle_cap_time(), 2.0);

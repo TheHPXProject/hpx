@@ -212,6 +212,9 @@ namespace hpx::supervision {
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
     ///               synchronously as part of this call.
+    /// \note         The futures returned from \a await_terminal() are made
+    ///               ready on a separate HPX thread, possibly only after this
+    ///               call has returned.
     HPX_CXX_EXPORT HPX_EXPORT publish_result publish_event(
         hpx::id_type const& target, hpx::supervision::event ev,
         std::uint64_t epoch = 0, hpx::error_code& ec = throws);
@@ -461,9 +464,8 @@ namespace hpx::supervision {
     ///          further callbacks will be invoked for the given observer).
     ///
     /// \note An exception thrown from the callback does not unregister the
-    ///       observer, but it is recorded as the observed target having
-    ///       failed: the target's lifecycle state becomes \c event::failed,
-    ///       with \c ec set from the exception (see \a register_observer()).
+    ///       observer, and it doesn't change the state of the observed
+    ///       target: it is logged (see \a register_observer()).
     /// \note The callback must not block indefinitely; local observers are
     ///       invoked synchronously from within the call that publishes the
     ///       event.
@@ -506,17 +508,19 @@ namespace hpx::supervision {
     ///                 semantics (e.g., 3 attempts over 500 ms before
     ///                 logging failure).
     /// \note           The callback must not throw. An exception thrown from
-    ///                 it does not unregister the observer, but it is
-    ///                 recorded as \a target having failed (see below).
-    /// \note           If \a locality differs from the locality the callback
+    ///                 it does not unregister the observer, and is logged
+    ///                 (see below).
+    /// \note           Events are published on the locality that tracks
+    ///                 \a target, and only redistributed to the observers
+    ///                 through their callbacks, so a failed delivery never
+    ///                 changes the lifecycle state recorded for \a target.
+    ///                 If \a locality differs from the locality the callback
     ///                 lives on, and sending a notification to the callback
-    ///                 fails with \c hpx::error::locality_was_disconnected
-    ///                 (e.g. its locality was killed), the observer is
-    ///                 unregistered. Such a failure does not change the
-    ///                 lifecycle state recorded for \a target. Any other
+    ///                 fails because the callback's locality is lost (see
+    ///                 \c hpx::parcelset::is_locality_lost_error(); e.g. it
+    ///                 was killed), the observer is unregistered. Any other
     ///                 delivery failure, including an exception thrown by
-    ///                 the callback itself, is recorded as \a target having
-    ///                 failed.
+    ///                 the callback itself, is logged.
     /// \note           A failed send is told apart from an exception thrown
     ///                 by the callback by the locality the error was raised
     ///                 on. A callback that rethrows a
@@ -525,6 +529,19 @@ namespace hpx::supervision {
     ///                 \a locality) is therefore taken for a failed send, and
     ///                 the observer is unregistered although it is still
     ///                 reachable.
+    /// \note           If \a target already has a lifecycle state, the
+    ///                 callback is invoked with it (see \a query_state()).
+    ///                 Registration does not wait for that: the callback may
+    ///                 be invoked after the returned future became ready.
+    ///                 It is invoked with the current state before it is
+    ///                 invoked for any event published later: when invoked
+    ///                 with the current state, it must not publish an event
+    ///                 for \a target with \a publish_event(), which would
+    ///                 wait for this invocation to return (use
+    ///                 \a publish_event_no_notify()).
+    /// \note           A locality that is leaving (see
+    ///                 \a hpx::supervision::finalize()) refuses new observers
+    ///                 with \c hpx::error::service_unavailable.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<hpx::id_type> register_observer(
         hpx::id_type const& locality, hpx::id_type const& target,
         lifecycle_callback const& callback,
@@ -595,8 +612,8 @@ namespace hpx::supervision {
     ///                 the publish call (best effort; the callback must
     ///                 not block indefinitely) and must not throw. An
     ///                 exception thrown from it does not unregister the
-    ///                 observer, but it is recorded as \a target having
-    ///                 failed.
+    ///                 observer, and doesn't change the state of \a target:
+    ///                 it is logged.
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type register_observer(
         hpx::id_type const& target, lifecycle_callback const& callback,
         std::optional<std::uint64_t> epoch_filter = std::nullopt,
@@ -1011,6 +1028,54 @@ namespace hpx::supervision {
     ///               mechanism.
     HPX_CXX_EXPORT HPX_EXPORT dispatch_outcome check_admission(
         hpx::id_type const& target, std::uint64_t epoch = 0);
+
+    /// The failure-detection timeout used if the configuration doesn't set
+    /// one (see \a get_failure_detection_timeout()).
+    HPX_CXX_EXPORT inline constexpr std::chrono::milliseconds
+        default_failure_detection_timeout{60000};
+
+    /// The longest failure-detection timeout: a longer one, configured or
+    /// set, is used as this one. Supervision computes deadlines from the
+    /// timeout (in the steady clock's units, which may be nanoseconds); this
+    /// bound keeps them representable. A day is far more than failure
+    /// detection needs.
+    HPX_CXX_EXPORT inline constexpr std::chrono::milliseconds
+        max_failure_detection_timeout{std::chrono::hours(24)};
+
+    /// \brief Returns this locality's failure-detection timeout.
+    ///
+    /// The failure-detection timeout sets supervision's timing on this
+    /// locality: how long failure detection waits for a sign of life of a
+    /// peer before it suspects it (a peer is fenced about two timeouts after
+    /// its last heartbeat), how often this locality sends its own heartbeat
+    /// (a fourth of it), and how long \a await_terminal() waits if no timeout
+    /// is given.
+    ///
+    /// Unless \a set_failure_detection_timeout() has set it, it is read from
+    /// the configuration entry \c hpx.supervision.failure_detection_timeout
+    /// of the current runtime (in milliseconds; set it, for instance, with
+    /// \c --hpx:ini) each time it is needed. Without a runtime or without a
+    /// valid entry it is \a default_failure_detection_timeout. A timeout
+    /// longer than \a max_failure_detection_timeout is used as that one.
+    ///
+    /// \note All localities should use the same timeout: each one judges its
+    ///       peers by its own timeout, but sends heartbeats at the rate its own
+    ///       timeout sets.
+    HPX_CXX_EXPORT HPX_EXPORT std::chrono::milliseconds
+    get_failure_detection_timeout() noexcept;
+
+    /// \brief Sets this locality's failure-detection timeout (see \a
+    ///        get_failure_detection_timeout()).
+    ///
+    /// Takes effect for waits and detection rounds that start afterwards, and
+    /// takes precedence over the configuration from then on, also for later
+    /// runtimes of this process. Set it before \a hpx::supervision::init() is
+    /// called, so that the heartbeat uses it from the start. A timeout that
+    /// isn't positive is ignored.
+    ///
+    /// \param timeout The new timeout.
+    HPX_CXX_EXPORT HPX_EXPORT void set_failure_detection_timeout(
+        std::chrono::milliseconds timeout) noexcept;
 
     /// \brief The activity state of a supervised target, as tracked by
     ///        \a register_activity_observer().

@@ -259,7 +259,7 @@ namespace hpx::parallel::util {
         HPX_FORCEINLINE void prefetch_containers(hpx::tuple<Ts...> const& t,
             hpx::util::index_pack<Is...>, std::size_t idx)
         {
-            ((*hpx::get<Is>(t))[idx], ...);
+            (static_cast<void>((*hpx::get<Is>(t))[idx]), ...);
         }
 #endif
 

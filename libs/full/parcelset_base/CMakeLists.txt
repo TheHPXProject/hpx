@@ -10,10 +10,12 @@ set(parcelset_base_headers
     hpx/parcelset_base/detail/data_point.hpp
     hpx/parcelset_base/detail/gatherer.hpp
     hpx/parcelset_base/detail/locality_interface_functions.hpp
+    hpx/parcelset_base/detail/outstanding_call.hpp
     hpx/parcelset_base/detail/parcel_route_handler.hpp
     hpx/parcelset_base/detail/per_action_data_counter.hpp
     hpx/parcelset_base/device_conduit.hpp
     hpx/parcelset_base/locality.hpp
+    hpx/parcelset_base/locality_lost_error.hpp
     hpx/parcelset_base/parcelset_base_fwd.hpp
     hpx/parcelset_base/locality_interface.hpp
     hpx/parcelset_base/parcelport.hpp
@@ -38,10 +40,12 @@ set(parcelset_base_compat_headers
 
 set(parcelset_base_sources
     detail/locality_interface_functions.cpp
+    detail/outstanding_call.cpp
     detail/per_action_data_counter.cpp
     device_conduit.cpp
     locality.cpp
     locality_interface.cpp
+    locality_lost_error.cpp
     parcelport.cpp
     parcel_interface.cpp
     parcelset_base.cpp
@@ -64,6 +68,7 @@ add_hpx_module(
     "hpx/parcelset_base/detail/data_point.hpp"
     "hpx/parcelset_base/detail/gatherer.hpp"
     "hpx/parcelset_base/detail/locality_interface_functions.hpp"
+    "hpx/parcelset_base/detail/outstanding_call.hpp"
     "hpx/parcelset_base/detail/parcel_route_handler.hpp"
     "hpx/parcelset_base/detail/per_action_data_counter.hpp"
   DEPENDENCIES hpx_core

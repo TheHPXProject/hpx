@@ -690,8 +690,8 @@ struct hpx::execution::experimental::is_two_way_executor<
 {
 };
 
-// runs_on_one_core tells what processing_units_count and get_chunk_size
-// would choose, so a parameters object exposing it exposes those as well
+// runs_on_one_core tells what processing_units_count would choose, so a
+// parameters object exposing it exposes that as well
 struct test_one_core
 {
     template <typename Executor>
@@ -836,6 +836,29 @@ void test_runs_on_one_core()
 
         HPX_TEST_EQ(params_count, static_cast<std::size_t>(3));
         HPX_TEST_EQ(exec_count, static_cast<std::size_t>(0));
+    }
+
+    // num_cores tells whether a loop gets one core, joined with a parameters
+    // object that chooses its chunks as well (a loop on one core runs as one
+    // chunk)
+    {
+        auto const exec = hpx::execution::par.executor();
+        auto const d = hpx::chrono::null_duration;
+
+        HPX_TEST(ex::runs_on_one_core(ex::num_cores(1), exec, d, 1000));
+        HPX_TEST(!ex::runs_on_one_core(ex::num_cores(2), exec, d, 1000));
+        HPX_TEST(ex::runs_on_one_core(
+            ex::num_cores(1), hpx::execution::seq.executor(), d, 1000));
+        HPX_TEST(ex::runs_on_one_core(
+            ex::num_cores(1), ex::fork_join_executor{}, d, 1000));
+        HPX_TEST(
+            ex::runs_on_one_core(ex::join_executor_parameters(ex::num_cores(1),
+                                     ex::static_chunk_size(10)),
+                exec, d, 1000));
+        HPX_TEST(
+            !ex::runs_on_one_core(ex::join_executor_parameters(ex::num_cores(2),
+                                      ex::static_chunk_size(10)),
+                exec, d, 1000));
     }
 }
 

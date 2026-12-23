@@ -52,6 +52,9 @@ skeleton. The structure of this skeleton should be as follows:
 A ``README.rst`` should be always included which explains the basic purpose of
 the library and a link to the generated documentation.
 
+The tool ``create_external_module_skeleton.py`` generates such a skeleton in a
+repository outside of HPX (see the CMake option ``HPX_WITH_EXTERNAL_MODULES``).
+
 The ``include`` directory should contain only headers that other libraries need.
 Private headers should be placed under the ``src`` directory. This allows for
 clear separation. The ``cmake`` subdirectory may include additional |cmake|_

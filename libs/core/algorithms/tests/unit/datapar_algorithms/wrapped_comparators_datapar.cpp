@@ -6,7 +6,8 @@
 
 // The datapar algorithms know the comparison of a comparator or predicate
 // wrapped by another library (see hpx::traits::wrapped_function_traits) as
-// they know the one of the function it wraps.
+// they know the one of the function it wraps. So they do for a function that
+// was given a task size, a run time or a stack size.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/datapar.hpp>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <numeric>
@@ -96,6 +98,16 @@ struct scalar_wrapper
     }
 };
 
+// F counting its calls, with a task size, a run time or a stack size
+template <typename F>
+using sized_wrapper = decltype(hpx::nano_task(std::declval<wrapper<F>>()));
+template <typename F>
+using timed_wrapper = decltype(hpx::timed_task(
+    std::declval<wrapper<F>>(), std::chrono::nanoseconds(1)));
+template <typename F>
+using stack_sized_wrapper =
+    decltype(hpx::small_stack(std::declval<wrapper<F>>()));
+
 using hpx::traits::comparison_order;
 
 static_assert(hpx::traits::comparator_order_v<wrapper<std::less<>>, int> ==
@@ -145,8 +157,9 @@ static_assert(
 
 ///////////////////////////////////////////////////////////////////////////////
 // equal and mismatch compare with the lane-wise kernels instead of calling
-// the predicate where they would for the wrapped predicate itself
-template <typename Predicate, typename ExPolicy>
+// the predicate where they would for the wrapped predicate itself (Counter is
+// the wrapper that counts the calls)
+template <typename Predicate, typename Counter = Predicate, typename ExPolicy>
 void test_equal(ExPolicy const& policy)
 {
     using iterator = std::vector<int>::iterator;
@@ -155,7 +168,7 @@ void test_equal(ExPolicy const& policy)
     // the ordinary policies take the kernel for ranges of int, except with
     // the emulation, whose pack operations are slower than the scalar loop
     // (the vectorpack policies replace the predicate, see below)
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
     constexpr bool takes_kernel = false;
 #else
     constexpr bool takes_kernel =
@@ -179,7 +192,7 @@ void test_equal(ExPolicy const& policy)
     std::iota(a.begin(), a.end(), 0);
     std::vector<int> b = a;
 
-    predicate::calls = 0;
+    Counter::calls = 0;
     HPX_TEST(hpx::equal(policy, a.begin(), a.end(), b.begin(), predicate{}));
 
     b[size / 2 + 3] = -1;
@@ -189,11 +202,11 @@ void test_equal(ExPolicy const& policy)
 
     if constexpr (replaced)
     {
-        HPX_TEST_EQ(predicate::calls.load(), static_cast<std::size_t>(0));
+        HPX_TEST_EQ(Counter::calls.load(), static_cast<std::size_t>(0));
     }
     else
     {
-        HPX_TEST_LT(static_cast<std::size_t>(0), predicate::calls.load());
+        HPX_TEST_LT(static_cast<std::size_t>(0), Counter::calls.load());
     }
 }
 
@@ -257,11 +270,21 @@ void test_wrapped_comparators(ExPolicy const& policy)
     test_equal<member_wrapper<std::equal_to<>>>(policy);
     test_equal<wrapper<std::equal_to<int>>>(policy);
     test_equal<member_wrapper<std::equal_to<int>>>(policy);
+    test_equal<sized_wrapper<std::equal_to<>>, wrapper<std::equal_to<>>>(
+        policy);
+    test_equal<sized_wrapper<std::equal_to<int>>, wrapper<std::equal_to<int>>>(
+        policy);
+    test_equal<timed_wrapper<std::equal_to<>>, wrapper<std::equal_to<>>>(
+        policy);
+    test_equal<stack_sized_wrapper<std::equal_to<int>>,
+        wrapper<std::equal_to<int>>>(policy);
     test_merge(policy);
     test_is_heap<wrapper<std::less<>>>(policy);
     test_is_heap<wrapper<std::less<int>>>(policy);
     test_is_heap<member_wrapper<std::less<int>>>(policy);
     test_is_heap<scalar_wrapper<std::less<>>>(policy);
+    test_is_heap<sized_wrapper<std::less<>>>(policy);
+    test_is_heap<sized_wrapper<std::less<int>>>(policy);
 }
 
 int hpx_main()

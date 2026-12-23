@@ -9,7 +9,9 @@
 #include <hpx/functional.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <ratio>
@@ -220,6 +222,69 @@ void test_parts_iteration_factor()
     HPX_TEST_EQ(without_parts.factor, 3.0f);
 }
 
+// An operation count (iteration_factors::operations) gives the time of the
+// operations next to the bytes: the scans' chain is half a nano call per
+// integer element and a nano call per floating-point element, and an
+// operation that gives its own time is called the counted number of times.
+// task_size_chunk_size takes the longer of the bytes' time and the
+// operations' time.
+void test_operation_counts()
+{
+    namespace detail = hpx::parallel::detail;
+    namespace factors = hpx::experimental::iteration_factors;
+    using namespace std::chrono_literals;
+
+    static_assert(factors::is_operation_count_v<factors::scan_chain>);
+    static_assert(!factors::is_operation_count_v<factors::reduce<int>>);
+
+    int const i = 0;
+    auto const ints = detail::task_size_of_iteration_with<int*,
+        factors::scan_chain, int const&,
+        detail::task_size_argument_t<int const*, hpx::identity>>(
+        std::plus<>(), &i);
+    HPX_TEST_EQ(ints.bytes, std::size_t(8));
+    HPX_TEST_EQ(ints.factor, 1.0f);
+    HPX_TEST_EQ(ints.operations.count(), std::int64_t(500));
+
+    double const d = 0.0;
+    auto const doubles = detail::task_size_of_iteration_with<double*,
+        factors::scan_chain, double const&,
+        detail::task_size_argument_t<double const*, hpx::identity>>(
+        std::plus<>(), &d);
+    HPX_TEST_EQ(doubles.bytes, std::size_t(16));
+    HPX_TEST_EQ(doubles.operations.count(), std::int64_t(1000));
+
+    // the operations reach task_size_chunk_size through the loop body
+    hpx::execution::experimental::task_size_chunk_size const chunk_size;
+    auto const body = hpx::threads::detail::with_task_size([](int) {}, ints);
+    auto const iteration = chunk_size.measure_iteration(
+        hpx::execution::par.executor(), body, 1000);
+    HPX_TEST(iteration.as_picoseconds() >= hpx::chrono::picoseconds(500));
+
+    // a ratio factor gives no operations
+    auto const counted =
+        detail::task_size_of_iteration_with<int*, factors::count, int const&,
+            detail::task_size_argument_t<int const*, hpx::identity>>(
+            std::plus<>(), &i);
+    HPX_TEST_EQ(counted.operations.count(), std::int64_t(0));
+
+    // an operation of 10 ns called twice per iteration
+    using twice =
+        factors::operations<std::ratio<2>, std::ratio<1>, std::ratio<1>>;
+    auto const timed = hpx::timed_task([](int, int) { return 0; }, 10ns);
+    auto const timed_twice =
+        detail::task_size_of_iteration_with<int*, twice, int const&,
+            detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
+    HPX_TEST_EQ(timed_twice.time.count(), std::int64_t(20000));
+    HPX_TEST(timed_twice.size == task_size::nano);
+
+    // with a ratio factor the annotated time is the iteration's, as before
+    auto const timed_once =
+        detail::task_size_of_iteration_with<int*, factors::count, int const&,
+            detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
+    HPX_TEST_EQ(timed_once.time.count(), std::int64_t(10000));
+}
+
 #if defined(HPX_HAVE_DATAPAR)
 // The factors adjacent_find and is_heap give their parts: the kernel's where
 // the kernel applies (contiguous builtin elements and the default
@@ -250,7 +315,7 @@ void test_kernel_factors()
         detail::parts_iteration_factor<detail::sequential_is_heap_until_t<kind>,
             iterator, lambda_type, hpx::identity>;
 
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     // EVE has the kernels for doubles on every target it supports
     HPX_TEST(has_parts_factor<adjacent_find_parts>);
     HPX_TEST(has_parts_factor<is_heap_parts>);
@@ -273,6 +338,7 @@ int hpx_main()
 {
     test_multi_call_sizes();
     test_parts_iteration_factor();
+    test_operation_counts();
 #if defined(HPX_HAVE_DATAPAR)
     test_kernel_factors();
 #endif

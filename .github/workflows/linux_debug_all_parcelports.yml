@@ -1,0 +1,80 @@
+# Copyright (c) 2026 The STE||AR Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# All parcelports and the UCX device conduit in one build: they have to build
+# and link together, and each has to run while the others are compiled in. All
+# distributed tests over all parcelports take too long for one CI, they run in
+# the CIs of the parcelports (linux_debug_<parcelport>.yml, for TCP in
+# build-and-test.yml). Here each parcelport runs a selection small enough for one
+# shard: the tests of the parcel layer and of the conduit, a few others, and the
+# example 1d_stencil_8 on four localities.
+#
+# The parcelports use the conduit by default, except the MPI parcelport
+# (hpx.parcel.device_conduit=auto); the tests of the conduit enable it for all.
+
+name: Linux (Debug, all parcelports)
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - 'release**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  all-parcelports:
+    name: Clang
+    uses: ./.github/workflows/sharded-build-and-test.yml
+    with:
+      # the localities of a test exchange their messages through /dev/shm, the
+      # default of 64 MB is too small for that. SYS_PTRACE lets gdb attach to a
+      # test that is about to time out (.github/ci-scripts/hang_backtraces.sh).
+      container: '{"image": "stellargroup/parcelport_build_env:1", "options": "--shm-size=4g --cap-add=SYS_PTRACE"}'
+      base-targets: hpx_core core components
+      shards: 1
+      include-regex: '\.modules\.(actions|async_distributed|device_conduit_ucx|parcelport_[a-z]+|parcelset)\.distributed\.|\.collectives\.distributed\.[a-z]+\.(all_to_all|barrier|broadcast|concurrent_collectives)$|\.runtime_components\.distributed\.[a-z]+\.migrate_polymorphic_component$|\.1d_stencil\.distributed\.'
+      exclude-regex-files: .github/workflows/distributed.exclude.regex
+      artifact-prefix: hpx-build-all-parcelports
+      # std::stable_sort of the image's libstdc++ 12 uses the deprecated
+      # std::get_temporary_buffer, which clang reports
+      configure: |
+        cmake \
+          -S "$GITHUB_WORKSPACE" \
+          -B "$GITHUB_WORKSPACE/build" \
+          -G Ninja \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DCMAKE_CXX_FLAGS=-Wno-deprecated-declarations \
+          -DHPX_WITH_MALLOC=system \
+          -DHPX_WITH_FETCH_ASIO=On \
+          -DHPX_WITH_COMPILER_WARNINGS=On \
+          -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=On \
+          -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
+          -DHPX_WITH_TESTS=On \
+          -DHPX_WITH_EXAMPLES=On \
+          -DHPX_WITH_TESTS_EXAMPLES=On \
+          -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+          -DHPX_WITH_PARCELPORT_TCP=On \
+          -DHPX_WITH_PARCELPORT_MPI=On \
+          -DHPX_WITH_PARCELPORT_LCI=On \
+          -DHPX_WITH_FETCH_LCI=On \
+          -DHPX_WITH_LCI_BOOTSTRAP_MPI=On \
+          -DLCI_NETWORK_BACKENDS=ofi \
+          -DLCI_USE_TCMALLOC=Off \
+          -DLCI_OPTIMIZE_FOR_NATIVE=Off \
+          -DHPX_WITH_PARCELPORT_LCW=On \
+          -DHPX_WITH_FETCH_LCW=On \
+          -DLCW_TRY_ENABLE_BACKEND_GEX=Off \
+          -DHPX_WITH_PARCELPORT_GASNET=On \
+          -DHPX_WITH_PARCELPORT_GASNET_CONDUIT=mpi \
+          -DHPX_WITH_PARCELPORT_OPENSHMEM=On \
+          -DHPX_OPENSHMEM_REQUIRE_UCX=On \
+          -DHPX_WITH_PARCELPORT_COUNTERS=On \
+          -DHPX_WITH_DEVICE_CONDUIT_UCX=On

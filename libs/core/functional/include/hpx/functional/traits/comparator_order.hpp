@@ -37,7 +37,7 @@ namespace hpx::traits {
     /// comparison_order::descending>. A comparator that converts its
     /// arguments to another type before comparing them (as std::less<U>
     /// does) may change their order, it counts only for its own type.
-    /// Wrappers of comparators (see wrapped_function_traits) have the order
+    /// Wrappers of comparators (see underlying_function) have the order
     /// of the comparator they wrap.
     HPX_CXX_CORE_EXPORT template <typename Comp, typename T,
         typename Enable = void>
@@ -60,7 +60,7 @@ namespace hpx::traits {
     /// predicate that converts its arguments to another type before
     /// comparing them (as std::equal_to<U> does) may change the result, it
     /// counts only for its own type. Wrappers of predicates (see
-    /// wrapped_function_traits) compare as the predicate they wrap.
+    /// underlying_function) compare as the predicate they wrap.
     HPX_CXX_CORE_EXPORT template <typename Pred, typename T,
         typename Enable = void>
     struct is_equality_predicate : std::false_type
@@ -98,7 +98,7 @@ namespace hpx::traits {
     /// enough. A predicate that converts its arguments to another type before
     /// comparing them (as std::less_equal<U> does) may change the result, it
     /// counts only for its own type. Wrappers of predicates (see
-    /// wrapped_function_traits) compare as the predicate they wrap.
+    /// underlying_function) compare as the predicate they wrap.
     HPX_CXX_CORE_EXPORT template <typename Comp, typename T,
         typename Enable = void>
     struct comparison_of
@@ -207,21 +207,23 @@ namespace hpx::traits {
     ///////////////////////////////////////////////////////////////////////////
     // wrappers compare as the function they wrap
     template <typename Comp, typename T>
-    struct comparator_order<Comp, T, std::enable_if_t<wrapping_function<Comp>>>
-      : comparator_order<wrapped_function_t<Comp>, T>
+    struct comparator_order<Comp, T,
+        std::enable_if_t<has_underlying_function<Comp>>>
+      : comparator_order<underlying_function_t<Comp>, T>
     {
     };
 
     template <typename Pred, typename T>
     struct is_equality_predicate<Pred, T,
-        std::enable_if_t<wrapping_function<Pred>>>
-      : is_equality_predicate<wrapped_function_t<Pred>, T>
+        std::enable_if_t<has_underlying_function<Pred>>>
+      : is_equality_predicate<underlying_function_t<Pred>, T>
     {
     };
 
     template <typename Comp, typename T>
-    struct comparison_of<Comp, T, std::enable_if_t<wrapping_function<Comp>>>
-      : comparison_of<wrapped_function_t<Comp>, T>
+    struct comparison_of<Comp, T,
+        std::enable_if_t<has_underlying_function<Comp>>>
+      : comparison_of<underlying_function_t<Comp>, T>
     {
     };
 }    // namespace hpx::traits

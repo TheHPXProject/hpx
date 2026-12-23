@@ -1138,10 +1138,10 @@ if(HPX_WITH_APEX)
   hpx_add_config_define(HPX_HAVE_APEX) # tell HPX that we use APEX
   hpx_option(
     HPX_WITH_APEX_REPOSITORY STRING "APEX repository"
-    "https://github.com/STEllAR-GROUP/apex.git" CATEGORY "Profiling"
+    "https://github.com/TheHPXProject/apex.git" CATEGORY "Profiling"
   )
   hpx_option(
-    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v1.11.0"
+    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v2.1.0"
     CATEGORY "Profiling"
   )
   hpx_option(
@@ -1267,6 +1267,10 @@ if(HPX_WITH_TRACY)
   hpx_option(
     HPX_WITH_TRACY_TAG STRING "Tracy repository tag or branch" "v0.14.1"
     CATEGORY "Profiling"
+  )
+  hpx_option(
+    HPX_WITH_TRACY_VERBOSE BOOL
+    "Enable verbose Tracy diagnostics in Debug builds" OFF CATEGORY "Profiling"
   )
 endif()
 
@@ -1553,6 +1557,45 @@ if(HPX_WITH_NETWORKING)
   endif()
 
   hpx_option(
+    HPX_WITH_PARCELPORT_OPENSHMEM BOOL "Enable the OpenSHMEM based parcelport."
+    OFF CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_PARCELPORT_OPENSHMEM)
+    hpx_add_config_define(HPX_HAVE_PARCELPORT_OPENSHMEM)
+    hpx_option(
+      HPX_WITH_PARCELPORT_OPENSHMEM_MTU
+      STRING
+      "Set the MTU for the OpenSHMEM parcelport (default: 0, selected automatically)."
+      0
+      CATEGORY "Parcelport"
+    )
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_MTU ${HPX_WITH_PARCELPORT_OPENSHMEM_MTU}
+    )
+
+    hpx_option(
+      HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS
+      STRING
+      "Set the number of in-flight chunks per (sender,receiver) pair for the OpenSHMEM parcelport (default: 8)."
+      8
+      CATEGORY "Parcelport"
+    )
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS
+      ${HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS}
+    )
+
+    hpx_option(
+      HPX_OPENSHMEM_REQUIRE_UCX
+      BOOL
+      "Fail the configuration if OpenSHMEM was built without UCX (default: OFF)."
+      OFF
+      CATEGORY "Parcelport"
+      ADVANCED
+    )
+  endif()
+
+  hpx_option(
     HPX_WITH_PARCELPORT_TCP BOOL "Enable the TCP based parcelport." ON
     CATEGORY "Parcelport"
   )
@@ -1616,6 +1659,26 @@ else(HPX_WITH_NETWORKING)
     CATEGORY "MPI"
   )
 endif(HPX_WITH_NETWORKING)
+
+# ##############################################################################
+# Modules from outside of HPX's source tree
+# ##############################################################################
+hpx_option(
+  HPX_WITH_EXTERNAL_MODULES
+  STRING
+  "List of repositories with additional modules to build as a part of HPX. Each is a directory, or the URL of a git repository, optionally with a tag or commit: <url>#<tag> (default: empty)"
+  ""
+  CATEGORY "Modules"
+  ADVANCED
+)
+
+include(HPX_ExternalModules)
+foreach(_hpx_external_entry ${HPX_WITH_EXTERNAL_MODULES})
+  hpx_get_external_modules_dir("${_hpx_external_entry}" _hpx_external_dir)
+  # not in a function: the file may define options
+  include("${_hpx_external_dir}/hpx_external_modules.cmake")
+  hpx_check_external_modules("${_hpx_external_dir}")
+endforeach()
 
 if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
    OR HPX_WITH_ASYNC_MPI
@@ -3244,6 +3307,9 @@ hpx_option(
 if(HPX_WITH_RPM)
   add_subdirectory(cmake/packaging/rpm)
 endif()
+
+# a parcelport or device conduit registered too late would not be used
+hpx_check_static_parcelports()
 
 # ##############################################################################
 # print overall configuration summary

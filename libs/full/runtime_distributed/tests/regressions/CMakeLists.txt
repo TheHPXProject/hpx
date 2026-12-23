@@ -10,6 +10,39 @@ set(tests multiple_init multiple_init_2918 reentrant_stop shutdown_hang_6699
 
 set(unhandled_exception_582_PARAMETERS THREADS_PER_LOCALITY 1)
 
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} multiple_init_distributed)
+  # MPI can't be initialized again after it was finalized, which rules out the
+  # MPI, LCI, and LCW parcelports
+  set(multiple_init_distributed_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet tcp)
+
+  set(tests ${tests} multiple_init_slow_shutdown)
+  set(multiple_init_slow_shutdown_PARAMETERS LOCALITIES 2 PARCELPORTS tcp)
+endif()
+
+# localities that connect at runtime receive actions while they still start
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  set(tests ${tests} early_parcels_connecting_locality)
+
+  set(early_parcels_connecting_locality_FLAGS DEPENDENCIES process_component)
+
+  add_hpx_executable(
+    early_parcels_connecting_locality_worker INTERNAL_FLAGS
+    SOURCES early_parcels_connecting_locality_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER "Tests/Regressions/Modules/Full/RuntimeDistributed"
+  )
+
+  # Each launch is given 60 s to connect (see the test). With a single thread
+  # the console doesn't send the lookups fast enough to hit the window in which
+  # a worker doesn't run its thread manager yet.
+  set(early_parcels_connecting_locality_PARAMETERS
+      THREADS_PER_LOCALITY 4 RUN_SERIAL TIMEOUT 600
+      --launch=$<TARGET_FILE:early_parcels_connecting_locality_worker>
+  )
+endif()
+
 if(HPX_WITH_FORCE_DISCONNECT)
   set(tests ${tests} dijkstra_termination_disconnected_locality_7474
             dijkstra_termination_disconnected_localities_7474
@@ -85,6 +118,24 @@ if(HPX_WITH_FORCE_DISCONNECT)
   )
     target_compile_definitions(
       dijkstra_termination_disconnected_locality_7474_worker
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
+endif()
+
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  add_dependencies(
+    early_parcels_connecting_locality_test
+    early_parcels_connecting_locality_worker
+  )
+
+  # MSVC before V1944 was not tested compiling this in C++20 module mode
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      early_parcels_connecting_locality_worker
       PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
   endif()

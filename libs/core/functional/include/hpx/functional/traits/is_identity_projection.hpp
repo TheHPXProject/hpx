@@ -28,7 +28,7 @@ namespace hpx::traits {
     ///
     /// Specialize it for a projection type deriving from std::true_type. The
     /// projection must have no side effects. Wrappers of function objects
-    /// (see wrapped_function_traits) are identities if the projection they
+    /// (see underlying_function) are identities if the projection they
     /// wrap is one.
     HPX_CXX_CORE_EXPORT template <typename Proj, typename Enable = void>
     struct is_identity_projection : std::false_type
@@ -54,8 +54,8 @@ namespace hpx::traits {
     // wrappers are identities if the projection they wrap is one
     template <typename Proj>
     struct is_identity_projection<Proj,
-        std::enable_if_t<wrapping_function<Proj>>>
-      : is_identity_projection<wrapped_function_t<Proj>>
+        std::enable_if_t<has_underlying_function<Proj>>>
+      : is_identity_projection<underlying_function_t<Proj>>
     {
     };
 

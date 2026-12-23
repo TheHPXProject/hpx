@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -11,11 +11,13 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -36,9 +38,11 @@ namespace hpx::agas::detail::impl {
 
     ///////////////////////////////////////////////////////////////////////////
     bool register_name(
-        std::string const& name, naming::gid_type const& gid, error_code&)
+        std::string const& name, naming::gid_type const& gid, error_code& ec)
     {
-        return naming::get_agas_client().register_name(name, gid);
+        // report errors (for instance, a timed out request to a remote
+        // symbol namespace) through ec, if given
+        return naming::get_agas_client().register_name(name, gid, ec);
     }
 
     future<bool> register_name_async(
@@ -50,11 +54,10 @@ namespace hpx::agas::detail::impl {
     bool register_name_id(
         std::string const& name, hpx::id_type const& id, error_code& ec)
     {
-        if (&ec == &throws)
-        {
-            return naming::get_agas_client().register_name(name, id);
-        }
-        return register_name_async(name, id).get(ec);
+        // Doesn't wait for the credit split and the (possibly remote) symbol
+        // namespace for longer than the AGAS RPC timeout, and reports all
+        // errors through ec, if given.
+        return naming::get_agas_client().register_name(name, id, ec);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -70,6 +73,12 @@ namespace hpx::agas::detail::impl {
     future<hpx::id_type> unregister_name_async(std::string const& name)
     {
         return naming::get_agas_client().unregister_name_async(name);
+    }
+
+    future<bool> unregister_name_if_equals_async(
+        std::string const& name, hpx::id_type const& expected)
+    {
+        return naming::get_agas_client().unregister_name_async(name, expected);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -358,7 +367,7 @@ namespace hpx::agas::detail::impl {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    parcelset::endpoints_type const& resolve_locality(
+    std::shared_ptr<parcelset::endpoints_type const> resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         return naming::get_agas_client().resolve_locality(gid, ec);
@@ -456,12 +465,52 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().end_migration(id);
     }
 
+    bool end_migration_with_address(
+        hpx::id_type const& id, naming::address const& addr)
+    {
+        return naming::get_agas_client().end_migration(id, addr);
+    }
+
+    void end_migrations_of_locality(std::uint32_t const locality_id)
+    {
+        if (agas::addressing_service* agas_client =
+                naming::get_agas_client_ptr())
+        {
+            agas_client->end_migrations_of_locality(locality_id);
+        }
+    }
+
+    // Returns the locality the given object lives on, asks the locality
+    // managing its id (the cache may be outdated, the object may have been
+    // migrated). Waits for a migration of the object to end.
+    std::uint32_t get_object_locality(naming::gid_type const& gid)
+    {
+        agas::addressing_service* agas_client = naming::get_agas_client_ptr();
+        if (agas_client == nullptr)
+        {
+            return naming::invalid_locality_id;
+        }
+
+        auto result = agas_client->resolve_full_async(gid);
+        naming::address const addr = result.has_value() ?
+            HPX_MOVE(result).get_value() :
+            HPX_MOVE(result).get_future().get();
+        return naming::get_locality_id_from_gid(addr.locality_);
+    }
+
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating)
     {
         return naming::get_agas_client().mark_as_migrated(
             gid, HPX_MOVE(f), expect_to_be_marked_as_migrating);
+    }
+
+    bool mark_as_migrated_with_lva(naming::gid_type const& gid,
+        naming::address_type lva, hpx::move_only_function<bool()>&& f)
+    {
+        return naming::get_agas_client().mark_as_migrated(
+            gid, lva, HPX_MOVE(f));
     }
 
     std::pair<bool, components::pinned_ptr> was_object_migrated(
@@ -546,6 +595,14 @@ namespace hpx::agas::detail::impl {
     }
 }    // namespace hpx::agas::detail::impl
 
+#if defined(HPX_HAVE_NETWORKING)
+namespace hpx::agas::server {
+
+    // routes a parcel through AGAS (see route.cpp)
+    void route_impl(primary_namespace& server, parcelset::parcel&& p);
+}    // namespace hpx::agas::server
+#endif
+
 namespace hpx::agas {
 
     // initialize AGAS interface function pointers in components_base module
@@ -562,6 +619,8 @@ namespace hpx::agas {
 
             detail::unregister_name_async =
                 &detail::impl::unregister_name_async;
+            detail::unregister_name_if_equals_async =
+                &detail::impl::unregister_name_if_equals_async;
             detail::unregister_name = &detail::impl::unregister_name;
 
             detail::resolve_name_async = &detail::impl::resolve_name_async;
@@ -640,7 +699,11 @@ namespace hpx::agas {
 
             detail::begin_migration = &detail::impl::begin_migration;
             detail::end_migration = &detail::impl::end_migration;
+            detail::end_migration_with_address =
+                &detail::impl::end_migration_with_address;
             detail::mark_as_migrated = &detail::impl::mark_as_migrated;
+            detail::mark_as_migrated_with_lva =
+                &detail::impl::mark_as_migrated_with_lva;
             detail::was_object_migrated = &detail::impl::was_object_migrated;
             detail::unmark_as_migrated = &detail::impl::unmark_as_migrated;
             detail::was_object_migrated_with_lva =
@@ -656,12 +719,31 @@ namespace hpx::agas {
 
 #if defined(HPX_HAVE_NETWORKING)
             detail::route = &detail::impl::route;
+
+            // Set here, not by a static object in route.cpp: nothing refers
+            // to that object, so a static link may leave it out, and the
+            // primary namespace would then call a null pointer for every
+            // parcel it routes
+            server::route = &server::route_impl;
 #endif
 
             detail::get_primary_ns_lva = &detail::impl::get_primary_ns_lva;
             detail::get_symbol_ns_lva = &detail::impl::get_symbol_ns_lva;
             detail::get_runtime_support_lva =
                 &detail::impl::get_runtime_support_lva;
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // A lost locality may have started migrations of objects whose
+            // ids are managed here, nobody would end them anymore. All
+            // requests for these objects would wait forever otherwise.
+            parcelset::detail::add_locality_lost_handler(
+                &detail::impl::end_migrations_of_locality);
+
+            // The calls to objects that can be migrated are abandoned if the
+            // locality their object lives on is lost.
+            parcelset::detail::set_object_locality_resolver(
+                &detail::impl::get_object_locality);
+#endif
         }
     };
 

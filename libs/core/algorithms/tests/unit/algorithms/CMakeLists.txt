@@ -22,6 +22,7 @@ set(tests
     adjacentfind_binary
     all_of
     any_of
+    contiguous_iterators
     copy
     copyif_random
     copyif_forward

@@ -104,6 +104,7 @@ jobs:
       shell: bash
       run: |
           export TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1
+          TSAN_OPTIONS+=":suppressions=$PWD/tools/tsan.supp"
           cd build
           ctest \
             --output-on-failure \
