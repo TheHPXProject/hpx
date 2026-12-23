@@ -102,29 +102,35 @@ namespace hpx::parallel::detail {
         using value_type = std::iter_value_t<Iter>;
         using V = traits::datapar_pack_t<Packs, value_type>;
 
+        template <bool Aligned>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static void store_pack(V& pack, Iter it)
+        {
+            if constexpr (Aligned)
+            {
+                traits::vector_pack_store<V, value_type>::aligned(pack, it);
+            }
+            else
+            {
+                traits::vector_pack_store<V, value_type>::unaligned(pack, it);
+            }
+        }
+
         // Stores packs packs of consecutive values from value on at first:
         // four packs at a time, each advanced by four packs' lanes, so that
         // the additions don't wait for each other (one pack advanced by its
         // lanes after each store waits for the latency of the addition), then
         // the remaining packs one by one. The number of lanes converted to the
-        // element type wraps as the values do.
+        // element type wraps as the values do. Not inlined: it is called once
+        // per chunk, and as a function of its own the compiler inlines the
+        // backend's stores and additions into its loop however large the
+        // caller has grown (inlined into the algorithm, GCC 13 called them
+        // once per pack, which made the loop slower than the element-wise
+        // one).
         template <bool Aligned>
-        HPX_HOST_DEVICE HPX_FORCEINLINE static Iter store_packs(
+        HPX_HOST_DEVICE HPX_NOINLINE static Iter store_packs(
             Iter first, std::size_t packs, value_type const value)
         {
             constexpr std::size_t size = traits::vector_pack_size_v<V>;
-            auto const store = [](V& pack, Iter it) {
-                if constexpr (Aligned)
-                {
-                    traits::vector_pack_store<V, value_type>::aligned(pack, it);
-                }
-                else
-                {
-                    traits::vector_pack_store<V, value_type>::unaligned(
-                        pack, it);
-                }
-            };
-
             V const step(static_cast<value_type>(size));
             V pack0 = traits::vector_pack_iota<V>() + V(value);
             if (packs >= 4)
@@ -135,10 +141,10 @@ namespace hpx::parallel::detail {
                 V pack3 = pack2 + step;
                 for (/* */; packs >= 4; packs -= 4)
                 {
-                    store(pack0, first);
-                    store(pack1, std::next(first, size));
-                    store(pack2, std::next(first, 2 * size));
-                    store(pack3, std::next(first, 3 * size));
+                    store_pack<Aligned>(pack0, first);
+                    store_pack<Aligned>(pack1, std::next(first, size));
+                    store_pack<Aligned>(pack2, std::next(first, 2 * size));
+                    store_pack<Aligned>(pack3, std::next(first, 3 * size));
                     pack0 = pack0 + step4;
                     pack1 = pack1 + step4;
                     pack2 = pack2 + step4;
@@ -148,7 +154,7 @@ namespace hpx::parallel::detail {
             }
             for (/* */; packs != 0; --packs)
             {
-                store(pack0, first);
+                store_pack<Aligned>(pack0, first);
                 pack0 = pack0 + step;
                 std::advance(first, size);
             }
