@@ -70,6 +70,8 @@ if(HPX_WITH_DATAPAR)
       partition_copy_datapar
       reduce_datapar
       reduce_kernel_datapar
+      remove_datapar
+      remove_if_datapar
       replace_copy_if_datapar
       replace_copy_datapar
       replace_datapar
