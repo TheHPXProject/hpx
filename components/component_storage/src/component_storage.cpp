@@ -7,6 +7,9 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -15,19 +18,49 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <utility>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
 
 namespace hpx { namespace components {
-    component_storage::component_storage(hpx::id_type target_locality)
-      : base_type(hpx::new_<server::component_storage>(target_locality))
+    namespace {
+
+        // The id given to the client is the id of a storage. The id of a
+        // locality is never one: before 2.1.0, the client created a new
+        // storage on the locality it was given. It is refused now, as a call
+        // written for that would otherwise get a client that refers to no
+        // storage. Telling a locality's id apart
+        // from a storage's needs no AGAS call (it is in the id's bits).
+        hpx::id_type storage_id(hpx::id_type&& id)
+        {
+            if (naming::is_locality(id))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "hpx::components::component_storage::component_storage",
+                    "the id of a locality ({}) doesn't refer to a storage, "
+                    "create one there with "
+                    "hpx::new_<hpx::components::component_storage>(locality)",
+                    id);
+            }
+            return HPX_MOVE(id);
+        }
+    }    // namespace
+
+    component_storage::component_storage(hpx::id_type id)
+      : base_type(storage_id(HPX_MOVE(id)))
     {
     }
 
     component_storage::component_storage(hpx::future<hpx::id_type>&& f)
       : base_type(HPX_MOVE(f))
+    {
+    }
+
+    component_storage::component_storage(
+        hpx::shared_future<hpx::id_type> const& f)
+      : base_type(f)
     {
     }
 
@@ -88,5 +121,116 @@ namespace hpx { namespace components {
     std::size_t component_storage::size(launch::sync_policy) const
     {
         return size().get();
+    }
+
+    hpx::future<server::storage_checkpoint> component_storage::take_checkpoint()
+        const
+    {
+        using action_type = server::component_storage::take_checkpoint_action;
+        return hpx::async<action_type>(this->get_id());
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    hpx::future<server::restored_ids> component_storage::bind_restored(
+        server::restored_ids translations) const
+    {
+        return components::bind_restored({*this}, HPX_MOVE(translations));
+    }
+
+    namespace {
+
+        server::restored_ids bind_restored_sync(
+            std::vector<component_storage> const& storages,
+            server::restored_ids translations)
+        {
+            using server_type = server::component_storage;
+
+            // First the new ids for all of them
+            std::vector<hpx::future<server::restored_ids>> allocated;
+            allocated.reserve(storages.size());
+            for (component_storage const& storage : storages)
+            {
+                allocated.push_back(
+                    hpx::async<server_type::allocate_restored_action>(
+                        storage.get_id()));
+            }
+            hpx::wait_all(allocated);
+
+            // A component saved with several of the checkpoints keeps the id
+            // of the first storage. The others are deleted with the ids that
+            // are dropped here.
+            server::restored_ids result;
+            for (auto& f : allocated)
+            {
+                result.merge(f.get());
+            }
+
+            for (auto const& [saved, id] : translations)
+            {
+                if (result.contains(saved))
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "hpx::components::bind_restored",
+                        "a translation is given for {}, which is part of the "
+                        "checkpoint",
+                        saved);
+                }
+            }
+            translations.merge(result);
+
+            // Nothing changes in any of them, unless all references can be
+            // translated (each storage checks its own components only).
+            std::vector<hpx::future<std::vector<server::external_reference>>>
+                checks;
+            checks.reserve(storages.size());
+            for (component_storage const& storage : storages)
+            {
+                checks.push_back(hpx::async<server_type::untranslated_action>(
+                    storage.get_id(), translations));
+            }
+            hpx::wait_all(checks);
+            std::size_t missing = 0;
+            naming::gid_type first;
+            for (auto& f : checks)
+            {
+                auto const untranslated = f.get();
+                if (!untranslated.empty() && missing == 0)
+                {
+                    first = untranslated.front().id;
+                }
+                missing += untranslated.size();
+            }
+            if (missing != 0)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "hpx::components::bind_restored",
+                    "{} id(s) the restored components refer to can't be "
+                    "translated, e.g. {} (see "
+                    "server::component_storage::untranslated)",
+                    missing, first);
+            }
+
+            std::vector<hpx::future<void>> bound;
+            bound.reserve(storages.size());
+            for (component_storage const& storage : storages)
+            {
+                bound.push_back(hpx::async<server_type::bind_restored_action>(
+                    storage.get_id(), translations));
+            }
+            hpx::wait_all(bound);
+            for (auto& f : bound)
+            {
+                f.get();
+            }
+            return result;
+        }
+    }    // namespace
+
+    hpx::future<server::restored_ids> bind_restored(
+        std::vector<component_storage> const& storages,
+        server::restored_ids translations)
+    {
+        return hpx::async(
+            &bind_restored_sync, storages, HPX_MOVE(translations));
     }
 }}    // namespace hpx::components

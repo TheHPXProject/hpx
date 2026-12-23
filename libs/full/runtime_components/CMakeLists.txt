@@ -24,6 +24,7 @@ set(runtime_components_headers
     hpx/runtime_components/server/console_error_sink.hpp
     hpx/runtime_components/server/console_error_sink_singleton.hpp
     hpx/runtime_components/server/console_logging.hpp
+    hpx/runtime_components/server/save_component.hpp
 )
 
 set(runtime_components_macro_headers hpx/runtime_components/macros.hpp)
@@ -57,9 +58,13 @@ if(HPX_WITH_CXX26_REFLECTION)
 endif()
 
 set(runtime_components_sources
-    component_registry.cpp console_error_sink.cpp console_logging.cpp
+    component_registry.cpp
+    console_error_sink.cpp
+    console_logging.cpp
     server/console_error_sink_server.cpp
-    server/console_error_sink_singleton.cpp server/console_logging_server.cpp
+    server/console_error_sink_singleton.cpp
+    server/console_logging_server.cpp
+    server/save_component.cpp
 )
 
 include(HPX_AddModule)
@@ -80,6 +85,7 @@ add_hpx_module(
     hpx_async_distributed
     hpx_components
     hpx_components_base
+    hpx_naming
     hpx_naming_base
   CMAKE_SUBDIRS examples tests
 )

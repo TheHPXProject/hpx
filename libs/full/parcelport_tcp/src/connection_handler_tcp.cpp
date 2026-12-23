@@ -18,6 +18,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/util.hpp>
 
 #include <hpx/asio/asio_util.hpp>
@@ -68,16 +69,25 @@ namespace hpx::parcelset::policies::tcp {
         // Decides when to stop retrying a refused connect. The many retries
         // (HPX_MAX_NETWORK_RETRIES) are meant for the startup, where a
         // locality may try to reach the AGAS service before that accepts
-        // connections. Those connects are made on OS threads.
+        // connections. Those connects are made before the thread manager
+        // runs (see runtime_distributed::initialize_agas).
         //
-        // Once HPX threads run, a locality is known to others only after it
-        // started to accept connections, a refused connect means that it is
-        // gone. It is still retried for a short time: some systems refuse
-        // connects as well while the queue of not yet accepted connections is
-        // full. More retries only do harm. Each one takes a turn of the
-        // calling HPX thread, which may be the one doing the background work
-        // of the only worker thread: 1000 of them could keep that from doing
-        // anything else for minutes, e.g. from shutting down.
+        // Once it runs, a locality is known to others only after it started
+        // to accept connections, a refused connect means that it is gone. It
+        // is still retried for a short time: some systems refuse connects as
+        // well while the queue of not yet accepted connections is full. More
+        // retries only do harm. Each one takes a turn of the calling HPX
+        // thread, which may be the one doing the background work of the only
+        // worker thread: 1000 of them could keep that from doing anything
+        // else for minutes, e.g. from shutting down.
+        //
+        // This holds for connects made on I/O threads as well, which aren't
+        // HPX threads: a continuation that runs on one when a send failed may
+        // send again to a locality that is gone. There each retry sleeps, and
+        // the I/O thread would serve nothing else for up to
+        // HPX_MAX_NETWORK_RETRIES * HPX_NETWORK_RETRIES_SLEEP ms, while the
+        // connection's cache slot stays reserved and the threads clearing
+        // the cache for the lost locality keep trying again.
         class refused_connect_retries
         {
         public:
@@ -85,7 +95,7 @@ namespace hpx::parcelset::policies::tcp {
             bool exhausted(std::error_code const& ec)
             {
                 if (!is_peer_gone_error(ec) ||
-                    hpx::threads::get_self_ptr() == nullptr)
+                    !threads::threadmanager_is_at_least(hpx::state::running))
                 {
                     return false;
                 }

@@ -50,3 +50,15 @@ HPX_REGISTER_ACTION(
     component_storage_renew_credits_action)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::size_action,
     component_storage_size_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::allocate_restored_action,
+    component_storage_allocate_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::untranslated_action,
+    component_storage_untranslated_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::bind_restored_action,
+    component_storage_bind_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::take_checkpoint_action,
+    component_storage_take_checkpoint_action)
