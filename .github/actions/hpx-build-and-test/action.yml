@@ -246,8 +246,10 @@ runs:
         # timeout, and give CTest 70 seconds more for that (gdb may take up
         # to 60 seconds, the watchdog looks every 5), so that every test
         # still has its whole time. A test with a TIMEOUT of its own keeps it,
-        # and its backtraces are taken 40 seconds before it. The backtraces
-        # go to the uploaded test artifacts and into this log.
+        # and its backtraces are taken 70 seconds before it (a quarter of it
+        # before for short ones), which pauses a test that is still
+        # progressing that much earlier. The backtraces go to the uploaded
+        # test artifacts and into this log.
         backtraces="${{ inputs.artifact-job-name }}/hang-backtraces"
         watchdog=
         ctest_timeout="${{ inputs.ctest-timeout }}"
@@ -280,7 +282,7 @@ runs:
             fi
             ctest --show-only=json-v1 "${select_args[@]}" 2> /dev/null |
               python3 "$GITHUB_WORKSPACE/.github/ci-scripts/explicit_timeouts.py" \
-                bin 40 > "$limits_file" || : > "$limits_file"
+                bin 70 > "$limits_file" || : > "$limits_file"
           fi
 
           bash "$GITHUB_WORKSPACE/.github/ci-scripts/hang_backtraces.sh" \

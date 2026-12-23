@@ -11,8 +11,10 @@
 # take their backtraces. CTest kills such a test at its own TIMEOUT, which the
 # grace added to the default timeout doesn't extend, so the backtraces are
 # taken <lead> seconds before it, or a quarter of it before for short ones
-# (the earliest of the tests that run the same executable). Scripts in the
-# directory (hpxrun.py) run as their interpreter and are left out.
+# (the earliest of the tests that run the same executable). Executables are
+# found as arguments and as values of options (a worker given as
+# --launch=<path>); scripts in the directory (hpxrun.py) run as their
+# interpreter and are left out.
 #
 # Usage: explicit_timeouts.py <bin directory> <lead seconds>
 
@@ -33,6 +35,8 @@ for test in json.load(sys.stdin).get("tests", []):
     seconds = math.floor(float(timeout))
     limit = max(1, seconds - min(lead, seconds // 4))
     for arg in test.get("command", []):
+        if arg.startswith("-") and "=" in arg:
+            arg = arg.split("=", 1)[1]
         if os.path.dirname(os.path.realpath(arg)) == bin_dir and \
                 not arg.endswith(".py"):
             name = os.path.basename(arg)
