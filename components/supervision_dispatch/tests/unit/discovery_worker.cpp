@@ -19,6 +19,7 @@
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 
@@ -28,9 +29,33 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <iostream>
 #include <string>
 
 namespace {
+
+    // when the worker started, for progress() below
+    std::chrono::steady_clock::time_point const worker_start =
+        std::chrono::steady_clock::now();
+
+    double seconds_since_start()
+    {
+        return std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - worker_start)
+            .count();
+    }
+
+    // Writes a line that says how far the worker got, with its locality id
+    // and the seconds since it started. The worker inherits the output of the
+    // test that launched it, so these lines show up among those of the test
+    // (see progress() in discovery_lost_locality.cpp).
+    void progress(std::uint32_t const locality, char const* what)
+    {
+        hpx::util::format_to(std::cerr, "discovery_worker {}: {:.1f} s: {}",
+            locality, seconds_since_start(), what)
+            << std::endl;
+    }
 
     // waits until the given flag is set
     void wait_for(std::atomic<bool> const& flag)
@@ -75,15 +100,19 @@ int hpx_main(hpx::program_options::variables_map& vm)
             hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }
+    std::uint32_t const here = hpx::get_locality_id();
     if (when == "now" || (when == "later" && start_requested.load()))
     {
         hpx::supervision::init(hpx::launch::sync, params);
+        progress(here, "supervision is initialized");
     }
 
     wait_for(leave_requested);
+    progress(here, "told to leave");
 
     // a no-op if init() was never called
     hpx::supervision::finalize();
+    progress(here, "supervision is finalized, disconnecting");
     return hpx::disconnect();
 }
 
@@ -100,7 +129,12 @@ int main(int argc, char* argv[])
     init_args.desc_cmdline = desc;
     init_args.mode = hpx::runtime_mode::connect;
 
-    return hpx::init(argc, argv, init_args);
+    int const result = hpx::init(argc, argv, init_args);
+    hpx::util::format_to(std::cerr,
+        "discovery_worker: {:.1f} s: the runtime has stopped ({})",
+        seconds_since_start(), result)
+        << std::endl;
+    return result;
 }
 
 #else
