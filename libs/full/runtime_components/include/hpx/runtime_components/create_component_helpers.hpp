@@ -43,9 +43,6 @@ namespace hpx::components {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         template <typename Component>
         struct confirm_named_component_action;
-
-        template <typename Component>
-        struct discard_named_component_action;
 #endif
     }    // namespace server
 
@@ -157,14 +154,18 @@ namespace hpx::components {
                             [&]() {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
                                 // The target may have deleted the object
-                                // already, only the target knows.
+                                // already: it deletes it only if it is still
+                                // pending. If the answer to the confirmation
+                                // was lost, the object stays alive. That is
+                                // better than deleting it twice.
                                 if (naming::get_locality_id_from_gid(
                                         addr.locality_) !=
                                     agas::get_locality_id())
                                 {
                                     hpx::async<
-                                        server::discard_named_component_action<
-                                            Component>>(target, target_id, addr)
+                                        server::confirm_named_component_action<
+                                            Component>>(
+                                        target, target_id, false)
                                         .get();
                                     return;
                                 }
@@ -229,7 +230,7 @@ namespace hpx::components {
                         hpx::detail::try_catch_exception_ptr(
                             [&]() {
                                 confirmed = hpx::async<confirm_action>(
-                                    target, target_id)
+                                    target, target_id, true)
                                                 .get();
                             },
                             [&](std::exception_ptr const& e) {

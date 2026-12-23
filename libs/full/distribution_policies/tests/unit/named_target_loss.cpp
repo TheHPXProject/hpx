@@ -21,6 +21,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 std::atomic<int> instances{0};
 hpx::promise<void> constructor_release;
@@ -108,6 +109,51 @@ hpx::future<hpx::id_type> create_on_caller(hpx::id_type const& home,
 }
 HPX_PLAIN_ACTION(create_on_caller, create_on_caller_action)
 
+// The home the target takes for lost as soon as a confirmation arrives
+std::atomic<std::uint32_t> lost_on_confirm{hpx::naming::invalid_locality_id};
+
+void lose_home_on_confirm(std::uint32_t locality)
+{
+    lost_on_confirm = locality;
+}
+HPX_PLAIN_ACTION(lose_home_on_confirm, lose_home_on_confirm_action)
+
+// Runs on the target right before the confirmation is handled
+template <>
+struct hpx::traits::action_decorate_function<
+    hpx::components::server::confirm_named_component_action<test_server>>
+{
+    static constexpr bool value = true;
+
+    template <typename F>
+    static hpx::threads::thread_function_type call(
+        hpx::naming::address_type, F&& f)
+    {
+        return hpx::util::one_shot(
+            hpx::bind_back(&action_decorate_function::run, std::forward<F>(f)));
+    }
+
+    static hpx::threads::thread_result_type run(
+        hpx::threads::thread_restart_state state,
+        hpx::threads::thread_function_type f)
+    {
+        std::uint32_t const home =
+            lost_on_confirm.exchange(hpx::naming::invalid_locality_id);
+        if (home != hpx::naming::invalid_locality_id)
+        {
+            HPX_TEST_EQ(instances.load(), 1);
+            lose_locality(home);
+            for (int round = 0; instances != 0 && round != 500; ++round)
+            {
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            HPX_TEST_EQ(instances.load(), 0);
+            rejoin_locality(home);
+        }
+        return f(state);
+    }
+};
+
 int wait_for_instances(hpx::id_type const& target, int expected)
 {
     int live = get_instances_action()(target);
@@ -192,25 +238,24 @@ void test_committed_component(
 }
 
 // A new id of the locality this runs on, as create_named_async makes it
-hpx::naming::gid_type make_id()
+hpx::id_type make_id()
 {
     hpx::naming::gid_type id = hpx::detail::get_next_id();
     hpx::naming::detail::set_dont_store_in_cache(id);
     hpx::naming::detail::set_is_migratable(id);
     hpx::naming::detail::strip_credits_from_gid(id);
-    return id;
+    return hpx::id_type(id, hpx::id_type::management_type::unmanaged);
 }
 HPX_PLAIN_ACTION(make_id, make_id_action)
 
-// The home can't bind the id or gets no answer when confirming that: the object
-// is deleted exactly once, whatever has happened to it at the target meanwhile
-void test_discard(hpx::id_type const& home, hpx::id_type const& target)
+// The home can't bind the id or gets no answer when confirming that, and gives
+// up the object: it is deleted only if it is still pending
+void test_give_up(hpx::id_type const& home, hpx::id_type const& target)
 {
     namespace server = hpx::components::server;
     using create_action =
         server::create_named_component_action<test_server, hpx::id_type, bool>;
     using confirm_action = server::confirm_named_component_action<test_server>;
-    using discard_action = server::discard_named_component_action<test_server>;
 
     enum class state
     {
@@ -227,29 +272,71 @@ void test_discard(hpx::id_type const& home, hpx::id_type const& target)
     auto const home_id = hpx::naming::get_locality_id_from_id(home);
     for (state const s : {state::pending, state::confirmed, state::deleted})
     {
-        hpx::naming::gid_type const id = make_id_action()(home);
+        hpx::naming::gid_type const id = make_id_action()(home).get_gid();
         hpx::naming::address const addr =
             hpx::async<create_action>(target, id, hpx::id_type{}, false).get();
         wait_for_instances(target, 2);
 
         if (s == state::confirmed)
         {
-            HPX_TEST(hpx::async<confirm_action>(target, id).get());
+            HPX_TEST(hpx::async<confirm_action>(target, id, true).get());
         }
         else if (s == state::deleted)
         {
             lose_locality_action()(target, home_id);
             wait_for_instances(target, 1);
             rejoin_locality_action()(target, home_id);
-            HPX_TEST(!hpx::async<confirm_action>(target, id).get());
         }
 
-        hpx::async<discard_action>(target, id, addr).get();
-        HPX_TEST_EQ(get_instances_action()(target), 1);
+        HPX_TEST(!hpx::async<confirm_action>(target, id, false).get());
+        HPX_TEST_EQ(
+            get_instances_action()(target), s == state::confirmed ? 2 : 1);
+
+        if (s == state::confirmed)
+        {
+            // it isn't pending anymore, delete it like AGAS does
+            hpx::agas::destroy_component(
+                hpx::naming::detail::get_stripped_gid(id), addr);
+            wait_for_instances(target, 1);
+        }
     }
     other = hpx::invalid_id;
     wait_for_instances(target, 0);
-    std::cout << "Discarded objects were deleted exactly once.\n";
+    std::cout << "Objects given up were deleted only while pending.\n";
+}
+
+// The target has returned the address, but takes the home for lost before the
+// confirmation arrives
+void test_loss_before_confirmation(hpx::id_type const& caller,
+    hpx::id_type const& home, hpx::id_type const& target)
+{
+    lose_home_on_confirm_action()(
+        target, hpx::naming::get_locality_id_from_id(home));
+
+    bool failed = false;
+    try
+    {
+        create_on_caller_action()(caller, home, target, hpx::id_type{}, false)
+            .get();
+    }
+    catch (hpx::exception const& e)
+    {
+        failed = true;
+        HPX_TEST_EQ(e.get_error(), hpx::error::locality_was_disconnected);
+        HPX_TEST(std::string(e.what()).find("the target deleted the object") !=
+            std::string::npos);
+    }
+    HPX_TEST(failed);
+    HPX_TEST_EQ(get_instances_action()(target), 0);
+
+    // this was done only once, creating an object works again
+    hpx::id_type id =
+        create_on_caller_action()(caller, home, target, hpx::id_type{}, false)
+            .get();
+    wait_for_instances(target, 1);
+    id = hpx::invalid_id;
+    wait_for_instances(target, 0);
+    std::cout << "Object deleted before its confirmation arrived.\n";
 }
 
 int test_already_lost(hpx::id_type const& caller, hpx::id_type const& home,
@@ -360,7 +447,11 @@ int main()
     {
         test_constructor_failure(localities[1], localities[2]);
         test_committed_component(localities[1], localities[2]);
-        test_discard(localities[1], localities[2]);
+        test_give_up(localities[1], localities[2]);
+        test_loss_before_confirmation(
+            localities[0], localities[1], localities[2]);
+        test_loss_before_confirmation(
+            localities[1], localities[1], localities[2]);
         HPX_TEST_EQ(test_already_lost_action()(localities[1], localities[0],
                         localities[1], localities[2]),
             0);

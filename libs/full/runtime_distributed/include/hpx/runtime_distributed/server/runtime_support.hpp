@@ -195,22 +195,15 @@ namespace hpx::components::server {
             hpx::id_type const& target, hpx::id_type const& caller, Ts... vs);
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        /// \brief Confirms that the home of a named object created here has
+        /// \brief Tells whether the home of a named object created here has
         ///        bound its id
         ///
         /// Until then the object is pending: it is deleted if its home is
-        /// lost, as nobody could reach or release it otherwise. Returns false
-        /// if the object was deleted already, the home then has to unbind
-        /// the id again.
-        bool confirm_named_component(naming::gid_type const& id);
-
-        /// \brief Deletes a named object created here whose home failed to bind
-        ///        its id or to confirm that
-        ///
-        /// Does nothing if the object was deleted already, as its home was
-        /// taken for lost.
-        void discard_named_component(
-            naming::gid_type const& id, naming::address const& addr);
+        /// lost, as nobody could reach or release it otherwise. If \a bound is
+        /// false, the home gives up the object: it is deleted if it is still
+        /// pending, otherwise nothing happens. Returns whether the object was
+        /// pending and is kept. If not, the home has to unbind the id again.
+        bool confirm_named_component(naming::gid_type const& id, bool bound);
 #endif
 
         /// \brief Gracefully shutdown this runtime system instance
@@ -1215,26 +1208,14 @@ namespace hpx::components::server {
     };
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-    // Confirms to the target of a named_target_distribution_policy that the
-    // home has bound the id of the object (see confirm_named_component)
+    // Tells the target of a named_target_distribution_policy whether the home
+    // has bound the id of the object (see confirm_named_component)
     HPX_CXX_EXPORT template <typename Component>
     struct confirm_named_component_action
       : ::hpx::actions::action<bool (runtime_support::*)(
-                                   naming::gid_type const&),
+                                   naming::gid_type const&, bool),
             &runtime_support::confirm_named_component,
             confirm_named_component_action<Component>>
-    {
-    };
-
-    // Deletes the object if the home can't use it (see
-    // discard_named_component)
-    HPX_CXX_EXPORT template <typename Component>
-    struct discard_named_component_action
-      : ::hpx::actions::action<void (runtime_support::*)(
-                                   naming::gid_type const&,
-                                   naming::address const&),
-            &runtime_support::discard_named_component,
-            discard_named_component_action<Component>>
     {
     };
 #endif
