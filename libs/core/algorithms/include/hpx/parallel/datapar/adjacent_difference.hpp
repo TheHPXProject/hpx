@@ -209,14 +209,14 @@ namespace hpx::parallel::detail {
     bool datapar_adjacent_difference_overlaps(
         InIter first, InIter last, OutIter dest)
     {
+        if (first == last)
+        {
+            return false;
+        }
+
         if constexpr (hpx::traits::is_contiguous_iterator_v<InIter> &&
             hpx::traits::is_contiguous_iterator_v<OutIter>)
         {
-            if (first == last)
-            {
-                return false;
-            }
-
             auto const count = static_cast<std::size_t>(last - first);
             auto const* src_begin =
                 reinterpret_cast<unsigned char const volatile*>(
@@ -232,14 +232,22 @@ namespace hpx::parallel::detail {
             std::less<> const less;
             return less(dest_begin, src_end) && less(src_begin, dest_end);
         }
-        else if constexpr (requires { first == dest; })
+        else if constexpr (std::is_lvalue_reference_v<
+                               std::iter_reference_t<InIter>> &&
+            std::is_lvalue_reference_v<std::iter_reference_t<OutIter>> &&
+            std::is_same_v<std::remove_cvref_t<std::iter_reference_t<InIter>>,
+                std::iter_value_t<InIter>> &&
+            std::is_same_v<std::remove_cvref_t<std::iter_reference_t<OutIter>>,
+                std::iter_value_t<OutIter>>)
         {
-            // Noncontiguous iterators can still refer to the same element.
-            return first == dest;
+            // Comparing iterators from different containers is not valid.
+            return static_cast<void const volatile*>(std::addressof(*first)) ==
+                static_cast<void const volatile*>(std::addressof(*dest));
         }
         else
         {
-            return false;
+            // Without element addresses we cannot rule out an in-place call.
+            return true;
         }
     }
 

@@ -344,6 +344,11 @@ int hpx_main()
     HPX_TEST(out_end == output.end());
     HPX_TEST(output == expected);
 
+    std::deque<int> empty;
+    auto const empty_end = hpx::adjacent_difference(
+        hpx::execution::simd, empty.cbegin(), empty.cend(), empty.begin());
+    HPX_TEST(empty_end == empty.end());
+
     test_type<int>();
     test_type<std::int8_t>();
     test_type<std::uint8_t>();
