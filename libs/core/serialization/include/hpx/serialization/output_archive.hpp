@@ -13,6 +13,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/copy_serialized_data.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
 #include <hpx/serialization/detail/preprocess_zero_copy_chunks.hpp>
@@ -390,7 +391,28 @@ namespace hpx::serialization {
                 t = detail::fundamental_types::none;
             }
 
-            size_ += buffer_->save_binary(t, address, count);
+            // write directly into the container if the value fits (see
+            // erased_output_container::write_limit_)
+            erased_output_container& buffer = *buffer_;
+            std::size_t const type_info_size =
+                t != detail::fundamental_types::none ? sizeof(t) : 0;
+            std::size_t const new_current =
+                buffer.current_ + type_info_size + count;
+            if (HPX_LIKELY(new_current <= buffer.write_limit_))
+            {
+                char* data = buffer.write_data_ + buffer.current_;
+                if (type_info_size != 0)
+                {
+                    detail::copy_serialized_data(data, &t, sizeof(t));
+                }
+                detail::copy_serialized_data(
+                    data + type_info_size, address, count);
+                buffer.current_ = new_current;
+                size_ += type_info_size + count;
+                return;
+            }
+
+            size_ += buffer.save_binary(t, address, count);
         }
 
         /// Writes \a count bytes at \a address as a zero-copy chunk, or copies

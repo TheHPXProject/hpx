@@ -286,7 +286,7 @@ namespace hpx::serialization {
                     get_chunk_data(current_chunk_).cpos_ :
                     get_chunk_data(current_chunk_).pos_;
                 HPX_ASSERT(buffer != nullptr);
-                traits::detail::copy_serialized_data(address, buffer, count);
+                detail::copy_serialized_data(address, buffer, count);
             }
             ++current_chunk_;
 

@@ -10,6 +10,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/serialization/binary_filter.hpp>
 #include <hpx/serialization/container.hpp>
 #include <hpx/serialization/serialization_chunk.hpp>
@@ -164,6 +165,15 @@ namespace hpx::serialization {
             serialization_chunk chunk_;
             std::size_t num_chunks_;
         };
+
+        // Whether the archive may write directly into the memory of a
+        // container (see erased_output_container::write_limit_)
+        HPX_CXX_CORE_EXPORT template <typename Container>
+        inline constexpr bool allows_direct_write_v = false;
+
+        template <typename T, typename Allocator>
+        inline constexpr bool allows_direct_write_v<std::vector<T, Allocator>> =
+            sizeof(T) == 1 && std::is_trivially_copyable_v<T>;
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -176,7 +186,6 @@ namespace hpx::serialization {
             std::vector<serialization_chunk>* chunks = nullptr,
             std::size_t const zero_copy_serialization_threshold = 0) noexcept
           : cont_(cont)
-          , current_(0)
           , chunker_(chunks)
           , zero_copy_serialization_threshold_(
                 zero_copy_serialization_threshold)
@@ -187,6 +196,7 @@ namespace hpx::serialization {
                     HPX_ZERO_COPY_SERIALIZATION_THRESHOLD;
             }
             chunker_.reset();
+            update_write_limit();
         }
 
         void flush() override
@@ -214,6 +224,7 @@ namespace hpx::serialization {
                     cont_.resize(current_);
                 }
             }
+            update_write_limit();
         }
 
         [[nodiscard]] std::size_t get_num_chunks() const noexcept override
@@ -231,6 +242,7 @@ namespace hpx::serialization {
         {
             chunker_.reset();
             access_traits::reset(cont_);
+            update_write_limit();
         }
 
         void set_filter(binary_filter* /* filter */) override
@@ -238,6 +250,7 @@ namespace hpx::serialization {
             HPX_ASSERT(chunker_.get_num_chunks() == 1 &&
                 chunker_.get_chunk_size() == 0);
             chunker_.reset();
+            update_write_limit();
         }
 
         std::size_t save_binary(detail::fundamental_types t,
@@ -282,6 +295,7 @@ namespace hpx::serialization {
             }
 
             current_ = new_current;
+            update_write_limit();
 
             return count + type_info_size;
         }
@@ -324,6 +338,7 @@ namespace hpx::serialization {
             // (immutable on the save path; see #812)
             chunker_.push_back(
                 create_const_pointer_chunk(address, count, memory));
+            update_write_limit();
 
             // the container did grow only if the type information needed to
             // be stored
@@ -336,8 +351,27 @@ namespace hpx::serialization {
         }
 
     protected:
+        // The archive may write directly up to the end of the container while
+        // the current chunk is an index chunk that is still open (save_binary
+        // would add a new one otherwise).
+        void update_write_limit() noexcept
+        {
+            if constexpr (detail::allows_direct_write_v<Container>)
+            {
+                if (chunker_.get_chunk_type() == chunk_type::chunk_type_index &&
+                    chunker_.get_chunk_size() == 0)
+                {
+                    write_data_ = hpx::bit_cast<char*>(cont_.data());
+                    write_limit_ = cont_.size();
+                }
+                else
+                {
+                    write_limit_ = 0;
+                }
+            }
+        }
+
         Container& cont_;
-        std::size_t current_;
         Chunker chunker_;
         std::size_t zero_copy_serialization_threshold_;
     };
@@ -409,6 +443,9 @@ namespace hpx::serialization {
             start_compressing_at_ = this->current_;
 
             this->base_type::set_filter(nullptr);
+
+            // from here on all data goes through the filter
+            this->write_limit_ = 0;
         }
 
         std::size_t save_binary(detail::fundamental_types t,

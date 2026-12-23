@@ -8,11 +8,10 @@
 
 #include <hpx/config.hpp>
 #include <hpx/serialization/binary_filter.hpp>
+#include <hpx/serialization/detail/copy_serialized_data.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #endif
@@ -63,42 +62,6 @@ namespace hpx::traits {
         static constexpr void reset(Container& /* cont */) noexcept {}
     };
 
-    ///////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        constexpr void copy_serialized_data(
-            void* dest, void const* address, std::size_t const count) noexcept
-        {
-            switch (count)
-            {
-            case 16:
-                std::memcpy(dest, address, 16);
-                break;
-
-            case 8:
-                std::memcpy(dest, address, 8);
-                break;
-
-            case 4:
-                std::memcpy(dest, address, 4);    // -V112
-                break;
-
-            case 2:
-                std::memcpy(dest, address, 2);
-                break;
-
-            case 1:
-                *static_cast<std::uint8_t*>(dest) =
-                    *static_cast<std::uint8_t const*>(address);
-                break;
-
-            default:
-                std::memcpy(dest, address, count);
-                break;
-            }
-        }
-    }    // namespace detail
-
     HPX_CXX_CORE_EXPORT template <typename Container>
     struct serialization_access_data
       : default_serialization_access_data<Container>
@@ -117,7 +80,8 @@ namespace hpx::traits {
             std::size_t const count, std::size_t const current,
             void const* address) noexcept
         {
-            detail::copy_serialized_data(&cont[current], address, count);
+            serialization::detail::copy_serialized_data(
+                &cont[current], address, count);
         }
 
         static bool flush(serialization::binary_filter* filter, Container& cont,
@@ -132,7 +96,8 @@ namespace hpx::traits {
             std::size_t const count, std::size_t const current,
             void* address) noexcept
         {
-            detail::copy_serialized_data(address, &cont[current], count);
+            serialization::detail::copy_serialized_data(
+                address, &cont[current], count);
         }
 
         static std::size_t init_data(Container const& cont,
