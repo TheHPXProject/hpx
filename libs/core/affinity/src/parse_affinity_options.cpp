@@ -207,60 +207,43 @@ namespace hpx::threads::detail {
                 break;    // we will not get more than 'all'
             }
 
-            if (auto second = first; ++second != last)
-            {
-                if (*second == 0 || *second == spec_type::all_entities())
-                {
-                    // one element only
-                    if (default_last <= static_cast<std::size_t>(*first))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the resource id given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
-                    result.push_back(*first);
-                }
-                else if (*second < 0)
-                {
-                    // all elements between min and -max
-                    if (default_last <= static_cast<std::size_t>(-*second))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the upper limit given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
+            auto second = first;
+            ++second;
 
-                    for (std::int64_t i = *first; i <= -*second; ++i)
-                    {
-                        result.push_back(i);
-                    }
-                }
-                else
+            if (second != last && *second < 0 &&
+                *second != spec_type::all_entities())
+            {
+                // all elements between min and -max
+                if (-*second < *first)
                 {
-                    // just min and max
-                    if (default_last <= static_cast<std::size_t>(*second))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the upper limit given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
-                    result.push_back(*first);
-                    result.push_back(*second);
+                    result.clear();
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "extract_bounds",
+                        "the lower limit given is larger than the upper "
+                        "limit");
+                    return result;
+                }
+
+                if (default_last <= static_cast<std::size_t>(-*second))
+                {
+                    result.clear();
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "extract_bounds",
+                        "the upper limit given is larger than the "
+                        "number of existing resources");
+                    return result;
+                }
+
+                for (std::int64_t i = *first; i <= -*second; ++i)
+                {
+                    result.push_back(i);
                 }
                 first = second;
             }
-            else
+            else if (*first != 0 || second == last || *second != 0)
             {
-                // one element only
+                // one element only; of two zeros in a row only the second one
+                // counts, as the range 0-0 is stored that way
                 if (default_last <= static_cast<std::size_t>(*first))
                 {
                     result.clear();

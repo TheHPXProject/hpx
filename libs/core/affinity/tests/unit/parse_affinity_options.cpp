@@ -1108,6 +1108,54 @@ namespace test {
             HPX_TEST(ec);
         }
     }
+
+    // index lists may mix single numbers and ranges in any order
+    void index_lists()
+    {
+        using hpx::threads::detail::bounds_type;
+
+        struct
+        {
+            char const* option;
+            bounds_type expected;
+        } const lists[] = {
+            {"thread:0=core:0,2", {0, 2}},
+            {"thread:0=core:1,0", {1, 0}},
+            {"thread:0=core:1,0,2", {1, 0, 2}},
+            {"thread:0=core:0,2-3", {0, 2, 3}},
+            {"thread:0=core:2,0-1", {2, 0, 1}},
+            {"thread:0=core:0-1,3,5-6", {0, 1, 3, 5, 6}},
+            {"thread:0=core:0-0", {0}},
+            {"thread:0=core:2,0,0-1", {2, 0, 1}},
+        };
+
+        for (auto const& l : lists)
+        {
+            hpx::error_code ec;
+            hpx::threads::detail::mappings_type mappings;
+            hpx::threads::detail::parse_mappings(l.option, mappings, ec);
+            HPX_TEST(!ec);
+
+            auto const& m =
+                boost::get<hpx::threads::detail::mappings_spec_type>(mappings);
+            bounds_type const bounds = hpx::threads::detail::extract_bounds(
+                m.at(0).second.at(1), 8, ec);
+            HPX_TEST_MSG(!ec, l.option);
+            HPX_TEST_MSG(bounds == l.expected, l.option);
+        }
+
+        // a range must not run backwards
+        hpx::error_code ec;
+        hpx::threads::detail::mappings_type mappings;
+        hpx::threads::detail::parse_mappings(
+            "thread:0=core:0,3-1", mappings, ec);
+        HPX_TEST(!ec);
+
+        auto const& m =
+            boost::get<hpx::threads::detail::mappings_spec_type>(mappings);
+        hpx::threads::detail::extract_bounds(m.at(0).second.at(1), 8, ec);
+        HPX_TEST(ec);
+    }
 }    // namespace test
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1116,6 +1164,7 @@ int main()
     {
         test::good();
         test::bad();
+        test::index_lists();
     }
 
     return hpx::util::report_errors();
