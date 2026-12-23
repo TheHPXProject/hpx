@@ -54,18 +54,19 @@ namespace hpx::parallel::traits {
     }
 
     ///////////////////////////////////////////////////////////////////////
-    // the shuffles with fixed patterns, built with vector_pack_generate (the
-    // generator constructor, which compiles to shuffles). The packs are
-    // taken by value, as for std::experimental::simd
+    // the shuffles with fixed patterns. The permutations of one pack use
+    // std::simd's permute: built with vector_pack_generate the sort networks
+    // take about twice as long with AVX-512 (GCC 16), and GCC warns about
+    // uninitialized packs there. The blend uses vector_pack_generate, which
+    // is faster in the networks than std::simd's select. The packs are taken
+    // by value, as for std::experimental::simd
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
         Vector v) noexcept
     {
-        constexpr std::size_t size = vector_pack_size_v<Vector>;
-        return vector_pack_generate<Vector>([&](auto i) {
-            return hpx::parallel::traits::get(v, size - 1 - decltype(i)::value);
-        });
+        return std::simd::permute(
+            v, [](int i, int size) { return size - 1 - i; });
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
@@ -77,9 +78,8 @@ namespace hpx::parallel::traits {
                 vector_pack_size_v<Vector> % (2 * Group) == 0,
             "vector_pack_swap_adjacent needs 0 < Group < the pack size and "
             "the pack size a multiple of 2 * Group");
-        return vector_pack_generate<Vector>([&](auto i) {
-            return hpx::parallel::traits::get(v, decltype(i)::value ^ Group);
-        });
+        return std::simd::permute(
+            v, [](int i) { return i ^ static_cast<int>(Group); });
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>

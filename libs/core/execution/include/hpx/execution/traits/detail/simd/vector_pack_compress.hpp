@@ -12,6 +12,7 @@
 
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
+#include <hpx/execution/traits/vector_pack_compress.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -77,6 +78,19 @@ namespace hpx::parallel::traits {
             }
         }
     }    // namespace detail
+
+#if defined(HPX_HAVE_DATAPAR_SVE)
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(detail::is_ts_simd_pack_v<Vector> &&
+                    vector_pack_size_v<Vector> != 1)
+    inline constexpr bool vector_pack_compresses_v<Vector> =
+        detail::has_sve_compress_v<Vector, typename Vector::mask_type> ||
+        detail::has_sve_compact_v<Vector, typename Vector::mask_type>;
+#elif defined(HPX_HAVE_DATAPAR_RVV)
+    HPX_CXX_CORE_EXPORT template <typename Vector>
+        requires(detail::is_ts_simd_pack_v<Vector>)
+    inline constexpr bool vector_pack_compresses_v<Vector> = true;
+#endif
 
     // SVE and RVV compress the pack (see above), the other backends have no
     // pack operation for this; they store the lanes one at a time.

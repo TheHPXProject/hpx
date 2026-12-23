@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -34,13 +34,13 @@ namespace hpx::detail {
     }
 
     std::exception_ptr get_exception(error const errcode,
-        std::string const& msg, throwmode const mode,
-        std::string const& /* func */, std::string const& file, long const line,
-        std::string const& auxinfo)
+        std::string const& msg, throwmode const mode, std::string const& func,
+        std::string const& file, long const line, std::string const& auxinfo)
     {
+        // the same as throw_exception() records
         filesystem::path const p(file);
         return hpx::detail::get_exception(hpx::exception(errcode, msg, mode),
-            hpx::filesystem::to_string(p), file, line, auxinfo);
+            func, hpx::filesystem::to_string(p), line, auxinfo);
     }
 
     std::exception_ptr get_exception(std::error_code const& ec,
