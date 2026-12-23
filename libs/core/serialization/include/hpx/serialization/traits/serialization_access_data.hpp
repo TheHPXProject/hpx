@@ -7,12 +7,15 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/serialization/binary_filter.hpp>
 #include <hpx/serialization/detail/copy_serialized_data.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <iterator>
+#include <memory>
 #include <type_traits>
 #endif
 
@@ -62,6 +65,17 @@ namespace hpx::traits {
         static constexpr void reset(Container& /* cont */) noexcept {}
     };
 
+    namespace detail {
+
+        // A container that holds its bytes in contiguous memory
+        HPX_CXX_CORE_EXPORT template <typename Container>
+        concept contiguous_byte_container =
+            std::contiguous_iterator<typename Container::iterator> &&
+            sizeof(std::iter_value_t<typename Container::iterator>) == 1 &&
+            std::is_trivially_copyable_v<
+                std::iter_value_t<typename Container::iterator>>;
+    }    // namespace detail
+
     HPX_CXX_CORE_EXPORT template <typename Container>
     struct serialization_access_data
       : default_serialization_access_data<Container>
@@ -74,6 +88,14 @@ namespace hpx::traits {
         static void resize(Container& cont, std::size_t count)
         {
             return cont.resize(cont.size() + count);
+        }
+
+        // the memory of a container of bytes, which the archive writes to
+        // directly (see serialization::detail::output_window)
+        [[nodiscard]] static char* direct_write_data(Container& cont) noexcept
+            requires detail::contiguous_byte_container<Container>
+        {
+            return hpx::bit_cast<char*>(std::to_address(cont.begin()));
         }
 
         HPX_FORCEINLINE static void write(Container& cont,

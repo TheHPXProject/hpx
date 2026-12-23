@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/serialization/basic_archive.hpp>
 #include <hpx/serialization/binary_filter.hpp>
+#include <hpx/serialization/detail/output_window.hpp>
 #include <hpx/serialization/serialization_chunk.hpp>
 
 #include <cstddef>
@@ -20,17 +21,9 @@ namespace hpx::serialization {
     {
         virtual ~erased_output_container() = default;
 
-        // The archive writes a value directly into the memory of the
-        // container if it ends before write_limit_ (see
-        // output_archive::save_binary), and calls save_binary otherwise. The
-        // container keeps write_data_ and write_limit_ up to date: the limit
-        // is the end of the memory it can be written to without growing it
-        // or starting a new chunk, 0 where it can't be written to directly.
-        char* write_data_ = nullptr;
-        std::size_t write_limit_ = 0;
-
-        // the position the next value is written to
-        std::size_t current_ = 0;
+        // The archive saves a value through the window if it can, and calls
+        // save_binary otherwise. The container keeps the window up to date.
+        detail::output_window window_;
 
         [[nodiscard]] virtual bool is_preprocessing() const noexcept
         {

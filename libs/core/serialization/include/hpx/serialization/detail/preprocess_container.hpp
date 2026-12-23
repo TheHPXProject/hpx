@@ -46,6 +46,9 @@ namespace hpx::serialization::detail {
         }
 
     private:
+        friend struct hpx::traits::serialization_access_data<
+            preprocess_container>;
+
         std::size_t size_ = 0;
     };
 }    // namespace hpx::serialization::detail
@@ -79,5 +82,13 @@ struct hpx::traits::serialization_access_data<
         hpx::serialization::detail::preprocess_container& cont) noexcept
     {
         cont.reset();
+    }
+
+    // the archive adds the bytes of a value to this count (see
+    // serialization::detail::output_window)
+    [[nodiscard]] static constexpr std::size_t* count_data(
+        hpx::serialization::detail::preprocess_container& cont) noexcept
+    {
+        return &cont.size_;
     }
 };
