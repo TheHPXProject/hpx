@@ -79,5 +79,15 @@ namespace hpx::util {
             traits::construct(
                 static_cast<Allocator&>(*this), p, HPX_FORWARD(Ts, ts)...);
         }
+
+        // Destroys the element itself, as std::allocator_traits does for an
+        // allocator without destroy: the one inherited from the base would be
+        // deprecated (std::pmr::polymorphic_allocator's, since C++20) and
+        // does nothing else.
+        template <typename U>
+        void destroy(U* p) noexcept(std::is_nothrow_destructible_v<U>)
+        {
+            std::destroy_at(p);
+        }
     };
 }    // namespace hpx::util
