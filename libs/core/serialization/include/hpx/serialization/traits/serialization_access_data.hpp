@@ -95,7 +95,9 @@ namespace hpx::traits {
         [[nodiscard]] static char* direct_write_data(Container& cont) noexcept
             requires detail::contiguous_byte_container<Container>
         {
-            return hpx::bit_cast<char*>(std::to_address(cont.begin()));
+            // the elements are bytes (char, unsigned char or std::byte), so
+            // char may access their memory
+            return reinterpret_cast<char*>(std::to_address(cont.begin()));
         }
 
         HPX_FORCEINLINE static void write(Container& cont,
