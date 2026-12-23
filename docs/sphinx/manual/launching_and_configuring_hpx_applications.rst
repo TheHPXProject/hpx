@@ -1294,7 +1294,12 @@ should set that locale only after |hpx| has started.
        starting them costs less than starting the tasks of
        ``parallel_executor``. With one of these entries
        (as ``hpx_tune`` writes them), the general properties and their
-       defaults apply to the values it doesn't set.
+       defaults apply to the values it doesn't set. Executors of modules
+       outside the core library may register defaults of their own (with
+       ``register_executor_kind_defaults``), which apply in the same way.
+       Those of an executor that runs its chunks on a device (an
+       accelerator) apply instead of the general properties, which describe
+       the host, each where no entry of the executor sets the value.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
@@ -1940,6 +1945,40 @@ The ``hpx.agas`` configuration section
        at startup (e.g., ``--hpx:ini=hpx.agas.rpc_timeout=val``), set through
        the ``HPX_AGAS_RPC_TIMEOUT`` environment variable, or updated at
        runtime via the atomic setter ``hpx::agas::set_rpc_timeout()``.
+
+The ``hpx.supervision`` configuration section
+.............................................
+
+This section exists only if |hpx| was built with ``HPX_WITH_SUPERVISION=ON``.
+
+.. code-block:: ini
+
+   [hpx.supervision]
+   failure_detection_timeout = ${HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT:60000}
+
+.. _ini_hpx_supervision:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.supervision.failure_detection_timeout``
+     * This property specifies the poll timeout (in milliseconds) of the
+       supervision failure detector. A locality sends a heartbeat every fourth
+       of it, and a peer that stays silent is fenced after about twice the
+       timeout. It is also the default timeout of
+       ``hpx::supervision::await_terminal()``. All localities should use the
+       same value. Raise it if a locality can be busy for longer than the
+       default, for instance with long computations on |hpx| threads that
+       don't yield. Values that aren't positive integers are ignored, and the
+       default is used instead, and values above a day (``86400000`` ms) are
+       used as a day. Defaults to ``60000`` ms. This property can be
+       configured at startup (e.g.,
+       ``--hpx:ini=hpx.supervision.failure_detection_timeout=val``), set
+       through the ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT`` environment
+       variable, or changed at runtime on the calling locality with
+       ``hpx::supervision::set_failure_detection_timeout()``. See
+       :ref:`supervision_failure_detection_timeout` for details.
 
 The ``hpx.termination_detection`` configuration section
 .......................................................

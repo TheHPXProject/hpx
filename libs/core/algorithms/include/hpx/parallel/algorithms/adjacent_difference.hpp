@@ -251,6 +251,24 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::adjacent_difference: writes the
+        // differences of the adjacent elements of a part. A named type, so
+        // that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
+            typename Op>
+        struct adjacent_difference_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Op op_;
+
+            void operator()(ZipIter part_begin, std::size_t part_size)
+            {
+                sequential_adjacent_difference<ExPolicy>(
+                    part_begin, part_size, op_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct adjacent_difference
           : public algorithm<adjacent_difference<Iter>, Iter>
@@ -337,11 +355,8 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1>>(op, first);
                 // (a part takes the datapar kernel where the sequential
                 // algorithm does, see datapar/adjacent_difference.hpp)
-                auto f1 = [op = HPX_FORWARD(Op, op)](zip_iterator part_begin,
-                              std::size_t part_size) mutable {
-                    sequential_adjacent_difference<std::decay_t<ExPolicy>>(
-                        part_begin, part_size, op);
-                };
+                auto f1 = adjacent_difference_iteration<std::decay_t<ExPolicy>,
+                    zip_iterator, std::decay_t<Op>>{HPX_FORWARD(Op, op)};
 
                 auto f2 = [dest, count](auto&&... data) mutable -> FwdIter2 {
                     static_assert(sizeof...(data) < 2);

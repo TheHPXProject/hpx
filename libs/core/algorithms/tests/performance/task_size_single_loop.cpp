@@ -27,10 +27,10 @@
 // minmax_element, count, replace, remove and unique (of a value that isn't
 // there, or of neighbours that are never equal) on random doubles, equal on
 // chars, merge of two sorted halves of random doubles, and count, replace,
-// remove and unique on random 0s and 1s (the loops named ..._coin, whose
-// comparisons are a coin flip). The loops that change their input (replace,
-// remove, unique on 0s and 1s) get it back from the calling thread before
-// each run. They run on a fork_join_executor, with
+// remove, unique and partition_copy on random 0s and 1s (the loops named
+// ..._coin, whose comparisons are a coin flip). The loops that change their
+// input (replace, remove, unique on 0s and 1s) get it back from the calling
+// thread before each run. They run on a fork_join_executor, with
 // --executor=suspending_fork_join on a suspending_fork_join_executor (both
 // with the static schedule, so that the same shape puts the same chunks on
 // the same workers), or with --executor=parallel on the parallel executor.
@@ -49,6 +49,7 @@
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -202,13 +203,14 @@ namespace {
     }
 
     // the data of a loop: inputs a and b (and their values, to write them
-    // back), the output c, chars for equal on chars
+    // back), the outputs c and rest, chars for equal on chars
     struct data
     {
         explicit data(std::size_t const n)
           : a(n)
           , b(n)
           , c(n)
+          , rest(n)
           , chars_a(n, 'a')
           , chars_b(n, 'a')
           , coin(n)
@@ -231,6 +233,7 @@ namespace {
         }
 
         std::vector<double> a, b, c;
+        std::vector<double> rest;
         std::vector<double> values_a, sorted_b;
         std::vector<char> chars_a, chars_b;
         std::vector<double> coin, values_coin;
@@ -387,6 +390,14 @@ namespace {
             bool const volatile end = hpx::remove(policy, d.coin.begin(),
                                           d.coin.end(), 1.0) == d.coin.end();
             (void) end;
+        }
+        else if (name == "partition_copy_coin")
+        {
+            auto const ends = hpx::partition_copy(policy, d.coin.begin(),
+                d.coin.end(), d.c.begin(), d.rest.begin(),
+                hpx::bind_back(std::equal_to<>(), 1.0));
+            bool const volatile all = ends.first == d.c.end();
+            (void) all;
         }
         else if (name == "unique")
         {
@@ -808,7 +819,8 @@ int main(int argc, char* argv[])
         ("loops", value<std::string>()->default_value(
             "copy,transform_plus,reduce_plus,equal,equal_char,find,"
             "min_element,max_element,minmax_element,merge,count,replace,"
-            "remove,unique,count_coin,replace_coin,remove_coin,unique_coin"),
+            "remove,unique,count_coin,replace_coin,remove_coin,unique_coin,"
+            "partition_copy_coin"),
             "the loops to run, separated by commas")
         ("elements", value<std::string>()->default_value(
             "16384,65536,262144,1048576,4194304"),

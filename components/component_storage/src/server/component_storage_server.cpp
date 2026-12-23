@@ -21,6 +21,7 @@
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -71,6 +72,18 @@ namespace hpx::components::server {
 
     component_storage::~component_storage()
     {
+        // After a migration to another locality, the new instance owns the
+        // credits of the data, and the references to the storage are released
+        // as usual: the storage lives on. The same holds if a migration fails:
+        // a new instance that is discarded is marked as migrated as well (see
+        // runtime_support's discard_uncommitted_migration). One that hasn't
+        // got to on_migrated doesn't own the credits yet, the old instance
+        // goes on with them.
+        if (this->was_migrated() || !owns_credits_)
+        {
+            return;
+        }
+
         for (auto& [gid, e] : data_)
         {
             return_credits(e.credits);
@@ -78,6 +91,120 @@ namespace hpx::components::server {
             // The storage is going away already, don't release the reference
             // to it. This id is not shared with anybody else.
             e.host.make_unmanaged();
+        }
+
+        // Restored components that bind_restored hasn't handled. They own
+        // no credits yet.
+        for (auto& [gid, p] : pending_)
+        {
+            p.host.make_unmanaged();
+        }
+    }
+
+    void component_storage::on_migrated()
+    {
+        // The references to the old instance were left behind with it, or
+        // were moved here if it was on the same locality.
+        hpx::id_type const host = this->get_id();
+
+        std::lock_guard<mutex_type> l(mtx_);
+
+        // From now on, the credits are given back by this instance, unless the
+        // migration fails: then it is marked as migrated before it is
+        // destroyed, see the destructor.
+        owns_credits_ = true;
+        for (auto& [gid, e] : data_)
+        {
+            e.host = host;
+        }
+        for (auto& [gid, p] : pending_)
+        {
+            p.host = host;
+        }
+    }
+
+    void component_storage::save_migrated(
+        serialization::output_archive& ar) const
+    {
+        // The bytes are shared, this doesn't copy them. Nothing can change
+        // while a migration serializes this storage, as its actions are held
+        // back, but AGAS may still delete a component (see destroy_component).
+        struct saved
+        {
+            naming::gid_type gid;
+            component_data data;
+            std::vector<naming::gid_type> credits;
+            stored_info info;
+            std::uint64_t attempt;
+            naming::address addr;
+            bool bound;
+        };
+        std::vector<saved> entries;
+        std::set<std::uint64_t> failed;
+        std::set<std::uint64_t> abandoned;
+        std::uint64_t last_generation = 0;
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+            if (holds_unbound_restored())
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::save_migrated",
+                    "a component_storage can't be migrated while it holds "
+                    "restored components that aren't bound yet (see "
+                    "bind_restored)");
+            }
+
+            last_generation = last_generation_;
+            failed = failed_;
+            abandoned = abandoned_;
+            entries.reserve(data_.size());
+            for (auto const& [gid, e] : data_)
+            {
+                entries.push_back({gid, e.data, e.credits, e.info, e.attempt,
+                    e.addr, e.bound});
+            }
+        }
+
+        // The credits are written as plain gids: they are handed over to the
+        // new instance, nothing is split. See the destructor. The generations
+        // stay as they are: a component may be re-created from this storage
+        // while it migrates (see stored_info::generation). The same holds for
+        // the attempts: confirm_store may ask the new instance.
+        ar << last_generation << failed << abandoned
+           << static_cast<std::uint64_t>(entries.size());
+        for (saved const& e : entries)
+        {
+            ar << e.gid << e.data << e.credits << e.info << e.attempt << e.addr
+               << e.bound;
+        }
+    }
+
+    void component_storage::load_migrated(serialization::input_archive& ar)
+    {
+        std::uint64_t last_generation = 0;
+        std::uint64_t size = 0;
+        std::set<std::uint64_t> failed;
+        std::set<std::uint64_t> abandoned;
+        ar >> last_generation >> failed >> abandoned >> size;
+
+        std::lock_guard<mutex_type> l(mtx_);
+        last_generation_ = last_generation;
+        failed_ = HPX_MOVE(failed);
+        abandoned_ = HPX_MOVE(abandoned);
+
+        // The credits read below are still owned by the instance this one is
+        // migrated from, see on_migrated. Set first: reading may throw.
+        owns_credits_ = false;
+        for (std::uint64_t i = 0; i != size; ++i)
+        {
+            naming::gid_type gid;
+            entry e;
+            ar >> gid >> e.data >> e.credits >> e.info >> e.attempt >> e.addr >>
+                e.bound;
+
+            // the host is set once this instance has its id, see on_migrated
+            data_.emplace(gid, HPX_MOVE(e));
         }
     }
 
@@ -115,6 +242,34 @@ namespace hpx::components::server {
         hpx::id_type const& id, naming::address const& current_lva,
         std::uint64_t const attempt)
     {
+        // confirm_store waits until it is known whether this call succeeds
+        if (attempt != 0)
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+            if (abandoned_.erase(attempt) != 0)
+            {
+                // The caller has given up and uses the object again. It has
+                // got its credits back already.
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::store",
+                    "the caller doesn't store the id {} here anymore", id);
+            }
+
+            // Assume the worst first, so that nothing has to be allocated
+            // when this call fails.
+            failed_.insert(attempt);
+            running_.insert(attempt);
+        }
+        auto const done = hpx::experimental::scope_exit([this, attempt]() {
+            if (attempt != 0)
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                running_.erase(attempt);
+                store_done_.notify_all();
+            }
+        });
+
         call_store_hook(testing::store_stage::received);
 
         naming::gid_type const gid(
@@ -139,37 +294,13 @@ namespace hpx::components::server {
             .attempt = attempt,
             .addr = addr};
 
-        // confirm_store waits until it is known whether this call succeeds
-        auto const binding_done =
-            hpx::experimental::scope_exit([this, attempt]() {
-                if (attempt != 0)
-                {
-                    std::lock_guard<mutex_type> l(mtx_);
-                    binding_.erase(attempt);
-                    binding_done_.notify_all();
-                }
-            });
-
         entry replaced;
         {
-            std::unique_lock<mutex_type> l(mtx_);
-            if (attempt != 0)
-            {
-                if (abandoned_.erase(attempt) != 0)
-                {
-                    // The caller has given up and uses the object again. It
-                    // has got its credits back already.
-                    l.unlock();
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "component_storage::store",
-                        "the caller doesn't store the id {} here anymore", id);
-                }
-                binding_.insert(attempt);
-            }
-
+            std::lock_guard<mutex_type> l(mtx_);
             added.info.generation = ++last_generation_;
             entry& e = data_[gid];
             replaced = std::exchange(e, HPX_MOVE(added));
+            failed_.erase(attempt);
         }
 
         // An entry for the same id is left over from a re-creation that
@@ -239,14 +370,17 @@ namespace hpx::components::server {
         naming::address addr;
         {
             std::unique_lock<mutex_type> l(mtx_);
-            binding_done_.wait(
-                l, [&]() { return binding_.count(attempt) == 0; });
+            store_done_.wait(l, [&]() { return running_.count(attempt) == 0; });
 
             auto const it = data_.find(gid);
             if (it == data_.end() || it->second.attempt != attempt)
             {
-                // The call was refused, or it has not arrived (yet).
-                abandoned_.insert(attempt);
+                // The call has failed, or it has not arrived (yet). It is
+                // refused if it arrives later.
+                if (failed_.erase(attempt) == 0)
+                {
+                    abandoned_.insert(attempt);
+                }
                 return false;
             }
             if (it->second.bound)
@@ -356,17 +490,27 @@ namespace hpx::components::server {
     void component_storage::destroy_component(
         naming::gid_type const& gid, naming::address const&)
     {
-        // It may have been re-created and deleted in the meantime.
+        // It may have been re-created and deleted in the meantime. A restored
+        // component may be deleted before bind_restored has handled it (see
+        // allocate_restored), it owns no credits then.
         entry e;
         {
             std::lock_guard<mutex_type> l(mtx_);
-            auto const it = data_.find(naming::detail::get_stripped_gid(gid));
-            if (it == data_.end())
+            naming::gid_type const key = naming::detail::get_stripped_gid(gid);
+            if (auto const it = data_.find(key); it != data_.end())
+            {
+                e = HPX_MOVE(it->second);
+                data_.erase(it);
+            }
+            else if (auto const pit = pending_.find(key); pit != pending_.end())
+            {
+                e.host = HPX_MOVE(pit->second.host);
+                pending_.erase(pit);
+            }
+            else
             {
                 return;
             }
-            e = HPX_MOVE(it->second);
-            data_.erase(it);
         }
         return_credits(e.credits);
 

@@ -192,6 +192,23 @@ namespace hpx::parallel {
         }
 
         ///////////////////////////////////////////////////////////////////////
+        // The chunk function of hpx::destroy and hpx::destroy_n: destroys the
+        // objects of a part. A named type, so that executors can recognize
+        // the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
+        struct destroy_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            auto operator()(Iter first, std::size_t count, std::size_t) const
+            {
+                return util::const_loop_n<ExPolicy>(
+                    first, count, [](Iter it) -> void {
+                        std::destroy_at(std::addressof(*it));
+                    });
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
         decltype(auto) parallel_sequential_destroy_n(
             ExPolicy&& policy, Iter first, std::size_t count)
@@ -211,12 +228,7 @@ namespace hpx::parallel {
             return util::foreach_partitioner<ExPolicy>::call(
                 HPX_FORWARD(ExPolicy, policy), first, count,
                 hpx::threads::detail::with_task_size(
-                    [](Iter first, std::size_t count, std::size_t) {
-                        return util::const_loop_n<std::decay_t<ExPolicy>>(
-                            first, count, [](Iter it) -> void {
-                                std::destroy_at(std::addressof(*it));
-                            });
-                    },
+                    destroy_iteration<std::decay_t<ExPolicy>, Iter>{},
                     util::detail::element_operation_size<Iter>()),
                 hpx::identity_v);
         }

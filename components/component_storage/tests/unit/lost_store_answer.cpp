@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -121,7 +122,8 @@ void lose_answers(std::vector<int> const& stages)
             stages.end())
         {
             HPX_THROW_EXCEPTION(hpx::error::network_error, "lose_answers",
-                "the answer was lost (thrown by the test)");
+                "the answer was lost (thrown by the test at stage {})",
+                static_cast<int>(s));
         }
     });
 }
@@ -204,7 +206,8 @@ void test_single_instance(hpx::id_type const& id, int value)
     HPX_TEST_EQ(increment_action()(id), ++value);
 }
 
-hpx::error store_error(hpx::id_type const& id, hpx::id_type const& storage)
+hpx::error store_error(hpx::id_type const& id, hpx::id_type const& storage,
+    std::string* what = nullptr)
 {
     try
     {
@@ -212,6 +215,8 @@ hpx::error store_error(hpx::id_type const& id, hpx::id_type const& storage)
     }
     catch (hpx::exception const& e)
     {
+        if (what != nullptr)
+            *what = e.what();
         return e.get_error();
     }
     return hpx::error::success;
@@ -419,6 +424,85 @@ void test_late_data(hpx::id_type const& storage_locality)
     test_single_instance(id, 1);
 }
 
+// The storage has moved to another locality before it is asked. It knows the
+// calls it has handled before, and those it was told not to expect anymore.
+void test_ask_migrated_storage(
+    hpx::id_type const& storage_locality, hpx::id_type const& target)
+{
+    using server = hpx::components::server::component_storage;
+
+    hpx::id_type const here = hpx::find_here();
+    component_storage const storage(storage_locality);
+
+    struct object
+    {
+        hpx::id_type id = hpx::new_<test_server>(hpx::find_here(), 1).get();
+        hpx::id_type unmanaged{
+            id.get_gid(), hpx::id_type::management_type::unmanaged};
+        hpx::naming::address addr = hpx::agas::resolve(hpx::launch::sync, id);
+        std::uint64_t attempt = server::next_store_attempt();
+    };
+    object const stored, unconfirmed, abandoned, failed;
+
+    auto const store = [&](object const& o) {
+        try
+        {
+            server::store_action()(storage.get_id(), make_data(),
+                std::vector<hpx::naming::gid_type>(), no_positions(),
+                o.unmanaged, o.addr, o.attempt);
+        }
+        catch (hpx::exception const& e)
+        {
+            return e.get_error();
+        }
+        return hpx::error::success;
+    };
+    auto const confirm = [&](object const& o) {
+        return server::confirm_store_action()(
+            storage.get_id(), o.id.get_gid(), o.attempt);
+    };
+
+    HPX_TEST(store(stored) == hpx::error::success);
+    {
+        lost_answers const lost(storage_locality, store_stage::bound);
+        HPX_TEST(store(unconfirmed) == hpx::error::network_error);
+    }
+    HPX_TEST(!confirm(abandoned));
+    {
+        lost_answers const lost(storage_locality, store_stage::received);
+        HPX_TEST(store(failed) == hpx::error::network_error);
+    }
+
+    hpx::components::migrate<server>(storage.get_id(), target).get();
+    HPX_TEST_EQ(
+        hpx::get_colocation_id(hpx::launch::sync, storage.get_id()), target);
+
+    HPX_TEST(confirm(stored));
+    HPX_TEST(confirm(unconfirmed));
+    HPX_TEST(store(abandoned) == hpx::error::invalid_status);
+    HPX_TEST(!confirm(failed));
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(2));
+
+    // the storage knew that this call had failed, it doesn't remember it as
+    // one that may still arrive
+    HPX_TEST(store(failed) == hpx::error::success);
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(3));
+
+    // the objects were never migrated, bind the ids to them again
+    for (object const* o : {&stored, &unconfirmed, &failed})
+    {
+        server::migrate_from_here_action()(storage.get_id(), o->id.get_gid());
+        HPX_TEST(hpx::agas::bind(hpx::launch::sync, o->unmanaged.get_gid(),
+            o->addr, o->addr.locality_));
+    }
+    HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
+    for (object const* o : {&stored, &unconfirmed, &abandoned, &failed})
+    {
+        HPX_TEST_EQ(where_action()(o->id), here);
+        test_single_instance(o->id, 1);
+    }
+}
+
 // The storage can't be asked either. This is reported as an error of its own,
 // and the object is used where it was, whether the storage has its data or not.
 void test_unknown_outcome(
@@ -430,8 +514,17 @@ void test_unknown_outcome(
     {
         lost_answers const lost(
             storage_locality, stage, store_stage::confirming);
-        HPX_TEST(
-            store_error(id, storage.get_id()) == hpx::error::unknown_error);
+        std::string what;
+        HPX_TEST(store_error(id, storage.get_id(), &what) ==
+            hpx::error::unknown_error);
+
+        // both errors are reported
+        for (store_stage const s : {stage, store_stage::confirming})
+        {
+            HPX_TEST(
+                what.find("test at stage " +
+                    std::to_string(static_cast<int>(s))) != std::string::npos);
+        }
     }
     HPX_TEST_EQ(where_action()(id), here);
     test_single_instance(id, 1);
@@ -458,6 +551,10 @@ int hpx_main()
         test_ask_early(locality);
         test_ask_after_recreation(locality);
         test_late_data(locality);
+        for (hpx::id_type const& target : hpx::find_all_localities())
+        {
+            test_ask_migrated_storage(locality, target);
+        }
         test_unknown_outcome(locality, store_stage::received);
         test_unknown_outcome(locality, store_stage::bound);
     }

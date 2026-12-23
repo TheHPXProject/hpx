@@ -49,12 +49,11 @@ namespace hpx::supervision::testing {
     HPX_SUPERVISION_DISPATCH_EXPORT std::vector<server::peer_snapshot>
     local_snapshot_peers();
 
-    /// Overrides the timeout failure_detection_loop() passes to await_terminal()
-    /// on each sweep. Must be called before init() starts the loop to take
-    /// effect for that lifecycle; has no effect on a sweep already in flight.
-    /// Not part of the public dispatch API - exists only to make
-    /// failure-detection tests deterministic and fast instead of bound by the
-    /// real 60s default_discovery_timeout.
+    /// Sets this locality's failure-detection timeout, the same as
+    /// hpx::supervision::set_failure_detection_timeout() (the public way, see
+    /// there for what it sets). Call it before init() starts the loops, so
+    /// that the heartbeat uses it from the start; it has no effect on a sweep
+    /// already in flight. Kept for the existing tests.
     ///
     /// \param timeout  The new poll timeout.
     HPX_SUPERVISION_DISPATCH_EXPORT void

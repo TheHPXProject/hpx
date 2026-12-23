@@ -595,6 +595,14 @@ namespace hpx::agas::detail::impl {
     }
 }    // namespace hpx::agas::detail::impl
 
+#if defined(HPX_HAVE_NETWORKING)
+namespace hpx::agas::server {
+
+    // routes a parcel through AGAS (see route.cpp)
+    void route_impl(primary_namespace& server, parcelset::parcel&& p);
+}    // namespace hpx::agas::server
+#endif
+
 namespace hpx::agas {
 
     // initialize AGAS interface function pointers in components_base module
@@ -711,6 +719,12 @@ namespace hpx::agas {
 
 #if defined(HPX_HAVE_NETWORKING)
             detail::route = &detail::impl::route;
+
+            // Set here, not by a static object in route.cpp: nothing refers
+            // to that object, so a static link may leave it out, and the
+            // primary namespace would then call a null pointer for every
+            // parcel it routes
+            server::route = &server::route_impl;
 #endif
 
             detail::get_primary_ns_lva = &detail::impl::get_primary_ns_lva;

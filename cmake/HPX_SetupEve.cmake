@@ -90,7 +90,7 @@ endif()
 
 # a parent project's eve::eve, taken where HPX would fetch EVE as the default
 # backend: checked as an EVE found by find_package is (see HPX_SetupDatapar)
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if(("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
    AND TARGET eve::eve
    AND _hpx_datapar_eve_default
    AND HPX_WITH_FETCH_EVE
@@ -149,7 +149,12 @@ if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   endif()
 endif()
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE") AND NOT TARGET eve::eve)
+# (the check has replaced the default backend by NONE)
+if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "NONE")
+  return()
+endif()
+
+if(("EVE" IN_LIST HPX_DATAPAR_BACKENDS) AND NOT TARGET eve::eve)
 
   # compatibility with older CMake versions
   if(EVE_ROOT AND NOT Eve_ROOT)
@@ -287,7 +292,7 @@ endif()
 # the EVE headers (kumi) break if windows.h defines min and max as macros (also
 # where eve::eve was defined before, by the default backend's find_package, see
 # HPX_SetupDatapar)
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE"
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS
    AND WIN32
    AND NOT HPX_FIND_PACKAGE
 )

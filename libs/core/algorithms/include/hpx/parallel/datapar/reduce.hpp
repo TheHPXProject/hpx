@@ -153,9 +153,9 @@ namespace hpx::parallel::detail {
             operation != binary_operation::modulus;
     }
 
-    // The packs of Lanes lanes (0: native) the kernel below loads from a range
-    // of Iter; void if it can't load any.
-    template <typename Iter, std::size_t Lanes>
+    // The pack (one of Packs) the kernel below loads from a range of Iter; void
+    // if it can't load any.
+    template <typename Iter, typename Packs>
     constexpr auto datapar_reduce_pack_of() noexcept
     {
         // (nested, the value type is named only for contiguous iterators, the
@@ -165,10 +165,11 @@ namespace hpx::parallel::detail {
             using V = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
-                datapar_kernel_value_type_v<V> &&
-                util::detail::iterator_datapar_compatible_v<Iter>)
+                datapar_kernel_value_type_v<V, typename Packs::backend> &&
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    typename Packs::backend>)
             {
-                using pack = traits::vector_pack_type_t<V, Lanes>;
+                using pack = traits::datapar_pack_t<Packs, V>;
                 if constexpr (traits::is_vector_pack_v<pack>)
                 {
                     return std::type_identity<pack>{};
@@ -189,9 +190,9 @@ namespace hpx::parallel::detail {
         }
     }
 
-    template <typename Iter, std::size_t Lanes>
+    template <typename Iter, typename Packs>
     using datapar_reduce_pack_t =
-        typename decltype(datapar_reduce_pack_of<Iter, Lanes>())::type;
+        typename decltype(datapar_reduce_pack_of<Iter, Packs>())::type;
 
     // Pack, for each of a list of types.
     template <typename Pack, typename>
@@ -326,13 +327,13 @@ namespace hpx::parallel::detail {
         if constexpr (!hpx::is_unsequenced_execution_policy_v<
                           std::decay_t<ExPolicy>> &&
             datapar_policy_takes_kernel_v<ExPolicy> &&
-            datapar_kernel_value_type_v<T>)
+            datapar_kernel_value_type_v<T,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
-            constexpr std::size_t lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
-            using pack = datapar_reduce_pack_t<Iter, lanes>;
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
+            using pack = datapar_reduce_pack_t<Iter, packs>;
             if constexpr (!std::is_void_v<pack> &&
-                (std::is_same_v<pack, datapar_reduce_pack_t<Iters, lanes>> &&
+                (std::is_same_v<pack, datapar_reduce_pack_t<Iters, packs>> &&
                     ...))
             {
                 using V = std::iter_value_t<Iter>;
@@ -345,10 +346,12 @@ namespace hpx::parallel::detail {
                 {
                     if constexpr ((hpx::is_vectorpack_execution_policy_v<
                                        std::decay_t<ExPolicy>> ||
-                                      (datapar_has_fast_operation<convert,
-                                           V>() &&
-                                          datapar_has_fast_operation<reduce,
-                                              T>())) &&
+                                      (datapar_has_fast_operation<convert, V,
+                                           traits::policy_datapar_backend_t<
+                                               ExPolicy>>() &&
+                                          datapar_has_fast_operation<reduce, T,
+                                              traits::policy_datapar_backend_t<
+                                                  ExPolicy>>())) &&
                         datapar_conversion_applies<ExPolicy, convert, T, pack,
                             Iter, Iters...>())
                     {
@@ -505,7 +508,7 @@ namespace hpx::parallel::detail {
         Iters... firsts)
     {
         using pack = datapar_reduce_pack_t<Iter,
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
+            traits::policy_datapar_packs_t<ExPolicy>>;
         constexpr bool known_operation =
             hpx::traits::binary_operation_of_v<Reduce, T> !=
             hpx::traits::binary_operation::none;
@@ -552,8 +555,10 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(last - first), HPX_MOVE(init), r,
                 hpx::identity{}, first);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter> &&
-            util::detail::iterator_datapar_compatible_v<Sent>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Sent,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(
                 first, last, init, HPX_FORWARD(Reduce, r));
@@ -581,7 +586,8 @@ namespace hpx::parallel::detail {
             return datapar_reduce_n<ExPolicy>(
                 part_size, HPX_MOVE(init), r, hpx::identity{}, part_begin);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(
                 part_begin, part_size, init, r);
@@ -611,8 +617,10 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(last - first), HPX_MOVE(init), r, conv,
                 first);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter> &&
-            util::detail::iterator_datapar_compatible_v<Sent>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Sent,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(first, last, init,
                 HPX_FORWARD(Reduce, r), HPX_FORWARD(Convert, conv));
@@ -641,7 +649,8 @@ namespace hpx::parallel::detail {
             return datapar_reduce_n<ExPolicy>(
                 part_size, HPX_MOVE(init), r, conv, part_begin);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(
                 part_begin, part_size, init, r, conv);
@@ -673,8 +682,10 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(last1 - first1), HPX_MOVE(init), r,
                 conv, first1, first2);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter1> &&
-            util::detail::iterator_datapar_compatible_v<Iter2>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter1,
+                               traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Iter2,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(first1, last1, first2, init,
                 HPX_FORWARD(Reduce, r), HPX_FORWARD(Convert, conv));

@@ -4,8 +4,12 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests locality_addresses zero_copy_null_chunk)
+set(tests locality_addresses refused_connect zero_copy_null_chunk)
 set(zero_copy_null_chunk_PARAMETERS TIMEOUT 30)
+
+# two localities, so that the TCP parcelport runs, and with that parcelport
+# only: the test takes it as the bootstrap parcelport
+set(refused_connect_PARAMETERS LOCALITIES 2 PARCELPORTS tcp TIMEOUT 120)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

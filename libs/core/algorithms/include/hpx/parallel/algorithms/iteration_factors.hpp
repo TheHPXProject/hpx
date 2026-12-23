@@ -100,6 +100,12 @@ namespace hpx::experimental::iteration_factors {
     // loop takes nine and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT using unique = std::ratio<19, 2>;
 
+    // 2: partition_copy writes each element to two buffers without a branch
+    // and copies these to the outputs. The factor of the loop alone is 6 (5 for
+    // the kernel); its parts first only count the elements the predicate holds
+    // for, and with more than 2 they are spread over several cores too early.
+    HPX_CXX_CORE_EXPORT using partition_copy = std::ratio<2>;
+
     // 21, per output element: merge compares the heads of its two inputs
     // and writes the smaller one. The comparison decides which input is read
     // next, a branch that mispredicts on interleaved inputs, and the next
