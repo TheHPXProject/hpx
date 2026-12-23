@@ -90,11 +90,23 @@ namespace hpx::parallel::detail {
         {
             return is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>();
         }
-        else if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
-            is_sorted_datapar_compatible<datapar_kernel_policy_t<ExPolicy>,
-                Iter, PredProj>())
+        else if constexpr (requires(std::decay_t<ExPolicy> const& policy) {
+                               policy.to_simd();
+                           })
         {
-            return datapar_kernel_value_type_v<std::iter_value_t<Iter>>;
+            // (nested, datapar_kernel_policy_t is named only for policies
+            // that have a vectorpack counterpart)
+            if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
+                is_sorted_datapar_compatible<datapar_kernel_policy_t<ExPolicy>,
+                    Iter, PredProj>())
+            {
+                return datapar_kernel_value_type_v<std::iter_value_t<Iter>,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
+            }
+            else
+            {
+                return false;
+            }
         }
         else
         {
