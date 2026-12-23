@@ -46,6 +46,26 @@ namespace hpx::util {
         {
         }
 
+        // wraps an allocator of the base type, for
+        // select_on_container_copy_construction
+        explicit default_init_allocator(Allocator const& alloc) noexcept
+          : Allocator(alloc)
+        {
+        }
+
+        // A container copied with this allocator keeps it: the base
+        // allocator's choice (std::pmr::polymorphic_allocator chooses a
+        // default-constructed one, for instance), wrapped again. The one
+        // inherited from the base would return the base type, which the
+        // container can't use.
+        [[nodiscard]] default_init_allocator
+        select_on_container_copy_construction() const
+        {
+            return default_init_allocator(
+                traits::select_on_container_copy_construction(
+                    static_cast<Allocator const&>(*this)));
+        }
+
         template <typename U>
         void construct(U* p) noexcept(
             std::is_nothrow_default_constructible_v<U>)
