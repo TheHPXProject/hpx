@@ -470,10 +470,10 @@ namespace hpx::threads {
             std::scoped_lock<mutex_type> l(mtx_);
 
             std::string bt;
-            if (0 != backtrace_)
+            if (nullptr != backtrace_)
             {
 #ifdef HPX_HAVE_THREAD_FULLBACKTRACE_ON_SUSPENSION
-                bt = *backtrace_;
+                bt = backtrace_;
 #else
                 bt = backtrace_->trace();
 #endif

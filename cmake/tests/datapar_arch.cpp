@@ -163,8 +163,35 @@ namespace {
     }
 }    // namespace
 
+#elif defined(__riscv) && __riscv_xlen == 64
+
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
+
+namespace {
+
+    std::string widest_instruction_set()
+    {
+#if defined(__linux__)
+        // the bit of the vector extension in AT_HWCAP, one for each letter
+        constexpr unsigned long hwcap_v = 1UL << ('v' - 'a');
+
+        if ((getauxval(AT_HWCAP) & hwcap_v) != 0)
+        {
+            // the CSR vlenb, the length of a vector register in bytes (by its
+            // number, for compilers that don't target the vector extension)
+            unsigned long vlenb = 0;
+            __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
+            return "RVV" + std::to_string(vlenb * 8);
+        }
+#endif
+        return "none";
+    }
+}    // namespace
+
 #else
-#error "HPX_WITH_DATAPAR_ARCH=AUTO supports x86 and AArch64 only"
+#error "HPX_WITH_DATAPAR_ARCH=AUTO supports x86, AArch64 and RISC-V only"
 #endif
 
 int main()

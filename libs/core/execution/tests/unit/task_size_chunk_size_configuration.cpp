@@ -726,8 +726,102 @@ int hpx_main_cache()
     return hpx::local::finalize();
 }
 
+// The defaults of kinds of executors outside the core library
+// (register_executor_kind_defaults): those of a device in place of the
+// global values, each where it isn't configured, those of a host executor
+// as HPX's own kinds' (as a set, under the configured global values).
+int hpx_main_registered()
+{
+    // a device's own defaults, not the configured global values
+    auto const device_4 =
+        ex::detail::get_executor_chunking_costs("test_device", 4);
+    HPX_TEST(device_4.min_chunk_time == 4us);
+    HPX_TEST(device_4.core_cost == 2800ns);
+    HPX_TEST(device_4.start_cost == 0ns);
+    HPX_TEST(device_4.continuation_cost == 900ns);
+
+    // a value configured for the device replaces only its default
+    auto const device_8 =
+        ex::detail::get_executor_chunking_costs("test_device", 8);
+    HPX_TEST(device_8.min_chunk_time == 4us);
+    HPX_TEST(device_8.core_cost == 1500ns);
+    HPX_TEST(device_8.start_cost == 0ns);
+
+    // a device's minimal run time of 0 is the compiled-in one, not the
+    // configured global one
+    auto const bare = ex::detail::get_executor_chunking_costs("test_bare", 2);
+    HPX_TEST(bare.min_chunk_time == 2500ns);
+    HPX_TEST(bare.core_cost == 100ns);
+    // and its continuation cost of 0 the compiled-in default of the
+    // executors other than the parallel_executor
+    HPX_TEST(bare.continuation_cost == 350ns);
+
+    // a host kind's defaults under the configured global values
+    auto const host = ex::detail::get_executor_chunking_costs("test_host", 2);
+    HPX_TEST(host.min_chunk_time == 20us);
+    HPX_TEST(host.core_cost == 5us);
+    HPX_TEST(host.start_cost == 7us);
+    HPX_TEST(host.continuation_cost == 12us);
+
+    // and none of them where one of its values is configured
+    auto const configured =
+        ex::detail::get_executor_chunking_costs("test_host_configured", 2);
+    HPX_TEST(configured.min_chunk_time == 20us);
+    HPX_TEST(configured.core_cost == 5us);
+    HPX_TEST(configured.start_cost == 100ns);
+
+    // registered while the runtime runs, with a value already configured
+    HPX_TEST(ex::detail::register_executor_kind_defaults(
+        {"test_late", 1us, 3us, 230ns}));
+    auto const late = ex::detail::get_executor_chunking_costs("test_late", 2);
+    HPX_TEST(late.min_chunk_time == 20us);
+    HPX_TEST(late.core_cost == 600ns);
+    HPX_TEST(late.start_cost == 7us);
+
+    auto const defaults =
+        ex::detail::get_kind_default_chunking_costs("test_device");
+    HPX_TEST(defaults.min_chunk_time == 4us);
+    HPX_TEST(defaults.core_cost == 2800ns);
+    HPX_TEST(defaults.start_cost == 0ns);
+    HPX_TEST(defaults.continuation_cost == 900ns);
+
+    // not again, not for HPX's executors, not with a name that is empty or
+    // too long, or with a negative value
+    HPX_TEST(!ex::detail::register_executor_kind_defaults(
+        {"test_device", 1us, 1us, 1us}));
+    HPX_TEST(!ex::detail::register_executor_kind_defaults(
+        {"parallel", 1us, 1us, 1us}));
+    HPX_TEST(!ex::detail::register_executor_kind_defaults(
+        {"fork_join", 1us, 1us, 1us}));
+    HPX_TEST(!ex::detail::register_executor_kind_defaults({"", 1us, 1us, 1us}));
+    HPX_TEST(!ex::detail::register_executor_kind_defaults(
+        {std::string_view("abcdefghijklmnopqrstuvwxyz0123456"), 1us, 1us,
+            1us}));
+    HPX_TEST(!ex::detail::register_executor_kind_defaults(
+        {"test_negative", 1us, -1us, 1us}));
+
+    // up to max_registered_kinds kinds (5 are registered)
+    static_assert(ex::detail::max_registered_kinds == 8);
+    HPX_TEST(ex::detail::register_executor_kind_defaults({"test_6"}));
+    HPX_TEST(ex::detail::register_executor_kind_defaults({"test_7"}));
+    HPX_TEST(ex::detail::register_executor_kind_defaults({"test_8"}));
+    HPX_TEST(!ex::detail::register_executor_kind_defaults({"test_9"}));
+
+    return hpx::local::finalize();
+}
+
 int main(int argc, char* argv[])
 {
+    // before the runtime starts, as from a static initializer of a module
+    HPX_TEST(ex::detail::register_executor_kind_defaults(
+        {"test_device", 4us, 0ns, 2800ns, 900ns, true}));
+    HPX_TEST(ex::detail::register_executor_kind_defaults(
+        {"test_bare", 0ns, 0ns, 100ns, 0ns, true}));
+    HPX_TEST(ex::detail::register_executor_kind_defaults(
+        {"test_host", 1us, 3us, 230ns}));
+    HPX_TEST(ex::detail::register_executor_kind_defaults(
+        {"test_host_configured", 1us, 3us, 230ns}));
+
     // outside the runtime a parallel_executor of a given number of cores
     // still answers with the values configured for it (it caches nothing:
     // there is no pool)
@@ -742,6 +836,22 @@ int main(int argc, char* argv[])
         }
         ex::detail::reset_task_size_chunk_size_defaults();
         ex::detail::set_executor_min_chunk_times({});
+    }
+
+    {
+        hpx::local::init_params init_args;
+        init_args.cfg = {"hpx.task_size_chunk_size.min_chunk_time_us=20",
+            "hpx.task_size_chunk_size.core_cost_ns=5000",
+            "hpx.task_size_chunk_size.start_cost_ns=7000",
+            "hpx.task_size_chunk_size.continuation_cost_ns=12000",
+            "hpx.task_size_chunk_size.test_device.8.core_cost_ns!=1500",
+            std::string("hpx.task_size_chunk_size.test_host_configured.") +
+                "start_cost_ns!=100",
+            "hpx.task_size_chunk_size.test_late.core_cost_ns!=600"};
+
+        HPX_TEST_EQ_MSG(
+            hpx::local::init(hpx_main_registered, argc, argv, init_args), 0,
+            "HPX main exited with non-zero status");
     }
 
     {

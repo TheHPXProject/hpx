@@ -22,3 +22,11 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.parcelport_gasnet" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+# all parcels are queued, the connections are reused
+add_hpx_unit_test(
+  "modules.parcelport_gasnet" gasnet_remote_action_queued
+  EXECUTABLE gasnet_remote_action
+  PSEUDO_DEPS_NAME gasnet_remote_action ${gasnet_remote_action_PARAMETERS}
+  ARGS --hpx:ini=hpx.parcel.gasnet.sendimm=0
+)

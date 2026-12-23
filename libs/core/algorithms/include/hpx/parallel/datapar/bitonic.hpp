@@ -20,10 +20,13 @@
 // The networks need vector_pack_min/max and the shuffles vector_pack_reverse,
 // vector_pack_swap_adjacent and vector_pack_blend_adjacent. SVE has them too,
 // but the sort's keys of type long long can't be stored there (see
-// datapar_merge_value_type_v in datapar/merge.hpp).
+// datapar_merge_value_type_v in datapar/merge.hpp). The algorithms ask
+// datapar_backend_traits<Backend>::has_bitonic_network; this macro only
+// keeps the networks out of builds whose backend doesn't have them.
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
     defined(HPX_HAVE_DATAPAR_STD_SIMD) ||                                      \
-    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE)
+    defined(HPX_HAVE_DATAPAR_EMULATION) || defined(HPX_HAVE_DATAPAR_EVE) ||    \
+    defined(HPX_HAVE_DATAPAR_RVV)
 #define HPX_HAVE_DATAPAR_BITONIC_NETWORK 1
 #endif
 

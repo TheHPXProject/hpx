@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -166,6 +167,22 @@ struct hpx::traits::get_function_annotation<hpx::detail::annotated_function<F>>
     }
 };
 
+// The wrapper does what the function it wraps does. It doesn't declare it with
+// wrapped_function_traits, the name given to it would lose against the one of
+// that function.
+template <typename F>
+struct hpx::traits::underlying_function<hpx::detail::annotated_function<F>>
+{
+    using type = std::remove_cvref_t<
+        typename hpx::detail::annotated_function<F>::fun_type>;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return f.get_bound_function();
+    }
+};
+
 template <typename F, hpx::threads::task_size Size>
 struct hpx::traits::get_task_size<hpx::detail::annotated_function<F>, Size>
   : get_task_size<typename hpx::detail::annotated_function<F>::fun_type, Size>
@@ -177,6 +194,51 @@ struct hpx::traits::get_task_size<hpx::detail::annotated_function<F>, Size>
             typename hpx::detail::annotated_function<F>::fun_type, Size>::call(f
                 .get_bound_function());
     }
+};
+
+// The size of a call with given arguments is the one of the wrapped function
+// too, which may be a builtin operation.
+template <typename F, typename... Args>
+struct hpx::traits::get_task_size_for<hpx::detail::annotated_function<F>,
+    Args...>
+{
+    static constexpr threads::task_size value = get_task_size_for<
+        std::remove_cvref_t<
+            typename hpx::detail::annotated_function<F>::fun_type>,
+        Args...>::value;
+
+    [[nodiscard]] static constexpr threads::task_size call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_size_for<
+            std::remove_cvref_t<
+                typename hpx::detail::annotated_function<F>::fun_type>,
+            Args...>::call(f.get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::is_transparent_builtin_operation<
+    hpx::detail::annotated_function<F>>
+  : is_transparent_builtin_operation<std::remove_cvref_t<
+        typename hpx::detail::annotated_function<F>::fun_type>>
+{
+};
+
+template <typename F>
+struct hpx::traits::is_typed_builtin_operation<
+    hpx::detail::annotated_function<F>>
+  : is_typed_builtin_operation<std::remove_cvref_t<
+        typename hpx::detail::annotated_function<F>::fun_type>>
+{
+};
+
+template <typename F>
+struct hpx::traits::is_memory_bound_builtin_operation<
+    hpx::detail::annotated_function<F>>
+  : is_memory_bound_builtin_operation<std::remove_cvref_t<
+        typename hpx::detail::annotated_function<F>::fun_type>>
+{
 };
 
 template <typename F>
@@ -222,6 +284,30 @@ struct hpx::traits::get_task_footprint<hpx::detail::annotated_function<F>>
         hpx::detail::annotated_function<F> const& f) noexcept
     {
         return get_task_footprint<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_operations_time<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_operations_time<
+            typename hpx::detail::annotated_function<F>::fun_type>::call(f
+                .get_bound_function());
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_core_cost<hpx::detail::annotated_function<F>>
+{
+    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_core_cost<
             typename hpx::detail::annotated_function<F>::fun_type>::call(f
                 .get_bound_function());
     }

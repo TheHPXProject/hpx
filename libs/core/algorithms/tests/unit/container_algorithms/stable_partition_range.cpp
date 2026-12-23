@@ -311,9 +311,64 @@ void test_stable_partition()
     test_stable_partition_sent(par_unseq, DataType());
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// The elements in front of the first one that doesn't satisfy the predicate
+// are already in place and must not be moved onto themselves: this leaves a
+// std::string empty. The strings are long enough to be allocated on the heap.
+template <typename Container, typename StablePartition>
+void test_stable_partition_strings(StablePartition&& stable_partition)
+{
+    auto const pred = [](std::string const& s) { return s[0] < 'm'; };
+    auto const make = [](std::string const& keys) {
+        Container c;
+        std::size_t index = 0;
+        for (char const key : keys)
+        {
+            // the index tells elements with the same key apart
+            c.push_back(std::string(40, key) + std::to_string(index++));
+        }
+        return c;
+    };
+
+    // leading matches, all match, none match, one element, empty, repeated
+    // keys
+    for (std::string const keys :
+        {"abxcy", "abc", "xyz", "a", "x", "", "aabbxaxbyab"})
+    {
+        Container c = make(keys);
+        Container expected = make(keys);
+        auto const expected_size = std::distance(expected.begin(),
+            std::stable_partition(expected.begin(), expected.end(), pred));
+
+        auto const result = stable_partition(c, pred);
+
+        HPX_TEST_EQ(std::distance(c.begin(), result), expected_size);
+        HPX_TEST_EQ(c.size(), expected.size());
+        HPX_TEST(
+            std::equal(c.begin(), c.end(), expected.begin(), expected.end()));
+    }
+}
+
+void test_stable_partition_strings()
+{
+    using namespace hpx::execution;
+    using vector_type = std::vector<std::string>;
+
+    test_stable_partition_strings<vector_type>([](auto& c, auto pred) {
+        return hpx::ranges::stable_partition(c, pred).begin();
+    });
+    test_stable_partition_strings<vector_type>([](auto& c, auto pred) {
+        return hpx::ranges::stable_partition(seq, c, pred).begin();
+    });
+    test_stable_partition_strings<vector_type>([](auto& c, auto pred) {
+        return hpx::ranges::stable_partition(c.begin(), c.end(), pred).begin();
+    });
+}
+
 void test_stable_partition()
 {
     test_stable_partition<int>();
+    test_stable_partition_strings();
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)

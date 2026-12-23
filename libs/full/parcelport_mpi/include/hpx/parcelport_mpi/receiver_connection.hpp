@@ -420,6 +420,9 @@ namespace hpx::parcelset::policies::mpi {
                 // handle the received zero-copy parcels.
                 HPX_ASSERT(buffer_.num_chunks_.first != 0 &&
                     pp_.allow_zero_copy_receive_optimizations());
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                pp_.add_received_data(data);
+#endif
                 handle_received_parcels(HPX_MOVE(parcels_));
                 buffer_ = buffer_type{};
             }

@@ -517,8 +517,11 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the transformation of an
                 // element, which touches one element if it is written over
-                auto iteration = transform_iteration<ExPolicy, F, Proj>(
-                    HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
+                // (the projection decayed: hpx::identity passed as an lvalue
+                // takes the loop without projections as well)
+                auto iteration =
+                    transform_iteration<ExPolicy, F, std::decay_t<Proj>>(
+                        HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
                 auto size = task_size_of_iteration_writing<FwdIter2,
                     task_size_argument_t<FwdIter1B, Proj>>(iteration.f_, first);
                 if (task_size_writes_input(dest, first, first != last))
@@ -771,11 +774,10 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the transformation of two
                 // elements, which touches two elements if it is written over
-                // one of them
-                auto iteration =
-                    transform_binary_iteration<ExPolicy, F, Proj1, Proj2>(
-                        HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                        HPX_FORWARD(Proj2, proj2));
+                // one of them (the projections decayed, see transform)
+                auto iteration = transform_binary_iteration<ExPolicy, F,
+                    std::decay_t<Proj1>, std::decay_t<Proj2>>(HPX_FORWARD(F, f),
+                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
                 auto size = task_size_of_iteration_writing<FwdIter3,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
@@ -866,11 +868,10 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the transformation of two
                 // elements, which touches two elements if it is written over
-                // one of them
-                auto iteration =
-                    transform_binary_iteration<ExPolicy, F, Proj1, Proj2>(
-                        HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                        HPX_FORWARD(Proj2, proj2));
+                // one of them (the projections decayed, see transform)
+                auto iteration = transform_binary_iteration<ExPolicy, F,
+                    std::decay_t<Proj1>, std::decay_t<Proj2>>(HPX_FORWARD(F, f),
+                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
                 auto size = task_size_of_iteration_writing<FwdIter3,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2B, Proj2>>(

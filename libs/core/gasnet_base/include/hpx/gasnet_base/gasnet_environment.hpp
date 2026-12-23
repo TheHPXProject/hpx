@@ -52,15 +52,30 @@ namespace hpx::util {
         static std::size_t mtu(runtime_configuration const& cfg,
             std::size_t num_pes, std::size_t slots);
 
-        // Bytes of the mailbox: tx and rx page rings, the produced and
-        // consumed credit matrices, and one scratch word per PE.
+        // Smallest page size that can be configured.
+        static constexpr std::size_t min_mtu = 4096;
+
+        // Bytes of the scratch row (one word per PE), rounded up to keep the
+        // pages after it aligned to cache lines.
+        static constexpr std::size_t scratch_bytes(std::size_t npes) noexcept
+        {
+            return (npes * sizeof(std::uint32_t) + 63) / 64 * 64;
+        }
+
+        // Bytes of the mailbox: the scratch row, tx and rx page rings, and
+        // the produced and consumed credit matrices.
         static constexpr std::size_t symmetric_bytes(
             std::size_t npes, std::size_t slots, std::size_t mtu) noexcept
         {
-            return 2 * npes * slots * mtu +
-                2 * npes * npes * sizeof(std::uint32_t) +
-                npes * sizeof(std::uint32_t);
+            return scratch_bytes(npes) + 2 * npes * slots * mtu +
+                2 * npes * npes * sizeof(std::uint32_t);
         }
+
+        // Returns the bytes the mailbox needs with the given settings. Throws
+        // on every locality if the settings of any locality are invalid or
+        // need more memory than is available there. Collective: all localities
+        // have to call this.
+        static std::size_t check_settings(runtime_configuration const& cfg);
 
         static bool enabled() noexcept;
         static bool has_called_init() noexcept;

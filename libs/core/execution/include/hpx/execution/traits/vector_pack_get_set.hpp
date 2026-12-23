@@ -20,10 +20,39 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 
-#if !defined(__CUDACC__)
+#include <hpx/assert.hpp>
+#include <hpx/execution/traits/vector_pack_alignment_size.hpp>
+
+#include <cstddef>
+
+namespace hpx::parallel::traits {
+
+    ///////////////////////////////////////////////////////////////////////
+    // the lane of a scalar (a pack of one lane is the element type itself,
+    // see vector_pack_type<T, 1>); each backend adds the versions for its
+    // packs
+    HPX_CXX_CORE_EXPORT template <typename Scalar>
+        requires(is_scalar_vector_pack_v<Scalar>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE auto get(
+        Scalar& sc, [[maybe_unused]] std::size_t const index) noexcept
+    {
+        HPX_ASSERT(index == 0);
+        return sc;
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename Scalar, typename T>
+        requires(is_scalar_vector_pack_v<Scalar>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE auto set(
+        Scalar& sc, [[maybe_unused]] std::size_t const index, T val) noexcept
+    {
+        HPX_ASSERT(index == 0);
+        sc = val;
+    }
+}    // namespace hpx::parallel::traits
+
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/simd/vector_pack_get_set.hpp>
 #include <hpx/execution/traits/detail/std_simd/vector_pack_get_set.hpp>
-#endif
 
 #endif

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -24,6 +24,7 @@
 #include <hpx/modules/tracing.hpp>
 
 #include <hpx/modules/actions.hpp>
+#include <hpx/parcelset/detail/held_parcels.hpp>
 #include <hpx/parcelset/parcel.hpp>
 #include <hpx/parcelset/parcelhandler.hpp>
 
@@ -431,6 +432,10 @@ namespace hpx::parcelset::detail {
             switch (static_cast<components::component_enum_type>(comptype))
             {
             case components::component_enum_type::runtime_support:
+            // A host with a zero address is a locality, i.e. its runtime
+            // support component (see component_host). Other hosts, e.g. a
+            // storage, have a real address.
+            case components::component_enum_type::component_host:
                 lva = agas::get_runtime_support_lva();
                 break;
 
@@ -529,6 +534,20 @@ namespace hpx::parcelset::detail {
         {
             action_->load(ar);
             take_post_receive_actions(ar);
+            return false;
+        }
+
+        // An action that needs a thread of its own can't be scheduled before
+        // the thread manager runs: it is loaded only, and the caller keeps
+        // the parcel (as for a direct action that is deferred) and passes it
+        // to handle_received_parcels, which holds it until then (see
+        // held_parcels.hpp).
+        if (detail::holds_received_parcels() &&
+            action_->get_action_type() != actions::action_flavor::direct_action)
+        {
+            action_->load(ar);
+            take_post_receive_actions(ar);
+            deferred_schedule = true;
             return false;
         }
 

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011      Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -22,13 +22,16 @@
 #include <hpx/modules/thread_support.hpp>
 
 #include <hpx/naming/credit_handling.hpp>
+#include <hpx/naming/detail/loaded_gid_types.hpp>
 #include <hpx/naming/detail/preprocess_gid_types.hpp>
+#include <hpx/naming/detail/saved_gid_types.hpp>
 #include <hpx/naming/split_gid.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <type_traits>
 #include <utility>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -611,9 +614,23 @@ namespace hpx::naming {
             template <typename Archive>
             void serialize(Archive& ar, unsigned)
             {
-                // clang-format off
-                ar & gid_ & type_;
-                // clang-format on
+                ar & gid_;
+
+                // Tell whoever asked for it where the gid was written (see
+                // saved_gid_types): these are the last bytes in the archive.
+                if constexpr (std::is_same_v<Archive,
+                                  serialization::output_archive>)
+                {
+                    if (auto* saved = ar.template try_get_extra_data<
+                            serialization::detail::saved_gid_types>())
+                    {
+                        HPX_ASSERT(ar.enable_type_checking() &&
+                            !ar.endianess_differs());
+                        saved->add(ar.current_pos());
+                    }
+                }
+
+                ar & type_;
             }
         };
 
@@ -689,6 +706,19 @@ namespace hpx::naming {
                 HPX_THROW_EXCEPTION(hpx::error::version_too_new,
                     "id_type::load",
                     "trying to load id_type with unknown deleter");
+            }
+
+            // Tell whoever asked for it that this id owns the credit loaded
+            // with it (see loaded_gid_types). This is done before the id
+            // takes it over: if recording fails, the id doesn't own the
+            // credit either, so nothing gives it back twice.
+            if (hpx::id_type::management_type::managed == data.type_)
+            {
+                if (auto* loaded = ar.try_get_extra_data<
+                        serialization::detail::loaded_gid_types>())
+                {
+                    loaded->add(data.gid_);
+                }
             }
 
             static_cast<gid_type&>(id_impl) = data.gid_;

@@ -26,7 +26,7 @@ void test_for_each()
     test_for_each_async(simd(task), IteratorTag());
     test_for_each_async(par_simd(task), IteratorTag());
 
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
     test_for_each(fixed_size_simd<1>, IteratorTag());
     test_for_each(par_fixed_size_simd<1>, IteratorTag());
     test_for_each(fixed_size_simd<2>, IteratorTag());
@@ -41,15 +41,15 @@ void test_for_each()
     test_for_each_async(par_fixed_size_simd<2>(task), IteratorTag());
 #endif
 
-#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     // std::simd packs of any width
     test_for_each(fixed_size_simd<3>, IteratorTag());
     test_for_each(par_fixed_size_simd<6>, IteratorTag());
 #endif
 
-#if defined(HPX_HAVE_DATAPAR_EVE) ||                                           \
-    defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
     // packs that may be wider than the native one (EVE needs power-of-two
     // widths); 32 lanes span more than one register with SSE2, AVX2 and
     // AVX-512
@@ -68,11 +68,12 @@ void for_each_test()
     using hpx::datapar::experimental::fixed_size_simd;
     using hpx::parallel::traits::vector_pack_alignment_v;
 
-#if !defined(HPX_HAVE_DATAPAR_SVE)
+#if !defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
     static_assert(
         vector_pack_alignment_v<fixed_size_simd<int, 4>> == 4 * sizeof(int));
 #endif
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION) ||                             \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
     static_assert(
         vector_pack_alignment_v<fixed_size_simd<int, 3>> == 4 * sizeof(int));
     static_assert(

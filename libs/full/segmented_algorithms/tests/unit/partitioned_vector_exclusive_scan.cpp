@@ -299,7 +299,7 @@ void exclusive_scan_tests_with_policy(
     std::iota(ver.begin(), ver.end(), T(1));
     T val(0);
 
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         ver.begin(), ver.end(), ver.begin(), val, opt<T>());
 
     //sync
@@ -329,7 +329,7 @@ void exclusive_scan_tests_segmented_out_with_policy(
     std::iota(ver.begin(), ver.end(), T(1));
     T val(0);
 
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         ver.begin(), ver.end(), ver.begin(), val, opt<T>());
 
     exclusive_scan_algo_tests_segmented_out_with_policy_seq<T>(
@@ -359,7 +359,7 @@ void exclusive_scan_tests_inplace_with_policy(
     std::iota(ver.begin(), ver.end(), T(1));
     T val(0);
 
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         ver.begin(), ver.end(), ver.begin(), val, opt<T>());
 
     // sync

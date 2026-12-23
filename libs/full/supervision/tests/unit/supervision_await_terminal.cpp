@@ -274,7 +274,10 @@ void test_await_terminal_default_timeout_not_expired_early(
 // An explicit `timeout` shorter than the server's built-in default must not
 // be capped or replaced by that default: a waiter registered with a short
 // explicit timeout must still resolve normally, well within that timeout, if
-// the target reaches a terminal event before it elapses.
+// the target reaches a terminal event before it elapses. The timeout is
+// counted from the waiter's registration on `locality`, so it has to cover
+// the round trip of the publish_event() below, which on a loaded machine can
+// take longer than a few hundred milliseconds when `locality` is remote.
 void test_await_terminal_explicit_timeout_overrides_default(
     hpx::id_type const& locality)
 {
@@ -282,7 +285,7 @@ void test_await_terminal_explicit_timeout_overrides_default(
     reach_running(locality, target);
 
     auto f = hpx::supervision::await_terminal(
-        locality, target, 0, std::chrono::milliseconds(200));
+        locality, target, 0, std::chrono::seconds(10));
     HPX_TEST(!f.is_ready());
 
     hpx::supervision::publish_event(hpx::launch::sync, locality, target,

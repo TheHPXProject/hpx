@@ -135,9 +135,8 @@ void test_replacing()
     hpx::threads::detail::set_task_size(hint, f);
     HPX_TEST(hint.task_size() == task_size::large);
 
-    thread_stacksize stack_size = thread_stacksize::small_;
-    hpx::threads::detail::set_stack_size(stack_size, f);
-    HPX_TEST(stack_size == thread_stacksize::nostack);
+    HPX_TEST(hpx::threads::detail::set_stack_size(
+                 thread_stacksize::small_, f) == thread_stacksize::nostack);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

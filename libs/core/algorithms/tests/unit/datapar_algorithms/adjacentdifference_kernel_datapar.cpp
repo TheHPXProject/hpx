@@ -47,8 +47,10 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(kernel<seq_policy, int>);
 static_assert(kernel<par_policy, double>);
 static_assert(kernel<par_unseq_policy, std::uint8_t>);
@@ -59,7 +61,7 @@ static_assert(kernel<seq_policy, int, std::minus<>, int, int const*, int*>);
 static_assert(
     kernel<std::decay_t<decltype(hpx::execution::par(hpx::execution::task))>,
         std::int64_t>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the element-wise loop
 static_assert(!kernel<seq_policy, int>);

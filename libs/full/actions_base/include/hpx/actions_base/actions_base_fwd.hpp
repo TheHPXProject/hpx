@@ -11,6 +11,9 @@
 #include <hpx/actions_base/basic_action_fwd.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#endif
 
 namespace hpx::actions {
 
@@ -34,6 +37,11 @@ namespace hpx::actions {
 
         HPX_CXX_EXPORT HPX_EXPORT std::uint32_t get_action_id_from_name(
             char const* action_name);
+
+        // Changes whenever a runtime ends, as the ids of the actions are valid
+        // for one runtime only.
+        HPX_CXX_EXPORT HPX_EXPORT extern std::atomic<std::uint32_t>
+            action_id_generation;
     }    // namespace detail
 
     /// \endcond

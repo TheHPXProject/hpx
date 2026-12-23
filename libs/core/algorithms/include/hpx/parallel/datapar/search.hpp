@@ -120,12 +120,13 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // search_n under the vectorpack policies: the predicate, called with a
     // projected pack and the projected value, must return a mask.
-    HPX_CXX_CORE_EXPORT template <typename Iter, typename V, typename Pred,
-        typename Proj>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename V,
+        typename Pred, typename Proj>
     constexpr bool search_n_datapar_compatible() noexcept
     {
         if constexpr (!hpx::traits::is_contiguous_iterator_v<Iter> ||
-            !hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter>)
+            !hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return false;
         }
@@ -133,7 +134,8 @@ namespace hpx::parallel::detail {
         {
             using value_type = typename std::iterator_traits<Iter>::value_type;
             using pack_type =
-                hpx::parallel::traits::vector_pack_type_t<value_type>;
+                traits::datapar_pack_t<datapar_native_packs_t<ExPolicy>,
+                    value_type>;
 
             return requires(pack_type& pack, Pred& predicate, Proj& pack_proj,
                 V const& value) {
@@ -166,8 +168,8 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policies take datapar_search where the iterators and the
     // predicate allow it (datapar_zip_predicate_applies); the other policies
-    // where datapar_equality_applies accepts the call, comparing with
-    // hpx::parallel::detail::equal_to instead of calling the predicate.
+    // where datapar_equality_applies accepts the call (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter1,
         typename Sent1, typename Iter2, typename Sent2, typename Pred,
         typename Proj1, typename Proj2>
@@ -254,11 +256,13 @@ namespace hpx::parallel::detail {
                 static_cast<std::iter_value_t<Iter>>(value_proj), tok,
                 hpx::parallel::detail::equal_to{}, hpx::identity{});
         }
-        else if constexpr (search_n_datapar_compatible<Iter, V, Pred, Proj>())
+        else if constexpr (search_n_datapar_compatible<ExPolicy, Iter, V, Pred,
+                               Proj>())
         {
             using value_type = typename std::iterator_traits<Iter>::value_type;
             using pack_type =
-                hpx::parallel::traits::vector_pack_type_t<value_type>;
+                traits::datapar_pack_t<datapar_native_packs_t<ExPolicy>,
+                    value_type>;
             constexpr std::size_t pack_size =
                 hpx::parallel::traits::vector_pack_size_v<pack_type>;
 

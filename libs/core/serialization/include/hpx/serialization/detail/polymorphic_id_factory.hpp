@@ -54,6 +54,14 @@ namespace hpx::serialization::detail {
         HPX_CORE_EXPORT void register_typename(
             std::string const& type_name, std::uint32_t id);
 
+        // Registers an id that is valid for the current runtime only.
+        HPX_CORE_EXPORT void assign_id(
+            std::string const& type_name, std::uint32_t id);
+
+        // Forgets all ids registered by assign_id, the next runtime has to
+        // agree on new ones with its other localities.
+        HPX_CORE_EXPORT void reset_assigned_ids();
+
         HPX_CORE_EXPORT void fill_missing_typenames();
 
         [[nodiscard]] HPX_CORE_EXPORT std::uint32_t try_get_id(
@@ -84,6 +92,7 @@ namespace hpx::serialization::detail {
         std::uint32_t max_id;
         typename_to_ctor_t typename_to_ctor;
         typename_to_id_t typename_to_id;
+        std::vector<std::string> assigned;
         cache_t cache;
     };
 
