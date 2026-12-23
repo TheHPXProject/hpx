@@ -6,6 +6,9 @@
 
 set(tests checkpoint checkpoint_component)
 
+# runs with two localities to save a component that lives on the other one
+set(checkpoint_component_PARAMETERS LOCALITIES 2)
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

@@ -480,6 +480,29 @@ namespace hpx::parallel {
     namespace detail {
         /// \cond NOINTERNAL
 
+        // The chunk function of hpx::equal (two ranges): compares the pairs
+        // of elements of a part and returns whether no mismatch was found. A
+        // named type, so that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename Proj1, typename Proj2>
+        struct equal_binary_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            util::cancellation_token<> tok_;
+            F f_;
+            Proj1 proj1_;
+            Proj2 proj2_;
+
+            template <typename ZipIterator>
+            std::uint8_t operator()(ZipIterator it, std::size_t part_count)
+            {
+                sequential_equal_binary<ExPolicy>(
+                    it, part_count, tok_, f_, proj1_, proj2_);
+                return !tok_.was_cancelled();
+            }
+        };
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct equal_binary
           : public algorithm<equal_binary, bool>
@@ -567,16 +590,10 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<Iter1, Proj1>,
                         task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
-                auto f1 = [tok, f = HPX_FORWARD(F, f),
-                              proj1 = HPX_FORWARD(Proj1, proj1),
-                              proj2 = HPX_FORWARD(Proj2, proj2)](
-                              zip_iterator it, std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    sequential_equal_binary<policy_type>(it, part_count, tok,
-                        HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                        HPX_FORWARD(Proj2, proj2));
-                    return !tok.was_cancelled();
-                };
+                auto f1 = equal_binary_iteration<policy_type, std::decay_t<F>,
+                    std::decay_t<Proj1>, std::decay_t<Proj2>>{tok,
+                    HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2)};
 
                 return util::partitioner<policy_type, bool,
                     intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
@@ -609,6 +626,24 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::equal: compares the pairs of elements of
+        // a part and returns whether no mismatch was found.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+        struct equal_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            F f_;
+            util::cancellation_token<> tok_;
+
+            template <typename ZipIterator>
+            std::uint8_t operator()(ZipIterator it, std::size_t part_count)
+            {
+                sequential_equal<ExPolicy>(it, part_count, tok_, f_);
+                return !tok_.was_cancelled();
+            }
+        };
+
         HPX_CXX_CORE_EXPORT struct equal : public algorithm<equal, bool>
         {
             constexpr equal() noexcept
@@ -663,13 +698,7 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter1>,
                         task_size_argument_t<FwdIter2>>(f, first1, first2);
-                auto f1 = [f, tok](
-                              zip_iterator it, std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    sequential_equal<policy_type>(
-                        it, part_count, tok, HPX_FORWARD(F, f));
-                    return !tok.was_cancelled();
-                };
+                auto f1 = equal_iteration<policy_type, std::decay_t<F>>{f, tok};
 
                 return util::partitioner<policy_type, bool,
                     intermediate_result_t>::call(HPX_FORWARD(decltype(policy),

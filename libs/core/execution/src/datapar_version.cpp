@@ -12,11 +12,13 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/execution/traits/vector_pack_alignment_size.hpp>
+#include <hpx/execution/traits/vector_pack_backend.hpp>
 #include <hpx/execution/traits/vector_pack_type.hpp>
 #endif
 
 #include <cstddef>
 #include <string>
+#include <type_traits>
 
 #if defined(HPX_HAVE_DATAPAR) || defined(HPX_HAVE_DATAPAR_ARCH)
 namespace hpx::execution::detail {
@@ -24,42 +26,68 @@ namespace hpx::execution::detail {
     // registered at startup, see hpx::complete_version()
     namespace {
 
-        std::string datapar_backend()
+        // the backends of this build, the default one marked as such
+        std::string datapar_backends()
         {
+            std::string default_backend = "none";
+            std::string additional;
+
+            [[maybe_unused]] auto const add = [&](bool const is_default,
+                                                  std::string const& name) {
+                if (is_default)
+                    default_backend = name;
+                else
+                    additional += (additional.empty() ? "" : ", ") + name;
+            };
+
+#if defined(HPX_HAVE_DATAPAR)
+            using default_backend_t =
+                hpx::parallel::traits::default_datapar_backend_t;
+            namespace backends = hpx::execution::datapar_backend;
+#endif
+#if defined(_GLIBCXX_RELEASE)
+            [[maybe_unused]] std::string const library =
+                " (libstdc++ " + std::to_string(_GLIBCXX_RELEASE) + ")";
+#else
+            [[maybe_unused]] std::string const library;
+#endif
+
 #if defined(HPX_HAVE_DATAPAR_EVE)
+            add(std::is_same_v<default_backend_t, backends::eve_t>,
 #if defined(HPX_DATAPAR_EVE_TAG)
-            return std::string("EVE ") + HPX_DATAPAR_EVE_TAG;
+                std::string("EVE ") + HPX_DATAPAR_EVE_TAG);
 #else
-            return "EVE";
+                "EVE");
 #endif
-#elif defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
-#if defined(_GLIBCXX_RELEASE)
-            return "std::experimental::simd (libstdc++ " +
-                std::to_string(_GLIBCXX_RELEASE) + ")";
-#else
-            return "std::experimental::simd";
 #endif
-#elif defined(HPX_HAVE_DATAPAR_STD_SIMD)
-#if defined(_GLIBCXX_RELEASE)
-            return "std::simd (libstdc++ " + std::to_string(_GLIBCXX_RELEASE) +
-                ")";
-#else
-            return "std::simd";
+#if defined(HPX_HAVE_DATAPAR_STD_SIMD)
+            add(std::is_same_v<default_backend_t, backends::std_simd_t>,
+                "std::simd" + library);
 #endif
-#elif defined(HPX_HAVE_DATAPAR_SVE)
-            return "SVE";
-#elif defined(HPX_HAVE_DATAPAR_RVV)
-            return "RVV";
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
-            return "emulation";
-#else
-            return "none";
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+            add(std::is_same_v<default_backend_t,
+                    backends::std_experimental_simd_t>,
+                "std::experimental::simd" + library);
 #endif
+#if defined(HPX_HAVE_DATAPAR_SVE)
+            add(std::is_same_v<default_backend_t, backends::sve_t>, "SVE");
+#endif
+#if defined(HPX_HAVE_DATAPAR_RVV)
+            add(std::is_same_v<default_backend_t, backends::rvv_t>, "RVV");
+#endif
+#if defined(HPX_HAVE_DATAPAR_EMULATION)
+            add(std::is_same_v<default_backend_t, backends::emulate_t>,
+                "emulation");
+#endif
+
+            if (additional.empty())
+                return default_backend;
+            return default_backend + " (default), " + additional;
         }
 
         std::string datapar_version()
         {
-            std::string version = datapar_backend();
+            std::string version = datapar_backends();
 
 #if defined(HPX_HAVE_DATAPAR_ARCH)
             version += ", instruction set ";

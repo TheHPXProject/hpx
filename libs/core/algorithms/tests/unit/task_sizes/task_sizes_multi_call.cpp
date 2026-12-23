@@ -315,7 +315,7 @@ void test_kernel_factors()
         detail::parts_iteration_factor<detail::sequential_is_heap_until_t<kind>,
             iterator, lambda_type, hpx::identity>;
 
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     // EVE has the kernels for doubles on every target it supports
     HPX_TEST(has_parts_factor<adjacent_find_parts>);
     HPX_TEST(has_parts_factor<is_heap_parts>);

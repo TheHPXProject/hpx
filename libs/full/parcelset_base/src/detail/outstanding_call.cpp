@@ -15,6 +15,7 @@
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/parcelset_base/detail/outstanding_call.hpp>
+#include <hpx/parcelset_base/locality_lost_error.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -44,14 +45,19 @@ namespace hpx::parcelset::detail {
         std::exception_ptr make_abandoned_exception(
             std::uint32_t const locality_id)
         {
-            return HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
-                "abandon_outstanding_calls",
-                hpx::util::format("locality {} was disconnected or stopped "
-                                  "responding before the result of a call to "
-                                  "it arrived",
-                    locality_id));
+            // names the locality: it is the one that is lost
+            return with_lost_locality(
+                HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
+                    "abandon_outstanding_calls",
+                    hpx::util::format("locality {} was disconnected or "
+                                      "stopped responding before the result "
+                                      "of a call to it arrived",
+                        locality_id)),
+                locality_id);
         }
 
+        // These errors name no locality: it is this locality that left,
+        // the one that was called isn't known to be lost.
         std::exception_ptr make_left_exception(std::uint32_t const locality_id)
         {
             // a call to an object that can migrate is bound to no locality

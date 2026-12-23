@@ -46,6 +46,18 @@ if(HPX_WITH_DATAPAR)
     benchmark_search_n
     benchmark_lexicographical_compare
     benchmark_is_sorted
+    benchmark_datapar_algorithms
+  )
+  # only to see that it runs (the driver is benchmark_datapar_algorithms.hpp,
+  # which other libraries use with their executors as well)
+  set(benchmark_datapar_algorithms_PARAMETERS
+      THREADS_PER_LOCALITY
+      4
+      ARGS
+      --algorithms=all,group4,elements
+      --max_exp=12
+      --min_runs=1
+      --min_time=0
   )
 endif()
 

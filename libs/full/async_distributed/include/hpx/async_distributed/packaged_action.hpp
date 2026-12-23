@@ -69,12 +69,19 @@ namespace hpx::lcos {
                         hpx::detail::locality_is_disconnected(
                             p.destination_locality_id()))
                     {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(
-                            hpx::error_code(
-                                hpx::error::locality_was_disconnected,
-                                hpx::throwmode::lightweight),
-                            "packaged_action::parcel_write_handler",
-                            parcelset::dump_parcel(p));
+                        // The error names the destination, so that the
+                        // caller can tell its loss from that of another
+                        // locality (see parcelset::is_locality_lost_error(
+                        // std::exception_ptr const&, std::uint32_t)).
+                        std::exception_ptr exception =
+                            parcelset::with_lost_locality(
+                                HPX_GET_EXCEPTION(
+                                    hpx::error_code(
+                                        hpx::error::locality_was_disconnected,
+                                        hpx::throwmode::lightweight),
+                                    "packaged_action::parcel_write_handler",
+                                    parcelset::dump_parcel(p)),
+                                p.destination_locality_id());
                         shared_state->set_exception(exception);
                     }
                     else
@@ -119,12 +126,19 @@ namespace hpx::lcos {
                         hpx::detail::locality_is_disconnected(
                             p.destination_locality_id()))
                     {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(
-                            hpx::error_code(
-                                hpx::error::locality_was_disconnected,
-                                hpx::throwmode::lightweight),
-                            "packaged_action::parcel_write_handler",
-                            parcelset::dump_parcel(p));
+                        // The error names the destination, so that the
+                        // caller can tell its loss from that of another
+                        // locality (see parcelset::is_locality_lost_error(
+                        // std::exception_ptr const&, std::uint32_t)).
+                        std::exception_ptr exception =
+                            parcelset::with_lost_locality(
+                                HPX_GET_EXCEPTION(
+                                    hpx::error_code(
+                                        hpx::error::locality_was_disconnected,
+                                        hpx::throwmode::lightweight),
+                                    "packaged_action::parcel_write_handler",
+                                    parcelset::dump_parcel(p)),
+                                p.destination_locality_id());
                         shared_state->set_exception(exception);
                     }
                     else

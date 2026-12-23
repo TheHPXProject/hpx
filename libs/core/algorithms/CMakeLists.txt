@@ -43,6 +43,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
+    hpx/parallel/algorithms/detail/partition_copy.hpp
     hpx/parallel/algorithms/detail/pdq_block_sort.hpp
     hpx/parallel/algorithms/detail/radix_sort_engine.hpp
     hpx/parallel/algorithms/detail/pivot.hpp
@@ -53,6 +54,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/rfa.hpp
     hpx/parallel/algorithms/detail/rotate.hpp
     hpx/parallel/algorithms/detail/sample_sort.hpp
+    hpx/parallel/algorithms/detail/scan.hpp
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
@@ -276,9 +278,11 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/merge.hpp
       hpx/parallel/datapar/minmax.hpp
       hpx/parallel/datapar/mismatch.hpp
+      hpx/parallel/datapar/partition_copy.hpp
       hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/replace.hpp
+      hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp
