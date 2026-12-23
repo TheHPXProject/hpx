@@ -2466,6 +2466,73 @@ namespace hpx::components::server {
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
+    // The factory of a plugin loaded on this locality, whatever its kind, for
+    // the kinds of plugins an application defines (see
+    // hpx::get_plugin_factory). A disabled plugin is known, but has no factory
+    // to hand out.
+    namespace {
+
+        // Owns the copy of a factory that get_plugin_factory hands out. The
+        // application may keep it after the runtime has stopped, and release
+        // the last reference to the factory then. As the runtime does (see
+        // runtime_support::plugin_factory), this keeps the plugin's library
+        // loaded until the factory's destructor, code of that library, has
+        // returned.
+        struct plugin_factory_owner
+        {
+            explicit plugin_factory_owner(
+                std::shared_ptr<plugins::plugin_factory_base> f) noexcept
+              : factory(HPX_MOVE(f))
+            {
+            }
+
+            plugin_factory_owner(plugin_factory_owner const&) = delete;
+            plugin_factory_owner(plugin_factory_owner&&) = delete;
+            plugin_factory_owner& operator=(
+                plugin_factory_owner const&) = delete;
+            plugin_factory_owner& operator=(plugin_factory_owner&&) = delete;
+
+            ~plugin_factory_owner()
+            {
+                [[maybe_unused]] auto const module = factory->get_module();
+                factory.reset();
+            }
+
+            std::shared_ptr<plugins::plugin_factory_base> factory;
+        };
+    }    // namespace
+
+    std::shared_ptr<plugins::plugin_factory_base>
+    runtime_support::get_plugin_factory(std::string const& name, error_code& ec)
+    {
+        {
+            std::unique_lock<plugin_map_mutex_type> l(p_mtx_);
+
+            plugin_map_type::const_iterator const it = plugins_.find(name);
+            if (it != plugins_.end() && it->second.first &&
+                it->second.isenabled)
+            {
+                if (&ec != &throws)
+                    ec = make_success_code();
+
+                // shares the ownership of the owner, points to the factory
+                auto owner =
+                    std::make_shared<plugin_factory_owner>(it->second.first);
+                plugins::plugin_factory_base* const factory =
+                    owner->factory.get();
+                return {HPX_MOVE(owner), factory};
+            }
+        }
+
+        HPX_THROWS_IF(ec, hpx::error::bad_plugin_type,
+            "runtime_support::get_plugin_factory",
+            "no plugin with the name '{}' is loaded and enabled on this "
+            "locality",
+            name);
+        return {};
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     bool runtime_support::load_component_static(util::section& ini,
         std::string const& instance, std::string const& component,
         filesystem::path const& lib, naming::gid_type const& /* prefix */,

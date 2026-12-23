@@ -14,6 +14,7 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/timing.hpp>
@@ -62,20 +63,26 @@ namespace hpx { namespace performance_counters { namespace papi {
                 "hpx::performance_counters::papi::server::thread_counters()";
             hpx::util::thread_mapper& tm =
                 hpx::get_runtime().get_thread_mapper();
-            papi_call(PAPI_create_eventset(&evset_),
-                "could not create PAPI event set", locstr);
-            papi_call(PAPI_assign_eventset_component(evset_, 0),
-                "cannot assign component index to event set", locstr);
             pid_t tid = tm.get_linux_thread_id(tix);
             if (tid == -1)
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     NS_STR "thread_counters::thread_counters()",
                     "unable to retrieve correct OS thread ID for profiling "
                     "(perhaps thread was not registered)");
+            papi_call(PAPI_create_eventset(&evset_),
+                "could not create PAPI event set", locstr);
+            auto const destroy_on_failure = hpx::experimental::scope_fail(
+                [&]() noexcept { PAPI_destroy_eventset(&evset_); });
+            papi_call(PAPI_assign_eventset_component(evset_, 0),
+                "cannot assign component index to event set", locstr);
             papi_call(PAPI_attach(evset_, tid),
                 "failed to attach thread to PAPI event set", locstr);
-            tm.register_callback(
-                tix, [&](std::uint32_t i) { return this->terminate(i); });
+            if (!tm.register_callback(
+                    tix, [&](std::uint32_t i) { return this->terminate(i); }))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter, locstr,
+                    "thread unregistered during PAPI event set setup");
+            }
         }
 
         thread_counters::~thread_counters()
