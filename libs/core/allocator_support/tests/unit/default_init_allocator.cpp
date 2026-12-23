@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <memory_resource>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 int main()
@@ -25,15 +26,15 @@ int main()
     using container_type = std::vector<char, allocator_type>;
 
     // the copy's allocator keeps the adaptor's type
-    static_assert(std::is_same_v<
-        decltype(std::allocator_traits<allocator_type>::
-                select_on_container_copy_construction(
-                    std::declval<allocator_type const&>())),
-        allocator_type>);
+    static_assert(
+        std::is_same_v<decltype(std::allocator_traits<allocator_type>::
+                               select_on_container_copy_construction(
+                                   std::declval<allocator_type const&>())),
+            allocator_type>);
 
     std::pmr::monotonic_buffer_resource resource;
-    container_type const original(
-        16, 'x', allocator_type(std::pmr::polymorphic_allocator<char>(&resource)));
+    container_type const original(16, 'x',
+        allocator_type(std::pmr::polymorphic_allocator<char>(&resource)));
     HPX_TEST(original.get_allocator().resource() == &resource);
 
     // as std::pmr chooses on copy: the default memory resource
