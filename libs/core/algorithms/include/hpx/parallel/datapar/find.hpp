@@ -225,13 +225,10 @@ namespace hpx::parallel::detail {
         typename Pred, typename Proj>
     constexpr bool datapar_find_if_applies() noexcept
     {
-        // (nested, the value type is named only for contiguous iterators, the
-        // kernel policy only for policies that have a vectorpack counterpart)
+        // (nested, the value type is named only for contiguous iterators)
         if constexpr (!hpx::is_vectorpack_execution_policy_v<
                           std::decay_t<ExPolicy>> &&
-            requires(std::decay_t<ExPolicy> const& policy) {
-                policy.to_simd();
-            } && datapar_policy_takes_kernel_v<ExPolicy> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
             hpx::traits::is_contiguous_iterator_v<Iter>)
         {
             using value_type = std::iter_value_t<Iter>;
