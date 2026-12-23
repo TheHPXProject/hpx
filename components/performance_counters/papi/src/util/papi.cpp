@@ -374,11 +374,13 @@ namespace hpx { namespace performance_counters { namespace papi {
                             return true;
                         }
 
-                        // Registry wildcards for these kinds expand topology
-                        // indices, which need not match registered labels.
+                        // Registry wildcards expand topology indices. HPX
+                        // workers use those indices in their registered labels.
                         if (mode == discover_counters_mode::minimal &&
-                            !kind.ends_with("-thread") &&
-                            !kind.ends_with("-node") && !kind.ends_with("pool"))
+                            (thread.type_ == os_thread_type::worker_thread ||
+                                (!kind.ends_with("-thread") &&
+                                    !kind.ends_with("-node") &&
+                                    !kind.ends_with("pool"))))
                         {
                             label.replace(index + 1, std::string::npos, "*");
                         }

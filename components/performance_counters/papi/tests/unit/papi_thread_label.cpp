@@ -25,6 +25,8 @@ int hpx_main()
     auto const locality = runtime.get_locality_id(hpx::throws);
     auto const prefix = "locality#" + std::to_string(locality) + "/";
     auto const type = hpx::runtime_local::os_thread_type::custom_thread;
+    auto const num_workers = hpx::get_num_worker_threads();
+    auto const custom_worker = "worker-thread#" + std::to_string(num_workers);
 
     constexpr char retired_name[] = "papi-test-retired#4";
     std::latch retired_ready(1), retire(1);
@@ -47,7 +49,7 @@ int hpx_main()
         prefix + "papi-test-custom#-1", "papi-test-custom#*",
         prefix + "papi-test-custom#", "pool#7",
         prefix + "papi-test-custom/extra", "papi-test-plain/extra#7", "#7",
-        prefix + "bad}name#7", "bad}unindexed"};
+        prefix + "bad}name#7", "bad}unindexed", custom_worker};
     std::vector<std::uint32_t> indices(labels.size());
     std::latch ready(static_cast<std::ptrdiff_t>(labels.size())), release(1);
     std::latch release_qualified(1), qualified_retired(1);
@@ -74,6 +76,18 @@ int hpx_main()
         locality, pc::discover_counters_mode::full);
     auto const minimal = papi::get_counter_thread_names(
         locality, pc::discover_counters_mode::minimal);
+    // Discovery emits each name in this set once for each available event.
+    HPX_TEST_EQ(minimal.count("worker-thread#*"), std::size_t(1));
+    HPX_TEST(!full.contains("worker-thread#*"));
+    for (std::size_t i = 0; i != num_workers; ++i)
+    {
+        auto const worker = "worker-thread#" + std::to_string(i);
+        HPX_TEST(full.contains(worker));
+        HPX_TEST(!minimal.contains(worker));
+    }
+    HPX_TEST(minimal.contains(custom_worker));
+    HPX_TEST(full.contains(custom_worker));
+
     HPX_TEST(minimal.contains("papi-test-custom"));
     HPX_TEST(minimal.contains("papi-test-plain#*"));
     HPX_TEST(minimal.contains("papi-test-shared#*"));

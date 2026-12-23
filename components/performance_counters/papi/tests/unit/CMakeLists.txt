@@ -13,4 +13,6 @@ add_hpx_executable(
   FOLDER "Tests/Unit/Components/Counters/Papi"
 )
 target_link_libraries(papi_thread_label_test PRIVATE Papi::papi)
-add_hpx_unit_test("components.papi_counters" papi_thread_label)
+add_hpx_unit_test(
+  "components.papi_counters" papi_thread_label THREADS_PER_LOCALITY 2
+)
