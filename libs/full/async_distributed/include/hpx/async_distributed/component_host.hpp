@@ -13,7 +13,14 @@
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/threading_base.hpp>
+
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -44,6 +51,56 @@ namespace hpx::components {
             return true;
         }
 
+        // A host may be migratable itself, e.g. a storage: its actions are
+        // then handled like those of any migratable component. Whether an
+        // instance can be migrated is decided by its id (see
+        // naming::detail::is_migratable), a locality never is. The pinning
+        // functions are virtual: the type of a host is not known where its
+        // actions are sent or run.
+        [[nodiscard]] static constexpr bool supports_migration() noexcept
+        {
+            return true;
+        }
+
+        // A host that doesn't migrate, like a locality, counts as pinned all
+        // the time. A migratable one forwards to its migration_support.
+        virtual bool pin()
+        {
+            return true;
+        }
+        virtual bool unpin()
+        {
+            return false;
+        }
+        [[nodiscard]] virtual std::uint32_t pin_count() const
+        {
+            return 1;
+        }
+
+        // Whether the host with the given id has migrated away from this
+        // locality; if not, it is pinned (see migration_support).
+        static std::pair<bool, components::pinned_ptr> was_object_migrated(
+            naming::gid_type const& id, naming::address_type lva)
+        {
+            // Check the migration state before any virtual call through lva
+            return agas::was_object_migrated(id, lva, [lva] {
+                return components::pinned_ptr::create<component_host>(lva);
+            });
+        }
+
+        using decorates_action = void;
+
+        // The host stays pinned while one of its actions runs: a migration
+        // waits for it.
+        template <typename F>
+        static threads::thread_function_type decorate_action(
+            naming::address_type lva, F&& f)
+        {
+            return util::one_shot(hpx::bind_front(&thread_function,
+                threads::thread_function_type(HPX_FORWARD(F, f)),
+                components::pinned_ptr::create<component_host>(lva)));
+        }
+
         /// Delete the component with the given id, which lives in this host.
         /// This is invoked once the last reference to it has gone away (see
         /// server::destroy_component, which does the same for components
@@ -58,6 +115,16 @@ namespace hpx::components {
 
         HPX_DEFINE_COMPONENT_ACTION(
             component_host, destroy_component_nonvirt, destroy_component_action)
+
+    private:
+        // Runs an action bound in decorate_action, the pinned_ptr unpins the
+        // host once it is done
+        static threads::thread_result_type thread_function(
+            threads::thread_function_type&& f, components::pinned_ptr,
+            threads::thread_restart_state state)
+        {
+            return f(state);
+        }
     };
 }    // namespace hpx::components
 

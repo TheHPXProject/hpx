@@ -26,6 +26,7 @@ set(tests
     make_heap_pow2
     minimal_findend
     mismatch_differently_sized_ranges
+    named_chunk_functions_8886
     num_cores
     partial_sort_early_return
     prefetching_iterator

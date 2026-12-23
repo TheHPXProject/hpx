@@ -572,6 +572,30 @@ namespace hpx::parallel {
     // mismatch (binary)
     namespace detail {
 
+        // The chunk function of hpx::mismatch (two ranges): finds the first
+        // pair of elements of a part that doesn't satisfy the predicate and
+        // records its position in the token. A named type, so that executors
+        // can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename Proj1, typename Proj2>
+        struct mismatch_binary_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            hpx::parallel::util::cancellation_token<std::size_t> tok_;
+            F f_;
+            Proj1 proj1_;
+            Proj2 proj2_;
+
+            template <typename ZipIterator>
+            void operator()(
+                ZipIterator it, std::size_t part_count, std::size_t base_idx)
+            {
+                sequential_mismatch_binary<ExPolicy>(
+                    base_idx, it, part_count, tok_, f_, proj1_, proj2_);
+            }
+        };
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct mismatch_binary
@@ -634,15 +658,10 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<Iter1, Proj1>,
                         task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
-                auto f1 = [tok, f = HPX_FORWARD(F, f),
-                              proj1 = HPX_FORWARD(Proj1, proj1),
-                              proj2 = HPX_FORWARD(Proj2, proj2)](
-                              zip_iterator it, std::size_t part_count,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_mismatch_binary<policy_type>(base_idx, it,
-                        part_count, tok, HPX_FORWARD(F, f),
-                        HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                };
+                auto f1 = mismatch_binary_iteration<policy_type,
+                    std::decay_t<F>, std::decay_t<Proj1>, std::decay_t<Proj2>>{
+                    tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2)};
 
                 auto f2 = [=](auto&&... data) mutable
                     -> util::in_in_result<Iter1, Iter2> {
@@ -704,6 +723,26 @@ namespace hpx::parallel {
     // mismatch
     namespace detail {
 
+        // The chunk function of hpx::mismatch: finds the first pair of
+        // elements of a part that doesn't satisfy the predicate and records
+        // its position in the token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+        struct mismatch_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            hpx::parallel::util::cancellation_token<std::size_t> tok_;
+            F f_;
+
+            template <typename ZipIterator>
+            void operator()(
+                ZipIterator it, std::size_t part_count, std::size_t base_idx)
+            {
+                sequential_mismatch<ExPolicy>(
+                    base_idx, it, part_count, tok_, f_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct mismatch : public algorithm<mismatch<IterPair>, IterPair>
         {
@@ -759,12 +798,8 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter1>,
                         task_size_argument_t<FwdIter2>>(f, first1, first2);
-                auto f1 = [tok, f = HPX_FORWARD(F, f)](zip_iterator it,
-                              std::size_t part_count,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_mismatch<policy_type>(
-                        base_idx, it, part_count, tok, HPX_FORWARD(F, f));
-                };
+                auto f1 = mismatch_iteration<policy_type, std::decay_t<F>>{
+                    tok, HPX_FORWARD(F, f)};
 
                 auto f2 = [=](auto&&... data) mutable
                     -> std::pair<FwdIter1, FwdIter2> {

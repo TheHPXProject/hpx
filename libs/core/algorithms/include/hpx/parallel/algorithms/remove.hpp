@@ -266,6 +266,33 @@ namespace hpx::parallel {
             return first;
         }
 
+        // The chunk function of hpx::remove_if: records for each element of
+        // a part whether it is removed. A named type, so that executors can
+        // recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
+            typename Pred, typename Proj>
+        struct remove_if_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Pred pred_;
+            Proj proj_;
+
+            void operator()(ZipIter part_begin, std::size_t part_size) const
+            {
+                using hpx::get;
+
+                // MSVC complains if pred or proj is captured by ref below
+                util::const_loop_n<ExPolicy>(part_begin, part_size,
+                    [pred = pred_, proj = proj_](ZipIter it) mutable {
+                        bool f =
+                            hpx::invoke(pred, hpx::invoke(proj, get<0>(*it)));
+
+                        get<1>(*it) = f;
+                    });
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct remove_if : public algorithm<remove_if<FwdIter>, FwdIter>
         {
@@ -316,19 +343,9 @@ namespace hpx::parallel {
                         task_size_argument_t<Iter, Proj>>(pred, first);
                 // Note: replacing the invoke() with HPX_INVOKE()
                 // below makes gcc generate errors
-                auto f1 = [pred = HPX_FORWARD(Pred, pred),
-                              proj = HPX_FORWARD(Proj, proj)](
-                              zip_iterator part_begin,
-                              std::size_t part_size) -> void {
-                    // MSVC complains if pred or proj is captured by ref below
-                    util::const_loop_n<std::decay_t<ExPolicy>>(part_begin,
-                        part_size, [pred, proj](zip_iterator it) mutable {
-                            bool f = hpx::invoke(
-                                pred, hpx::invoke(proj, get<0>(*it)));
-
-                            get<1>(*it) = f;
-                        });
-                };
+                auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
+                    zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [flags, first, count](auto&&...) mutable -> Iter {
                     auto part_begin = zip_iterator(first, flags.get());

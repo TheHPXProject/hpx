@@ -38,7 +38,8 @@ namespace hpx::parallel::detail {
         typename Proj>
     constexpr bool is_partitioned_datapar_compatible() noexcept
     {
-        if constexpr (!util::detail::iterator_datapar_compatible_v<Iter> ||
+        if constexpr (!util::detail::iterator_datapar_compatible_v<Iter,
+                          traits::policy_datapar_backend_t<ExPolicy>> ||
             !util::detail::iterator_datapar_loadable_v<Iter> ||
             !(std::same_as<Iter, Sent> || std::sized_sentinel_for<Sent, Iter>) )
         {
@@ -47,9 +48,9 @@ namespace hpx::parallel::detail {
         else
         {
             using value_type = std::iter_value_t<Iter>;
-            using vector_type = traits::vector_pack_type_t<value_type,
-                hpx::execution::policy_traits<
-                    std::decay_t<ExPolicy>>::num_lanes>;
+            using vector_type =
+                traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                    value_type>;
 
             return traits::vector_pack_size_v<vector_type> > 1 &&
                 is_partitioned_pack_predicate<Pred, Proj, vector_type>;
@@ -61,8 +62,9 @@ namespace hpx::parallel::detail {
         Iter first, std::size_t count, PredProjected&& pred_projected)
     {
         using value_type = std::iter_value_t<Iter>;
-        using vector_type = traits::vector_pack_type_t<value_type,
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
+        using vector_type =
+            traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                value_type>;
         constexpr std::size_t lanes = traits::vector_pack_size_v<vector_type>;
 
         bool saw_true = false;

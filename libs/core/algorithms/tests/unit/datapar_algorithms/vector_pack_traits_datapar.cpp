@@ -14,15 +14,22 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/tuple.hpp>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <iterator>
+#include <numeric>
+#include <type_traits>
+#include <utility>
 
 // the std::experimental::simd based backends (std, emulation, SVE) and the
 // C++26 std::simd backend; EVE maps the packs to its own types
-#if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD) ||                             \
-    defined(HPX_HAVE_DATAPAR_STD_SIMD)
+#if !defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
 using hpx::parallel::traits::is_scalar_vector_pack_v;
 using hpx::parallel::traits::is_vector_pack_v;
 using hpx::parallel::traits::vector_pack_type_t;
@@ -45,7 +52,140 @@ static_assert(is_pack<float, 16>);
 static_assert(is_pack<std::uint8_t, 32>);
 #endif
 
-#if defined(HPX_HAVE_DATAPAR_EVE)
+// The backend of a pack: the configured one, for its native and fixed size
+// packs and for the scalars (the packs of one lane), and what it can do.
+namespace backend_traits_test {
+
+    namespace traits = hpx::parallel::traits;
+    namespace backends = hpx::execution::datapar_backend;
+
+    using default_backend = traits::default_datapar_backend_t;
+
+    static_assert(std::is_same_v<
+        traits::vector_pack_backend_t<traits::vector_pack_type_t<float>>,
+        default_backend>);
+    static_assert(std::is_same_v<
+        traits::vector_pack_backend_t<traits::vector_pack_type_t<int, 4>>,
+        default_backend>);
+    static_assert(
+        std::is_same_v<traits::vector_pack_backend_t<int>, default_backend>);
+
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
+    static_assert(std::is_same_v<default_backend, backends::eve_t>);
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
+    static_assert(std::is_same_v<default_backend, backends::std_simd_t>);
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
+    static_assert(std::is_same_v<default_backend, backends::emulate_t>);
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
+    static_assert(std::is_same_v<default_backend, backends::sve_t>);
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
+    static_assert(std::is_same_v<default_backend, backends::rvv_t>);
+#else
+    static_assert(
+        std::is_same_v<default_backend, backends::std_experimental_simd_t>);
+#endif
+
+    // the capabilities of the configured backend (the gaps the algorithms
+    // used to test with the backend macros); only the traits of the
+    // backends of this build exist
+    using configured = traits::datapar_backend_traits<default_backend>;
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
+    static_assert(!configured::has_fast_pack_operations);
+#else
+    static_assert(configured::has_fast_pack_operations);
+#endif
+    static_assert(traits::datapar_fills_with_memset<default_backend>());
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
+    static_assert(!configured::has_fast_interleave);
+#else
+    static_assert(configured::has_fast_interleave);
+#endif
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
+    static_assert(!configured::has_bitonic_network);
+    static_assert(configured::stores_value_type<std::int64_t>);
+    // (long long is std::int64_t on some platforms, Windows for one)
+    static_assert(std::is_same_v<long long, std::int64_t> ||
+        !configured::stores_value_type<long long>);
+    static_assert(std::is_same_v<long long, std::int64_t> ||
+        !configured::loads_value_type<long long>);
+    static_assert(configured::has_packs_of<std::int64_t>);
+    static_assert(std::is_same_v<long long, std::int64_t> ||
+        !configured::has_packs_of<long long>);
+    static_assert(!configured::has_packs_of<char>);
+#else
+    static_assert(configured::has_packs_of<long long>);
+    static_assert(configured::has_packs_of<char>);
+    static_assert(configured::has_bitonic_network);
+#endif
+
+    // a backend from outside HPX describes itself with its own tag
+    struct outside_backend
+    {
+    };
+}    // namespace backend_traits_test
+
+template <>
+struct hpx::parallel::traits::datapar_backend_traits<
+    backend_traits_test::outside_backend>
+{
+    static constexpr bool has_fast_pack_operations = true;
+    static constexpr bool has_fast_interleave = false;
+    static constexpr bool has_bitonic_network = false;
+
+    template <typename T>
+    static constexpr bool has_packs_of = std::is_same_v<T, float>;
+
+    template <typename T>
+    static constexpr bool loads_value_type = std::is_same_v<T, float>;
+
+    template <typename T>
+    static constexpr bool stores_value_type = std::is_same_v<T, float>;
+};
+
+static_assert(!hpx::parallel::traits::datapar_backend_traits<
+    backend_traits_test::outside_backend>::has_bitonic_network);
+static_assert(!hpx::parallel::traits::datapar_backend_traits<
+    backend_traits_test::outside_backend>::loads_value_type<int>);
+
+///////////////////////////////////////////////////////////////////////////////
+// the pack type takes the backend, the configured one unless given
+template <typename T, std::size_t N, typename Abi>
+struct hpx::parallel::traits::backend_vector_pack_type<
+    backend_traits_test::outside_backend, T, N, Abi>
+{
+    using type = std::array<T, N == 0 ? 8 : N>;
+};
+
+namespace backend_pack_type_test {
+
+    namespace traits = hpx::parallel::traits;
+    using default_backend = traits::default_datapar_backend_t;
+    using backend_traits_test::outside_backend;
+
+    static_assert(std::is_same_v<traits::vector_pack_type_t<float>,
+        traits::vector_pack_type_t<float, 0, void, default_backend>>);
+    static_assert(std::is_same_v<traits::vector_pack_type_t<int, 4>,
+        traits::vector_pack_type_t<int, 4, void, default_backend>>);
+    static_assert(std::is_same_v<
+        traits::vector_pack_type_t<int, 1, void, default_backend>, int>);
+    static_assert(
+        std::is_same_v<traits::vector_pack_type_t<hpx::tuple<int, float>, 4>,
+            hpx::tuple<traits::vector_pack_type_t<int, 4>,
+                traits::vector_pack_type_t<float, 4>>>);
+
+    // a backend from outside HPX brings its own packs, for tuples as well
+    static_assert(traits::datapar_fills_with_memset<outside_backend>());
+    static_assert(std::is_same_v<
+        traits::vector_pack_type_t<float, 0, void, outside_backend>,
+        std::array<float, 8>>);
+    static_assert(
+        std::is_same_v<traits::vector_pack_type_t<hpx::tuple<int, float>, 4,
+                           void, outside_backend>,
+            hpx::tuple<std::array<int, 4>, std::array<float, 4>>>);
+}    // namespace backend_pack_type_test
+
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
 // EVE translates some element types (with jfalcou/eve#2543 plain char to
 // std::int8_t or std::uint8_t), and comparing packs of them gives a mask of
 // the translated type: choose and mask_assign take a mask of any element type
@@ -155,9 +295,86 @@ void test_mask_bits()
     }
 }
 
+// The libraries of the backends see the function objects of the standard
+// library for the operations known to do the same.
+namespace pack_reduction_test {
+
+    namespace detail = hpx::parallel::detail;
+
+    template <typename T, typename Reduce>
+    using reduction_t =
+        decltype(hpx::parallel::traits::detail::pack_reduction<T>(
+            std::declval<Reduce>()));
+
+    static_assert(
+        std::is_same_v<reduction_t<float, detail::plus>, std::plus<>>);
+    static_assert(
+        std::is_same_v<reduction_t<float, std::plus<float>>, std::plus<>>);
+    static_assert(std::is_same_v<reduction_t<float, std::plus<>>, std::plus<>>);
+    static_assert(std::is_same_v<reduction_t<int, detail::multiplies>,
+        std::multiplies<>>);
+    static_assert(
+        std::is_same_v<reduction_t<int, std::bit_or<int>>, std::bit_or<>>);
+
+    // converts the values first
+    static_assert(
+        std::is_same_v<reduction_t<float, std::plus<int>>, std::plus<int>>);
+
+    struct unknown
+    {
+        template <typename V>
+        V operator()(V const& a, V const& b) const
+        {
+            return V(a + b);
+        }
+    };
+    static_assert(std::is_same_v<reduction_t<float, unknown>, unknown>);
+}    // namespace pack_reduction_test
+
+template <typename T, std::size_t N, typename Reduce>
+void test_reduce(Reduce r)
+{
+    namespace traits = hpx::parallel::traits;
+    using V = traits::vector_pack_type_t<T, N>;
+    constexpr std::size_t lanes = traits::vector_pack_size_v<V>;
+
+    // (small values: floating point sums and products are exact)
+    T values[lanes];
+    std::generate(std::begin(values), std::end(values),
+        [i = 0]() mutable { return static_cast<T>(i++ % 7 == 3 ? 2 : 1); });
+    T const expected = std::accumulate(std::begin(values) + 1, std::end(values),
+        values[0], [&](T a, T b) { return static_cast<T>(r(a, b)); });
+
+    T const* first = values;
+    V const v = traits::vector_pack_load<V, T>::unaligned(first);
+    HPX_TEST_EQ(traits::reduce(r, v), expected);
+}
+
+template <typename T>
+void test_reduce_type()
+{
+    auto const test = [](auto r) {
+        test_reduce<T, 0>(r);
+        test_reduce<T, 4>(r);
+        test_reduce<T, 8>(r);
+    };
+    test(hpx::parallel::detail::plus{});
+    test(hpx::parallel::detail::multiplies{});
+    test(std::plus<>{});
+    test(std::plus<T>{});
+    test(std::multiplies<T>{});
+    test(pack_reduction_test::unknown{});
+    if constexpr (std::is_integral_v<T>)
+    {
+        test(std::bit_and<T>{});
+        test(std::bit_or<>{});
+        test(std::bit_xor<T>{});
+    }
+}
+
 int hpx_main()
 {
-#if defined(HPX_HAVE_DATAPAR_EVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     test_mask_element_type();
 #endif
     test_iota_type<std::int8_t>();
@@ -168,6 +385,13 @@ int hpx_main()
     test_iota_type<std::int64_t>();
     test_iota_type<float>();
     test_iota_type<double>();
+
+    test_reduce_type<std::int8_t>();
+    test_reduce_type<std::uint16_t>();
+    test_reduce_type<std::int32_t>();
+    test_reduce_type<std::int64_t>();
+    test_reduce_type<float>();
+    test_reduce_type<double>();
 
 #if defined(HPX_HAVE_DATAPAR)
     test_mask_bits<std::uint8_t>();

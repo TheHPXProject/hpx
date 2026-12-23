@@ -595,19 +595,15 @@ namespace hpx::components::process {
         std::vector<std::string> const& outer_env,
         std::optional<std::uint64_t> spawn_id)
     {
-        detail::connecting_locality_launch const launch =
-            detail::prepare_connecting_locality(
-                to_launch, outer_args, outer_env, spawn_id);
+        // The process is watched as for the asynchronous launch: one that
+        // ends before it has connected (e.g. as its startup fails) fails the
+        // launch, instead of leaving it waiting for an id nobody sends
+        child launched = launch_connecting_locality(
+            hpx::launch::async, to_launch, outer_args, outer_env, spawn_id);
 
-        // clang-format off
-        return process::execute(hpx::find_here(),
-            process::run_exe(launch.executable),
-            process::set_args(launch.args),
-            process::set_env(launch.env),
-            process::start_in_dir(launch.directory),
-            process::throw_on_error(),
-            process::wait_on_latch(launch.latch));
-        // clang-format on
+        // rethrows if the process ended before the locality has connected
+        launched.locality(hpx::launch::sync);
+        return launched;
     }
 
     // The same, without waiting for the new locality to connect
