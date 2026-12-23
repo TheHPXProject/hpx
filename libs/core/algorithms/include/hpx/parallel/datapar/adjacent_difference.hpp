@@ -201,10 +201,9 @@ namespace hpx::parallel::detail {
         sizeof(std::iter_value_t<InIter>) < sizeof(int) &&
         !std::is_same_v<std::iter_value_t<InIter>, std::iter_value_t<OutIter>>;
 
-    // Whether the destination of adjacent_difference overlaps the source
-    // [first, last), which adjacent_difference allows for dest == first. The
-    // kernel would then read elements it has already overwritten, the
-    // element-wise loop keeps the element it reads instead.
+    // Whether the destination overlaps [first, last) or overlap cannot be
+    // determined. The SIMD kernel could read an element it already overwrote
+    // when dest == first; the scalar loop saves it before writing.
     template <typename InIter, typename OutIter>
     bool datapar_adjacent_difference_overlaps(
         InIter first, InIter last, OutIter dest)
@@ -232,21 +231,9 @@ namespace hpx::parallel::detail {
             std::less<> const less;
             return less(dest_begin, src_end) && less(src_begin, dest_end);
         }
-        else if constexpr (std::is_lvalue_reference_v<
-                               std::iter_reference_t<InIter>> &&
-            std::is_lvalue_reference_v<std::iter_reference_t<OutIter>> &&
-            std::is_same_v<std::remove_cvref_t<std::iter_reference_t<InIter>>,
-                std::iter_value_t<InIter>> &&
-            std::is_same_v<std::remove_cvref_t<std::iter_reference_t<OutIter>>,
-                std::iter_value_t<OutIter>>)
-        {
-            // Comparing iterators from different containers is not valid.
-            return static_cast<void const volatile*>(std::addressof(*first)) ==
-                static_cast<void const volatile*>(std::addressof(*dest));
-        }
         else
         {
-            // Without element addresses we cannot rule out an in-place call.
+            // Noncontiguous zipped ranges run element by element anyway.
             return true;
         }
     }
