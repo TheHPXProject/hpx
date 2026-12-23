@@ -13,6 +13,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/archive_header.hpp>
 #include <hpx/serialization/detail/container_holder.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
@@ -156,37 +157,22 @@ namespace hpx::serialization {
                 flags_ = flags_ | archive_flags::archive_is_preprocessing;
             }
 
-            // endianness needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool const endianness = endian_big();
-            save_binary(
-                detail::fundamental_types::none, &endianness, sizeof(bool));
+            // the version of the archive format, the byte order, the flags (to
+            // make sure both ends have the same assumptions about the archive
+            // format), the zero-copy limit and whether a filter follows, in one
+            // block
+            detail::archive_header header;
+            header.endian_big = endian_big();
+            header.has_filter = filter != nullptr;
+            header.flags = flags_;
+            header.zero_copy_serialization_threshold =
+                zero_copy_serialization_threshold;
 
-            // type checking needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool const type_checking = enable_type_checking();
-            save_binary(
-                detail::fundamental_types::none, &type_checking, sizeof(bool));
+            std::byte data[detail::archive_header::size];
+            header.write(data);
+            save_binary(detail::fundamental_types::none, data, sizeof(data));
 
-            // send flags to the other end to make sure both ends have the same
-            // assumptions about the archive format
-            save(flags_);
-
-            // send the zero-copy limit
-            bool const has_zero_copy_serialization_threshold =
-                zero_copy_serialization_threshold != 0;
-            save(has_zero_copy_serialization_threshold);
-
-            if (has_zero_copy_serialization_threshold)
-            {
-                save(static_cast<std::uint64_t>(
-                    zero_copy_serialization_threshold));
-            }
-
-            bool const has_filter = filter != nullptr;
-            save(has_filter);
-
-            if (has_filter && enable_compression())
+            if (header.has_filter && enable_compression())
             {
                 *this << detail::raw_ptr(filter);
                 buffer_->set_filter(filter);

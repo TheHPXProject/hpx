@@ -14,6 +14,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/archive_header.hpp>
 #include <hpx/serialization/detail/container_holder.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
@@ -59,20 +60,29 @@ namespace hpx::serialization {
             buffer_.emplace<input_container<Container>>(
                 buffer, chunks, inbound_data_size);
 
-            // endianness needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool endianness = false;
-            load_binary(
-                detail::fundamental_types::none, &endianness, sizeof(bool));
-            if (endianness)
+            // the version of the archive format, the byte order, the flags of
+            // the other end (to make sure both ends have the same assumptions
+            // about the archive format), its zero-copy limit and whether a
+            // filter follows, in one block
+            std::byte data[detail::archive_header::size];
+            load_binary(detail::fundamental_types::none, data, sizeof(data));
+            detail::archive_header header;
+            header.read(data);
+
+            if (header.version != detail::archive_header::current_version)
             {
-                flags_ = static_cast<std::uint32_t>(
-                    hpx::serialization::archive_flags::endian_big);
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "hpx::serialization::input_archive::input_archive",
+                    "unsupported version of the archive format: {} (this "
+                    "build reads version {})",
+                    static_cast<unsigned>(header.version),
+                    static_cast<unsigned>(
+                        detail::archive_header::current_version));
             }
 
 #if !defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
-            if ((endianness && (endian::native == endian::little)) ||
-                (!endianness && (endian::native == endian::big)))
+            if ((header.endian_big && (endian::native == endian::little)) ||
+                (!header.endian_big && (endian::native == endian::big)))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_request,
                     "hpx::serialization::input_archive::input_archive",
@@ -82,41 +92,12 @@ namespace hpx::serialization {
             }
 #endif
 
-            // type checking needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool type_checking = false;
-            load_binary(
-                detail::fundamental_types::none, &type_checking, sizeof(bool));
-            if (type_checking)
-            {
-                flags_ = flags_ |
-                    hpx::serialization::archive_flags::enable_type_checking;
-            }
-
-            // Load flags sent by the other end to make sure both ends have
-            // the same assumptions about the archive format. It is safe to
-            // overwrite the flags_ now.
-            std::uint32_t flags = 0;
-            load(flags);
-            flags_ = flags;
-
-            // load the zero-copy limit used by the other end
-            std::uint64_t zero_copy_serialization_threshold = 0;
-            bool has_zero_copy_serialization_threshold = false;
-            load(has_zero_copy_serialization_threshold);
-
-            if (has_zero_copy_serialization_threshold)
-            {
-                load(zero_copy_serialization_threshold);
-            }
-
+            flags_ = header.flags;
             buffer_->set_zero_copy_serialization_threshold(
-                detail::clamp_to_size(zero_copy_serialization_threshold));
+                detail::clamp_to_size(
+                    header.zero_copy_serialization_threshold));
 
-            bool has_filter = false;
-            load(has_filter);
-
-            if (has_filter && enable_compression())
+            if (header.has_filter && enable_compression())
             {
                 serialization::binary_filter* filter = nullptr;
                 *this >> detail::raw_ptr(filter);

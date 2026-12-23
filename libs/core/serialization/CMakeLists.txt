@@ -107,6 +107,7 @@ set(serialization_headers
     hpx/serialization/detail/allow_device_receive.hpp
     hpx/serialization/detail/device_chunk_transport.hpp
     hpx/serialization/detail/allow_zero_copy_receive.hpp
+    hpx/serialization/detail/archive_header.hpp
     hpx/serialization/detail/buffer_window.hpp
     hpx/serialization/detail/constructor_selector.hpp
     hpx/serialization/detail/container_holder.hpp
