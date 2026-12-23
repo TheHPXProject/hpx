@@ -39,6 +39,13 @@ namespace hpx::serialization {
         [[nodiscard]] virtual std::size_t
         get_zero_copy_serialization_threshold() const noexcept = 0;
         virtual void flush() = 0;
+
+        // Whether the window still refers to the memory of the container (for
+        // the assertions of the archive)
+        [[nodiscard]] virtual bool window_fits_container() const noexcept
+        {
+            return true;
+        }
     };
 
     HPX_CXX_CORE_EXPORT struct erased_input_container

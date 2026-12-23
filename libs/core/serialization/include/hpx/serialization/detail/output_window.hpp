@@ -76,6 +76,14 @@ namespace hpx::serialization::detail {
             count_ = nullptr;
         }
 
+        // Whether the window still fits a container whose memory is data, up
+        // to (excluding) the position limit: true if it doesn't write directly
+        [[nodiscard]] bool fits(
+            char const* data, std::size_t const limit) const noexcept
+        {
+            return limit_ == 0 || (data_ == data && limit_ == limit);
+        }
+
         // the position the next value is saved at
         std::size_t current_ = 0;
 

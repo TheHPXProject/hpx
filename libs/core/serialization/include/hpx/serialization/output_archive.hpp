@@ -172,6 +172,12 @@ namespace hpx::serialization {
     public:
         using base_type = basic_archive<output_archive>;
 
+        /// Creates an archive that writes into \a buffer. The archive may
+        /// write directly into the memory of the buffer, which it looks up
+        /// only when it changes the buffer itself: as long as values are
+        /// written into the archive, the buffer must not be changed other
+        /// than through the archive (no resize, reserve or assignment, which
+        /// may move its memory or change its size).
         template <typename Container>
         explicit output_archive(Container& buffer,
             std::uint32_t const flags = 0U,
@@ -450,6 +456,7 @@ namespace hpx::serialization {
                 t = detail::fundamental_types::none;
             }
 
+            HPX_ASSERT(buffer_->window_fits_container());
             std::size_t saved = buffer_->window_.try_save(t, address, count);
             if (saved == 0)
             {

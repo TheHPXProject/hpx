@@ -349,6 +349,23 @@ namespace hpx::serialization {
                 chunker_.get_chunk_size() == 0;
         }
 
+        // The window caches where the memory of the container is and how
+        // large it is, so the container must not be changed other than
+        // through the archive while values are written into the archive (see
+        // the constructor of output_archive).
+        [[nodiscard]] bool window_fits_container() const noexcept override
+        {
+            if constexpr (requires { access_traits::direct_write_data(cont_); })
+            {
+                return window_.fits(access_traits::direct_write_data(cont_),
+                    access_traits::size(cont_));
+            }
+            else
+            {
+                return true;
+            }
+        }
+
         // The archive writes directly into the memory of the container (if
         // its access traits give it), or adds the bytes to the count of a
         // container of the preprocessing step, while the current chunk is
