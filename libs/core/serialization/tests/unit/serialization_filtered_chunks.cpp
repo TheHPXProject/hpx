@@ -77,15 +77,50 @@ struct identity_filter : hpx::serialization::binary_filter
         needs_room_ = value;
     }
 
+    // how many bytes went through the filter so far
+    [[nodiscard]] std::size_t saved() const noexcept
+    {
+        return buffer_.size();
+    }
+
 private:
     std::vector<char> buffer_;
     std::size_t current_ = 0;
     bool needs_room_ = false;
 };
 
+// After reset() the data still goes through the filter: the container must
+// not take values directly (its window stays closed while a filter is set).
+void reset_keeps_the_filter()
+{
+    using hpx::serialization::archive_flags;
+
+    std::vector<char> buffer;
+    identity_filter filter;
+
+    std::uint32_t const flags = static_cast<std::uint32_t>(
+        std::endian::native == std::endian::big ?
+            archive_flags::endian_big | archive_flags::enable_compression :
+            archive_flags::endian_little | archive_flags::enable_compression);
+
+    hpx::serialization::output_archive oarchive(
+        buffer, flags, nullptr, &filter);
+
+    std::uint64_t const value = 42;
+    oarchive << value;
+    std::size_t const before_reset = filter.saved();
+    HPX_TEST_LTE(sizeof(value), before_reset);
+
+    oarchive.reset();
+    oarchive << value;
+    HPX_TEST_LTE(before_reset + sizeof(value), filter.saved());
+}
+
 int main()
 {
     using hpx::serialization::archive_flags;
+
+    reset_keeps_the_filter();
 
     // larger than the zero-copy threshold given to the archive below
     std::vector<std::uint64_t> data(4096);

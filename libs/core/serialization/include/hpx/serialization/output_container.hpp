@@ -464,6 +464,18 @@ namespace hpx::serialization {
             this->window_.close();
         }
 
+        void reset() override
+        {
+            // the base class opens the window on the emptied container again;
+            // with a filter set, all data has to go through the filter, as
+            // after set_filter
+            this->base_type::reset();
+            if (filter_ != nullptr)
+            {
+                this->window_.close();
+            }
+        }
+
         std::size_t save_binary(detail::fundamental_types t,
             void const* address, std::size_t count) override
         {
