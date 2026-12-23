@@ -708,12 +708,16 @@ class State:
             level = gdb.selected_frame().level()
         except gdb.error:
             level = None
-        return self.unwinder.os_thread, self.unwinder.values, level
+        # (the unwind level belongs to the OS thread shown, it is saved with
+        # it)
+        return (self.unwinder.os_thread, self.unwinder.values,
+                self.unwinder.level, level)
 
     def reinstate(self, saved):
         """shows again what saved() saw, and selects the frame of the same
         level (invalidating the frames selects frame #0) if it's there"""
-        self.unwinder.os_thread, self.unwinder.values, level = saved
+        (self.unwinder.os_thread, self.unwinder.values, self.unwinder.level,
+         level) = saved
         gdb.invalidate_cached_frames()
         if not level:
             return
@@ -732,6 +736,7 @@ class State:
             return
         self.unwinder.values = None
         self.unwinder.os_thread = None
+        self.unwinder.level = 0
         gdb.invalidate_cached_frames()
 
 
@@ -901,21 +906,24 @@ the program does that too)."""
             return
         # everything that can fail before the overlay is shown, or inside
         # the rollback block
+        # (read before the overlay is shown: a failure leaves the view as it
+        # was)
+        description = thread.description()
         os_thread = gdb.selected_thread().num
         saved = state.saved()
         try:
             state.load(thread)
             state.confirm(thread)
             top = state.top_level()
-            frame = gdb.execute("frame %d" % top, to_string=True)
+            # (hex, so that 'set input-radix' doesn't change it)
+            frame = gdb.execute("frame 0x%x" % top, to_string=True)
         except BaseException:
             state.reinstate(saved)
             raise
         gdb.write("HPX thread 0x%x (%s) in OS thread %d from frame #%d on "
                   "(the frames before it are the OS thread's own), 'hpx "
                   "thread restore' to go back\n%s" % (
-                      thread.addr, thread.description(), os_thread, top,
-                      frame))
+                      thread.addr, description, os_thread, top, frame))
 
 
 class HpxThreadRestore(gdb.Command):
