@@ -1,0 +1,250 @@
+# Copyright (c) 2026 The STE||AR-Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//bazel:codegen.bzl", "hpx_generated_files")
+load(
+    "//bazel:core_modules.bzl",
+    "CORE_MODULES",
+    "CORE_MODULE_INCLUDES",
+    "INCLUDE_LOCAL_GENERATED_HEADERS",
+)
+
+package(default_visibility = ["//visibility:public"])
+
+licenses(["notice"])  # BSL-1.0
+
+# ==============================================================================
+# Configuration Flags
+# ==============================================================================
+
+# Consumers pass --@hpx//:std_module=<target> to compile HPX.Core with
+# `import std;` (requires C++23+).
+label_flag(
+    name = "std_module",
+    build_setting_default = ":empty_std_module",
+)
+
+config_setting(
+    name = "config_std_module_empty",
+    flag_values = {":std_module": ":empty_std_module"},
+)
+
+cc_library(
+    name = "empty_std_module",
+)
+
+# Overridable hwloc dependency (defaults to the hermetic source-built @hwloc).
+label_flag(
+    name = "hwloc",
+    build_setting_default = "@hwloc",
+)
+
+# ==============================================================================
+# Shared Sources, Headers, and Defines
+# ==============================================================================
+
+_DEFAULT_DEFINES = [
+    "HPX_ALLOCATOR_SUPPORT_HAVE_CACHING",
+    "HPX_DEFAULT_COMPONENT_PATH_SUFFIXES=\"/lib/hpx:/bin/hpx\"",
+    "HPX_HAVE_CONTRACTS_MODE_IGNORE=1",
+    "HPX_HAVE_CONTRACTS_MODE_OBSERVE=2",
+    "HPX_HAVE_CONTRACTS_MODE_ENFORCE=3",
+    "HPX_HAVE_CONTRACTS_MODE_QUICK_ENFORCE=4",
+    "HPX_HAVE_CONTRACTS_MODE=HPX_HAVE_CONTRACTS_MODE_IGNORE",
+    "HPX_HAVE_CXX20_ATOMIC_REF",
+    "HPX_HAVE_CXX20_COROUTINES",
+    "HPX_HAVE_CXX20_STD_BIT_CAST",
+    "HPX_HAVE_CXX20_STD_DISABLE_SIZED_RANGE",
+    "HPX_HAVE_CXX20_STD_EXECUTION_POLICES",
+    "HPX_HAVE_CXX20_STD_IDENTITY",
+    "HPX_HAVE_CXX20_STD_RANGES_ITER_SWAP",
+    "HPX_HAVE_CXX20_STD_SOURCE_LOCATION",
+    "HPX_HAVE_CXX20_STD_SPAN",
+    "HPX_HAVE_CXX_ATOMIC_BUILTINS",
+    "HPX_HAVE_IO_POOL",
+    "HPX_HAVE_MAX_CPU_COUNT=256",
+    "HPX_HAVE_MAX_NUMA_DOMAIN_COUNT=8",
+    "HPX_HAVE_SPINLOCK_POOL_NUM=128",
+    "HPX_HAVE_STACKTRACES",
+    "HPX_HAVE_STACKTRACES_DEMANGLE_SYMBOLS",
+    "HPX_HAVE_STDEXEC",
+    "HPX_HAVE_TIMER_POOL",
+    "HPX_HAVE_THREAD_DESCRIPTION",
+    "HPX_HAVE_THREAD_PARENT_REFERENCE",
+    "HPX_HAVE_THREAD_PHASE_INFORMATION",
+    "HPX_HAVE_THREAD_STEALING_COUNTS",
+    "HPX_HAVE_THREAD_CUMULATIVE_COUNTS",
+    "HPX_HAVE_THREAD_IDLE_RATES",
+    "HPX_HAVE_THREAD_LOCAL_STORAGE",
+    "HPX_HAVE_SCHEDULER_LOCAL_STORAGE",
+    "HPX_HAVE_STATIC_LINKING",
+    "HPX_HAVE_STD_ATOMIC_WAIT",
+    "HPX_HAVE_UNISTD_H",
+    "HPX_ZERO_COPY_SERIALIZATION_THRESHOLD=8192",
+]
+
+_BOOST_DEPS = [
+    "@boost.accumulators",
+    "@boost.bind",
+    "@boost.chrono",
+    "@boost.config",
+    "@boost.context",
+    "@boost.core",
+    "@boost.exception",
+    "@boost.functional",
+    "@boost.fusion",
+    "@boost.icl",
+    "@boost.optional",
+    "@boost.parameter",
+    "@boost.phoenix",
+    "@boost.preprocessor",
+    "@boost.spirit",
+    "@boost.thread",
+    "@boost.variant",
+]
+
+_INCLUDE_LOCAL_TPLS = [
+    "libs/core/include_local/include/" + h + ".in"
+    for h in INCLUDE_LOCAL_GENERATED_HEADERS
+]
+
+_CORE_HDRS = (
+    glob(
+        ["libs/core/" + m + "/include/**/*.hpp" for m in CORE_MODULES],
+        allow_empty = True,
+    ) +
+    glob(
+        ["libs/core/" + m + "/include/**/*.h" for m in CORE_MODULES],
+        allow_empty = True,
+    ) +
+    glob(
+        ["libs/core/" + m + "/include/**/*.ipp" for m in CORE_MODULES],
+        allow_empty = True,
+    )
+)
+
+_CORE_SRCS = (
+    glob(
+        ["libs/core/" + m + "/src/**/*.cpp" for m in CORE_MODULES],
+        allow_empty = True,
+        exclude = [
+            "libs/core/**/tests/**",
+            "libs/core/**/examples/**",
+            "libs/core/iostream/src/bzip2.cpp",
+            "libs/core/iostream/src/zlib.cpp",
+        ],
+    ) +
+    glob(["libs/core/coroutines/src/*.ipp"])
+)
+
+# ==============================================================================
+# Generated Config Headers, Umbrella Headers, and Module Interface
+# ==============================================================================
+
+hpx_generated_files(
+    name = "hpx_core_gen",
+    defines = _DEFAULT_DEFINES,
+    include_local_tpls = _INCLUDE_LOCAL_TPLS,
+    module_hdrs = _CORE_HDRS,
+    modules = CORE_MODULES,
+    out_dir = "gen_headers",
+    version = module_version(),
+    with_cxx_modules = False,
+)
+
+hpx_generated_files(
+    name = "hpx_core_module_gen",
+    defines = _DEFAULT_DEFINES,
+    include_local_tpls = _INCLUDE_LOCAL_TPLS,
+    module_hdrs = _CORE_HDRS,
+    modules = CORE_MODULES,
+    out_dir = "gen_module",
+    version = module_version(),
+    with_cxx_modules = True,
+)
+
+filegroup(
+    name = "hpx_core_cppm",
+    srcs = [":hpx_core_module_gen"],
+    output_group = "cppm",
+    tags = ["manual"],
+)
+
+# ==============================================================================
+# Core Library Targets
+# ==============================================================================
+
+cc_library(
+    name = "hpx_core_headers",
+    hdrs = _CORE_HDRS + [":hpx_core_gen"],
+    defines = select({
+        "@rules_cc//cc/compiler:gcc": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "@rules_cc//cc/compiler:clang": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "//conditions:default": [],
+    }),
+    includes = CORE_MODULE_INCLUDES + ["gen_headers"],
+    deps = _BOOST_DEPS + [
+        ":hwloc",
+        "@asio",
+        "@stdexec",
+    ],
+)
+
+cc_library(
+    name = "hpx_core",
+    srcs = _CORE_SRCS,
+    hdrs = _CORE_HDRS + [":hpx_core_gen"],
+    defines = select({
+        "@rules_cc//cc/compiler:gcc": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "@rules_cc//cc/compiler:clang": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "//conditions:default": [],
+    }),
+    includes = CORE_MODULE_INCLUDES + ["gen_headers"],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "@platforms//os:android": [],
+        "@platforms//os:linux": [
+            "-lpthread",
+            "-lrt",
+            "-ldl",
+            "-latomic",
+        ],
+        "//conditions:default": ["-lpthread"],
+    }),
+    local_defines = [
+        "HPX_CORE_EXPORTS",
+    ],
+    deps = _BOOST_DEPS + [
+        ":hwloc",
+        "@asio",
+        "@stdexec",
+    ],
+)
+
+# ==============================================================================
+# C++20 Module Target (HPX.Core)
+# ==============================================================================
+
+cc_library(
+    name = "hpx_core_module",
+    hdrs = [":hpx_core_module_gen"],
+    defines = ["HPX_HAVE_CXX_MODULES"] + select({
+        ":config_std_module_empty": [],
+        "//conditions:default": ["HPX_HAVE_CXX_MODULE_STD"],
+    }),
+    features = [
+        "cpp_modules",
+    ],
+    includes = ["gen_module"],
+    module_interfaces = [":hpx_core_cppm"],
+    # Prevent users without --experimental_cpp_modules from accidentally building this.
+    tags = ["manual"],
+    deps = [":hpx_core"] + select({
+        ":config_std_module_empty": [],
+        "//conditions:default": [":std_module"],
+    }),
+)

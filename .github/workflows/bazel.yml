@@ -1,0 +1,92 @@
+# Copyright (c) 2026 The STE||AR Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: Bazel
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - 'release**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-bazel-sync:
+    name: Check Bazel Metadata Sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check bazel/core_modules.bzl and bazel/standard_headers.bzl
+        run: ./tools/sync_bazel.py --check
+
+  header-test:
+    name: Bazel Header Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Bazelisk
+        run: |
+          curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 \
+            -o /usr/local/bin/bazel
+          chmod +x /usr/local/bin/bazel
+          bazel --version
+
+      - name: Cache Bazel repository and disk cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: bazel-header-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', 'bazel/third_party/hwloc.bzl') }}
+          restore-keys: |
+            bazel-header-${{ runner.os }}-
+
+      - name: Build and test hpx_core (headers)
+        run: |
+          bazel test \
+            --disk_cache=~/.cache/bazel-disk \
+            --repository_cache=~/.cache/bazel-repo \
+            --test_output=errors \
+            //tests/bazel:header_local_runtime_test
+
+  module-test:
+    name: Bazel C++20 Module Build & Test (Clang)
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:24
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Bazelisk
+        run: |
+          curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 \
+            -o /usr/local/bin/bazel
+          chmod +x /usr/local/bin/bazel
+          bazel --version
+
+      - name: Build and test hpx_core_module (HPX.Core)
+        env:
+          CC: clang
+        run: |
+          bazel test \
+            --config=cxx_modules \
+            --test_output=errors \
+            //tests/bazel:module_local_runtime_test

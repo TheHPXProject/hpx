@@ -1,0 +1,23 @@
+# Copyright (c) 2026 The STE||AR-Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# HPX's own targets build as C++20 by default. A project that depends on HPX
+# does not read this file and keeps its own standard.
+common --enable_platform_specific_config
+build:linux --cxxopt=-std=c++20
+build:macos --cxxopt=-std=c++20
+build:freebsd --cxxopt=-std=c++20
+build:windows --cxxopt=/std:c++20
+
+# C++20 module build configuration
+build:cxx_modules --experimental_cpp_modules
+# layering_check relies on Clang header modules, which conflict with C++20 modules
+build:cxx_modules --features=-layering_check
+build:cxx_modules --features=cpp_modules
+
+# C++23 build (required when using import std; via --@hpx//:std_module=...)
+build:cxx23 --cxxopt=-std=c++23
+build:cxx23 --host_cxxopt=-std=c++23
