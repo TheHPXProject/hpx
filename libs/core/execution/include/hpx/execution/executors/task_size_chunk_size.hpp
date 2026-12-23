@@ -323,9 +323,11 @@ namespace hpx::execution::experimental {
             }
 
             auto const [min_chunk_time, chunks_per_core] = get_values(exec);
-            std::size_t const num_chunks =
-                chunks_per_core * (std::max) (cores, std::size_t(1));
-            std::size_t const balanced = (count + num_chunks - 1) / num_chunks;
+            // Rounding up twice avoids forming cores * chunks_per_core
+            // or adding a divisor to count.
+            std::size_t const per_core = count / cores + (count % cores != 0);
+            std::size_t const balanced =
+                per_core / chunks_per_core + (per_core % chunks_per_core != 0);
 
             // iterations that run for at least min_chunk_time, rounding up
             // (without adding to the times, which can be the largest number

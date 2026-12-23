@@ -810,8 +810,23 @@ int hpx_main_registered()
     return hpx::local::finalize();
 }
 
+void check_balanced_chunk_size_overflow()
+{
+    std::size_t const max = (std::numeric_limits<std::size_t>::max)();
+    hpx::execution::sequenced_executor exec;
+
+    ex::task_size_chunk_size const one_chunk_per_core(0ns, 1);
+    HPX_TEST_EQ(
+        one_chunk_per_core.get_chunk_size(exec, 1ns, 2, max), max / 2 + 1);
+
+    ex::task_size_chunk_size const many_chunks_per_core(0ns, max / 2 + 1);
+    HPX_TEST_EQ(many_chunks_per_core.get_chunk_size(exec, 1ns, 2, 2), 1u);
+}
+
 int main(int argc, char* argv[])
 {
+    check_balanced_chunk_size_overflow();
+
     // before the runtime starts, as from a static initializer of a module
     HPX_TEST(ex::detail::register_executor_kind_defaults(
         {"test_device", 4us, 0ns, 2800ns, 900ns, true}));
