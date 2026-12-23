@@ -810,6 +810,20 @@ int hpx_main_registered()
     return hpx::local::finalize();
 }
 
+struct two_worker_executor
+{
+    ex::chunking_costs query(ex::get_chunking_costs_t) const noexcept
+    {
+        return {};
+    }
+
+    std::size_t query(ex::processing_units_count_t, ex::null_parameters_t,
+        hpx::chrono::steady_duration const&, std::size_t) const noexcept
+    {
+        return 2;
+    }
+};
+
 void check_balanced_chunk_size_overflow()
 {
     std::size_t const max = (std::numeric_limits<std::size_t>::max)();
@@ -821,6 +835,14 @@ void check_balanced_chunk_size_overflow()
 
     ex::task_size_chunk_size const many_chunks_per_core(0ns, max / 2 + 1);
     HPX_TEST_EQ(many_chunks_per_core.get_chunk_size(exec, 1ns, 2, 2), 1u);
+
+    two_worker_executor two_workers;
+    ex::task_size_chunk_size const max_chunks_per_core(0ns, max);
+    auto const workers =
+        max_chunks_per_core.processing_units_count(two_workers, 1us, 16);
+    HPX_TEST_EQ(workers, 2u);
+    HPX_TEST_EQ(
+        max_chunks_per_core.get_chunk_size(two_workers, 1us, workers, 16), 1u);
 }
 
 int main(int argc, char* argv[])

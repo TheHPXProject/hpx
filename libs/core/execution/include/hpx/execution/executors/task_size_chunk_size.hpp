@@ -194,10 +194,12 @@ namespace hpx::execution::experimental {
             auto const chunked_cores = [&]() {
                 auto const [min_chunk_time, chunks_per_core] =
                     get_values(costs.min_chunk_time);
+                auto const chunk_factor = static_cast<ps_rep>(
+                    (std::min<std::uintmax_t>) (chunks_per_core,
+                        (std::numeric_limits<ps_rep>::max)()));
                 std::size_t const iterations_per_core =
                     scaled_quotient(to_picoseconds(min_chunk_time).count(),
-                        static_cast<ps_rep>(chunks_per_core),
-                        per_iteration.count());
+                        chunk_factor, per_iteration.count());
                 std::size_t const cores = iterations_per_core == 0 ?
                     count :
                     count / iterations_per_core;
