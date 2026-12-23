@@ -193,8 +193,9 @@ namespace hpx::lcos {
         {
             if constexpr (std::forward_iterator<Iterator>)
             {
-                if (std::find_if(begin, end, [this](std::size_t image) {
-                        return image == image_id_;
+                if (std::find_if(begin, end, [this](auto&& image) {
+                        return static_cast<std::size_t>(HPX_FORWARD(
+                                   decltype(image), image)) == image_id_;
                     }) == end)
                 {
                     return;
@@ -275,8 +276,9 @@ namespace hpx::lcos {
         {
             if constexpr (std::forward_iterator<Iterator>)
             {
-                if (std::find_if(begin, end, [this](std::size_t image) {
-                        return image == image_id_;
+                if (std::find_if(begin, end, [this](auto&& image) {
+                        return static_cast<std::size_t>(HPX_FORWARD(
+                                   decltype(image), image)) == image_id_;
                     }) == end)
                 {
                     return hpx::make_ready_future();
