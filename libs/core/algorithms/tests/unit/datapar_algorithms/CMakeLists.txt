@@ -72,6 +72,8 @@ if(HPX_WITH_DATAPAR)
       reduce_kernel_datapar
       remove_datapar
       remove_if_datapar
+      remove_if_datapar_float
+      remove_if_datapar_int
       replace_copy_if_datapar
       replace_copy_datapar
       replace_datapar
