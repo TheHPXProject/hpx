@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -37,7 +38,7 @@ namespace hpx::parcelset {
 
         parcelset::parcel create_parcel()
         {
-            return parcelset::parcel(new detail::parcel());
+            return parcelset::parcel(std::make_shared<detail::parcel>());
         }
 
         locality create_locality(std::string const& name)

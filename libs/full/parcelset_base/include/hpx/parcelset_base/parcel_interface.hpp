@@ -150,6 +150,10 @@ namespace hpx::parcelset {
         parcel();
         explicit parcel(detail::parcel_base* p);
 
+        // Takes a parcel created with std::make_shared: the parcel and the
+        // count of its owners in one allocation.
+        explicit parcel(std::shared_ptr<detail::parcel_base> p) noexcept;
+
         parcel(parcel const&);
         parcel(parcel&&) noexcept;
         parcel& operator=(parcel const&);

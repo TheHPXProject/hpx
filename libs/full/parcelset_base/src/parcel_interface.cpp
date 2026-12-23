@@ -41,6 +41,11 @@ namespace hpx::parcelset {
     {
     }
 
+    parcel::parcel(std::shared_ptr<detail::parcel_base> p) noexcept
+      : data_(HPX_MOVE(p))
+    {
+    }
+
     parcel::~parcel() = default;
 
     parcel::parcel(parcel const&) = default;

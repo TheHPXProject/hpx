@@ -74,13 +74,11 @@ namespace hpx::parcelset::detail {
         parcel();
         ~parcel() override;
 
-    private:
+        // public for std::make_shared; parcels are created through
+        // create_parcel
         parcel(naming::gid_type&& dest, naming::address&& addr,
             std::unique_ptr<actions::base_action> act);
 
-        friend struct create_parcel;
-
-    public:
         void reset() override;
 
         char const* get_action_name() const override;
