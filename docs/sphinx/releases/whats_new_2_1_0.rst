@@ -70,9 +70,9 @@ Breaking changes
   storage refers to that storage, like any other client. Before, it created a
   new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
   several storages, ``hpx::local_new``, ``hpx::util::restore_checkpoint``).
-  Created from the id of a locality, it still creates a new storage there, but
-  this is deprecated: use ``hpx::new_<hpx::components::component_storage>``
-  instead.
+  Created from the id of a locality, it throws ``hpx::exception`` with
+  ``hpx::error::bad_parameter`` and creates nothing: create a storage with
+  ``hpx::new_<hpx::components::component_storage>(locality)`` instead.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
