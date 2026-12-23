@@ -244,8 +244,8 @@ namespace hpx::components {
             // The same serialization a migration to a storage uses: it waits
             // for the futures the object holds, and the data takes over
             // the credits of the ids it holds.
-            server::detail::serialized_component s =
-                server::detail::serialize_component(ptr);
+            components::serialized_component s =
+                components::detail::serialize_component(ptr);
 
             // A new id from this locality's range, with the initial credits
             // and marked like the id of any migratable object (see

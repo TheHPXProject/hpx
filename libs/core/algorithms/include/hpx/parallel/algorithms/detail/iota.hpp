@@ -59,6 +59,27 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
 
+    // The chunk function of hpx::iota: fills a part with consecutive values,
+    // starting at the value plus the index of the part's first element. A
+    // named type, so that executors can recognize the chunks.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+        typename T>
+    struct iota_iteration
+    {
+        using execution_policy_type = ExPolicy;
+
+        T value_;
+
+        auto operator()(FwdIter part_begin, std::size_t part_size,
+            std::size_t global_index) const
+        {
+            T cur_value = static_cast<T>(value_ +
+                static_cast<std::iter_difference_t<FwdIter>>(global_index));
+            return util::const_loop_n<ExPolicy>(part_begin, part_size,
+                [&cur_value](FwdIter it) { *it = cur_value++; });
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename Iter>
     struct iota : public algorithm<iota<Iter>, Iter>
     {
@@ -100,15 +121,8 @@ namespace hpx::parallel::detail {
             {
                 auto dist = hpx::parallel::detail::distance(first, last);
 
-                auto f = [value](FwdIter part_begin, std::size_t part_size,
-                             std::size_t global_index) {
-                    T cur_value = static_cast<T>(value +
-                        static_cast<std::iter_difference_t<FwdIter>>(
-                            global_index));
-                    return util::const_loop_n<std::decay_t<Expolicy>>(
-                        part_begin, part_size,
-                        [&cur_value](FwdIter it) { *it = cur_value++; });
-                };
+                auto f =
+                    iota_iteration<std::decay_t<Expolicy>, FwdIter, T>{value};
 
                 // an iteration assigns an element and increments the value:
                 // the run time of writing the element if both are builtin, not

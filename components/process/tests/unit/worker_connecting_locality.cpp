@@ -5,13 +5,17 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Helper for the launch_connecting_locality unit test. This executable connects
-// to the running test as a new locality and disconnects gracefully.
+// to the running test as a new locality and disconnects gracefully. With
+// HPX_TEST_EXIT_BEFORE_CONNECTING set, it exits right away instead, as a
+// locality whose startup fails would.
 
 #include <hpx/config.hpp>
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
+
+#include <cstdlib>
 
 int hpx_main()
 {
@@ -21,6 +25,12 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
+    // never connects (see the launch_connecting_locality test)
+    if (std::getenv("HPX_TEST_EXIT_BEFORE_CONNECTING") != nullptr)
+    {
+        return 3;
+    }
+
     // Note: this uses runtime_mode::connect to instruct this locality to
     // connect to the existing HPX application.
     hpx::init_params init_args;

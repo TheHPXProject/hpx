@@ -28,8 +28,51 @@ repositories with additional modules that are built as a part of |hpx|, includin
 parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
 skeleton of such a module. See :ref:`external_modules`.
 
+Checkpoints of a component storage
+==================================
+
+A ``hpx::components::component_storage`` can be saved with
+``hpx::util::save_checkpoint`` and restored with
+``hpx::util::restore_checkpoint``, also in a new run of the application
+(:hpx-issue:`8858`). Components that the stored ones refer to are saved with
+it and go on living, if they can be saved: migratable components with a
+serialization function that don't opt out (another ``component_storage`` does,
+see ``traits::component_supports_checkpoint``). Other references, including
+those to localities other than the console, are listed in the checkpoint;
+``bind_restored`` needs a translation for each of them.
+``component_storage::bind_restored`` gives the restored components new ids and
+makes them refer to each other as before. A storage can be migrated itself,
+with the components stored in it.
+
+``hpx::util::save_checkpoint`` saves the component of a client from any
+locality: its state is taken on the locality where it lives (``get_ptr`` works
+only there) and sent back if that's another one, which needs the component to
+be default constructible and serializable. Components customize what
+``save_checkpoint`` and ``hpx::util::restore_checkpoint`` write for their
+clients with the customization points ``hpx::util::save_component_state`` and
+``hpx::util::restore_component_state``; ``component_storage`` uses an action
+of its own there, so a storage is saved from any locality as well.
+``save_checkpoint`` now fails if the state of a client's component can't be
+taken, instead of writing the error to the checkpoint.
+``hpx::util::save_checkpoint_to_file`` writes the checkpoint of a client's
+component to a file on the locality where the component lives, and
+``hpx::util::restore_checkpoint_from_file`` restores it from a file on a given
+locality, which creates the component there: the checkpoint's bytes don't
+travel between the localities.
+The checkpoint documentation describes all of this, and the example
+``checkpoint_storage`` saves a storage to a file on another locality and
+restores it.
+
 Breaking changes
 ================
+
+- A ``hpx::components::component_storage`` client created from the id of a
+  storage refers to that storage, like any other client. Before, it created a
+  new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
+  several storages, ``hpx::local_new``, ``hpx::util::restore_checkpoint``).
+  Created from the id of a locality, it throws ``hpx::exception`` with
+  ``hpx::error::bad_parameter`` and creates nothing: create a storage with
+  ``hpx::new_<hpx::components::component_storage>(locality)`` instead.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
@@ -97,6 +140,16 @@ Breaking changes
   that is visible to their users only (not while compiling the library
   itself), which turns a second registration of these components into a
   compile time error as well.
+- A locality id is no longer given out again once its locality has left
+  (:hpx-issue:`8892`). A locality that asks for an id (``hpx.locality``, for
+  instance from ``--hpx:node``) gets it only if no locality had it before,
+  a new one otherwise, as it did already if the id was in use. A locality
+  that connects again therefore gets a new id; give it an explicit name
+  (``hpx.locality_name``, see :hpx-issue:`8859`) to find it again with
+  ``hpx::find_locality(name)``. State
+  that is kept per locality id and released asynchronously, such as the
+  record of a lost locality or an explicit locality name, can't be taken for
+  the state of a later locality this way.
 - The ``HPX_WITH_DYNAMIC_HPX_MAIN`` CMake option has been removed
   (:hpx-issue:`8071`, :hpx-pr:`8081`). On Linux and macOS the program's entry
   point is now always redirected at link time, all other platforms keep
@@ -238,6 +291,29 @@ Process launch
   becomes ready once the new locality has connected, and fails with
   ``hpx::error::network_error`` if the process ended before, so a caller can
   bound the wait and end the process if it doesn't connect in time.
+
+AGAS
+====
+
+- ``hpx::agas::find_symbols`` returns the names held by the remaining
+  localities while a locality is being lost, instead of failing with
+  ``hpx::error::locality_was_disconnected`` (:hpx-pr:`8883`).
+- The error HPX reports for a call to a lost locality names that locality:
+  ``hpx::parcelset::is_locality_lost_error(e, locality_id)`` tells whether
+  ``e`` reports the loss of ``locality_id``, and
+  ``hpx::parcelset::with_lost_locality`` adds the locality to such an error.
+  An error that came back from another locality names none, so a caller that
+  gathers results from several localities can tell a lost locality from one
+  whose answer failed because of another (:hpx-pr:`8883`).
+
+Parcel transport
+================
+
+- The TCP parcelport gives up on a refused connect to a locality that went
+  away after a few attempts once the runtime runs, on any thread. On threads
+  other than |hpx| threads (an I/O thread, for instance) it used to retry for
+  up to 100 seconds, as for the connects at startup, which kept that thread
+  busy and stalled the parcel layer meanwhile (:hpx-pr:`8882`).
 
 Supervision Module
 ==================

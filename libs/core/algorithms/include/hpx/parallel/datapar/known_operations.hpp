@@ -340,6 +340,36 @@ namespace hpx::parallel::detail {
         std::decay_t<decltype(datapar_bound_comparison<std::decay_t<F>,
             T>::pack_predicate(std::declval<F>()))>;
 
+    // Whether F is a comparison bound to a value (see
+    // datapar_bound_comparison), inside any wrappers that give it a size, a run
+    // time or a name (see hpx::traits::underlying_function).
+    template <typename F, typename T>
+    constexpr bool datapar_wrapped_bound_comparison() noexcept
+    {
+        if constexpr (datapar_bound_comparison_v<F, T>)
+            return true;
+        else if constexpr (hpx::traits::has_underlying_function<F>)
+            return datapar_wrapped_bound_comparison<
+                hpx::traits::underlying_function_t<F>, T>();
+        else
+            return false;
+    }
+
+    // The predicate a kernel calls with packs of T in place of f: the one of
+    // datapar_bound_comparison for a comparison bound to a value, inside any
+    // wrappers, otherwise f itself.
+    template <typename T, typename F>
+    constexpr auto datapar_unary_pack_function(F const& f)
+    {
+        if constexpr (datapar_bound_comparison_v<F, T>)
+            return datapar_bound_comparison<F, T>::pack_predicate(f);
+        else if constexpr (datapar_wrapped_bound_comparison<F, T>())
+            return datapar_unary_pack_function<T>(
+                hpx::traits::get_underlying_function(f));
+        else
+            return f;
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     // The projection the datapar kernels call in place of Proj: hpx::identity
     // for a projection known to be an identity, Proj otherwise (see

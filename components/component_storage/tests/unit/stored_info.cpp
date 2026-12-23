@@ -240,7 +240,8 @@ void test_take_out(hpx::id_type const& where)
 {
     // This uses a storage of its own: objects from the other tests may still be
     // deleted from theirs, which changes its size.
-    hpx::components::component_storage storage(where);
+    hpx::components::component_storage storage =
+        hpx::new_<hpx::components::component_storage>(where);
 
     hpx::id_type const object = hpx::new_<test_server>(
         hpx::find_here(), std::string("taken"), std::vector<hpx::id_type>{})
@@ -293,7 +294,8 @@ int main()
     // the storage is local and, if there is more than one locality, remote
     for (hpx::id_type const& where : hpx::find_all_localities())
     {
-        hpx::components::component_storage const storage(where);
+        hpx::components::component_storage const storage =
+            hpx::new_<hpx::components::component_storage>(where);
 
         test_positions(storage, where);
         test_no_ids(storage);
