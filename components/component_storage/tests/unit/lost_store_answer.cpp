@@ -227,7 +227,8 @@ hpx::error store_error(hpx::id_type const& id, hpx::id_type const& storage,
 void test_not_stored(hpx::id_type const& storage_locality)
 {
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     {
         hpx::id_type const id = hpx::new_<test_server>(
             here, 1, hpx::new_<counted_server>(here).get())
@@ -259,7 +260,8 @@ void test_not_stored(hpx::id_type const& storage_locality)
 void test_stored(hpx::id_type const& storage_locality)
 {
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     {
         hpx::id_type const id = hpx::new_<test_server>(
             here, 1, hpx::new_<counted_server>(here).get())
@@ -284,7 +286,8 @@ void test_stored(hpx::id_type const& storage_locality)
 // The same for an object that is created in the storage
 void test_create_stored(hpx::id_type const& storage_locality)
 {
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     {
         hpx::id_type id;
         {
@@ -330,7 +333,8 @@ void test_ask_early(hpx::id_type const& storage_locality)
     using server = hpx::components::server::component_storage;
 
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     hpx::id_type const id = hpx::new_<test_server>(here, 1).get();
     hpx::id_type const unmanaged(
         id.get_gid(), hpx::id_type::management_type::unmanaged);
@@ -368,7 +372,8 @@ void test_ask_after_recreation(hpx::id_type const& storage_locality)
     using server = hpx::components::server::component_storage;
 
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     hpx::id_type const id = hpx::new_<test_server>(here, 1).get();
     hpx::id_type const unmanaged(
         id.get_gid(), hpx::id_type::management_type::unmanaged);
@@ -395,7 +400,8 @@ void test_late_data(hpx::id_type const& storage_locality)
     using server = hpx::components::server::component_storage;
 
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     hpx::id_type const id = hpx::new_<test_server>(here, 1).get();
 
     std::uint64_t const attempt = server::next_store_attempt();
@@ -432,7 +438,8 @@ void test_ask_migrated_storage(
     using server = hpx::components::server::component_storage;
 
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
 
     struct object
     {
@@ -509,7 +516,8 @@ void test_unknown_outcome(
     hpx::id_type const& storage_locality, store_stage stage)
 {
     hpx::id_type const here = hpx::find_here();
-    component_storage const storage(storage_locality);
+    component_storage const storage =
+        hpx::new_<component_storage>(storage_locality);
     hpx::id_type const id = hpx::new_<test_server>(here, 1).get();
     {
         lost_answers const lost(
