@@ -155,6 +155,20 @@ namespace hpx::parcelset {
                 }
             }
         }
+
+        // A failed encode leaves no data in the buffer: the buffer was sized
+        // before the parcels were written, its bytes after the point of the
+        // failure were never written, and a parcelport may still hand it to
+        // the transport. Reports the exception being handled, returns the
+        // number of parcels encoded (none).
+        template <typename Buffer>
+        std::size_t encode_failed(Buffer& buffer)
+        {
+            buffer.data_.clear();
+            buffer.chunks_.clear();
+            hpx::report_error(std::current_exception());
+            return 0;
+        }
     }    // namespace detail
 
     /// Encode one parcel in a single pass, without the preprocessing pass
@@ -446,22 +460,19 @@ namespace hpx::parcelset {
             {
                 LPT_(fatal).format(
                     "encode_parcels: caught hpx::exception: {}", e.what());
-                hpx::report_error(std::current_exception());
-                return 0;
+                return detail::encode_failed(buffer);
             }
             catch (std::system_error const& e)
             {
                 LPT_(fatal).format(
                     "encode_parcels: caught std::system_error: {}", e.what());
-                hpx::report_error(std::current_exception());
-                return 0;
+                return detail::encode_failed(buffer);
             }
 #if ASIO_HAS_BOOST_THROW_EXCEPTION != 0
             catch (boost::exception const&)
             {
                 LPT_(fatal).format("encode_parcels: caught boost::exception");
-                hpx::report_error(std::current_exception());
-                return 0;
+                return detail::encode_failed(buffer);
             }
 #endif
             catch (std::exception const& e)
@@ -476,8 +487,7 @@ namespace hpx::parcelset {
         catch (...)
         {
             LPT_(fatal).format("encode_parcels: caught unknown exception");
-            hpx::report_error(std::current_exception());
-            return 0;
+            return detail::encode_failed(buffer);
         }
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
