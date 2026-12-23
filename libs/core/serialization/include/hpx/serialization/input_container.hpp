@@ -18,6 +18,7 @@
 #include <cstddef>    // for size_t
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <memory>
 #include <vector>
 #endif
@@ -62,33 +63,33 @@ namespace hpx::serialization {
         input_container(
             Container const& cont, std::size_t const inbound_data_size) noexcept
           : cont_(cont)
-          , current_(0)
           , decompressed_size_(inbound_data_size)
           , zero_copy_serialization_threshold_(
                 HPX_ZERO_COPY_SERIALIZATION_THRESHOLD)
           , chunks_(nullptr)
           , current_chunk_(static_cast<std::size_t>(-1))
-          , current_chunk_size_(0)
+          , chunk_start_(0)
         {
+            update_window();
         }
 
         input_container(Container const& cont,
             std::vector<serialization_chunk>* chunks,
             std::size_t const inbound_data_size) noexcept
           : cont_(cont)
-          , current_(0)
           , decompressed_size_(inbound_data_size)
           , zero_copy_serialization_threshold_(
                 HPX_ZERO_COPY_SERIALIZATION_THRESHOLD)
           , chunks_(nullptr)
           , current_chunk_(static_cast<std::size_t>(-1))
-          , current_chunk_size_(0)
+          , chunk_start_(0)
         {
             if (chunks && chunks->size() != 0)
             {
                 chunks_ = chunks;
                 current_chunk_ = 0;
             }
+            update_window();
         }
 
         void set_filter(binary_filter* filter) override
@@ -96,16 +97,17 @@ namespace hpx::serialization {
             filter_.reset(filter);
             if (filter)
             {
-                current_ = access_traits::init_data(
-                    cont_, filter_.get(), current_, decompressed_size_);
+                window_.current_ = access_traits::init_data(
+                    cont_, filter_.get(), window_.current_, decompressed_size_);
 
-                if (decompressed_size_ < current_)
+                if (decompressed_size_ < window_.current_)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::serialization_error,
                         "input_container::set_filter",
                         "archive data binary stream is too short");
                 }
             }
+            update_window();
         }
 
         void set_zero_copy_serialization_threshold(
@@ -130,6 +132,8 @@ namespace hpx::serialization {
             void* address, std::size_t count) override
         {
             HPX_ASSERT(address != nullptr || count == 0);
+
+            next_chunk_if_complete();
 
             std::size_t type_info_count = 0;
             if (filter_)
@@ -162,7 +166,8 @@ namespace hpx::serialization {
                 type_info_count = sizeof(detail::fundamental_types);
             }
 
-            std::size_t new_current = current_ + count + type_info_count;
+            std::size_t new_current =
+                window_.current_ + count + type_info_count;
             if (new_current > access_traits::size(cont_))
             {
                 HPX_THROW_EXCEPTION(hpx::error::serialization_error,
@@ -173,7 +178,7 @@ namespace hpx::serialization {
             if (expected != detail::fundamental_types::none)
             {
                 detail::fundamental_types t;
-                access_traits::read(cont_, sizeof(t), current_, &t);
+                access_traits::read(cont_, sizeof(t), window_.current_, &t);
                 if (t != expected)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::serialization_error,
@@ -188,25 +193,25 @@ namespace hpx::serialization {
             if (address)
             {
                 access_traits::read(
-                    cont_, count, current_ + type_info_count, address);
+                    cont_, count, window_.current_ + type_info_count, address);
             }
 
-            current_ = new_current;
+            window_.current_ = new_current;
 
             count += type_info_count;
             if (chunks_ != nullptr)
             {
-                current_chunk_size_ += count;
-
                 // make sure we switch to the next serialization_chunk if
                 // necessary
+                std::size_t const read_from_chunk =
+                    window_.current_ - chunk_start_;
                 std::size_t const current_chunk_size =
                     get_chunk_size(current_chunk_);
                 if (current_chunk_size != 0 &&
-                    current_chunk_size_ >= current_chunk_size)
+                    read_from_chunk >= current_chunk_size)
                 {
                     // raise an error if we read past the serialization_chunk
-                    if (current_chunk_size_ > current_chunk_size)
+                    if (read_from_chunk > current_chunk_size)
                     {
                         HPX_THROW_EXCEPTION(hpx::error::serialization_error,
                             "input_container::load_binary",
@@ -214,10 +219,11 @@ namespace hpx::serialization {
                             "mismatch");
                     }
                     ++current_chunk_;
-                    current_chunk_size_ = 0;
+                    chunk_start_ = window_.current_;
                 }
             }
 
+            update_window();
             return count;
         }
 
@@ -227,6 +233,8 @@ namespace hpx::serialization {
             chunk_memory const memory) override
         {
             HPX_ASSERT(static_cast<std::int64_t>(count) >= 0);
+
+            next_chunk_if_complete();
 
             if (chunks_ == nullptr ||
                 count < zero_copy_serialization_threshold_ || filter_)
@@ -289,20 +297,80 @@ namespace hpx::serialization {
                 detail::copy_serialized_data(address, buffer, count);
             }
             ++current_chunk_;
+            chunk_start_ = window_.current_;
+            update_window();
 
             // we have read data from the main serialization chunk only if the
             // type information was stored
             return type_info_size;
         }
 
+    private:
+        // The archive loads values through the window (see
+        // input_archive::load_binary) without telling the container, up to
+        // the end of the current chunk of the main buffer: the container
+        // switches to the next chunk once it is called again.
+        void next_chunk_if_complete() noexcept
+        {
+            if (chunks_ != nullptr && current_chunk_ < get_num_chunks())
+            {
+                std::size_t const current_chunk_size =
+                    get_chunk_size(current_chunk_);
+                if (current_chunk_size != 0 &&
+                    window_.current_ - chunk_start_ == current_chunk_size)
+                {
+                    ++current_chunk_;
+                    chunk_start_ = window_.current_;
+                }
+            }
+        }
+
+        // The archive reads directly from the memory of the container (if its
+        // access traits give it) up to the end of the current chunk of the
+        // main buffer, unless the data goes through a filter.
+        void update_window() noexcept
+        {
+            if constexpr (requires { access_traits::direct_read_data(cont_); })
+            {
+                if (filter_)
+                {
+                    window_.close();
+                    return;
+                }
+
+                std::size_t limit = access_traits::size(cont_);
+                if (chunks_ != nullptr)
+                {
+                    if (current_chunk_ >= get_num_chunks() ||
+                        get_chunk_type(current_chunk_) !=
+                            chunk_type::chunk_type_index)
+                    {
+                        window_.close();
+                        return;
+                    }
+
+                    std::size_t const current_chunk_size =
+                        get_chunk_size(current_chunk_);
+                    if (current_chunk_size != 0)
+                    {
+                        limit = (std::min) (limit,
+                            chunk_start_ + current_chunk_size);
+                    }
+                }
+                window_.read_from(
+                    access_traits::direct_read_data(cont_), limit);
+            }
+        }
+
         Container const& cont_;
-        std::size_t current_;
         std::unique_ptr<binary_filter> filter_;
         std::size_t decompressed_size_;
         std::size_t zero_copy_serialization_threshold_;
 
         std::vector<serialization_chunk>* chunks_;
         std::size_t current_chunk_;
-        std::size_t current_chunk_size_;
+
+        // where the current chunk of the main buffer starts in it
+        std::size_t chunk_start_;
     };
 }    // namespace hpx::serialization

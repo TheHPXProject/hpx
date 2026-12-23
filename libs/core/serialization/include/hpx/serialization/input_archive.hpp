@@ -310,7 +310,13 @@ namespace hpx::serialization {
                 expected = detail::fundamental_types::none;
             }
 
-            size_ += buffer_->load_binary(expected, address, count);
+            std::size_t loaded =
+                buffer_->window_.try_load(expected, address, count);
+            if (loaded == 0)
+            {
+                loaded = buffer_->load_binary(expected, address, count);
+            }
+            size_ += loaded;
         }
 
         /// Reads \a count bytes written by save_binary_chunk into the memory

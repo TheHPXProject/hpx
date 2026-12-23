@@ -107,10 +107,10 @@ set(serialization_headers
     hpx/serialization/detail/allow_device_receive.hpp
     hpx/serialization/detail/device_chunk_transport.hpp
     hpx/serialization/detail/allow_zero_copy_receive.hpp
+    hpx/serialization/detail/buffer_window.hpp
     hpx/serialization/detail/constructor_selector.hpp
     hpx/serialization/detail/copy_serialized_data.hpp
     hpx/serialization/detail/non_default_constructible.hpp
-    hpx/serialization/detail/output_window.hpp
     hpx/serialization/detail/pointer.hpp
     hpx/serialization/detail/polymorphic_id_factory.hpp
     hpx/serialization/detail/polymorphic_intrusive_factory.hpp

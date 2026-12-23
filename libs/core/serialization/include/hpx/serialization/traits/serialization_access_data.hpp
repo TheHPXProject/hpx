@@ -91,9 +91,9 @@ namespace hpx::traits {
         }
 
         // the memory of a container of bytes, which the archive writes to
-        // directly (see serialization::detail::output_window)
+        // directly (see serialization::detail::buffer_window)
         [[nodiscard]] static char* direct_write_data(Container& cont) noexcept
-            requires detail::contiguous_byte_container<Container>
+            requires(detail::contiguous_byte_container<Container>)
         {
             // the elements are bytes (char, unsigned char or std::byte), so
             // char may access their memory
@@ -116,6 +116,18 @@ namespace hpx::traits {
         }
 
         // functions related to input operations
+
+        // the memory of a container of bytes, which the archive reads from
+        // directly (see serialization::detail::buffer_window)
+        [[nodiscard]] static char const* direct_read_data(
+            Container const& cont) noexcept
+            requires(detail::contiguous_byte_container<Container>)
+        {
+            // the elements are bytes (char, unsigned char or std::byte), so
+            // char may access their memory
+            return reinterpret_cast<char const*>(std::to_address(cont.begin()));
+        }
+
         HPX_FORCEINLINE static void read(Container const& cont,
             std::size_t const count, std::size_t const current,
             void* address) noexcept

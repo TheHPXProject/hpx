@@ -10,7 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/serialization/basic_archive.hpp>
 #include <hpx/serialization/binary_filter.hpp>
-#include <hpx/serialization/detail/output_window.hpp>
+#include <hpx/serialization/detail/buffer_window.hpp>
 #include <hpx/serialization/serialization_chunk.hpp>
 
 #include <cstddef>
@@ -23,7 +23,7 @@ namespace hpx::serialization {
 
         // The archive saves a value through the window if it can, and calls
         // save_binary otherwise. The container keeps the window up to date.
-        detail::output_window window_;
+        detail::buffer_window window_;
 
         [[nodiscard]] virtual bool is_preprocessing() const noexcept
         {
@@ -51,6 +51,10 @@ namespace hpx::serialization {
     HPX_CXX_CORE_EXPORT struct erased_input_container
     {
         virtual ~erased_input_container() = default;
+
+        // The archive loads a value through the window if it can, and calls
+        // load_binary otherwise. The container keeps the window up to date.
+        detail::buffer_window window_;
 
         [[nodiscard]] virtual bool is_preprocessing() const noexcept
         {

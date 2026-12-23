@@ -85,7 +85,7 @@ struct hpx::traits::serialization_access_data<
     }
 
     // the archive adds the bytes of a value to this count (see
-    // serialization::detail::output_window)
+    // serialization::detail::buffer_window)
     [[nodiscard]] static constexpr std::size_t* count_data(
         hpx::serialization::detail::preprocess_container& cont) noexcept
     {
