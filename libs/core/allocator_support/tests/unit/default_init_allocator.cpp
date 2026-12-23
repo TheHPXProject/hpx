@@ -19,7 +19,8 @@
 #include <utility>
 #include <vector>
 
-int main()
+// A std::pmr allocator chooses the default memory resource for the copy.
+void copy_with_pmr()
 {
     using allocator_type = hpx::util::default_init_allocator<char,
         std::pmr::polymorphic_allocator<char>>;
@@ -42,6 +43,30 @@ int main()
     HPX_TEST(copy == original);
     HPX_TEST(
         copy.get_allocator().resource() == std::pmr::get_default_resource());
+}
+
+// std::allocator, as the message buffers use it (parcel_data_type).
+void copy_with_std_allocator()
+{
+    using allocator_type = hpx::util::default_init_allocator<char>;
+    using container_type = std::vector<char, allocator_type>;
+
+    static_assert(
+        std::is_same_v<decltype(std::allocator_traits<allocator_type>::
+                               select_on_container_copy_construction(
+                                   std::declval<allocator_type const&>())),
+            allocator_type>);
+
+    container_type const original(16, 'x');
+    container_type const copy(original);
+    HPX_TEST(copy == original);
+    HPX_TEST(copy.get_allocator() == original.get_allocator());
+}
+
+int main()
+{
+    copy_with_pmr();
+    copy_with_std_allocator();
 
     return hpx::util::report_errors();
 }
