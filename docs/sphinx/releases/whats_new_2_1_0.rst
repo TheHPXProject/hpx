@@ -63,6 +63,20 @@ The checkpoint documentation describes all of this, and the example
 ``checkpoint_storage`` saves a storage to a file on another locality and
 restores it.
 
+Plugins of an application's own kinds
+=====================================
+
+The new function ``hpx::get_plugin_factory<Factory>(name)`` returns the factory
+of any plugin loaded on this locality (the plugins named in the sections
+``hpx.plugins.<name>`` of the configuration), cast to ``Factory``. An
+application can define kinds of plugins of its own: their factory base class
+derives from ``hpx::plugins::plugin_factory_base`` and declares the functions
+that create the plugins, with whatever arguments they need. The plugins are
+registered with the same macros as the kinds of plugins |hpx| knows, such as
+binary filters. ``Factory`` defaults to ``hpx::plugins::plugin_factory_base``;
+a plugin that isn't loaded, is disabled, or whose factory isn't a ``Factory``
+is reported as ``hpx::error::bad_plugin_type``.
+
 Breaking changes
 ================
 
@@ -73,6 +87,11 @@ Breaking changes
   Created from the id of a locality, it throws ``hpx::exception`` with
   ``hpx::error::bad_parameter`` and creates nothing: create a storage with
   ``hpx::new_<hpx::components::component_storage>(locality)`` instead.
+
+- ``hpx::util::thread_mapper::get_thread_label`` now returns an owning
+  ``std::string`` so unregistration cannot invalidate the result. Store the
+  string before taking a ``std::string_view`` of it, and update explicitly
+  typed member-function pointers to use the new return type.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
