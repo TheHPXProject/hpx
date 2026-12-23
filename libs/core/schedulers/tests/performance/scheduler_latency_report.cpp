@@ -24,7 +24,13 @@
 //  coarse timer they last longer than requested. The sparse, burst and
 //  batch cases need other workers to take tasks from the creating worker's
 //  queue; they are skipped with a scheduler that does not steal and with
-//  only one worker. The steps wait in real time, so each case runs only
+//  only one worker. The sparse and batch cases keep the creating worker
+//  busy while they wait: a work-requesting scheduler answers the requests
+//  of other workers only when the worker returns to its scheduling loop, so
+//  with such a scheduler most rounds end only through the 100 ms fallback
+//  of spin_until, and the two cases are skipped unless --cases names them.
+//  --cases selects the cases to run (all by default). The steps wait in
+//  real time, so each case runs only
 //  --warmup untimed steps before the timed ones, instead of the default of
 //  the performance tests (40 with nanobench), which took most of the time.
 //  With --cpu-time, each case also prints to std::cerr the wall time and the
@@ -39,17 +45,23 @@
 #include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/latch.hpp>
+#include <hpx/modules/string_util.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #if defined(HPX_WINDOWS)
 #include <windows.h>
@@ -74,6 +86,45 @@ namespace {
                 ->has_scheduler_mode(
                     hpx::threads::policies::scheduler_mode::enable_stealing,
                     hpx::get_worker_thread_num());
+    }
+
+    // The work-requesting schedulers move tasks to other workers only when
+    // the worker that holds them answers a request (see the sparse and batch
+    // cases).
+    bool scheduler_requests_work()
+    {
+        std::string_view const description = hpx::threads::get_self_id_data()
+                                                 ->get_scheduler_base()
+                                                 ->get_description();
+        return description.find("workrequesting") != std::string_view::npos;
+    }
+
+    constexpr std::array<std::string_view, 4> case_names = {
+        {"sparse", "burst", "batch", "loop"}};
+
+    // The names given to --cases, or none if it is empty (all cases).
+    std::vector<std::string> selected_cases(std::string const& cases)
+    {
+        std::vector<std::string> names;
+        if (cases.empty())
+            return names;
+
+        hpx::string_util::split(names, cases, hpx::string_util::is_any_of(","),
+            hpx::string_util::token_compress_mode::on);
+
+        auto const unknown =
+            std::find_if(names.begin(), names.end(), [](std::string const& n) {
+                return std::find(case_names.begin(), case_names.end(), n) ==
+                    case_names.end();
+            });
+        if (unknown != names.end())
+        {
+            throw std::invalid_argument(
+                hpx::util::format("unknown case '{}' in --cases (expected "
+                                  "sparse, burst, batch or loop)",
+                    *unknown));
+        }
+        return names;
     }
 
     std::uint64_t now_ns()
@@ -249,31 +300,60 @@ int hpx_main(variables_map& vm)
     std::size_t const warmup = vm["warmup"].as<std::size_t>();
     bool const cpu_time = vm.count("cpu-time") != 0;
 
+    std::vector<std::string> const cases =
+        selected_cases(vm["cases"].as<std::string>());
+    auto const selected = [&](std::string_view const name) {
+        return cases.empty() ||
+            std::find(cases.begin(), cases.end(), name) != cases.end();
+    };
+
     hpx::util::perftests_init(vm, "scheduler_latency_report");
 
     // let the runtime settle, all workers go idle
     hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    if (scheduler_steals())
-    {
-        report("scheduler latency - sparse", "post", steps, warmup, cpu_time,
-            [gap = vm["sparse-gap"].as<std::uint64_t>()] { sparse(200, gap); });
-
-        report("scheduler latency - burst", "post", steps, warmup, cpu_time,
-            [gap = vm["burst-gap"].as<std::uint64_t>()] { burst(10, gap); });
-
-        report("scheduler latency - batch", "parallel_executor", steps, warmup,
-            cpu_time,
-            [gap = vm["batch-gap"].as<std::uint64_t>()] { batch(100, gap); });
-    }
-    else
+    bool const steals = scheduler_steals();
+    if (!steals &&
+        (selected("sparse") || selected("burst") || selected("batch")))
     {
         std::cerr << "the scheduler does not steal or runs only one worker, "
                      "skipping the sparse, burst and batch cases\n";
     }
 
-    report("scheduler latency - loop", "par", steps, warmup, cpu_time,
-        [gap = vm["loop-gap"].as<std::uint64_t>()] { loop(100, gap); });
+    // the creating worker of the sparse and batch cases doesn't answer the
+    // requests of a work-requesting scheduler while it waits
+    bool const spinning_cases =
+        steals && (!cases.empty() || !scheduler_requests_work());
+    if (steals && !spinning_cases)
+    {
+        std::cerr << "the scheduler requests work, skipping the sparse and "
+                     "batch cases (name them in --cases to run them)\n";
+    }
+
+    if (spinning_cases && selected("sparse"))
+    {
+        report("scheduler latency - sparse", "post", steps, warmup, cpu_time,
+            [gap = vm["sparse-gap"].as<std::uint64_t>()] { sparse(200, gap); });
+    }
+
+    if (steals && selected("burst"))
+    {
+        report("scheduler latency - burst", "post", steps, warmup, cpu_time,
+            [gap = vm["burst-gap"].as<std::uint64_t>()] { burst(10, gap); });
+    }
+
+    if (spinning_cases && selected("batch"))
+    {
+        report("scheduler latency - batch", "parallel_executor", steps, warmup,
+            cpu_time,
+            [gap = vm["batch-gap"].as<std::uint64_t>()] { batch(100, gap); });
+    }
+
+    if (selected("loop"))
+    {
+        report("scheduler latency - loop", "par", steps, warmup, cpu_time,
+            [gap = vm["loop-gap"].as<std::uint64_t>()] { loop(100, gap); });
+    }
 
     hpx::util::perftests_print_times();
 
@@ -298,6 +378,10 @@ int main(int argc, char* argv[])
 
         ("loop-gap", value<std::uint64_t>()->default_value(1000),
          "idle time before each parallel loop (in us)")
+
+        ("cases", value<std::string>()->default_value(""),
+         "comma separated cases to run: sparse, burst, batch, loop (default: "
+         "all; with a work-requesting scheduler all but sparse and batch)")
 
         ("test_count", value<std::size_t>()->default_value(10),
          "number of timed steps of each case")
