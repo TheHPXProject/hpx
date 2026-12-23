@@ -554,13 +554,19 @@ void test_wrapping()
         // bit_and, bit_or and the product of squares with sentinels: every
         // element but one gives the neutral value, so a result that misses
         // that element differs, and the values stay small (the scalar loop
-        // multiplies in int)
+        // multiplies in int); the probes include both sides of the first
+        // pack boundary
         if (size == 0)
         {
             continue;
         }
-        for (std::size_t const probe : {std::size_t(0), size / 2, size - 1})
+        for (std::size_t const probe :
+            {std::size_t(0), lanes_of<T> - 1, lanes_of<T>, size / 2, size - 1})
         {
+            if (probe >= size)
+            {
+                continue;
+            }
             int const bit = static_cast<int>(probe % (8 * sizeof(T)));
             T const all = static_cast<T>(~0);
             std::vector<T> const ones(size, T(1));
