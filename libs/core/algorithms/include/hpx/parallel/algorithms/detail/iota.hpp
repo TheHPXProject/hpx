@@ -28,6 +28,7 @@ namespace hpx::parallel::detail {
     {
         for (; first != last; ++first)
         {
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse)
             *first = value;
             ++value;
         }
@@ -73,6 +74,9 @@ namespace hpx::parallel::detail {
         return std::ranges::for_each_n(first,
             static_cast<std::iter_difference_t<FwdIter>>(count),
             [&value](auto&& element) {
+                // (a signed char value assigned to a wider element is what
+                // iota specifies)
+                // NOLINTNEXTLINE(bugprone-signed-char-misuse)
                 element = std::as_const(value);
                 ++value;
             })

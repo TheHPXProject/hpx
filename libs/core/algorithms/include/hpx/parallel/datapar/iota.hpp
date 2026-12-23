@@ -51,18 +51,23 @@ namespace hpx::parallel::detail {
                 !std::is_same_v<iota_type, bool> &&
                 sizeof(iota_type) >= sizeof(value_type) &&
                 !std::is_volatile_v<
-                    std::remove_reference_t<std::iter_reference_t<Iter>>> &&
-                datapar_kernel_value_type_v<std::make_unsigned_t<value_type>,
-                    traits::policy_datapar_backend_t<ExPolicy>>)
+                    std::remove_reference_t<std::iter_reference_t<Iter>>>)
             {
-                // (nested, the packs are named only for value types the
-                // backend puts into packs)
-                if constexpr (traits::is_vector_pack_v<traits::datapar_pack_t<
-                                  datapar_kernel_packs_t<ExPolicy>,
-                                  std::make_unsigned_t<value_type>>>)
+                // (nested: the unsigned type is named only for integral
+                // value types, the packs only for value types the backend
+                // puts into packs)
+                using unsigned_type = std::make_unsigned_t<value_type>;
+                if constexpr (datapar_kernel_value_type_v<unsigned_type,
+                                  traits::policy_datapar_backend_t<ExPolicy>>)
                 {
-                    return util::detail::iterator_datapar_compatible_v<Iter,
-                        traits::policy_datapar_backend_t<ExPolicy>>;
+                    if constexpr (traits::is_vector_pack_v<
+                                      traits::datapar_pack_t<
+                                          datapar_kernel_packs_t<ExPolicy>,
+                                          unsigned_type>>)
+                    {
+                        return util::detail::iterator_datapar_compatible_v<Iter,
+                            traits::policy_datapar_backend_t<ExPolicy>>;
+                    }
                 }
             }
         }
