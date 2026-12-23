@@ -316,10 +316,11 @@ namespace hpx::threads::coroutines {
         // thread before anything else, so that none of them enters this
         // function again on the thread that reports. A write to stderr that
         // is a pipe nobody reads then fails with EPIPE instead of raising
-        // SIGPIPE. A fault while reporting (SIGSEGV, SIGBUS, ...) can't be
-        // blocked: the kernel delivers it to this function again, see the
-        // guard for the reporting thread below. SIGALRM stays unblocked for
-        // the watchdog.
+        // SIGPIPE. A fault while reporting (SIGSEGV, SIGBUS, ...) is blocked
+        // too: the kernel then restores the default action and ends the
+        // process. The guard for the reporting thread below is a fallback for
+        // systems that deliver such a fault to the handler anyway. SIGALRM
+        // stays unblocked for the watchdog.
         sigset_t handled;
         sigemptyset(&handled);
         sigaddset(&handled, SIGINT);
@@ -345,13 +346,17 @@ namespace hpx::threads::coroutines {
         // relaxed: the atomic only picks the thread that reports, it
         // publishes no data
         pthread_t const self = ::pthread_self();
+        // Zero-initialized means "no thread reports": no thread has that
+        // value on the supported systems. The static_assert above rejects
+        // systems where std::atomic<pthread_t> is not lock-free.
         pthread_t expected{};
         if (!reporting_signal_thread.compare_exchange_strong(
                 expected, self, std::memory_order_relaxed))
         {
-            // The thread that reports a signal faulted while it writes the
-            // report: restore the default action of signum and raise it
-            // again, instead of waiting below for itself forever.
+            // Fallback for systems that deliver a fault to the handler again
+            // on the reporting thread: restore the default action of signum
+            // and raise it again, instead of waiting below for itself
+            // forever.
             if (::pthread_equal(expected, self) != 0)
             {
                 struct sigaction default_action = {};
