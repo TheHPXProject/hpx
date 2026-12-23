@@ -237,8 +237,9 @@ if(HPX_WITH_NETWORKING)
   )
 endif()
 
-# Startup decode-error inject/off regressions (Addresses #8278). Debug-only: the
-# decode hook is HPX_DEBUG-only. Disable the tests in non-Debug configurations.
+# Startup decode-error regressions (Addresses #8278). The decode hook is
+# HPX_DEBUG-only; sequential includes an injected-error run, and off tests the
+# disabled injection path. Disable the tests in non-Debug configurations.
 get_property(_hpx_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 
 if(HPX_WITH_NETWORKING AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
@@ -260,23 +261,6 @@ if(HPX_WITH_NETWORKING AND (_hpx_multi_config OR CMAKE_BUILD_TYPE STREQUAL
   )
     target_compile_definitions(
       startup_decode_error_injection_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
-    )
-  endif()
-
-  add_hpx_regression_test(
-    "modules.runtime_distributed" startup_decode_error_injection_inject
-    EXECUTABLE startup_decode_error_injection
-    PSEUDO_DEPS_NAME startup_decode_error_injection
-    LOCALITIES 2
-    THREADS_PER_LOCALITY 2
-    PARCELPORTS tcp
-    TIMEOUT 400
-    ARGS "--startup-mode=inject" "--hpx:ini=hpx.startup.inject_decode_error!=1"
-  )
-  if(HPX_WITH_PARCELPORT_TCP)
-    set_tests_properties(
-      tests.regressions.modules.runtime_distributed.distributed.tcp.startup_decode_error_injection_inject
-      PROPERTIES DISABLED "$<NOT:$<CONFIG:Debug>>"
     )
   endif()
 
