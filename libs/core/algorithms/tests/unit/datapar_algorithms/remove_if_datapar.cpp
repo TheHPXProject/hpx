@@ -215,10 +215,14 @@ void test_remove_if()
 }
 
 // the vectorpack policies take the kernels for contiguous ranges of the value
-// types the backends put into packs
+// types the backends put into packs of more than one lane (a backend selected
+// explicitly may have packs of one lane, std::experimental::simd on RISC-V)
+using remove_int_pack = hpx::parallel::detail::datapar_remove_pack_t<
+    hpx::execution::par_simd_policy, std::vector<int>::iterator>;
 static_assert(hpx::parallel::detail::datapar_remove_if_applies<
-    hpx::execution::par_simd_policy, std::vector<int>::iterator,
-    hpx::parallel::detail::compare_to<int>, hpx::identity>());
+                  hpx::execution::par_simd_policy, std::vector<int>::iterator,
+                  hpx::parallel::detail::compare_to<int>, hpx::identity>() ==
+    (hpx::parallel::traits::vector_pack_size_v<remove_int_pack> > 1));
 static_assert(!hpx::parallel::detail::datapar_remove_if_applies<
     hpx::execution::par_simd_policy,
     test::test_iterator<std::vector<int>::iterator,

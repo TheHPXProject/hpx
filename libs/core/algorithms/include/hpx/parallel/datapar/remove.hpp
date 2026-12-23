@@ -81,7 +81,8 @@ namespace hpx::parallel::detail {
                               std::iter_reference_t<Iter>>> &&
                 datapar_kernel_value_type_v<value_type,
                     traits::policy_datapar_backend_t<ExPolicy>> &&
-                util::detail::iterator_datapar_compatible_v<Iter>)
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    traits::policy_datapar_backend_t<ExPolicy>>)
             {
                 using pack = datapar_remove_pack_t<ExPolicy, Iter>;
                 if constexpr (traits::is_vector_pack_v<pack> &&
@@ -179,25 +180,30 @@ namespace hpx::parallel::detail {
     // Removes the elements of [first, first + count) the predicate holds for,
     // keeping the order of the others; returns the end of the elements kept.
     // The packs before the first one with an element to remove stay where
-    // they are.
+    // they are. The predicate is called once for each pack and element.
     template <typename Pack, typename T, typename Pred, typename Proj>
     T* datapar_remove_if_n(T* first, std::size_t count, Pred pred, Proj proj)
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
         T* const last = first + count;
 
-        // the packs whose elements are all kept
+        // the packs whose elements are all kept, then the first pack with an
+        // element to remove, compacted with the mask already computed
+        T* dest = first;
         for (; static_cast<std::size_t>(last - first) >= lanes; first += lanes)
         {
             Pack const pack =
                 traits::vector_pack_load<Pack, T>::unaligned(first);
-            if (traits::any_of(HPX_INVOKE(pred, HPX_INVOKE(proj, pack))))
+            auto const removed = HPX_INVOKE(pred, HPX_INVOKE(proj, pack));
+            if (traits::any_of(removed))
             {
+                dest = datapar_remove_store(pack, removed, first, first);
+                first += lanes;
                 break;
             }
+            dest += lanes;
         }
 
-        T* dest = first;
         for (; static_cast<std::size_t>(last - first) >= lanes; first += lanes)
         {
             Pack const pack =
@@ -206,8 +212,9 @@ namespace hpx::parallel::detail {
                 pack, HPX_INVOKE(pred, HPX_INVOKE(proj, pack)), first, dest);
         }
 
-        // (the remaining elements one by one; dest may be equal to first)
-        std::for_each(first, last, [&](T const& value) {
+        // (the remaining elements one by one, as the iterator's reference, as
+        // the element-wise loop passes them; dest may be equal to first)
+        std::for_each(first, last, [&](T& value) {
             if (!HPX_INVOKE(pred, HPX_INVOKE(proj, value)))
             {
                 *dest = value;
@@ -221,7 +228,7 @@ namespace hpx::parallel::detail {
     // [first, first + count) whether the predicate holds for it.
     template <typename Pack, typename T, typename Pred, typename Proj>
     void datapar_remove_if_flags_n(
-        T const* first, std::size_t count, bool* flags, Pred pred, Proj proj)
+        T* first, std::size_t count, bool* flags, Pred pred, Proj proj)
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
         for (; count >= lanes; count -= lanes, first += lanes, flags += lanes)
@@ -237,7 +244,7 @@ namespace hpx::parallel::detail {
                 });
         }
 
-        std::transform(first, first + count, flags, [&](T const& value) {
+        std::transform(first, first + count, flags, [&](T& value) {
             return static_cast<bool>(HPX_INVOKE(pred, HPX_INVOKE(proj, value)));
         });
     }
