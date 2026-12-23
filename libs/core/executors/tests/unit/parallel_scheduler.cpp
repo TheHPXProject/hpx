@@ -1302,7 +1302,10 @@ int hpx_main(int, char*[])
         {
             std::size_t const width =
                 static_cast<std::size_t>(std::uint64_t{1} << 32);
-            std::size_t const count = hpx::get_os_thread_count() * width;
+            std::size_t const num_ranges = hpx::get_os_thread_count();
+            std::size_t const count = num_ranges * width;
+            std::vector<std::atomic<std::size_t>> range_executions =
+                std::vector<std::atomic<std::size_t>>(num_ranges);
             std::atomic<std::size_t> processed{0};
             hpx::promise<void> done;
 
@@ -1310,6 +1313,11 @@ int hpx_main(int, char*[])
             {
                 HPX_TEST(begin < end && end <= count);
                 HPX_TEST_EQ(end - begin, width);
+                HPX_TEST_EQ(begin % width, std::size_t{0});
+                if (begin < count && begin % width == 0)
+                {
+                    ++range_executions[begin / width];
+                }
                 processed += end - begin;
             }
 
@@ -1342,6 +1350,10 @@ int hpx_main(int, char*[])
         backend->schedule_bulk_chunked(receiver.count, receiver, {});
         done.get();
         HPX_TEST_EQ(receiver.processed.load(), receiver.count);
+        for (auto const& executions : receiver.range_executions)
+        {
+            HPX_TEST_EQ(executions.load(), std::size_t{1});
+        }
     }
 
     // P3804R2: bulk_chunked with par policy creates multiple chunks
