@@ -502,23 +502,21 @@ void test_wrapping()
 
         T products = T(3), squares = T(3), differences = T(3);
         T bits = T(3), carried = T(3);
-        T ands = static_cast<T>(~0), ors = T(0), square_products = T(1);
         for (std::size_t i = 0; i != size; ++i)
         {
+            // (the values of signed char elements are meant)
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse)
             long long const x = a[i];
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse)
             long long const y = b[i];
             products = static_cast<T>(products + x * y);
             squares = static_cast<T>(squares + x * x);
             differences = static_cast<T>(differences + (x - y));
             bits = static_cast<T>(bits ^ static_cast<T>(x * y));
             carried = static_cast<T>(carried + x * x + 1);
-            ands = static_cast<T>(ands & static_cast<T>(x * y));
-            ors = static_cast<T>(ors | static_cast<T>(x * y));
-            square_products =
-                static_cast<T>(square_products * static_cast<T>(x * x));
         }
 
-        auto const check = [&](auto const& policy) {
+        auto const check_wrapping = [&](auto const& policy) {
             HPX_TEST_EQ(hpx::transform_reduce(
                             policy, a.begin(), a.end(), b.begin(), T(3)),
                 products);
@@ -538,31 +536,59 @@ void test_wrapping()
                 bits);
             HPX_TEST_EQ(
                 hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
-                    static_cast<T>(~0), std::bit_and<>(), std::multiplies<>()),
-                ands);
-            HPX_TEST_EQ(
-                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
-                    T(0), std::bit_or<T>(), std::multiplies<>()),
-                ors);
-            HPX_TEST_EQ(
-                hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
                     T(3), detail::plus(), detail::multiplies()),
                 products);
-            HPX_TEST_EQ(hpx::transform_reduce(policy, a.begin(), a.end(), T(1),
-                            detail::multiplies(), detail::square()),
-                square_products);
             HPX_TEST_EQ(
                 hpx::transform_reduce(policy, a.begin(), a.end(), b.begin(),
                     T(3), wrapped_plus(), std::multiplies<>()),
                 products);
         };
-        check(hpx::execution::seq);
-        check(hpx::execution::par);
+        check_wrapping(hpx::execution::seq);
+        check_wrapping(hpx::execution::par);
 
         // (the carry makes the reduction depend on the grouping: sequenced)
         HPX_TEST_EQ(hpx::transform_reduce(hpx::execution::seq, a.begin(),
                         a.end(), T(3), plus_with_carry(), detail::square()),
             carried);
+
+        // bit_and, bit_or and the product of squares with sentinels: every
+        // element but one gives the neutral value, so a result that misses
+        // that element differs, and the values stay small (the scalar loop
+        // multiplies in int)
+        if (size == 0)
+        {
+            continue;
+        }
+        for (std::size_t const probe : {std::size_t(0), size / 2, size - 1})
+        {
+            int const bit = static_cast<int>(probe % (8 * sizeof(T)));
+            T const all = static_cast<T>(~0);
+            std::vector<T> const ones(size, T(1));
+
+            std::vector<T> and_values(size, all);
+            and_values[probe] = static_cast<T>(all ^ (1 << bit));
+            std::vector<T> or_values(size, T(0));
+            or_values[probe] = static_cast<T>(1 << bit);
+            std::vector<T> squares_values = ones;
+            squares_values[probe] = T(3);
+
+            auto const check_sentinels = [&](auto const& policy) {
+                HPX_TEST_EQ(hpx::transform_reduce(policy, ones.begin(),
+                                ones.end(), and_values.begin(), all,
+                                std::bit_and<>(), std::multiplies<>()),
+                    and_values[probe]);
+                HPX_TEST_EQ(hpx::transform_reduce(policy, ones.begin(),
+                                ones.end(), or_values.begin(), T(0),
+                                std::bit_or<T>(), std::multiplies<>()),
+                    or_values[probe]);
+                HPX_TEST_EQ(hpx::transform_reduce(policy,
+                                squares_values.begin(), squares_values.end(),
+                                T(1), detail::multiplies(), detail::square()),
+                    T(9));
+            };
+            check_sentinels(hpx::execution::seq);
+            check_sentinels(hpx::execution::par);
+        }
     }
 }
 

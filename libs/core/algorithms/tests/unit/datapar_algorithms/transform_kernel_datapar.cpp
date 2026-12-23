@@ -449,7 +449,7 @@ void test_wrapping()
             hpx::transform(policy, a.begin(), a.end(), result.begin(), op);
             HPX_TEST(result == expected);
         };
-        auto const check = [&](auto const& policy) {
+        auto const check_wrapping = [&](auto const& policy) {
             check_binary(policy, std::plus<>(),
                 [](long long x, long long y) { return x + y; });
             check_binary(policy, std::minus<>(),
@@ -476,8 +476,8 @@ void test_wrapping()
             }
             HPX_TEST(c == expected);
         };
-        check(hpx::execution::seq);
-        check(hpx::execution::par);
+        check_wrapping(hpx::execution::seq);
+        check_wrapping(hpx::execution::par);
     }
 }
 
