@@ -216,10 +216,11 @@ void test_group_probe_failure(int expected_error)
                 hpx::process::start_in_group(group),
                 hpx::process::throw_on_error());
 
-        // Only a kernel that can't signal groups through a pidfd (EINVAL)
-        // makes the group use nothing but its id.
+        // The group always keeps the pidfd, also if the kernel can't signal
+        // groups through it (EINVAL).
         std::int64_t const target = child.handle->group_target(child.pid);
-        HPX_TEST_EQ(target == child.pid, expected_error == EINVAL);
+        HPX_TEST_NEQ(target, static_cast<std::int64_t>(child.pid));
+        HPX_TEST(group.running());
         group.kill();
         auto const exited =
             hpx::process::wait_for_exit_for(child, std::chrono::seconds(2));
@@ -234,16 +235,14 @@ void test_group_probe_failure(int expected_error)
 
         // The child was collected. Its id may belong to another group now, it
         // must not be signaled anymore: use the id of a group that exists.
-        if (expected_error != EINVAL)
-        {
-            ::setpgid(0, 0);
-            std::int64_t const reused =
-                (target & ~std::int64_t(0xffffffff)) | ::getpid();
-            HPX_TEST_EQ(hpx::process::process_handle::pid_handle::signal_group(
-                            reused, 0),
-                -1);
-            HPX_TEST_EQ(errno, expected_error);
-        }
+        ::setpgid(0, 0);
+        std::int64_t const reused =
+            (target & ~std::int64_t(0xffffffff)) | ::getpid();
+        HPX_TEST_EQ(
+            hpx::process::process_handle::pid_handle::signal_group(reused, 0),
+            -1);
+        HPX_TEST_EQ(errno, ESRCH);
+        HPX_TEST(!group.running());
         ::_exit(hpx::util::report_errors());
     }
     if (worker > 0)
@@ -329,6 +328,7 @@ void test_signal_denied(int expected_error)
             // The child was collected: its id may belong to another process
             // now, it must not be signaled anymore.
             HPX_TEST_EQ(child.handle->signal(::getpid(), SIGKILL), -1);
+            HPX_TEST_EQ(errno, ESRCH);
         }
 
         // the child alone

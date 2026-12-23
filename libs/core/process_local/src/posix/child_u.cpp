@@ -60,21 +60,21 @@ namespace hpx::process::posix {
                 ESRCH;
         }
 
-        // Signal a child through its pidfd. A seccomp filter may allow
-        // opening and probing a pidfd, but deny the signal itself. The id
-        // (negative for a group) is used then, but only while the child
-        // hasn't been collected: it can't belong to another process before.
-        // Another thread collecting the child between the check and the kill
-        // can't be excluded, the alternative is not to stop the child at all.
+        // Signal a child (or its group) through its pidfd. If that isn't
+        // possible, as the kernel can't signal a group this way (before Linux
+        // 6.9) or a seccomp filter denies it, use the id (negative for a
+        // group). It isn't used if the child was collected already (ESRCH),
+        // as it may belong to another process then. This is only a check:
+        // another thread may still collect the child between waitid and kill.
         // Only async-signal-safe calls.
         int send_signal(int fd, pid_t id, int sig, unsigned flags) noexcept
         {
             if (::syscall(SYS_pidfd_send_signal, fd, sig, nullptr, flags) == 0)
                 return 0;
 
-            int const error = errno;
-            if (error == ESRCH)
+            if (errno == ESRCH)
                 return -1;
+            int const error = errno;
 
             // P_PIDFD, older C libraries don't define it
             constexpr auto id_type = static_cast<idtype_t>(3);
@@ -82,7 +82,7 @@ namespace hpx::process::posix {
             if (::waitid(id_type, static_cast<id_t>(fd), &info,
                     WEXITED | WNOHANG | WNOWAIT) != 0)
             {
-                errno = error;
+                errno = errno == ECHILD ? ESRCH : error;
                 return -1;
             }
             return ::kill(id, sig);
@@ -168,21 +168,9 @@ namespace hpx::process::posix {
     std::int64_t child::pid_handle::group_target(pid_t pid) const noexcept
     {
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+        // send_signal falls back to the id if the pidfd can't be used
         if (fd_ >= 0)
-        {
-            // PIDFD_SIGNAL_PROCESS_GROUP (Linux 6.9). Probe the running
-            // kernel, including when built with older UAPI headers. Older
-            // kernels can signal the group by its id only. Keep the pidfd if
-            // the probe fails for any other reason (e.g. a seccomp filter):
-            // the id is used only until the child has been collected then
-            // (see send_signal).
-            if (::syscall(SYS_pidfd_send_signal, fd_, 0, nullptr, 4U) == -1 &&
-                errno == EINVAL)
-            {
-                return pid;
-            }
             return (static_cast<std::int64_t>(fd_) + 1) << 32 | pid;
-        }
         if (error_ != ENOSYS)
             return 0;
 #endif
@@ -194,7 +182,10 @@ namespace hpx::process::posix {
         auto const pgid = static_cast<pid_t>(target & 0xffffffff);
 #if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
         if (auto const fd = static_cast<int>(target >> 32); fd != 0)
+        {
+            // 4U is PIDFD_SIGNAL_PROCESS_GROUP, older headers don't have it
             return send_signal(fd - 1, -pgid, sig, 4U);
+        }
 #endif
         return ::kill(-pgid, sig);
     }

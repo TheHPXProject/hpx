@@ -33,8 +33,9 @@ namespace hpx::process {
     /// the child (\a hpx::process::wait_until_exited waits for the child
     /// without collecting it). Linux 6.9 and newer can send group signals
     /// through a pidfd, preserving the group's identity even when another
-    /// part of the application collects the child. On earlier kernels avoid
-    /// collecting the child until the group has been stopped.
+    /// part of the application collects the child. Earlier kernels can't
+    /// signal the group anymore once the child was collected, stop the group
+    /// before that.
     ///
     /// On Windows the child runs in a job object: it starts suspended and
     /// is resumed once it is in the job, so that nothing it starts can

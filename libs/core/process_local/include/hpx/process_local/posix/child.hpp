@@ -44,8 +44,8 @@ namespace hpx::process::posix {
             pid_t fork_child() noexcept;
             int signal(pid_t pid, int sig) const noexcept;
             // What signal_group needs to signal the child's group: the group
-            // id in the lower half and, on kernels with process-group
-            // signalling, the pidfd + 1 in the upper half. Zero on error.
+            // id in the lower half and the pidfd + 1 in the upper half, if
+            // the kernel supports pidfds. Zero on error.
             std::int64_t group_target(pid_t pid) const noexcept;
 
             // Only async-signal-safe calls
