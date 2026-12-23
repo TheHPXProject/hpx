@@ -1126,7 +1126,9 @@ namespace test {
             {"thread:0=core:2,0-1", {2, 0, 1}},
             {"thread:0=core:0-1,3,5-6", {0, 1, 3, 5, 6}},
             {"thread:0=core:0-0", {0}},
-            {"thread:0=core:2,0,0-1", {2, 0, 1}},
+            {"thread:0=core:0,0", {0, 0}},
+            {"thread:0=core:0-0,0-1", {0, 0, 1}},
+            {"thread:0=core:2,0,0-1", {2, 0, 0, 1}},
         };
 
         for (auto const& l : lists)
@@ -1145,16 +1147,21 @@ namespace test {
         }
 
         // a range must not run backwards
-        hpx::error_code ec;
-        hpx::threads::detail::mappings_type mappings;
-        hpx::threads::detail::parse_mappings(
-            "thread:0=core:0,3-1", mappings, ec);
-        HPX_TEST(!ec);
-
-        auto const& m =
-            boost::get<hpx::threads::detail::mappings_spec_type>(mappings);
-        hpx::threads::detail::extract_bounds(m.at(0).second.at(1), 8, ec);
-        HPX_TEST(ec);
+        for (char const* option : {"thread:0=core:0,3-1", "thread:0=core:3-0"})
+        {
+            hpx::error_code ec;
+            hpx::threads::detail::mappings_type mappings;
+            hpx::threads::detail::parse_mappings(option, mappings, ec);
+            if (!ec)
+            {
+                auto const& m =
+                    boost::get<hpx::threads::detail::mappings_spec_type>(
+                        mappings);
+                hpx::threads::detail::extract_bounds(
+                    m.at(0).second.at(1), 8, ec);
+            }
+            HPX_TEST_MSG(ec, option);
+        }
     }
 }    // namespace test
 

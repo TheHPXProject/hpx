@@ -136,8 +136,12 @@ namespace {
 
     auto specs_def = spec % ',';
 
+    // the end of a range is stored negated, which doesn't work for zero
+    auto range_end_zero = '-' >> +x3::lit('0') >> !x3::digit;
+
     auto spec_def =
-            (x3::uint_ >> -(x3::int_))
+            (+x3::lit('0') >> range_end_zero >> x3::attr(bounds_type{0}))
+        |   (x3::uint_ >> !range_end_zero >> -(x3::int_))
         |   partlit("all", bounds_type{spec_type::all_entities()})
         ;
     // clang-format on
@@ -240,10 +244,9 @@ namespace hpx::threads::detail {
                 }
                 first = second;
             }
-            else if (*first != 0 || second == last || *second != 0)
+            else
             {
-                // one element only; of two zeros in a row only the second one
-                // counts, as the range 0-0 is stored that way
+                // one element only
                 if (default_last <= static_cast<std::size_t>(*first))
                 {
                     result.clear();
