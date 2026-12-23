@@ -8,6 +8,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
@@ -15,7 +16,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -1289,6 +1292,68 @@ int hpx_main(int, char*[])
         HPX_TEST_EQ(execution_count.load(), 1);
         HPX_TEST_EQ(observed_begin, std::size_t(0));
         HPX_TEST_EQ(observed_end, num_tasks);
+    }
+
+    // Each chunk covers 2^32 elements without visiting them individually.
+    if constexpr (std::numeric_limits<std::size_t>::digits > 32)
+    {
+        struct wide_chunk_receiver final
+          : ex::parallel_scheduler_bulk_item_receiver_proxy
+        {
+            std::size_t const width =
+                static_cast<std::size_t>(std::uint64_t{1} << 32);
+            std::size_t const num_ranges = hpx::get_os_thread_count();
+            std::size_t const count = num_ranges * width;
+            std::vector<std::atomic<std::size_t>> range_executions =
+                std::vector<std::atomic<std::size_t>>(num_ranges);
+            std::atomic<std::size_t> processed{0};
+            hpx::promise<void> done;
+
+            void execute(std::size_t begin, std::size_t end) noexcept override
+            {
+                HPX_TEST(begin < end && end <= count);
+                HPX_TEST_EQ(end - begin, width);
+                HPX_TEST_EQ(begin % width, std::size_t{0});
+                if (begin < count && begin % width == 0)
+                {
+                    ++range_executions[begin / width];
+                }
+                processed += end - begin;
+            }
+
+            void set_value() noexcept override
+            {
+                done.set_value();
+            }
+
+            void set_error(std::exception_ptr error) noexcept override
+            {
+                done.set_exception(std::move(error));
+            }
+
+            void set_stopped() noexcept override
+            {
+                HPX_TEST(false);
+                done.set_value();
+            }
+
+            void query_env(std::type_info const&, std::type_info const&,
+                void*) const noexcept override
+            {
+            }
+        } receiver;
+
+        // Call the backend directly so the thread-pool sender fast path
+        // cannot bypass the arithmetic under test.
+        auto backend = ex::query_parallel_scheduler_backend();
+        auto done = receiver.done.get_future();
+        backend->schedule_bulk_chunked(receiver.count, receiver, {});
+        done.get();
+        HPX_TEST_EQ(receiver.processed.load(), receiver.count);
+        for (auto const& executions : receiver.range_executions)
+        {
+            HPX_TEST_EQ(executions.load(), std::size_t{1});
+        }
     }
 
     // P3804R2: bulk_chunked with par policy creates multiple chunks

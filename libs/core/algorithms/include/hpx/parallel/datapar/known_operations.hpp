@@ -5,8 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 /// \file known_operations.hpp
-/// Comparators and projections whose effect on packs the datapar algorithms
-/// know, and the policies that take their vector kernels.
+/// Comparators, projections and the operations of the scans whose effect on
+/// packs the datapar algorithms know, and the policies that take their vector
+/// kernels.
 
 #pragma once
 
@@ -641,6 +642,94 @@ namespace hpx::parallel::detail {
         is_vectorizable_value_type_v<T, Backend> &&
         traits::datapar_backend_traits<Backend>::template loads_value_type<
             std::remove_cv_t<T>>;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The operations the scan kernel knows for elements of type T: the
+    // operation it calls with packs (pack_operation), its neutral value
+    // (identity()) and the operation that undoes it exactly
+    // (inverse_operation, void if there is none). Addition and, for
+    // integers, the bitwise and, or and xor, as hpx::traits::
+    // binary_operation_of recognizes them for T: std::plus<T>, std::plus<>,
+    // detail::plus, std::bit_and<T>, ..., and wrappers of them. Only the
+    // operation for T itself: std::plus<long> on int elements computes in
+    // long, which a pack of int doesn't.
+    template <hpx::traits::binary_operation Operation, typename T>
+    struct datapar_scan_operation_of : std::false_type
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::plus, T>
+      : std::true_type
+    {
+        using pack_operation = std::plus<>;
+
+        // the operation that takes an element out of a combination again
+        // (void where there is none the kernel may use: floating point
+        // subtraction rounds)
+        using inverse_operation =
+            std::conditional_t<std::is_integral_v<T>, std::minus<>, void>;
+
+        // -0.0 for floating point: -0.0 + x is x for every x, +0.0 + -0.0
+        // is +0.0
+        static constexpr T identity() noexcept
+        {
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                return -T(0);
+            }
+            else
+            {
+                return T(0);
+            }
+        }
+    };
+
+    // (AllOnes: the identity has all bits set, as for the bitwise and;
+    // Inverse: as for addition, xor is its own inverse)
+    template <typename PackOp, typename T, bool AllOnes,
+        typename Inverse = void>
+    struct datapar_scan_bitwise : std::bool_constant<std::is_integral_v<T>>
+    {
+        using pack_operation = PackOp;
+        using inverse_operation = Inverse;
+
+        static constexpr T identity() noexcept
+        {
+            if constexpr (AllOnes && std::is_integral_v<T>)
+            {
+                return static_cast<T>(~T(0));
+            }
+            else
+            {
+                return T(0);
+            }
+        }
+    };
+
+    template <typename T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::bit_and, T>
+      : datapar_scan_bitwise<std::bit_and<>, T, true>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::bit_or, T>
+      : datapar_scan_bitwise<std::bit_or<>, T, false>
+    {
+    };
+
+    template <typename T>
+    struct datapar_scan_operation_of<hpx::traits::binary_operation::bit_xor, T>
+      : datapar_scan_bitwise<std::bit_xor<>, T, false, std::bit_xor<>>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Op, typename T>
+    struct datapar_scan_operation
+      : datapar_scan_operation_of<hpx::traits::binary_operation_of_v<Op, T>, T>
+    {
+    };
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether comparing ranges of Iter1 and Iter2 with Pred (after Proj1 and

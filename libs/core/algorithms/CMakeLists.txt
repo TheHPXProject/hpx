@@ -55,6 +55,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/rfa.hpp
     hpx/parallel/algorithms/detail/rotate.hpp
     hpx/parallel/algorithms/detail/sample_sort.hpp
+    hpx/parallel/algorithms/detail/scan.hpp
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
@@ -283,6 +284,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
+      hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/transfer.hpp

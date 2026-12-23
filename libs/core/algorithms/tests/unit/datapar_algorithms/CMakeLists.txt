@@ -81,6 +81,7 @@ if(HPX_WITH_DATAPAR)
       replace_kernel_datapar
       scan_datapar
       scalar_identity_projection_datapar
+      scan_kernel_datapar
       search_datapar
       search_kernel_datapar
       search_n_datapar
