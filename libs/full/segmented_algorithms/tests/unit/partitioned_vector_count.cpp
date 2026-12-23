@@ -86,7 +86,7 @@ namespace {
             expected_count(first, last, value));
     }
 
-    void test_count_if_unsequenced(hpx::partitioned_vector<int>& values,
+    void test_count_if_no_policy(hpx::partitioned_vector<int>& values,
         std::size_t first, std::size_t last)
     {
         auto const got = hpx::count_if(
@@ -117,7 +117,7 @@ namespace {
             static_cast<std::ptrdiff_t>(got), expected_count_if(first, last));
     }
 
-    void test_count_unsequenced(hpx::partitioned_vector<int>& values,
+    void test_count_no_policy(hpx::partitioned_vector<int>& values,
         std::size_t first, std::size_t last, int value)
     {
         auto const got =
@@ -129,7 +129,7 @@ namespace {
     void run_all_policies(hpx::partitioned_vector<int>& values,
         std::size_t first, std::size_t last, int value)
     {
-        test_count_unsequenced(values, first, last, value);
+        test_count_no_policy(values, first, last, value);
         test_count(hpx::execution::seq, values, first, last, value);
         test_count(hpx::execution::par, values, first, last, value);
         test_count_async(hpx::execution::seq(hpx::execution::task), values,
@@ -137,7 +137,7 @@ namespace {
         test_count_async(hpx::execution::par(hpx::execution::task), values,
             first, last, value);
 
-        test_count_if_unsequenced(values, first, last);
+        test_count_if_no_policy(values, first, last);
         test_count_if(hpx::execution::seq, values, first, last);
         test_count_if(hpx::execution::par, values, first, last);
         test_count_if_async(
