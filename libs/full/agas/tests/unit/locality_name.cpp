@@ -80,7 +80,7 @@ int worker_main(int, char**)
 
 // Launches this executable as a worker locality, with the given name if it
 // isn't empty. Returns the process and the id of the new locality, or an
-// empty id if it didn't start.
+// empty process and id if it didn't start.
 std::pair<process::child, hpx::id_type> launch_worker(
     std::string const& name, std::uint64_t spawn_id)
 {
@@ -92,23 +92,24 @@ std::pair<process::child, hpx::id_type> launch_worker(
         args.push_back("--hpx:ini=hpx.locality_name=" + name);
     }
 
-    // Without waiting for the locality to connect: a locality that is refused
-    // ends before it has connected, which only this overload notices (its
-    // locality() fails then)
-    process::child worker = process::launch_connecting_locality(
-        hpx::launch::async, hpx::util::get_executable_filename(), args,
-        {std::string(worker_variable) + "=1", "HPX_LOCALITY_NAME="}, spawn_id);
-
-    hpx::id_type new_locality;
+    // Waits for the locality to connect. A locality that is refused (its
+    // name is taken) ends before it has connected: the launch fails with
+    // network_error then, instead of waiting for it forever.
     try
     {
-        new_locality = worker.locality(hpx::launch::sync);
+        process::child worker = process::launch_connecting_locality(
+            hpx::util::get_executable_filename(), args,
+            {std::string(worker_variable) + "=1", "HPX_LOCALITY_NAME="},
+            spawn_id);
+
+        hpx::id_type new_locality = worker.locality(hpx::launch::sync);
+        return std::make_pair(std::move(worker), std::move(new_locality));
     }
-    catch (hpx::exception const&)    // NOLINT(bugprone-empty-catch)
+    catch (hpx::exception const& e)
     {
-        // it ended before it has connected
+        HPX_TEST_EQ(e.get_error(), hpx::error::network_error);
     }
-    return std::make_pair(std::move(worker), new_locality);
+    return std::make_pair(process::child(), hpx::invalid_id);
 }
 
 // The locality with the given name, hpx::invalid_id if there is none. Doesn't
