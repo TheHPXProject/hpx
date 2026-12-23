@@ -243,31 +243,48 @@ runs:
 
         # CTest kills a test that times out without saying where it was.
         # Write the backtraces of the test processes when they reach the
-        # timeout, and give CTest 40 seconds more for that (gdb needs a while
-        # to attach, and the backtraces of the suspended HPX threads take
-        # longer), so that every test still has its whole time. Tests with a
-        # TIMEOUT of their own keep it. The backtraces go to the uploaded test
-        # artifacts and into this log.
+        # timeout, and give CTest 70 seconds more for that (gdb may take up
+        # to 60 seconds, the watchdog looks every 5), so that every test
+        # still has its whole time. A test with a TIMEOUT of its own keeps it,
+        # and its backtraces are taken 40 seconds before it. The backtraces
+        # go to the uploaded test artifacts and into this log.
         backtraces="${{ inputs.artifact-job-name }}/hang-backtraces"
         watchdog=
         ctest_timeout="${{ inputs.ctest-timeout }}"
         if [ "${{ inputs.hang-backtraces }}" = "true" ] &&
            [ "$(uname -s)" = "Linux" ] && command -v gdb > /dev/null; then
-          # whole seconds: CTest also takes a timeout like 180.0, Bash
-          # arithmetic doesn't (and 10# keeps a leading zero from making it
-          # octal)
+          # whole seconds, rounded up: CTest also takes a timeout like
+          # 180.5, Bash arithmetic doesn't (and 10# keeps a leading zero from
+          # making it octal)
           timeout="${{ inputs.ctest-timeout }}"
-          timeout="${timeout%%.*}"
-          if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
-            timeout=180
+          if [[ "$timeout" =~ ^([0-9]+)(\.([0-9]*))?$ ]]; then
+            limit=$((10#${BASH_REMATCH[1]}))
+            if [[ "${BASH_REMATCH[3]}" =~ [1-9] ]]; then
+              limit=$((limit + 1))
+            fi
+          else
+            limit=180
           fi
-          limit=$((10#$timeout))
           if [ "$limit" -lt 10 ]; then
             limit=10
           fi
-          ctest_timeout=$((limit + 40))
+          ctest_timeout=$((limit + 70))
+
+          limits_file="$PWD/hang-backtraces-limits.txt"
+          : > "$limits_file"
+          if command -v python3 > /dev/null; then
+            declare -a select_args=(--tests-regex "$regex")
+            if [ -n "${{ inputs.ctest-exclude-regex }}" ]; then
+              select_args+=(
+                --exclude-regex "${{ inputs.ctest-exclude-regex }}")
+            fi
+            ctest --show-only=json-v1 "${select_args[@]}" 2> /dev/null |
+              python3 "$GITHUB_WORKSPACE/.github/ci-scripts/explicit_timeouts.py" \
+                bin 40 > "$limits_file" || : > "$limits_file"
+          fi
+
           bash "$GITHUB_WORKSPACE/.github/ci-scripts/hang_backtraces.sh" \
-            bin "$limit" "$backtraces" &
+            bin "$limit" "$backtraces" "$limits_file" &
           watchdog=$!
         fi
 
