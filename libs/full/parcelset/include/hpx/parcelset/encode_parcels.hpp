@@ -354,7 +354,7 @@ namespace hpx::parcelset {
 
                     // the bytes the archive holds once the parcels are
                     // written (see above)
-                    std::size_t expected_size = 0;
+                    [[maybe_unused]] std::size_t expected_size = 0;
                     if (presize)
                     {
                         expected_size =
