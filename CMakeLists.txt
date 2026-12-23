@@ -2548,6 +2548,7 @@ else()
   if(NOT APPLE
      AND NOT WIN32
      AND NOT HPX_WITH_SANITIZERS
+     AND NOT HPX_WITH_FUZZING
   )
     hpx_add_link_flag_if_available(
       -Wl,-z,defs TARGETS SHARED_LIBRARY EXECUTABLE
@@ -2818,6 +2819,8 @@ if(HPX_WITH_FUZZING)
   endif()
   # coverage feedback for the fuzzers from the HPX code they call
   hpx_add_compile_flag(-fsanitize=fuzzer-no-link)
+  # the runtime for that coverage, needed by all other executables
+  hpx_add_link_flag(-fsanitize=fuzzer-no-link)
 endif()
 
 if(HPX_WITH_VIM_YCM)

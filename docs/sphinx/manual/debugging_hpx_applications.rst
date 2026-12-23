@@ -196,6 +196,7 @@ inputs it finds and the seeds next to its source:
 
 .. code-block:: shell-session
 
+   $ mkdir new_inputs
    $ ./bin/input_archive_fuzzer new_inputs \
        ../libs/core/serialization/tests/fuzz/corpus/input_archive
 
