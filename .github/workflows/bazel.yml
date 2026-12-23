@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check bazel/core_modules.bzl, bazel/full_modules.bzl, and bazel/standard_headers.bzl
+      - name: Check bazel/{core_modules,full_modules,standard_headers,default_defines}.bzl
         run: ./tools/sync_bazel.py --check
 
   header-test:
@@ -42,9 +42,14 @@ jobs:
           persist-credentials: false
 
       - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: v1.31.0
+          BAZELISK_SHA256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
         run: |
-          curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 \
+          curl -fsSL \
+            "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64" \
             -o /usr/local/bin/bazel
+          echo "${BAZELISK_SHA256}  /usr/local/bin/bazel" | sha256sum -c -
           chmod +x /usr/local/bin/bazel
           bazel --version
 
@@ -77,9 +82,14 @@ jobs:
           persist-credentials: false
 
       - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: v1.31.0
+          BAZELISK_SHA256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
         run: |
-          curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 \
+          curl -fsSL \
+            "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64" \
             -o /usr/local/bin/bazel
+          echo "${BAZELISK_SHA256}  /usr/local/bin/bazel" | sha256sum -c -
           chmod +x /usr/local/bin/bazel
           bazel --version
 

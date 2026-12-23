@@ -11,6 +11,7 @@ Regenerates:
   - bazel/core_modules.bzl     (from libs/core/*/CMakeLists.txt)
   - bazel/full_modules.bzl     (from libs/full/*/CMakeLists.txt)
   - bazel/standard_headers.bzl (from cmake/standard_headers.inc)
+  - bazel/default_defines.bzl  (from CMakeLists.txt and module CMakeLists.txt)
 
 Usage:
   python3 tools/sync_bazel.py          # update files in place
@@ -484,6 +485,212 @@ def _generate_standard_headers_bzl(root: Path) -> str:
     return "\n".join(lines)
 
 
+# Root CMake BOOL options whose corresponding HPX_HAVE_* defines are tracked
+# in bazel/default_defines.bzl. Options excluded here are intentionally omitted
+# (e.g. HPX_WITH_PARCEL_COALESCING requires components/, which are not yet part
+# of the Bazel build; tracing/compiler-warning/test/example flags do not apply).
+_TRACKED_ROOT_CORE_OPTIONS = [
+    ("HPX_WITH_LOGGING", "HPX_HAVE_LOGGING"),
+    ("HPX_WITH_STACKTRACES", "HPX_HAVE_STACKTRACES"),
+    ("HPX_WITH_STACKTRACES_DEMANGLE_SYMBOLS", "HPX_HAVE_STACKTRACES_DEMANGLE_SYMBOLS"),
+    ("HPX_WITH_THREAD_IDLE_RATES", "HPX_HAVE_THREAD_IDLE_RATES"),
+    ("HPX_WITH_THREAD_CUMULATIVE_COUNTS", "HPX_HAVE_THREAD_CUMULATIVE_COUNTS"),
+    ("HPX_WITH_THREAD_STEALING_COUNTS", "HPX_HAVE_THREAD_STEALING_COUNTS"),
+    ("HPX_WITH_THREAD_LOCAL_STORAGE", "HPX_HAVE_THREAD_LOCAL_STORAGE"),
+    ("HPX_WITH_SCHEDULER_LOCAL_STORAGE", "HPX_HAVE_SCHEDULER_LOCAL_STORAGE"),
+    ("HPX_WITH_THREAD_DEBUG_INFO", "HPX_HAVE_THREAD_DESCRIPTION"),
+    ("HPX_WITH_THREAD_DEBUG_INFO", "HPX_HAVE_THREAD_PARENT_REFERENCE"),
+    ("HPX_WITH_THREAD_DEBUG_INFO", "HPX_HAVE_THREAD_PHASE_INFORMATION"),
+    ("HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS", "HPX_HAVE_TASK_SIZE_DEFAULT_PARAMETERS"),
+    (
+        "HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT",
+        "HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT",
+    ),
+    ("HPX_WITH_IO_POOL", "HPX_HAVE_IO_POOL"),
+    ("HPX_WITH_TIMER_POOL", "HPX_HAVE_TIMER_POOL"),
+    ("HPX_WITH_THREAD_GUARD_PAGE", "HPX_HAVE_THREAD_GUARD_PAGE"),
+    ("HPX_WITH_THREAD_STACK_MMAP", "HPX_HAVE_THREAD_STACK_MMAP"),
+    ("HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF", "HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF"),
+    ("HPX_WITH_TUPLE_RVALUE_SWAP", "HPX_HAVE_TUPLE_RVALUE_SWAP"),
+]
+
+_TRACKED_ROOT_DISTRIBUTED_OPTIONS = [
+    (
+        "HPX_WITH_AUTOMATIC_SERIALIZATION_REGISTRATION",
+        "HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION",
+    ),
+    ("HPX_WITH_DISTRIBUTED_RUNTIME", "HPX_HAVE_DISTRIBUTED_RUNTIME"),
+    ("HPX_WITH_NETWORKING", "HPX_HAVE_NETWORKING"),
+    ("HPX_WITH_PARCELPORT_TCP", "HPX_HAVE_PARCELPORT_TCP"),
+    ("HPX_WITH_SUPERVISION", "HPX_HAVE_SUPERVISION"),
+]
+
+# Baseline C++20/platform/numeric defines always set by the Bazel build
+# (mirroring CMake feature probes and numeric defaults).
+_STATIC_CORE_DEFINES = [
+    'HPX_DEFAULT_COMPONENT_PATH_SUFFIXES="/lib/hpx:/bin/hpx"',
+    "HPX_HAVE_CXX20_ATOMIC_REF",
+    "HPX_HAVE_CXX20_COROUTINES",
+    "HPX_HAVE_CXX20_STD_BIT_CAST",
+    "HPX_HAVE_CXX20_STD_DISABLE_SIZED_RANGE",
+    "HPX_HAVE_CXX20_STD_IDENTITY",
+    "HPX_HAVE_CXX20_STD_RANGES_ITER_SWAP",
+    "HPX_HAVE_CXX20_STD_SOURCE_LOCATION",
+    "HPX_HAVE_CXX20_STD_SPAN",
+    "HPX_HAVE_CXX_ATOMIC_BUILTINS",
+    "HPX_HAVE_MAX_CPU_COUNT=256",
+    "HPX_HAVE_MAX_NUMA_DOMAIN_COUNT=8",
+    "HPX_HAVE_MORE_THAN_64_THREADS",
+    "HPX_HAVE_SPINLOCK_POOL_NUM=128",
+    "HPX_HAVE_STATIC_LINKING",
+    "HPX_HAVE_STDEXEC",
+    "HPX_HAVE_STD_ATOMIC_WAIT",
+    "HPX_HAVE_UNISTD_H",
+    "HPX_ZERO_COPY_SERIALIZATION_THRESHOLD=8192",
+]
+
+
+def _parse_cmake_tokens(body: str) -> list[str]:
+    lines: list[str] = []
+    for line in body.splitlines():
+        in_q = False
+        esc = False
+        out: list[str] = []
+        for ch in line:
+            if esc:
+                out.append(ch)
+                esc = False
+                continue
+            if ch == "\\":
+                out.append(ch)
+                esc = True
+                continue
+            if ch == '"':
+                in_q = not in_q
+                out.append(ch)
+                continue
+            if ch == "#" and not in_q:
+                break
+            out.append(ch)
+        lines.append("".join(out))
+    return re.findall(r'"(?:\\.|[^"\\])*"|\S+', "\n".join(lines))
+
+
+def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
+    opts: dict[str, bool] = {}
+    pos = 0
+    while True:
+        m = re.search(r"\bhpx_option\s*\(", text[pos:])
+        if not m:
+            break
+        start = pos + m.end()
+        depth = 1
+        in_q = False
+        esc = False
+        i = start
+        while i < len(text) and depth > 0:
+            ch = text[i]
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_q = not in_q
+            elif not in_q:
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+            i += 1
+        toks = _parse_cmake_tokens(text[start : i - 1])
+        if len(toks) >= 4 and toks[1] == "BOOL":
+            default = toks[3].strip('"').upper()
+            if default in ("ON", "TRUE"):
+                opts[toks[0]] = True
+            elif default in ("OFF", "FALSE"):
+                opts[toks[0]] = False
+        pos = i
+    return opts
+
+
+def _generate_default_defines_bzl(root: Path) -> str:
+    root_txt = (root / "CMakeLists.txt").read_text(encoding="utf-8", errors="replace")
+    root_opts = _parse_bool_hpx_options(root_txt)
+
+    core_defines = list(_STATIC_CORE_DEFINES)
+    for opt_name, define_name in _TRACKED_ROOT_CORE_OPTIONS:
+        if root_opts.get(opt_name, False):
+            core_defines.append(define_name)
+    core_defines = sorted(set(core_defines))
+
+    distributed_defines: list[str] = []
+    for opt_name, define_name in _TRACKED_ROOT_DISTRIBUTED_OPTIONS:
+        if root_opts.get(opt_name, False):
+            distributed_defines.append(define_name)
+    distributed_defines = sorted(set(distributed_defines))
+
+    # Per-module default-ON BOOL options -> hpx/<mod>/config/defines.hpp
+    module_defines: dict[str, list[str]] = {}
+    for base, skip in (
+        ("libs/core", OPTIONAL_SDK_MODULES),
+        ("libs/full", OPTIONAL_FULL_SDK_MODULES),
+    ):
+        for cm in sorted((root / base).glob("*/CMakeLists.txt")):
+            mod = cm.parent.name
+            if mod in skip:
+                continue
+            txt = cm.read_text(encoding="utf-8", errors="replace")
+            mod_opts = _parse_bool_hpx_options(txt)
+            defs: list[str] = []
+            for opt_name, is_on in sorted(mod_opts.items()):
+                if not is_on:
+                    continue
+                # Map HPX_<MOD>_WITH_<X> -> HPX_<MOD>_HAVE_<X>
+                have_name = opt_name.replace("_WITH_", "_HAVE_", 1)
+                if have_name in txt:
+                    defs.append(have_name)
+            if mod == "contracts":
+                defs.extend(
+                    [
+                        "HPX_HAVE_CONTRACTS_MODE_IGNORE=1",
+                        "HPX_HAVE_CONTRACTS_MODE_OBSERVE=2",
+                        "HPX_HAVE_CONTRACTS_MODE_ENFORCE=3",
+                        "HPX_HAVE_CONTRACTS_MODE_QUICK_ENFORCE=4",
+                        "HPX_HAVE_CONTRACTS_MODE=HPX_HAVE_CONTRACTS_MODE_IGNORE",
+                    ]
+                )
+            if defs:
+                module_defines[mod] = sorted(set(defs))
+
+    def _fmt_list(name: str, items: list[str]) -> str:
+        lines = [f"{name} = ["]
+        for item in items:
+            escaped = item.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'    "{escaped}",')
+        lines.append("]")
+        return "\n".join(lines)
+
+    sections = [
+        _LICENSE_HEADER.rstrip(),
+        "",
+        '"""Default HPX configuration defines synchronized with CMake defaults.',
+        "",
+        "Generated by tools/sync_bazel.py from CMakeLists.txt and module CMakeLists.txt.",
+        '"""',
+        "",
+        _fmt_list("CORE_DEFAULT_DEFINES", core_defines),
+        "",
+        "# Distributed runtime defines (HPX_HAVE_PARCEL_COALESCING is omitted because",
+        "# components/ are not part of the Bazel build).",
+        _fmt_list("DISTRIBUTED_DEFAULT_DEFINES", distributed_defines),
+        "",
+        "# Per-module defines written to hpx/<mod>/config/defines.hpp.",
+        _format_str_list_dict("MODULE_DEFAULT_DEFINES", module_defines),
+        "",
+    ]
+    return "\n".join(sections)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -498,6 +705,7 @@ def main() -> int:
         root / "bazel/core_modules.bzl": _generate_core_modules_bzl(root),
         root / "bazel/full_modules.bzl": _generate_full_modules_bzl(root),
         root / "bazel/standard_headers.bzl": _generate_standard_headers_bzl(root),
+        root / "bazel/default_defines.bzl": _generate_default_defines_bzl(root),
     }
 
     drifted = False

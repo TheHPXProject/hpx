@@ -36,6 +36,7 @@ load(
     "FULL_NO_CXX_MODULE",
     "FULL_NO_GLOBAL_HEADER",
 )
+load("//bazel:default_defines.bzl", "MODULE_DEFAULT_DEFINES")
 load("//bazel:standard_headers.bzl", "STANDARD_HEADERS")
 
 _COPYRIGHT_YEAR = "2026"
@@ -57,6 +58,18 @@ _EMPTY_DEFINES_HEADER = """\
 
 #pragma once
 """
+
+def _render_module_defines_header(defines):
+    if not defines:
+        return _EMPTY_DEFINES_HEADER
+    lines = [_EMPTY_DEFINES_HEADER.rstrip(), ""]
+    for d in defines:
+        if "=" in d:
+            k, v = d.split("=", 1)
+            lines.append("#if !defined({k})\n#define {k} {v}\n#endif".format(k = k, v = v))
+        else:
+            lines.append("#if !defined({d})\n#define {d}\n#endif".format(d = d))
+    return "\n".join(lines) + "\n"
 
 def _is_detail_header(rel_path):
     return "/detail/" in rel_path or rel_path.startswith("detail/")
@@ -247,7 +260,10 @@ def _hpx_generated_files_impl(ctx):
     for m in modules:
         # Every module gets a config/defines.hpp stub (matches HPX_AddModule.cmake).
         mod_def_out = ctx.actions.declare_file(out_dir + "/hpx/" + m + "/config/defines.hpp")
-        ctx.actions.write(output = mod_def_out, content = _EMPTY_DEFINES_HEADER)
+        ctx.actions.write(
+            output = mod_def_out,
+            content = _render_module_defines_header(MODULE_DEFAULT_DEFINES.get(m, [])),
+        )
         header_outs.append(mod_def_out)
 
         if m in NO_GLOBAL_HEADER:
@@ -421,7 +437,10 @@ def _hpx_full_generated_files_impl(ctx):
 
     for m in modules:
         mod_def_out = ctx.actions.declare_file(out_dir + "/hpx/" + m + "/config/defines.hpp")
-        ctx.actions.write(output = mod_def_out, content = _EMPTY_DEFINES_HEADER)
+        ctx.actions.write(
+            output = mod_def_out,
+            content = _render_module_defines_header(MODULE_DEFAULT_DEFINES.get(m, [])),
+        )
         header_outs.append(mod_def_out)
 
         if m in FULL_NO_GLOBAL_HEADER:

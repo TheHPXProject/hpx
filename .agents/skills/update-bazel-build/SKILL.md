@@ -26,18 +26,17 @@ external dependencies require updating the Bazel build.
   Bazel's `HPX_VERSION_{MAJOR,MINOR,SUBMINOR}` via `module_version()`.
 - `BUILD.bazel`: Core targets (`//:hpx_core_headers`, `//:hpx_core`,
   `//:hpx_core_module`), full distributed targets (`//:hpx_full_headers`,
-  `//:hpx_full`, `//:hpx_init`, `//:hpx_full_module`), default defines
-  (`_DEFAULT_DEFINES`, `_DISTRIBUTED_DEFINES`), and flags (`//:std_module`,
-  `//:hwloc`, `//:with_distributed_runtime`).
+  `//:hpx_full`, `//:hpx_init`, `//:hpx_full_module`), and flags
+  (`//:std_module`, `//:hwloc`, `//:with_distributed_runtime`).
 - `bazel/codegen.bzl`: Pure-Starlark rules (`hpx_generated_files`,
   `hpx_full_generated_files`) expanding HPX's existing `.in` templates via
   `ctx.actions.expand_template` and writing per-module `config/defines.hpp`
-  stubs via `ctx.actions.write`. Mirrors CMake's `configure_file(... @ONLY)`
+  files via `ctx.actions.write`. Mirrors CMake's `configure_file(... @ONLY)`
   steps.
-- `bazel/core_modules.bzl`, `bazel/full_modules.bzl`, &
-  `bazel/standard_headers.bzl`: Declarative metadata generated from
-  `libs/core/*/CMakeLists.txt`, `libs/full/*/CMakeLists.txt`, and
-  `cmake/standard_headers.inc` by `tools/sync_bazel.py`.
+- `bazel/core_modules.bzl`, `bazel/full_modules.bzl`,
+  `bazel/standard_headers.bzl`, & `bazel/default_defines.bzl`: Declarative
+  metadata generated from `CMakeLists.txt`, `libs/{core,full}/*/CMakeLists.txt`,
+  and `cmake/standard_headers.inc` by `tools/sync_bazel.py`.
 
 ## What Does NOT Need Manual Edits
 
@@ -70,12 +69,14 @@ If a new optional-SDK module was added under `libs/core/` (e.g. a new GPU or
 parcelport backend), add its directory name to `OPTIONAL_SDK_MODULES` in
 `tools/sync_bazel.py` before running the sync.
 
-### 2. Update Default Defines or Excluded Sources (`BUILD.bazel`)
+### 2. Update Default Defines or Excluded Sources (`tools/sync_bazel.py` & `BUILD.bazel`)
 
-- **New required `HPX_HAVE_*` macro**: Add it to `_DEFAULT_DEFINES` in
-  `BUILD.bazel`.
+- **New CMake BOOL option / `HPX_HAVE_*` macro**: Add it to
+  `_TRACKED_ROOT_CORE_OPTIONS` or `_TRACKED_ROOT_DISTRIBUTED_OPTIONS` (or
+  `_STATIC_CORE_DEFINES`) in `tools/sync_bazel.py` and re-run
+  `python3 tools/sync_bazel.py`.
 - **New optional `.cpp` source** (e.g. requiring zlib/bzip2/optional SDK): Add
-  its path to `exclude` in `_CORE_SRCS` in `BUILD.bazel`.
+  its path to `exclude` in `_CORE_SRCS` or `_FULL_SRCS` in `BUILD.bazel`.
 
 ### 3. Update Configured Header Templates (`bazel/codegen.bzl`)
 

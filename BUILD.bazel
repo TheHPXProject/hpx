@@ -14,6 +14,11 @@ load(
     "INCLUDE_LOCAL_GENERATED_HEADERS",
 )
 load(
+    "//bazel:default_defines.bzl",
+    "CORE_DEFAULT_DEFINES",
+    "DISTRIBUTED_DEFAULT_DEFINES",
+)
+load(
     "//bazel:full_modules.bzl",
     "FULL_MODULES",
     "FULL_MODULE_INCLUDES",
@@ -63,55 +68,6 @@ config_setting(
 # ==============================================================================
 # Shared Sources, Headers, and Defines
 # ==============================================================================
-
-_DEFAULT_DEFINES = [
-    "HPX_ALLOCATOR_SUPPORT_HAVE_CACHING",
-    "HPX_DEFAULT_COMPONENT_PATH_SUFFIXES=\"/lib/hpx:/bin/hpx\"",
-    "HPX_HAVE_CONTRACTS_MODE_IGNORE=1",
-    "HPX_HAVE_CONTRACTS_MODE_OBSERVE=2",
-    "HPX_HAVE_CONTRACTS_MODE_ENFORCE=3",
-    "HPX_HAVE_CONTRACTS_MODE_QUICK_ENFORCE=4",
-    "HPX_HAVE_CONTRACTS_MODE=HPX_HAVE_CONTRACTS_MODE_IGNORE",
-    "HPX_HAVE_CXX20_ATOMIC_REF",
-    "HPX_HAVE_CXX20_COROUTINES",
-    "HPX_HAVE_CXX20_STD_BIT_CAST",
-    "HPX_HAVE_CXX20_STD_DISABLE_SIZED_RANGE",
-    "HPX_HAVE_CXX20_STD_IDENTITY",
-    "HPX_HAVE_CXX20_STD_RANGES_ITER_SWAP",
-    "HPX_HAVE_CXX20_STD_SOURCE_LOCATION",
-    "HPX_HAVE_CXX20_STD_SPAN",
-    "HPX_HAVE_CXX_ATOMIC_BUILTINS",
-    "HPX_HAVE_IO_POOL",
-    "HPX_HAVE_MAX_CPU_COUNT=256",
-    "HPX_HAVE_MAX_NUMA_DOMAIN_COUNT=8",
-    "HPX_HAVE_SPINLOCK_POOL_NUM=128",
-    "HPX_HAVE_STACKTRACES",
-    "HPX_HAVE_STACKTRACES_DEMANGLE_SYMBOLS",
-    "HPX_HAVE_STDEXEC",
-    "HPX_HAVE_TIMER_POOL",
-    "HPX_HAVE_THREAD_DESCRIPTION",
-    "HPX_HAVE_THREAD_PARENT_REFERENCE",
-    "HPX_HAVE_THREAD_PHASE_INFORMATION",
-    "HPX_HAVE_THREAD_STEALING_COUNTS",
-    "HPX_HAVE_THREAD_CUMULATIVE_COUNTS",
-    "HPX_HAVE_THREAD_IDLE_RATES",
-    "HPX_HAVE_THREAD_LOCAL_STORAGE",
-    "HPX_HAVE_SCHEDULER_LOCAL_STORAGE",
-    "HPX_HAVE_STATIC_LINKING",
-    "HPX_HAVE_STD_ATOMIC_WAIT",
-    "HPX_HAVE_UNISTD_H",
-    "HPX_ZERO_COPY_SERIALIZATION_THRESHOLD=8192",
-]
-
-_DISTRIBUTED_DEFINES = [
-    "HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION",
-    "HPX_HAVE_DISTRIBUTED_RUNTIME",
-    "HPX_HAVE_NETWORKING",
-    "HPX_HAVE_PARCELPORT_TCP",
-    "HPX_HAVE_PARCEL_COALESCING",
-    "HPX_HAVE_SUPERVISION",
-    "HPX_SUPERVISION_HAVE_SUPERVISION",
-]
 
 _BOOST_DEPS = [
     "@boost.accumulators",
@@ -188,6 +144,8 @@ _FULL_SRCS = glob(
     exclude = [
         "libs/full/**/tests/**",
         "libs/full/**/examples/**",
+        # Supervision is OFF by default in CMake (HPX_WITH_SUPERVISION=OFF).
+        "libs/full/supervision/src/**",
     ],
 )
 
@@ -197,8 +155,8 @@ _FULL_SRCS = glob(
 
 hpx_generated_files(
     name = "hpx_core_gen",
-    defines = _DEFAULT_DEFINES + select({
-        ":config_distributed_runtime": _DISTRIBUTED_DEFINES,
+    defines = CORE_DEFAULT_DEFINES + select({
+        ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
     }),
     extra_enabled_modules = select({
@@ -218,8 +176,8 @@ hpx_generated_files(
 
 hpx_generated_files(
     name = "hpx_core_module_gen",
-    defines = _DEFAULT_DEFINES + select({
-        ":config_distributed_runtime": _DISTRIBUTED_DEFINES,
+    defines = CORE_DEFAULT_DEFINES + select({
+        ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
     }),
     extra_enabled_modules = select({
