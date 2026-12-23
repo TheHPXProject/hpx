@@ -25,7 +25,6 @@
 #include <fstream>
 #include <ios>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -716,21 +715,13 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    // Each locality is named after the number it is started with (see
-    // hpxrun.py), localities that are started together can't be told apart
-    // otherwise
-    std::string node = "0";
-    constexpr std::string_view option = "--hpx:node=";
-    for (int i = 1; i != argc; ++i)
-    {
-        if (std::string_view const arg = argv[i]; arg.starts_with(option))
-        {
-            node = arg.substr(option.size());
-        }
-    }
-
+    // Each locality is named after the number it is started with: localities
+    // that are started together with the same command line (by mpirun, for
+    // instance) can't be told apart otherwise. hpx.locality holds that number,
+    // from --hpx:node (see hpxrun.py) or from the parcelport's rank (GASNet,
+    // LCI, LCW, MPI), and is expanded when the name is read.
     hpx::init_params params;
-    params.cfg = {"hpx.locality_name!=node" + node};
+    params.cfg = {"hpx.locality_name!=node$[hpx.locality]"};
     HPX_TEST_EQ(hpx::init(argc, argv, params), 0);
     return hpx::util::report_errors();
 }
