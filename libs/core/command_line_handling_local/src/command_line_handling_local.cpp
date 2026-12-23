@@ -386,6 +386,12 @@ namespace hpx::local::detail {
             {
                 num_cores = hpx::util::from_string<std::size_t>(cores_str);
             }
+
+            if (num_cores == 0)
+            {
+                throw hpx::detail::command_line_error(
+                    "Number of --hpx:cores must be greater than 0");
+            }
         }
 
         return num_cores;
