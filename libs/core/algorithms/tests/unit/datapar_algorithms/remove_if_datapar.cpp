@@ -101,6 +101,33 @@ struct negate_projection
     }
 };
 
+// a predicate for elements and packs that counts its calls
+template <typename T>
+struct counted_equal_to_two
+{
+    std::size_t* calls;
+
+    template <typename V>
+    auto operator()(V const& value) const
+    {
+        ++*calls;
+        return value == V(T(2));
+    }
+};
+
+// a projection that takes the elements as non-const references (as the
+// iterator gives them) and packs as they are loaded, but no const element
+struct non_const_projection
+{
+    template <typename U>
+        requires(!std::is_const_v<U> ||
+            hpx::parallel::traits::is_vector_pack_v<std::remove_const_t<U>>)
+    std::remove_const_t<U> operator()(U& value) const
+    {
+        return value;
+    }
+};
+
 std::vector<std::size_t> const sizes = {0, 1, 3, 37, 1003, 100003};
 
 // the remaining elements are compared with those of std::remove_if, the
@@ -189,10 +216,58 @@ void test_remove_if(ExPolicy const& policy)
     }
 }
 
+// the whole-range kernel calls the predicate once for each pack and each
+// element of the tail, the element-wise loop once for each element
+template <typename T>
+void test_remove_if_calls()
+{
+    using policy = hpx::execution::simd_policy;
+    using iterator = typename std::vector<T>::iterator;
+    using pack = hpx::parallel::detail::datapar_remove_pack_t<policy, iterator>;
+    constexpr bool kernel =
+        hpx::parallel::detail::datapar_remove_if_applies<policy, iterator,
+            counted_equal_to_two<T>, hpx::identity>();
+
+    for (std::size_t const size : sizes)
+    {
+        std::vector<T> c = random_values<T>(size, 3);
+        std::vector<T> expected = c;
+        auto const expected_end = std::remove_if(expected.begin(),
+            expected.end(), [](T const& value) { return value == T(2); });
+
+        std::size_t calls = 0;
+        auto const end = hpx::remove_if(hpx::execution::simd, c.begin(),
+            c.end(), counted_equal_to_two<T>{&calls});
+        HPX_TEST(end - c.begin() == expected_end - expected.begin());
+        HPX_TEST(std::equal(expected.begin(), expected_end, c.begin()));
+
+        if constexpr (kernel)
+        {
+            constexpr std::size_t lanes =
+                hpx::parallel::traits::vector_pack_size_v<pack>;
+            HPX_TEST_EQ(calls, size / lanes + size % lanes);
+        }
+        else
+        {
+            HPX_TEST_EQ(calls, size);
+        }
+    }
+}
+
 template <typename T, typename IteratorTag>
 void test_remove_if()
 {
     using namespace hpx::execution;
+
+    // a projection taking non-const references, in the kernels' scalar
+    // tails as well
+    auto const is_two = [](T const& value) { return value == T(2); };
+    test_remove_if<T, IteratorTag>(simd, 3,
+        hpx::bind_back(std::equal_to<>(), T(2)), non_const_projection{},
+        is_two);
+    test_remove_if<T, IteratorTag>(par_simd, 3,
+        hpx::bind_back(std::equal_to<>(), T(2)), non_const_projection{},
+        is_two);
 
     test_remove_if<T, IteratorTag>(seq);
     test_remove_if<T, IteratorTag>(par);
@@ -209,6 +284,7 @@ void test_remove_if()
 template <typename T>
 void test_remove_if()
 {
+    test_remove_if_calls<T>();
     test_remove_if<T, contiguous_tag>();
     test_remove_if<T, std::random_access_iterator_tag>();
     test_remove_if<T, std::forward_iterator_tag>();
