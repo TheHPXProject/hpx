@@ -23,7 +23,8 @@ changed.
     hpx thread info <id>      the data of one HPX thread
     hpx thread <id>           show HPX thread <id> in the selected OS thread
                               from frame #1 on (bt, frame, up, ... then work
-                              on its stack)
+                              on its stack; a later frame if the OS thread's
+                              newest frames are inlined)
     hpx thread restore        show the OS thread's own stack again
     hpx bt <id> [n]           backtrace of HPX thread <id>
     hpx bt all [state] [n]    backtraces of all HPX threads (only those in
@@ -609,16 +610,20 @@ if _FrameId is None:
 class HpxThreadUnwinder(gdb.unwinder.Unwinder):
     """Shows a suspended HPX thread in an OS thread without changing any
     register (which a core file doesn't allow): the OS thread's newest frame
-    (#0) stays, its caller (#1 on) is the HPX thread's stack, with the
-    registers the thread's context switch saved."""
+    (#0, with the frames inlined into it) stays, its caller (#1 on) is the HPX
+    thread's stack, with the registers the thread's context switch saved."""
 
     def __init__(self):
         super().__init__("hpx-thread")
         self.os_thread = None    # (inferior number, thread number)
         self.values = None       # register name: value
+        # the level of the OS thread's newest frame that isn't inlined: gdb
+        # unwinds only real frames, and inlined frames above one (a libc
+        # with debug information inlines its futex wait, for one) come first
+        self.level = 0
 
     def __call__(self, pending_frame):
-        if self.values is None or pending_frame.level() != 0:
+        if self.values is None or pending_frame.level() != self.level:
             return None
         current = gdb.selected_thread()
         if current is None or \
@@ -655,26 +660,46 @@ class State:
         values[pc_name] = read_word(start + layout["pc"])
         values[sp_name] = start + layout["sp"]
         current = gdb.selected_thread()
+        # the OS thread's own frames, without the overlay, to find its
+        # newest real frame
+        self.unwinder.values = None
+        gdb.invalidate_cached_frames()
+        level = 0
+        frame = gdb.newest_frame()
+        while frame is not None and frame.type() == gdb.INLINE_FRAME:
+            level += 1
+            frame = frame.older()
+        self.unwinder.level = level
         self.unwinder.os_thread = (current.inferior.num, current.num)
         self.unwinder.values = values
         gdb.invalidate_cached_frames()
 
+    def top_level(self):
+        """The level of the HPX thread's top frame: the caller of the OS
+        thread's newest real frame (#1 unless inlined frames come first)."""
+        return self.unwinder.level + 1
+
     def confirm(self, thread):
-        """Raises if frame #1 of the selected OS thread isn't the HPX
-        thread's top frame (the unwinder 'hpx-thread' disabled, or another
-        unwinder in front of it)."""
+        """Raises if the frame at top_level() of the selected OS thread isn't
+        the HPX thread's top frame (the unwinder 'hpx-thread' disabled, or
+        another unwinder in front of it)."""
         pc_name = "rip" if arch_name() == "x86_64" else "pc"
+        top = self.top_level()
         try:
-            caller = gdb.newest_frame().older()
+            caller = gdb.newest_frame()
+            for _ in range(top):
+                if caller is None:
+                    break
+                caller = caller.older()
             ok = caller is not None and \
                 caller.pc() == self.unwinder.values[pc_name]
         except gdb.error:
             ok = False
         if not ok:
             raise gdb.GdbError(
-                "the stack of HPX thread 0x%x is unavailable: frame #1 isn't "
+                "the stack of HPX thread 0x%x is unavailable: frame #%d isn't "
                 "its frame (is the unwinder 'hpx-thread' enabled? see 'info "
-                "unwinder')" % thread.addr)
+                "unwinder')" % (thread.addr, top))
 
     def saved(self):
         """what is shown now and the selected frame's level, for
@@ -856,7 +881,8 @@ class HpxThreadCmd(gdb.Command):
     """hpx thread <id>: show the suspended HPX thread <id> (its thread_data
 address) in the selected OS thread: frame #0 stays the OS thread's own frame,
 from frame #1 on bt, frame, up, info locals and so on work on the HPX thread's
-stack. 'hpx thread restore' shows the OS thread's own stack again (continuing
+stack (from a later frame if frames are inlined into the OS thread's newest
+one). 'hpx thread restore' shows the OS thread's own stack again (continuing
 the program does that too)."""
 
     def __init__(self):
@@ -875,19 +901,21 @@ the program does that too)."""
             return
         # everything that can fail before the overlay is shown, or inside
         # the rollback block
-        message = "HPX thread 0x%x (%s) in OS thread %d from frame #1 on " \
-            "(frame #0 is the OS thread's own), 'hpx thread restore' to " \
-            "go back\n" % (thread.addr, thread.description(),
-                           gdb.selected_thread().num)
+        os_thread = gdb.selected_thread().num
         saved = state.saved()
         try:
             state.load(thread)
             state.confirm(thread)
-            frame = gdb.execute("frame 1", to_string=True)
+            top = state.top_level()
+            frame = gdb.execute("frame %d" % top, to_string=True)
         except BaseException:
             state.reinstate(saved)
             raise
-        gdb.write(message + frame)
+        gdb.write("HPX thread 0x%x (%s) in OS thread %d from frame #%d on "
+                  "(the frames before it are the OS thread's own), 'hpx "
+                  "thread restore' to go back\n%s" % (
+                      thread.addr, thread.description(), os_thread, top,
+                      frame))
 
 
 class HpxThreadRestore(gdb.Command):
@@ -939,16 +967,17 @@ e.g. suspended or pending) that have a stack to show."""
             # starts at #1
             # no frame filter may hide frame #1, and the count is hex so
             # that 'set input-radix' doesn't change it
-            out = gdb.execute("bt -no-filters 0x%x" % (frames + 1),
+            top = state.top_level()
+            out = gdb.execute("bt -no-filters 0x%x" % (frames + top),
                               to_string=True)
             lines = out.splitlines()
             start = next((i for i, line in enumerate(lines)
-                          if line.startswith("#1 ")), None)
+                          if line.startswith("#%d " % top)), None)
             if start is None:
                 # gdb's own message, if any, follows frame #0
                 gdb.write("no frame of HPX thread 0x%x found\n" % thread.addr)
                 rest = [line for line in lines
-                        if not line.startswith("#0 ")]
+                        if not re.match(r"#[0-9]+ ", line)]
                 if rest:
                     gdb.write("\n".join(rest) + "\n")
             else:

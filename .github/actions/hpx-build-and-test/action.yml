@@ -243,7 +243,8 @@ runs:
 
         # CTest kills a test that times out without saying where it was.
         # Write the backtraces of the test processes shortly before that
-        # (20 seconds before the timeout, as gdb needs a while to attach).
+        # (40 seconds before the timeout: gdb needs a while to attach, and
+        # the backtraces of the suspended HPX threads take longer).
         # They go to the uploaded test artifacts and into this log.
         backtraces="${{ inputs.artifact-job-name }}/hang-backtraces"
         watchdog=
@@ -257,7 +258,7 @@ runs:
           if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
             timeout=180
           fi
-          limit=$((10#$timeout - 20))
+          limit=$((10#$timeout - 40))
           if [ "$limit" -lt 10 ]; then
             limit=10
           fi

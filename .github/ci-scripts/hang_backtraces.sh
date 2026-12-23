@@ -18,8 +18,15 @@
 # <output directory>/backtrace_<name>_<pid>.txt. Linux only. gdb needs to be
 # allowed to attach (root with CAP_SYS_PTRACE in a container, or passwordless
 # sudo); if it isn't, the file holds gdb's error.
+#
+# After the OS threads, the file lists the HPX threads and the backtraces of
+# the suspended ones (tools/gdb/hpx.py): a test that hangs usually waits in an
+# HPX thread for something that doesn't come, which the OS threads don't show
+# (they run the scheduling loop or sleep in it). That part needs gdb with
+# Python; without it the file holds gdb's error after the OS threads.
 
 bin_dir=$(realpath "$1")
+hpx_gdb=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../../tools/gdb/hpx.py")
 limit=$2
 out_dir=$3
 
@@ -62,9 +69,13 @@ while true; do
       echo "${name} (pid ${pid}), running for ${age}s:"
       tr '\0' ' ' < "$proc/cmdline"
       echo
+      # (the HPX threads last: if loading the script fails, the OS threads
+      # are written all the same)
       timeout 60 "${gdb_cmd[@]}" -p "$pid" -batch -nx \
         -ex 'set pagination off' -ex 'info threads' \
-        -ex 'thread apply all bt' 2>&1
+        -ex 'thread apply all bt' \
+        -ex "source ${hpx_gdb}" \
+        -ex 'hpx list threads' -ex 'hpx bt all suspended' 2>&1
     } > "$file" &
   done
   sleep 5
