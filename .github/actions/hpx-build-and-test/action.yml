@@ -219,8 +219,8 @@ runs:
           exit 1
         fi
 
+        # (the timeout is added below: the backtraces of a hang extend it)
         declare -a ctest_args=(
-          --timeout "${{ inputs.ctest-timeout }}"
           -T test
           --no-compress-output
           --output-on-failure
@@ -242,12 +242,15 @@ runs:
         ulimit -c unlimited
 
         # CTest kills a test that times out without saying where it was.
-        # Write the backtraces of the test processes shortly before that
-        # (40 seconds before the timeout: gdb needs a while to attach, and
-        # the backtraces of the suspended HPX threads take longer).
-        # They go to the uploaded test artifacts and into this log.
+        # Write the backtraces of the test processes when they reach the
+        # timeout, and give CTest 40 seconds more for that (gdb needs a while
+        # to attach, and the backtraces of the suspended HPX threads take
+        # longer), so that every test still has its whole time. Tests with a
+        # TIMEOUT of their own keep it. The backtraces go to the uploaded test
+        # artifacts and into this log.
         backtraces="${{ inputs.artifact-job-name }}/hang-backtraces"
         watchdog=
+        ctest_timeout="${{ inputs.ctest-timeout }}"
         if [ "${{ inputs.hang-backtraces }}" = "true" ] &&
            [ "$(uname -s)" = "Linux" ] && command -v gdb > /dev/null; then
           # whole seconds: CTest also takes a timeout like 180.0, Bash
@@ -258,14 +261,17 @@ runs:
           if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
             timeout=180
           fi
-          limit=$((10#$timeout - 40))
+          limit=$((10#$timeout))
           if [ "$limit" -lt 10 ]; then
             limit=10
           fi
+          ctest_timeout=$((limit + 40))
           bash "$GITHUB_WORKSPACE/.github/ci-scripts/hang_backtraces.sh" \
             bin "$limit" "$backtraces" &
           watchdog=$!
         fi
+
+        ctest_args+=(--timeout "$ctest_timeout")
 
         result=0
         ctest "${ctest_args[@]}" || result=$?
