@@ -1,0 +1,81 @@
+# Copyright (c) 2026 Fabian C.
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+cmake_minimum_required(VERSION 3.18)
+project(hpx_archive_regression LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/install")
+include(GNUInstallDirs)
+set(HPX_WITH_MODULES_AS_STATIC_LIBRARIES ON)
+set(HPX_WITH_STATIC_LINKING ON)
+list(APPEND CMAKE_MODULE_PATH "${HPX_SOURCE_DIR}/cmake")
+include(HPX_AddDefinitions)
+include(HPX_AddSourceGroup)
+include(HPX_AddModule)
+# Use the actual module helper without building the HPX runtime.
+add_library(hpx_public_flags INTERFACE)
+add_library(hpx_private_flags INTERFACE)
+add_library(hpx_base_libraries INTERFACE)
+add_library(hpx_core STATIC empty.cpp)
+add_library(hpx_full STATIC empty.cpp)
+target_link_libraries(hpx_full PUBLIC hpx_core)
+add_library(hpx_config_registry INTERFACE)
+add_subdirectory(first)
+add_subdirectory(second)
+add_executable(regression main.cpp)
+# A module can also be a normal dependency of the final executable. Its
+# registration translation unit must still be retained exactly once.
+target_link_libraries(regression PRIVATE hpx_second hpx_first hpx_full)
+enable_testing()
+add_test(NAME registration COMMAND regression)
+
+# The raw linker flags generated for pkg-config must retain the registration
+# too, without loading the same archive twice.
+find_program(PKG_CONFIG_EXECUTABLE pkg-config)
+if(PKG_CONFIG_EXECUTABLE)
+  set(HPX_VERSION 1.0)
+  set(HPX_COMPONENTS "")
+  macro(hpx_handle_component_dependencies)
+
+  endmacro()
+  include(HPX_GeneratePackageUtils)
+  # Traverse the same archive through two paths, as the real HPX package does
+  # through its wrapper and initialization libraries.
+  add_library(hpx_wrap INTERFACE)
+  target_link_libraries(hpx_wrap INTERFACE hpx_full)
+  add_library(hpx_pkgconfig_test INTERFACE)
+  target_link_libraries(hpx_pkgconfig_test INTERFACE hpx_full hpx_wrap)
+  hpx_generate_pkgconfig_from_target(hpx_pkgconfig_test hpx_application TRUE)
+  hpx_generate_pkgconfig_from_target(hpx_pkgconfig_test hpx_application FALSE)
+  install(TARGETS hpx_core hpx_full ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  set(pc_file "hpx_application_$<LOWER_CASE:$<CONFIG>>.pc")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${pc_file}"
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+  )
+
+  foreach(tree build install)
+    if(tree STREQUAL "build")
+      set(pc_dir "${CMAKE_CURRENT_BINARY_DIR}/lib/pkgconfig")
+      set(install_option)
+    else()
+      set(pc_dir "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+      set(install_option "-DINSTALL_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    add_test(
+      NAME pkgconfig_${tree}_registration
+      COMMAND
+        "${CMAKE_COMMAND}" "-DCXX=${CMAKE_CXX_COMPILER}"
+        "-DCXX_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+        "-DPKG_CONFIG_EXECUTABLE=${PKG_CONFIG_EXECUTABLE}" "-DPC_DIR=${pc_dir}"
+        "-DCONFIG=$<CONFIG>" ${install_option}
+        "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
+        "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/pkgconfig_${tree}${CMAKE_EXECUTABLE_SUFFIX}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pkgconfig.cmake"
+    )
+  endforeach()
+
+endif()
