@@ -680,7 +680,15 @@ namespace hpx::supervision::server {
             std::unique_lock<hpx::spinlock>& l,
             std::chrono::steady_clock::time_point now);
 
-        static void invalidate_expired_waiters(expired_waiters_t& expired);
+        // Completes each waiter swept by drain_expired_waiters_locked() with
+        // future_cancelled, on a thread of its own. on_completed, if given,
+        // is called on that thread once the waiter's promise is set.
+        static void invalidate_expired_waiters(expired_waiters_t& expired,
+            hpx::function<void()> const& on_completed = {});
+
+        // Ends a piece of work counted in callbacks_in_flight_: wakes the
+        // destructor or cancel_all_waiters() once none is left.
+        void callback_finished();
 
         // Drains *all* waiters registered for `target`, across every epoch
         // (unlike drain_stale_waiters_locked, which only drains epochs below a
@@ -913,7 +921,9 @@ namespace hpx::supervision::server {
         // being destroyed. Mirrors agent_component::deactivate_and_wait() (see
         // agent_server.cpp). cancel_all_waiters() waits for it the same way
         // after setting waiters_closed_, so that no waiter drained by an
-        // in-flight callback is still unresolved when it returns.
+        // in-flight callback is still unresolved when it returns. The
+        // waiters a callback drained are completed on threads of their own,
+        // each of them is counted here until its promise is set.
         std::size_t callbacks_in_flight_ = 0;
         hpx::lcos::local::detail::condition_variable shutdown_cv_;
     };

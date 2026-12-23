@@ -288,7 +288,8 @@ bool test_migrate_component_from_storage(
 void test_storage(hpx::id_type const& here, hpx::id_type const& there)
 {
     // create a new storage instance
-    hpx::components::component_storage storage(here);
+    hpx::components::component_storage storage =
+        hpx::new_<hpx::components::component_storage>(here);
     HPX_TEST_NEQ(hpx::invalid_id, storage.get_id());
 
     HPX_TEST(test_migrate_component_to_storage(
@@ -743,7 +744,8 @@ namespace {
     {
         // deleted when the stored object is deleted
         {
-            hpx::components::component_storage const storage(where);
+            hpx::components::component_storage const storage =
+                hpx::new_<hpx::components::component_storage>(where);
             hpx::id_type const other =
                 hpx::new_<counted_server>(hpx::find_here()).get();
             hpx::id_type const id =
@@ -758,7 +760,8 @@ namespace {
             std::vector<int> const data = {6, 7, 8};
             hpx::id_type id;
             {
-                hpx::components::component_storage const storage(where);
+                hpx::components::component_storage const storage =
+                    hpx::new_<hpx::components::component_storage>(where);
                 hpx::id_type const other =
                     hpx::new_<counted_server>(hpx::find_here()).get();
                 id = hpx::new_<state_server>(source, data, other).get();
@@ -780,7 +783,8 @@ namespace {
     {
         for (hpx::id_type const& where : {here, there})
         {
-            hpx::components::component_storage const storage(where);
+            hpx::components::component_storage const storage =
+                hpx::new_<hpx::components::component_storage>(where);
             test_state(here, there, storage);
             test_state(there, here, storage);
             test_future(there, here, storage);
@@ -808,7 +812,8 @@ void test_remove_only_restored_entry(hpx::id_type const& here)
 {
     using hpx::components::server::component_storage;
 
-    hpx::components::component_storage storage(here);
+    hpx::components::component_storage storage =
+        hpx::new_<hpx::components::component_storage>(here);
 
     test_client t1(here);
     hpx::id_type const id = t1.get_id();

@@ -39,28 +39,16 @@ namespace hpx::parallel::detail {
     // The pack type a policy merges T in: the native pack for simd and
     // par_simd, fixed_size_simd<T, N> for (par_)fixed_size_simd<N>.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
-    using datapar_merge_pack_t = traits::vector_pack_type_t<T,
-        hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
+    using datapar_merge_pack_t =
+        traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>, T>;
 
-    // The integer types the backend puts into packs. SVE has packs of the
-    // fixed width integers only (not of char, long long, char8_t, ...), and
-    // so has EVE outside of x86 (on SVE and NEON alike): its loads and
-    // stores pass the pointer to intrinsics that take pointers to the fixed
-    // width integers, and neither char* nor long long* converts to those
-    // (std::int64_t is long on 64-bit Linux).
-    template <typename T>
+    // The integer types the backend puts into packs: those whose packs it
+    // stores (stores_value_type; SVE, and EVE outside of x86, store the
+    // fixed width integers only, not char, long long, ...).
+    template <typename T, typename Backend>
     inline constexpr bool datapar_merge_value_type_v =
-#if defined(HPX_HAVE_DATAPAR_SVE) ||                                           \
-    (defined(HPX_HAVE_DATAPAR_EVE) &&                                          \
-        !(defined(__x86_64__) || defined(_M_X64) || defined(__i386__) ||       \
-            defined(_M_IX86)))
-        std::is_same_v<T, std::int8_t> || std::is_same_v<T, std::uint8_t> ||
-        std::is_same_v<T, std::int16_t> || std::is_same_v<T, std::uint16_t> ||
-        std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::uint32_t> ||
-        std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint64_t>;
-#else
-        std::is_integral_v<T> && !std::is_same_v<T, bool>;
-#endif
+        std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+        traits::datapar_backend_traits<Backend>::template stores_value_type<T>;
 
     // Whether the vector kernel merges these ranges. It needs contiguous
     // ranges of elements that aren't volatile (it loads and stores whole
@@ -89,14 +77,18 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<Iter1> &&
             hpx::traits::is_contiguous_iterator_v<Iter2> &&
             hpx::traits::is_contiguous_iterator_v<OutIter> &&
-            util::detail::iterator_datapar_compatible_v<Iter1> &&
-            util::detail::iterator_datapar_compatible_v<Iter2> &&
-            util::detail::iterator_datapar_compatible_v<OutIter>)
+            util::detail::iterator_datapar_compatible_v<Iter1,
+                traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Iter2,
+                traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<OutIter,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             using T = std::iter_value_t<Iter1>;
             if constexpr (std::is_same_v<T, std::iter_value_t<Iter2>> &&
                 std::is_same_v<T, std::iter_value_t<OutIter>> &&
-                datapar_merge_value_type_v<T> &&
+                datapar_merge_value_type_v<T,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 datapar_order_v<Comp, T> != datapar_order::none &&
                 datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
             {

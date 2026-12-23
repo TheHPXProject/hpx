@@ -28,8 +28,51 @@ repositories with additional modules that are built as a part of |hpx|, includin
 parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
 skeleton of such a module. See :ref:`external_modules`.
 
+Checkpoints of a component storage
+==================================
+
+A ``hpx::components::component_storage`` can be saved with
+``hpx::util::save_checkpoint`` and restored with
+``hpx::util::restore_checkpoint``, also in a new run of the application
+(:hpx-issue:`8858`). Components that the stored ones refer to are saved with
+it and go on living, if they can be saved: migratable components with a
+serialization function that don't opt out (another ``component_storage`` does,
+see ``traits::component_supports_checkpoint``). Other references, including
+those to localities other than the console, are listed in the checkpoint;
+``bind_restored`` needs a translation for each of them.
+``component_storage::bind_restored`` gives the restored components new ids and
+makes them refer to each other as before. A storage can be migrated itself,
+with the components stored in it.
+
+``hpx::util::save_checkpoint`` saves the component of a client from any
+locality: its state is taken on the locality where it lives (``get_ptr`` works
+only there) and sent back if that's another one, which needs the component to
+be default constructible and serializable. Components customize what
+``save_checkpoint`` and ``hpx::util::restore_checkpoint`` write for their
+clients with the customization points ``hpx::util::save_component_state`` and
+``hpx::util::restore_component_state``; ``component_storage`` uses an action
+of its own there, so a storage is saved from any locality as well.
+``save_checkpoint`` now fails if the state of a client's component can't be
+taken, instead of writing the error to the checkpoint.
+``hpx::util::save_checkpoint_to_file`` writes the checkpoint of a client's
+component to a file on the locality where the component lives, and
+``hpx::util::restore_checkpoint_from_file`` restores it from a file on a given
+locality, which creates the component there: the checkpoint's bytes don't
+travel between the localities.
+The checkpoint documentation describes all of this, and the example
+``checkpoint_storage`` saves a storage to a file on another locality and
+restores it.
+
 Breaking changes
 ================
+
+- A ``hpx::components::component_storage`` client created from the id of a
+  storage refers to that storage, like any other client. Before, it created a
+  new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
+  several storages, ``hpx::local_new``, ``hpx::util::restore_checkpoint``).
+  Created from the id of a locality, it still creates a new storage there, but
+  this is deprecated: use ``hpx::new_<hpx::components::component_storage>``
+  instead.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
@@ -165,6 +208,14 @@ Breaking changes
   chosen. Where none of them is available, the configuration says so and the
   backend stays ``NONE``. Set ``HPX_WITH_DATAPAR_BACKEND=NONE`` to keep the
   earlier behavior without the message.
+- |hpx| can be built with several backends of the data-parallel algorithms:
+  ``HPX_WITH_DATAPAR_BACKENDS`` lists those to use in addition to the default
+  one (``HPX_WITH_DATAPAR_BACKEND``), and a policy names the one to use, for
+  instance ``par_simd.with(hpx::execution::datapar_backend::eve)``. The macros
+  ``HPX_HAVE_DATAPAR_EVE``, ``HPX_HAVE_DATAPAR_STD_SIMD`` etc. now say that
+  |hpx| was built with that backend, more than one of them can be defined. The
+  default backend is given by ``HPX_HAVE_DATAPAR_DEFAULT_EVE``,
+  ``HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD`` etc.
 - ``hpx::supervision::check_admission()`` now rejects an epoch older than the
   target's current one (see "Supervision Module" below). In particular,
   ``check_admission(target)`` with the default epoch ``0`` now returns
@@ -231,6 +282,20 @@ Process launch
   ``hpx::error::network_error`` if the process ended before, so a caller can
   bound the wait and end the process if it doesn't connect in time.
 
+AGAS
+====
+
+- ``hpx::agas::find_symbols`` returns the names held by the remaining
+  localities while a locality is being lost, instead of failing with
+  ``hpx::error::locality_was_disconnected`` (:hpx-pr:`8883`).
+- The error HPX reports for a call to a lost locality names that locality:
+  ``hpx::parcelset::is_locality_lost_error(e, locality_id)`` tells whether
+  ``e`` reports the loss of ``locality_id``, and
+  ``hpx::parcelset::with_lost_locality`` adds the locality to such an error.
+  An error that came back from another locality names none, so a caller that
+  gathers results from several localities can tell a lost locality from one
+  whose answer failed because of another (:hpx-pr:`8883`).
+
 Parcel transport
 ================
 
@@ -265,3 +330,12 @@ Supervision Module
   ``hpx::error::stale_state``. An epoch newer than the current one, and a
   target that is unknown locally, are still admitted (:hpx-issue:`7834`,
   :hpx-pr:`8439`).
+- The poll timeout of the failure detector can be configured with the new
+  setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
+  default ``60000``, also through the environment variable
+  ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT``) and changed at runtime with
+  ``hpx::supervision::set_failure_detection_timeout()``. The default timeout
+  of ``hpx::supervision::await_terminal()`` follows it, instead of a fixed
+  60 s. ``await_terminal()`` waiters are now completed each on a thread of
+  their own, so a continuation that blocks no longer holds up the other
+  waiters, among them the failure detector's (:hpx-pr:`8875`).

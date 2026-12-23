@@ -14,6 +14,63 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
   )
 endif()
 
+# The backends built in addition to the default one (HPX_WITH_DATAPAR_BACKEND),
+# for the policies that name them
+hpx_option(
+  HPX_WITH_DATAPAR_BACKENDS
+  STRING
+  "Vectorization libraries to build the data-parallel algorithms for in addition to HPX_WITH_DATAPAR_BACKEND, a list of EVE, STD_SIMD, STD_EXPERIMENTAL_SIMD, SVE, RVV, EMULATE; only one of the last four can be used in a build, HPX_WITH_DATAPAR_BACKEND included (default: \"\")"
+  ""
+  ADVANCED
+)
+
+# Set HPX_DATAPAR_BACKENDS to the backends of this build, the default one first,
+# and check that they can be used together. Without a default backend there are
+# none.
+macro(hpx_set_datapar_backends)
+  set(HPX_DATAPAR_BACKENDS)
+  if(HPX_WITH_DATAPAR_BACKEND AND NOT "${HPX_WITH_DATAPAR_BACKEND}" STREQUAL
+                                  "NONE"
+  )
+    set(HPX_DATAPAR_BACKENDS ${HPX_WITH_DATAPAR_BACKEND}
+                             ${HPX_WITH_DATAPAR_BACKENDS}
+    )
+    list(REMOVE_DUPLICATES HPX_DATAPAR_BACKENDS)
+  elseif(HPX_WITH_DATAPAR_BACKENDS AND (NOT DEFINED HPX_WITH_DATAPAR
+                                        OR HPX_WITH_DATAPAR)
+  )
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKENDS=${HPX_WITH_DATAPAR_BACKENDS} needs a default backend, set HPX_WITH_DATAPAR_BACKEND to one of them"
+    )
+  endif()
+
+  foreach(_hpx_datapar_backend ${HPX_WITH_DATAPAR_BACKENDS})
+    if(NOT _hpx_datapar_backend MATCHES
+       "^(EVE|STD_SIMD|STD_EXPERIMENTAL_SIMD|SVE|RVV|EMULATE)$"
+    )
+      hpx_error(
+        "HPX_WITH_DATAPAR_BACKENDS: ${_hpx_datapar_backend} isn't one of EVE, STD_SIMD, STD_EXPERIMENTAL_SIMD, SVE, RVV, EMULATE"
+      )
+    endif()
+  endforeach()
+
+  # these have the same interface (std::experimental::simd), and share the
+  # traits that use it
+  set(_hpx_datapar_ts_backends ${HPX_DATAPAR_BACKENDS})
+  list(FILTER _hpx_datapar_ts_backends INCLUDE REGEX
+       "^(STD_EXPERIMENTAL_SIMD|SVE|RVV|EMULATE)$"
+  )
+  list(LENGTH _hpx_datapar_ts_backends _hpx_datapar_ts_backends_count)
+  if(_hpx_datapar_ts_backends_count GREATER 1)
+    string(REPLACE ";" ", " _hpx_datapar_ts_backends
+                   "${_hpx_datapar_ts_backends}"
+    )
+    hpx_error(
+      "The datapar backends ${_hpx_datapar_ts_backends} can't be used in one build (HPX_WITH_DATAPAR_BACKEND and HPX_WITH_DATAPAR_BACKENDS): choose one of STD_EXPERIMENTAL_SIMD, SVE, RVV and EMULATE"
+    )
+  endif()
+endmacro()
+
 # The default backend is the first of these that is supported:
 #
 # * STD_SIMD (C++26 std::simd), where the standard library has it (the C++
@@ -83,7 +140,7 @@ elseif(
   AND _hpx_datapar_experimental_simd_packs
 )
   set(DATAPAR_BACKEND "STD_EXPERIMENTAL_SIMD")
-  if(HPX_WITH_FETCH_EVE)
+  if(HPX_WITH_FETCH_EVE AND NOT "EVE" IN_LIST HPX_WITH_DATAPAR_BACKENDS)
     hpx_info(
       "No datapar backend was given, HPX_WITH_FETCH_EVE=ON is ignored as std::experimental::simd is supported. Set HPX_WITH_DATAPAR_BACKEND=EVE to use EVE."
     )
@@ -136,11 +193,12 @@ hpx_option(
   STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;RVV;EMULATE;NONE"
 )
 include(HPX_AddDefinitions)
+hpx_set_datapar_backends()
 
 # ##############################################################################
 # HPX Eve configuration
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_option(
     HPX_WITH_FETCH_EVE
     BOOL
@@ -162,45 +220,22 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
 
   # (as the default backend, EVE is checked there and may have been replaced by
   # NONE)
+  hpx_set_datapar_backends()
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_FETCH_EVE AND NOT FETCHCONTENT_SOURCE_DIR_EVE)
     # for the version registry (EVE_VERSION isn't maintained); a local source
     # (FETCHCONTENT_SOURCE_DIR_EVE) isn't the tag, its version isn't known
     hpx_add_config_define(HPX_DATAPAR_EVE_TAG "\"${HPX_WITH_Eve_TAG}\"")
-  endif()
-  hpx_option(
-    HPX_WITH_DATAPAR BOOL
-    "Enable data parallel algorithm support using Eve library (default: ON)" ON
-    ADVANCED
-  )
-  # it can be the default backend, so HPX_WITH_DATAPAR=OFF turns it off
-  if(HPX_WITH_DATAPAR)
-    hpx_add_config_define(HPX_HAVE_DATAPAR_EVE)
-    hpx_add_config_define(HPX_HAVE_DATAPAR)
   endif()
 endif()
 
 # ##############################################################################
 # HPX STD_EXPERIMENTAL_SIMD configuration
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD")
-  if(HPX_WITH_CXX20_EXPERIMENTAL_SIMD)
-    hpx_option(
-      HPX_WITH_DATAPAR
-      BOOL
-      "Enable data parallel algorithm support using std experimental/simd (default: ON)"
-      ON
-      ADVANCED
-    )
-    # it can be the default backend, so HPX_WITH_DATAPAR=OFF turns it off
-    if(HPX_WITH_DATAPAR)
-      hpx_add_config_define(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
-      hpx_add_config_define(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
-      hpx_add_config_define(HPX_HAVE_DATAPAR)
-    endif()
-  else()
+if("STD_EXPERIMENTAL_SIMD" IN_LIST HPX_DATAPAR_BACKENDS)
+  if(NOT HPX_WITH_CXX20_EXPERIMENTAL_SIMD)
     hpx_error(
       "HPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD needs a standard library with a complete <experimental/simd>: libstdc++ 11 or later, with GCC 11, Clang 12 or later"
     )
@@ -210,21 +245,8 @@ endif()
 # ##############################################################################
 # HPX STD_SIMD configuration (C++26 std::simd)
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_SIMD")
-  if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
-    hpx_option(
-      HPX_WITH_DATAPAR
-      BOOL
-      "Enable data parallel algorithm support using C++26 std::simd (default: ON)"
-      ON
-      ADVANCED
-    )
-    # STD_SIMD is the default backend, so HPX_WITH_DATAPAR=OFF turns it off
-    if(HPX_WITH_DATAPAR)
-      hpx_add_config_define(HPX_HAVE_DATAPAR_STD_SIMD)
-      hpx_add_config_define(HPX_HAVE_DATAPAR)
-    endif()
-  else()
+if("STD_SIMD" IN_LIST HPX_DATAPAR_BACKENDS)
+  if(NOT HPX_WITH_CXX26_SIMD OR HPX_WITH_CXX_STANDARD LESS 26)
     hpx_error(
       "HPX_WITH_DATAPAR_BACKEND=STD_SIMD needs C++26 std::simd (<simd>): set HPX_WITH_CXX_STANDARD to 26 and use a standard library that has it (libstdc++ 16 or later on x86)"
     )
@@ -234,7 +256,7 @@ endif()
 # ##############################################################################
 # # HPX SVE configuration #
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
+if("SVE" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_option(
     HPX_WITH_FETCH_SVE
     BOOL
@@ -244,7 +266,7 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "master"
+    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "v0.1.1"
     CATEGORY "Build Targets"
     ADVANCED
   )
@@ -255,19 +277,12 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
   )
 
   include(HPX_SetupSVE)
-  hpx_option(
-    HPX_WITH_DATAPAR BOOL
-    "Enable data parallel algorithm support using SVE library (default: ON)" ON
-    ADVANCED
-  )
-  hpx_add_config_define(HPX_HAVE_DATAPAR_SVE)
-  hpx_add_config_define(HPX_HAVE_DATAPAR)
 endif()
 
 # ##############################################################################
 # HPX RVV configuration (the RISC-V vector extension)
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_option(
     HPX_WITH_FETCH_RVV
     BOOL
@@ -284,40 +299,49 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
 
   # (the flags of the compiler are checked with the instruction set, see below)
   include(HPX_SetupRVV)
+endif()
+
+# ##############################################################################
+# The backends of this build
+# ##############################################################################
+if(HPX_DATAPAR_BACKENDS)
+  # (a backend may be the default one, so HPX_WITH_DATAPAR=OFF turns it off)
   hpx_option(
     HPX_WITH_DATAPAR BOOL
-    "Enable data parallel algorithm support using RVV library (default: ON)" ON
-    ADVANCED
+    "Enable data parallel algorithm support (default: ON)" ON ADVANCED
   )
-  # it can be the default backend, so HPX_WITH_DATAPAR=OFF turns it off
-  if(HPX_WITH_DATAPAR)
-    hpx_add_config_define(HPX_HAVE_DATAPAR_RVV)
-    hpx_add_config_define(HPX_HAVE_DATAPAR)
-  endif()
 endif()
 
-# Enable datapar emulation for unsupported backends
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
-  hpx_add_config_define(HPX_HAVE_DATAPAR_EMULATION)
-  hpx_option(
-    HPX_WITH_DATAPAR
-    BOOL
-    "Enable data parallel algorithm support using a simd emulation layer (default: ON)"
-    ON
-    ADVANCED
-  )
+if(HPX_DATAPAR_BACKENDS AND HPX_WITH_DATAPAR)
   hpx_add_config_define(HPX_HAVE_DATAPAR)
-endif()
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
-   OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV" AND HPX_WITH_DATAPAR)
-   OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
-)
-  hpx_add_config_define(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
-endif()
+  # HPX_HAVE_DATAPAR_<backend> for each backend of this build, and
+  # HPX_HAVE_DATAPAR_DEFAULT_<backend> for the default one
+  set(_hpx_datapar_backend_names ${HPX_DATAPAR_BACKENDS})
+  list(TRANSFORM _hpx_datapar_backend_names REPLACE "^EMULATE$" "EMULATION")
+  foreach(_hpx_datapar_backend ${_hpx_datapar_backend_names})
+    hpx_add_config_define(HPX_HAVE_DATAPAR_${_hpx_datapar_backend})
+  endforeach()
+  list(GET _hpx_datapar_backend_names 0 _hpx_datapar_backend)
+  hpx_add_config_define(HPX_HAVE_DATAPAR_DEFAULT_${_hpx_datapar_backend})
 
-if(HPX_WITH_DATAPAR)
-  hpx_info("Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND}")
+  # one of the backends has the interface of std::experimental::simd
+  if(_hpx_datapar_ts_backends)
+    hpx_add_config_define(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
+  endif()
+
+  set(_hpx_datapar_additional_backends ${HPX_DATAPAR_BACKENDS})
+  list(REMOVE_AT _hpx_datapar_additional_backends 0)
+  if(_hpx_datapar_additional_backends)
+    string(REPLACE ";" ", " _hpx_datapar_additional_backends
+                   "${_hpx_datapar_additional_backends}"
+    )
+    hpx_info(
+      "Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND} (in addition: ${_hpx_datapar_additional_backends})"
+    )
+  else()
+    hpx_info("Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND}")
+  endif()
 endif()
 
 # ##############################################################################
@@ -332,9 +356,11 @@ endif()
 #
 # Only the backends with packs of the hardware's width need it: the native packs
 # of the emulation have a fixed width, and without a backend there are no packs.
-if(NOT "${HPX_WITH_DATAPAR_BACKEND}" MATCHES
-   "^(EVE|STD_EXPERIMENTAL_SIMD|SVE|RVV)$"
+set(_hpx_datapar_arch_backends ${HPX_DATAPAR_BACKENDS})
+list(FILTER _hpx_datapar_arch_backends INCLUDE REGEX
+     "^(EVE|STD_EXPERIMENTAL_SIMD|SVE|RVV)$"
 )
+if(NOT _hpx_datapar_arch_backends)
   if(HPX_WITH_DATAPAR_ARCH)
     hpx_info(
       "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} is ignored with HPX_WITH_DATAPAR_BACKEND=${HPX_WITH_DATAPAR_BACKEND}"
@@ -419,9 +445,7 @@ endif()
 string(REPLACE ";" ", " _datapar_arch_values_string "${_datapar_arch_values}")
 
 # (for RVV as the default backend it is known already)
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV" AND NOT
-                                                    _hpx_datapar_rvv_default
-)
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS AND NOT _hpx_datapar_rvv_default)
   hpx_detect_rvv_arch(_datapar_arch_default)
 endif()
 
@@ -555,7 +579,7 @@ if(HPX_WITH_DATAPAR_ARCH)
       )
       # the SVE backend fixes its own vector length (its SVE_LEN and its
       # -msve-vector-bits), which has to be the same
-      if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE" AND TARGET SVE::sve)
+      if("SVE" IN_LIST HPX_DATAPAR_BACKENDS AND TARGET SVE::sve)
         get_target_property(
           _datapar_sve_definitions SVE::sve INTERFACE_COMPILE_DEFINITIONS
         )
@@ -579,7 +603,7 @@ if(HPX_WITH_DATAPAR_ARCH)
     )
     # an RVV library configured with a vector length of its own (its RVV_LEN and
     # its flags) has to use the same one
-    if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+    if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
       get_target_property(
         _datapar_rvv_definitions RVV::rvv INTERFACE_COMPILE_DEFINITIONS
       )
@@ -696,7 +720,7 @@ int main() { return 0; }"
     endif()
   endif()
 
-  if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+  if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
     foreach(_assume ${_datapar_arch_eve_assume})
       hpx_add_target_compile_definition(EVE_ASSUME_${_assume} PUBLIC)
     endforeach()
@@ -713,9 +737,7 @@ endif()
 # std::experimental::simd may not work with the instruction set, which can have
 # changed since the backend was chosen (and neither the check for the default
 # backend nor an explicit choice knows all of the flags)
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD"
-   AND HPX_WITH_DATAPAR
-)
+if("STD_EXPERIMENTAL_SIMD" IN_LIST HPX_DATAPAR_BACKENDS AND HPX_WITH_DATAPAR)
   if(NOT HPX_WITH_DATAPAR_ARCH)
     set(_datapar_arch_flags_string "")
   endif()
@@ -730,6 +752,6 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD"
 endif()
 
 # the RVV backend has no packs without a vector length known at compile time
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_check_rvv_supported(${_datapar_arch_flags})
 endif()

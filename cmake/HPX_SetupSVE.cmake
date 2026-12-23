@@ -4,7 +4,7 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE") AND NOT TARGET SVE::sve)
+if(("SVE" IN_LIST HPX_DATAPAR_BACKENDS) AND NOT TARGET SVE::sve)
 
   # compatibility with older CMake versions
   if(SVE_ROOT AND NOT Sve_ROOT)
