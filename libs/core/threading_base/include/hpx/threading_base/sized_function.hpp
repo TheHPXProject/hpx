@@ -200,6 +200,33 @@ namespace hpx {
 }    // namespace hpx
 
 ///////////////////////////////////////////////////////////////////////////////
+// The wrappers do what the function they wrap does. They don't declare it with
+// wrapped_function_traits, the size given to them would lose against the one
+// of that function.
+template <typename F, hpx::threads::task_size Size>
+struct hpx::traits::underlying_function<hpx::threads::sized_function<F, Size>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::sized_function<F, Size> const& f) noexcept
+    {
+        return f.f;
+    }
+};
+
+template <typename F>
+struct hpx::traits::underlying_function<hpx::threads::timed_function<F>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::timed_function<F> const& f) noexcept
+    {
+        return f.f;
+    }
+};
+
 // The size given to the wrapper wins over the default.
 template <typename F, hpx::threads::task_size Size,
     hpx::threads::task_size Default>
@@ -234,25 +261,19 @@ namespace hpx::threads::detail {
     // at run time only. A task that runs that other function once can be
     // given its size this way.
     HPX_CXX_CORE_EXPORT template <typename F>
-    struct size_of_function
+    struct function_with_size
     {
+        // the function that is called
         F f;
-        task_size size;
 
-        // the run time of a call of the other function, zero if it says
-        // nothing finer than its size (see get_task_time)
-        hpx::chrono::picoseconds time;
-
-        // the bytes a call of the other function reads and writes, zero if
-        // its time doesn't follow from them (see get_task_bytes)
-        std::size_t bytes;
-
-        // the factor of those bytes (see task_size_and_time::factor)
-        float factor;
-
-        // the bytes of the data a call touches, zero if the same as bytes
-        // (see task_size_and_time::footprint)
-        std::size_t footprint;
+        // the size of a call of the other function and what its run time
+        // follows from (see task_size_and_time). The traits give each value
+        // of it that is known, and the value of f where it is not: f's run
+        // time if no time is known, f's bytes, their factor, footprint and
+        // operations if no bytes are known. An unknown size gives the
+        // default size the caller of get_task_size asks for, not the size of
+        // f.
+        task_size_and_time timing;
 
         // constrained, so that the wrapper is invocable exactly as f is
         // (callers detect which arguments f takes)
@@ -275,38 +296,36 @@ namespace hpx::threads::detail {
     // Args if they are given (see traits::get_task_size_for). The size is
     // read before f is moved, so sized may be a part of f.
     HPX_CXX_CORE_EXPORT template <typename... Args, typename F, typename Sized>
-    constexpr size_of_function<std::decay_t<F>> with_task_size_of(
+    constexpr function_with_size<std::decay_t<F>> with_task_size_of(
         F&& f, Sized const& sized)
     {
-        task_size const size =
-            traits::get_task_size_for<Sized, Args...>::call(sized);
-        hpx::chrono::picoseconds const time =
-            traits::get_task_time<Sized>::call(sized);
-        std::size_t const bytes = traits::get_task_bytes<Sized>::call(sized);
-        float const factor = traits::get_task_bytes_factor<Sized>::call(sized);
-        std::size_t const footprint =
-            traits::get_task_footprint<Sized>::call(sized);
-        return {HPX_FORWARD(F, f), size, time, bytes, factor, footprint};
+        task_size_and_time const timing{
+            traits::get_task_size_for<Sized, Args...>::call(sized),
+            traits::get_task_time<Sized>::call(sized),
+            traits::get_task_bytes<Sized>::call(sized),
+            traits::get_task_bytes_factor<Sized>::call(sized),
+            traits::get_task_footprint<Sized>::call(sized),
+            traits::get_task_operations_time<Sized>::call(sized),
+            traits::get_task_core_cost<Sized>::call(sized)};
+        return {HPX_FORWARD(F, f), timing};
     }
 
     // Returns f with the given size, for instance a size read from a
     // function before it is moved into f.
     HPX_CXX_CORE_EXPORT template <typename F>
-    constexpr size_of_function<std::decay_t<F>> with_task_size(
+    constexpr function_with_size<std::decay_t<F>> with_task_size(
         F&& f, task_size const size)
     {
-        return {
-            HPX_FORWARD(F, f), size, hpx::chrono::picoseconds(0), 0, 0.f, 0};
+        return {HPX_FORWARD(F, f), task_size_and_time{size}};
     }
 
     // Returns f with the given size and run time of a call,
     // for instance read from a function before it is moved into f.
     HPX_CXX_CORE_EXPORT template <typename F>
-    constexpr size_of_function<std::decay_t<F>> with_task_size(
+    constexpr function_with_size<std::decay_t<F>> with_task_size(
         F&& f, task_size_and_time const size)
     {
-        return {HPX_FORWARD(F, f), size.size, size.time, size.bytes,
-            size.factor, size.footprint};
+        return {HPX_FORWARD(F, f), size};
     }
 
     // Store the size of f in the hint of the thread that runs it. Task sizes
@@ -321,58 +340,102 @@ namespace hpx::threads::detail {
     }
 }    // namespace hpx::threads::detail
 
+// The function does what it did before, whatever function gives its size.
+template <typename F>
+struct hpx::traits::underlying_function<
+    hpx::threads::detail::function_with_size<F>>
+{
+    using type = F;
+
+    [[nodiscard]] static constexpr type const& unwrap(
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
+    {
+        return f.f;
+    }
+};
+
 template <typename F, hpx::threads::task_size Default>
-struct hpx::traits::get_task_size<hpx::threads::detail::size_of_function<F>,
+struct hpx::traits::get_task_size<hpx::threads::detail::function_with_size<F>,
     Default>
 {
     static constexpr threads::task_size value = Default;
 
     [[nodiscard]] static constexpr threads::task_size call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
-        return f.size != threads::task_size::unknown ? f.size : Default;
+        return f.timing.size != threads::task_size::unknown ? f.timing.size :
+                                                              Default;
     }
 };
 
 template <typename F>
-struct hpx::traits::get_task_time<hpx::threads::detail::size_of_function<F>>
+struct hpx::traits::get_task_time<hpx::threads::detail::function_with_size<F>>
 {
     [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
-        return f.time.count() != 0 ? f.time : get_task_time<F>::call(f.f);
+        return f.timing.time.count() != 0 ? f.timing.time :
+                                            get_task_time<F>::call(f.f);
     }
 };
 
 template <typename F>
-struct hpx::traits::get_task_bytes<hpx::threads::detail::size_of_function<F>>
+struct hpx::traits::get_task_bytes<hpx::threads::detail::function_with_size<F>>
 {
     [[nodiscard]] static constexpr std::size_t call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
-        return f.bytes != 0 ? f.bytes : get_task_bytes<F>::call(f.f);
+        return f.timing.bytes != 0 ? f.timing.bytes :
+                                     get_task_bytes<F>::call(f.f);
     }
 };
 
 template <typename F>
 struct hpx::traits::get_task_bytes_factor<
-    hpx::threads::detail::size_of_function<F>>
+    hpx::threads::detail::function_with_size<F>>
 {
     [[nodiscard]] static constexpr float call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
-        return f.bytes != 0 ? f.factor : get_task_bytes_factor<F>::call(f.f);
+        return f.timing.bytes != 0 ? f.timing.factor :
+                                     get_task_bytes_factor<F>::call(f.f);
     }
 };
 
 template <typename F>
 struct hpx::traits::get_task_footprint<
-    hpx::threads::detail::size_of_function<F>>
+    hpx::threads::detail::function_with_size<F>>
 {
     [[nodiscard]] static constexpr std::size_t call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
-        return f.bytes != 0 ? f.footprint : get_task_footprint<F>::call(f.f);
+        return f.timing.bytes != 0 ? f.timing.footprint :
+                                     get_task_footprint<F>::call(f.f);
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_operations_time<
+    hpx::threads::detail::function_with_size<F>>
+{
+    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
+    {
+        return f.timing.bytes != 0 ? f.timing.operations :
+                                     get_task_operations_time<F>::call(f.f);
+    }
+};
+
+template <typename F>
+struct hpx::traits::get_task_core_cost<
+    hpx::threads::detail::function_with_size<F>>
+{
+    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
+    {
+        return f.timing.core_cost.count() != 0 ?
+            f.timing.core_cost :
+            get_task_core_cost<F>::call(f.f);
     }
 };
 
@@ -416,11 +479,11 @@ struct hpx::traits::get_stack_size<hpx::threads::timed_function<F>, Default>
 // The function keeps its own stack size, it does not take the one of the
 // function it has the task size of.
 template <typename F, hpx::threads::thread_stacksize Default>
-struct hpx::traits::get_stack_size<hpx::threads::detail::size_of_function<F>,
+struct hpx::traits::get_stack_size<hpx::threads::detail::function_with_size<F>,
     Default> : get_stack_size<F, Default>
 {
     [[nodiscard]] static constexpr threads::thread_stacksize call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
         return get_stack_size<F, Default>::call(f.f);
     }
@@ -493,10 +556,10 @@ struct hpx::traits::get_function_annotation_tracing<
 
 template <typename F>
 struct hpx::traits::get_function_address<
-    hpx::threads::detail::size_of_function<F>>
+    hpx::threads::detail::function_with_size<F>>
 {
     static constexpr std::size_t call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
         return get_function_address<F>::call(f.f);
     }
@@ -504,10 +567,10 @@ struct hpx::traits::get_function_address<
 
 template <typename F>
 struct hpx::traits::get_function_annotation<
-    hpx::threads::detail::size_of_function<F>>
+    hpx::threads::detail::function_with_size<F>>
 {
     static constexpr char const* call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
         return get_function_annotation<F>::call(f.f);
     }
@@ -515,10 +578,10 @@ struct hpx::traits::get_function_annotation<
 
 template <typename F>
 struct hpx::traits::get_function_annotation_tracing<
-    hpx::threads::detail::size_of_function<F>>
+    hpx::threads::detail::function_with_size<F>>
 {
     static hpx::tracing::annotation_handle call(
-        hpx::threads::detail::size_of_function<F> const& f) noexcept
+        hpx::threads::detail::function_with_size<F> const& f) noexcept
     {
         return get_function_annotation_tracing<F>::call(f.f);
     }

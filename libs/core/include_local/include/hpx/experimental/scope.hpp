@@ -10,7 +10,9 @@
 
 #if defined(HPX_HAVE_CXX26_EXPERIMENTAL_SCOPE)
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <experimental/scope>
+#endif
 
 namespace hpx::experimental {
 

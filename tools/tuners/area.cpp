@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/format.hpp>
 
 #include <hpx/modules/runtime_local.hpp>
 
@@ -48,6 +49,22 @@ namespace hpx_tune {
         constexpr std::string_view with = "with ";
     }    // namespace
 
+    std::vector<std::string> settings_options(
+        std::vector<hpx::tuning::ini_section> const& sections)
+    {
+        std::vector<std::string> settings;
+        for (hpx::tuning::ini_section const& section : sections)
+        {
+            for (hpx::tuning::tuned_setting const& s : section.settings)
+            {
+                // forced: the runtime may not know the key yet
+                settings.push_back(std::string(ini_option) + s.key +
+                    std::string(forced) + s.value);
+            }
+        }
+        return settings;
+    }
+
     std::vector<std::string> earlier_settings(
         area_context const& context, std::vector<std::string> const& areas)
     {
@@ -59,15 +76,9 @@ namespace hpx_tune {
             {
                 continue;
             }
-            for (hpx::tuning::ini_section const& section : earlier.sections)
-            {
-                for (hpx::tuning::tuned_setting const& s : section.settings)
-                {
-                    // forced: the runtime may not know the key yet
-                    settings.push_back(std::string(ini_option) + s.key +
-                        std::string(forced) + s.value);
-                }
-            }
+            std::vector<std::string> const options =
+                settings_options(earlier.sections);
+            settings.insert(settings.end(), options.begin(), options.end());
         }
         return settings;
     }
@@ -85,8 +96,8 @@ namespace hpx_tune {
             if (at == std::string_view::npos)
                 continue;
             std::string const key(setting.substr(0, at));
-            std::cout << prefix << with << key << '='
-                      << hpx::get_config_entry(key, "") << '\n';
+            hpx::util::format_to(std::cout, "{}{}{}={}\n", prefix, with, key,
+                hpx::get_config_entry(key, ""));
         }
         std::cout << std::flush;
     }
@@ -120,8 +131,8 @@ namespace hpx_tune {
             }
             if (seen != value)
             {
-                missing.push_back(std::string(key) + ": given " +
-                    std::string(value) + ", the child has " + seen);
+                missing.push_back(hpx::util::format(
+                    "{}: given {}, the child has {}", key, value, seen));
             }
         }
         return missing;
@@ -135,8 +146,8 @@ namespace hpx_tune {
         {
             if (registered.name == a.name)
             {
-                throw std::logic_error(
-                    "hpx_tune: area '" + a.name + "' registered twice");
+                throw std::logic_error(hpx::util::format(
+                    "hpx_tune: area '{}' registered twice", a.name));
             }
         }
         areas().push_back(HPX_MOVE(a));

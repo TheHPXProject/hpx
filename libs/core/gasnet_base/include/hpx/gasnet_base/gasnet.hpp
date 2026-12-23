@@ -22,6 +22,7 @@ extern "C" {
 #endif
 
 #include <gasnet.h>
+#include <gasnet_coll.h>
 
 #ifdef __cplusplus
 }

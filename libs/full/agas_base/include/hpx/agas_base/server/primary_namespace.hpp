@@ -24,9 +24,10 @@
 #include <hpx/agas_base/agas_fwd.hpp>
 #include <hpx/agas_base/gva.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <list>
 #include <map>
 #include <memory>
@@ -34,6 +35,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -140,9 +142,12 @@ namespace hpx::agas::server {
         gva_table_type gvas_;
         refcnt_table_type refcnts_;
 
+        // For each id being migrated: whether the migration is in progress,
+        // the number of requests waiting for its end, the condition they wait
+        // on, and the locality that has started the migration.
         using migration_table_type = std::map<naming::gid_type,
             hpx::tuple<bool, std::size_t,
-                lcos::local::detail::condition_variable>>;
+                lcos::local::detail::condition_variable, std::uint32_t>>;
 
         std::string instance_name_;
         naming::gid_type next_id_;     // next available gid
@@ -276,9 +281,22 @@ namespace hpx::agas::server {
             naming::gid_type const& locality);
 
         // API
+        // Start the migration of the given object, the given locality
+        // performs it (the locality the object lives on).
         std::pair<hpx::id_type, naming::address> begin_migration(
-            naming::gid_type id);
+            naming::gid_type id, std::uint32_t locality_id);
         bool end_migration(naming::gid_type const& id);
+
+        // End the migrations started by the given locality, as it was lost
+        // (see parcelset::detail::locality_lost).
+        void end_migrations_of_locality(std::uint32_t locality_id);
+
+        // Rebind the given id to the new location of the migrated object and
+        // end its migration, atomically (no resolution of the id can see the
+        // old binding after the migration has ended). Returns false and
+        // changes nothing if the id is not being migrated (anymore).
+        bool commit_migration(naming::gid_type const& id, gva const& g,
+            naming::gid_type const& locality);
 
         resolved_type resolve_gid(naming::gid_type const& id);
 
@@ -346,6 +364,7 @@ namespace hpx::agas::server {
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, allocate)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, bind_gid)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, colocate)
+        HPX_DEFINE_COMPONENT_ACTION(primary_namespace, commit_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, begin_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, end_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, decrement_credit)
@@ -378,6 +397,13 @@ HPX_ACTION_USES_MEDIUM_STACK(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::primary_namespace::begin_migration_action,
     primary_namespace_begin_migration_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::primary_namespace::commit_migration_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::primary_namespace::commit_migration_action,
+    primary_namespace_commit_migration_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::primary_namespace::end_migration_action)

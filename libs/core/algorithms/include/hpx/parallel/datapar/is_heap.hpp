@@ -17,6 +17,8 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_heap.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -28,41 +30,40 @@
 
 namespace hpx::parallel::detail {
 
-    // the backends with a fast vector_pack_interleave_low (all but
-    // std::experimental::simd)
-    inline constexpr bool datapar_is_heap_backend =
-        traits::vector_pack_interleave_is_fast;
-
     ///////////////////////////////////////////////////////////////////////////
     // The packs the kernel of is_heap and is_heap_until compares for ExPolicy
     // (the policy itself for the vectorpack policies, to_simd(policy) for the
     // others).
     template <typename ExPolicy, typename T>
-    using datapar_is_heap_pack_t = traits::vector_pack_type_t<T,
-        hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
+    using datapar_is_heap_pack_t =
+        traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>, T>;
 
     // Whether the kernel runs for a call with ExPolicy on a range of Iter
     // ordered by Comp (after Proj): comparators known to order the value
     // type with < or > and identity projections (datapar_order_range),
     // compared with hpx::parallel::detail::less or greater, on random access
     // ranges, with packs of an even number of lanes (two children share a
-    // parent), where the backend doubles the parents with a shuffle
-    // (vector_pack_interleave_is_fast: without one, the kernel is slower
-    // than the scalar loop). The vectorpack policies take it wherever this
+    // parent), where the backend of the packs doubles the parents with a
+    // shuffle (has_fast_interleave: without one, the kernel is slower than
+    // the scalar loop). The vectorpack policies take it wherever this
     // holds, the others where the backend has fast pack operations
     // (datapar_policy_takes_kernel_v).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Comp, typename Proj>
     constexpr bool datapar_is_heap_applies() noexcept
     {
-        if constexpr (datapar_is_heap_backend &&
-            datapar_order_range<Iter, Comp, Proj>() &&
+        if constexpr (datapar_order_range<
+                          traits::policy_datapar_backend_t<ExPolicy>, Iter,
+                          Comp, Proj>() &&
             std::random_access_iterator<Iter>)
         {
-            constexpr std::size_t size = traits::vector_pack_size_v<
-                datapar_is_heap_pack_t<ExPolicy, std::iter_value_t<Iter>>>;
-            if constexpr (size > 1 && size % 2 == 0)
+            using pack_type =
+                datapar_is_heap_pack_t<ExPolicy, std::iter_value_t<Iter>>;
+            constexpr std::size_t size = traits::vector_pack_size_v<pack_type>;
+            if constexpr (traits::datapar_backend_traits<
+                              traits::policy_datapar_backend_t<ExPolicy>>::
+                              has_fast_interleave &&
+                size > 1 && size % 2 == 0)
             {
                 return datapar_policy_takes_kernel_v<ExPolicy>;
             }
@@ -180,6 +181,19 @@ namespace hpx::parallel::detail {
             if (pos != part_size)
                 tok.cancel(base_idx + pos);
         }
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::is_heap_kernel) instead of that of the
+    // element-wise loop (iteration_factors::is_heap; see
+    // parts_iteration_factor); for is_heap and is_heap_until.
+    template <typename ExPolicy, typename Iter, typename Comp, typename Proj>
+        requires(datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
+    struct parts_iteration_factor<sequential_is_heap_until_t<ExPolicy>, Iter,
+        Comp, Proj>
+    {
+        using factor = iteration_factors::is_heap_kernel;
     };
 
     ///////////////////////////////////////////////////////////////////////////

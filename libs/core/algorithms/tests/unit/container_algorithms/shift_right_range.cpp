@@ -1,5 +1,5 @@
 //  Copyright (c) 2018 Christopher Ogle
-//  Copyright (c) 2020-2025 Hartmut Kaiser
+//  Copyright (c) 2020-2026 Hartmut Kaiser
 //  Copyright (c) 2021 Akhil J Nair
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <forward_list>
 #include <iostream>
 #include <iterator>
 #include <random>
@@ -43,7 +44,8 @@ void test_shift_right_sent(IteratorTag)
         std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, -4);
     HPX_TEST(std::equal(std::begin(c), std::end(c) - 1, std::begin(d)));
 
-    std::size_t n = (std::rand() % (std::size_t) ARR_SIZE) + 1;
+    // the sentinel leaves ARR_SIZE - 1 elements to shift
+    std::size_t n = (std::rand() % ((std::size_t) ARR_SIZE - 1)) + 1;
     hpx::ranges::shift_right(
         std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, n);
 
@@ -79,7 +81,8 @@ void test_shift_right_sent(ExPolicy policy, IteratorTag)
         policy, std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, -4);
     HPX_TEST(std::equal(std::begin(c), std::end(c) - 1, std::begin(d)));
 
-    std::size_t n = (std::rand() % (std::size_t) ARR_SIZE) + 1;
+    // the sentinel leaves ARR_SIZE - 1 elements to shift
+    std::size_t n = (std::rand() % ((std::size_t) ARR_SIZE - 1)) + 1;
     hpx::ranges::shift_right(
         policy, std::begin(c), sentinel<std::size_t>{*std::rbegin(c)}, n);
 
@@ -219,6 +222,52 @@ void shift_right_test()
 }
 
 ////////////////////////////////////////////////////////////////////////////
+void test_forward_list_shift_right()
+{
+    auto test = [](auto policy) {
+        for (int const n : {0, 1, 4, 5})
+        {
+            std::forward_list<int> right{1, 2, 3, 4};
+            auto right_result =
+                hpx::ranges::shift_right(policy, right.begin(), right.end(), n);
+            auto const right_begin = [&] {
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  decltype(policy)>)
+                    return right_result.get();
+                else
+                    return right_result;
+            }();
+
+            HPX_TEST_EQ(
+                std::distance(right.begin(), right_begin), (std::min) (n, 4));
+            if (n == 1)
+            {
+                HPX_TEST((std::vector<int>(right_begin, right.end()) ==
+                    std::vector<int>{1, 2, 3}));
+            }
+            else
+            {
+                HPX_TEST(right == (std::forward_list<int>{1, 2, 3, 4}));
+            }
+        }
+    };
+
+    test(hpx::execution::seq);
+    test(hpx::execution::par);
+    test(hpx::execution::par(hpx::execution::task));
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    auto exec = ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async));
+    auto policy = hpx::execution::par(hpx::execution::task).on(exec);
+    std::forward_list<int> right{1, 2, 3, 4};
+    auto right_result = tt::sync_wait(
+        ex::just(right.begin(), right.end(), 1) | hpx::shift_right(policy));
+    HPX_TEST((std::vector<int>(hpx::get<0>(*right_result), right.end()) ==
+        std::vector<int>{1, 2, 3}));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed1 = (unsigned int) std::time(nullptr);
@@ -231,6 +280,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     seed = seed1;
 
     shift_right_test();
+    test_forward_list_shift_right();
     return hpx::local::finalize();
 }
 

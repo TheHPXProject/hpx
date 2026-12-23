@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/executors/detail/index_queue_dependent_state.hpp>
 #include <hpx/executors/suspending_fork_join_executor.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
@@ -1532,6 +1533,103 @@ namespace hpx::execution::experimental::detail {
         }
     }
 
+    region_ranges::region_ranges(suspending_fork_join_shared_data& data,
+        suspending_fork_join_shared_data::region& r,
+        std::size_t const index) noexcept
+      : data(data)
+      , r(r)
+      , index(index)
+      , shares(r.shares())
+      , queue(&data.queues_[r.slot(index)].data_)
+      , all_filled(r.filled.load(std::memory_order_acquire))
+    {
+    }
+
+    bool region_ranges::next_queue() noexcept
+    {
+        if (++offset >= shares)
+        {
+            // all queues were filled before they were looked at, and found
+            // empty: all items were taken
+            if (all_filled)
+            {
+                data.mark_drained(r);
+            }
+            return false;
+        }
+
+        // another thread has found all queues empty (no items are added after
+        // that)
+        if (r.drained.load(std::memory_order_relaxed))
+        {
+            return false;
+        }
+        queue = &data.queues_[r.slot((index + offset) % shares)].data_;
+        return true;
+    }
+
+    void suspending_fork_join_shared_data::mark_drained(region& r) noexcept
+    {
+        r.drained.store(true, std::memory_order_release);
+        offer_word const word = reinterpret_cast<offer_word>(&r) | dynamic_tag;
+        drained_mark(word).store(word, std::memory_order_release);
+    }
+
+    void suspending_fork_join_shared_data::run_share(
+        region& r, std::size_t const index) noexcept
+    {
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (!r.dynamic)
+                {
+                    std::size_t const n = r.shares();
+                    r.body(share_begin(index, r.size, n),
+                        share_begin(index + 1, r.size, n));
+                    return;
+                }
+
+                // Items are taken in chunks of 1/shares of the items left in
+                // a queue (but at least one), one atomic operation per chunk.
+                // The chunks shrink as a queue drains, so the other shares
+                // can still take a part of an unevenly loaded queue.
+                region_ranges ranges(*this, r, index);
+                r.body(ranges);
+            },
+            [&](std::exception_ptr&& ep) {
+                r.store_exception(HPX_MOVE(ep));
+
+                // after an exception the share goes on taking chunks without
+                // running them
+                if (r.dynamic)
+                {
+                    region_ranges ranges(*this, r, index);
+                    std::size_t first = 0;
+                    std::size_t last = 0;
+                    while (ranges.next(first, last))
+                    {
+                    }
+                }
+            });
+    }
+
+    // Run a share of a region on a worker thread. With an annotation the
+    // thread takes it as its description meanwhile, as the calling thread
+    // does (the executor's scoped_annotation), so that the elements of a
+    // region show the same name in debuggers and traces wherever they run.
+    void suspending_fork_join_shared_data::run_annotated(
+        region& r, std::size_t const share) noexcept
+    {
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+        if (r.annotation != nullptr)
+        {
+            hpx::scoped_annotation const annotate(r.annotation);
+            run_share(r, share);
+            return;
+        }
+#endif
+        run_share(r, share);
+    }
+
     void suspending_fork_join_shared_data::worker_main(
         std::size_t const slot) noexcept
     {
@@ -1637,14 +1735,14 @@ namespace hpx::execution::experimental::detail {
                     // Taking the items ends with all queues empty (see
                     // take_chunks), so the offers the children declined or
                     // didn't see yet can be revoked.
-                    r.function(r.body, *this, r, share);
+                    run_annotated(r, share);
                     HPX_ASSERT(r.drained.load(std::memory_order_acquire));
                     left_out = revoke_children(r, first);
                 }
             }
             if (!r.dynamic)
             {
-                r.function(r.body, *this, r, share);
+                run_annotated(r, share);
             }
             s.word.store(reserved_word, std::memory_order_release);
             seen = reserved_word;
@@ -1675,9 +1773,40 @@ namespace hpx::execution::experimental::detail {
         }
     }    // namespace
 
+    void run_region_independent(parallel_executor const& exec,
+        region_body const body, std::size_t const size)
+    {
+        // the tasks use the body, which the calling thread owns
+        hpx::future<void> f = hpx::parallel::execution::bulk_async_execute(
+            hpx::execution::to_hierarchical_spawning(exec),
+            [body](std::size_t const i) { body(i, i + 1); },
+            hpx::util::counting_shape(size));
+        hpx::parallel::execution::detail::wait_for_workers(f);
+        f.get();
+    }
+
+    void run_region_on_cores(parallel_executor const& exec,
+        region_body const body, std::size_t const size)
+    {
+        if (size == 0)
+        {
+            return;
+        }
+
+        std::size_t const num_chunks =
+            (std::min) (size, processing_units_count(exec));
+        hpx::parallel::execution::bulk_sync_execute(
+            exec,
+            [body, size, num_chunks](std::size_t const chunk) {
+                body((chunk * size) / num_chunks,
+                    ((chunk + 1) * size) / num_chunks);
+            },
+            hpx::util::counting_shape(num_chunks));
+    }
+
     void suspending_fork_join_shared_data::execute_region(
-        region_function_type* f, void* body, std::size_t const size,
-        std::size_t const first, std::size_t const count)
+        region_body const body, std::size_t const size, std::size_t const first,
+        std::size_t const count, char const* const annotation)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1687,10 +1816,9 @@ namespace hpx::execution::experimental::detail {
                 "have exited, the runtime is shutting down");
         }
 
-        region r;
-        r.function = f;
-        r.body = body;
+        region r(body);
         r.size = size;
+        r.annotation = annotation;
 
         std::size_t const n = region_shares(num_threads_, size, count);
 
@@ -1725,8 +1853,8 @@ namespace hpx::execution::experimental::detail {
     }
 
     bool suspending_fork_join_shared_data::try_execute_region(
-        region_function_type* f, void* body, std::size_t const size,
-        std::size_t const first, std::size_t const count)
+        region_body const body, std::size_t const size, std::size_t const first,
+        std::size_t const count, char const* const annotation)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1739,10 +1867,9 @@ namespace hpx::execution::experimental::detail {
             return false;
         }
 
-        region r;
-        r.function = f;
-        r.body = body;
+        region r(body);
         r.size = size;
+        r.annotation = annotation;
         r.slots.reserve(n);
 
         // the slot of the calling thread first, then any free ones: from
@@ -1815,7 +1942,7 @@ namespace hpx::execution::experimental::detail {
 
         if (caller_takes_part)
         {
-            r.function(r.body, *this, r, r.caller_share);
+            run_share(r, r.caller_share);
         }
 
         // the worker threads that didn't take their offer yet are left out

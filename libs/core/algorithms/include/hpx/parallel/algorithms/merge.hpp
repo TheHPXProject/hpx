@@ -1077,13 +1077,9 @@ namespace hpx::parallel {
             };
 
             // an iteration (an output element) has the size of the
-            // comparison of two elements; a builtin comparison on builtin
-            // elements the run time of the element it reads (from one of the
-            // inputs) and of the one it writes, 6 times: the comparison
-            // decides which input to read next, a branch that mispredicts on
-            // unordered data
+            // comparison of two elements (see iteration_factors::merge)
             hpx::threads::task_size_and_time step =
-                task_size_of_iteration_with<Iter3, std::ratio<6>,
+                task_size_of_iteration_with<Iter3, iteration_factors::merge,
                     task_size_argument_t<Iter1, Proj1>,
                     task_size_argument_t<Iter2, Proj2>>(comp, first1);
 

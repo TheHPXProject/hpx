@@ -170,6 +170,12 @@ namespace hpx::resource::detail {
         std::size_t get_pool_index(std::string const& pool_name) const;
 
         std::size_t get_pu_num(std::size_t global_thread_num) const;
+
+        // The number of different cores the worker threads run on. Worker
+        // threads that aren't bound count as one per core, up to the number of
+        // cores.
+        std::size_t get_num_worker_cores() const;
+
         threads::mask_type get_pu_mask(std::size_t global_thread_num) const;
         std::size_t get_thread_occupancy(std::size_t pu_num) const;
         threads::mask_type get_used_pus_mask(

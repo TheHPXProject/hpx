@@ -21,10 +21,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::components::stubs {
 
@@ -178,9 +180,11 @@ namespace hpx::components::stubs {
         }
 
         ///////////////////////////////////////////////////////////////////////
-        // copy construct a component
+        // Create the new instance of a migrated component on the target
+        // locality. Returns the address of the new instance, the id of the
+        // component is not bound to it yet (see migrate_component_to_here).
         template <typename Component>
-        static hpx::future<hpx::id_type> migrate_component_async(
+        static hpx::future<naming::address> migrate_component_async(
             hpx::id_type const& target_locality,
             std::shared_ptr<Component> const& p, hpx::id_type const& to_migrate)
         {
@@ -197,10 +201,12 @@ namespace hpx::components::stubs {
             return hpx::async<action_type>(target_locality, p, to_migrate);
         }
 
+        // The result type depends on the policy: a policy may implement the
+        // last step of the migration differently (e.g. the component storage,
+        // see component_storage_policy).
         template <typename Component, typename DistPolicy>
-        static hpx::future<hpx::id_type> migrate_component_async(
-            DistPolicy const& policy, std::shared_ptr<Component> const& p,
-            hpx::id_type const& to_migrate)
+        static auto migrate_component_async(DistPolicy const& policy,
+            std::shared_ptr<Component> const& p, hpx::id_type const& to_migrate)
         {
             using action_type =
                 server::migrate_component_here_action<Component>;
@@ -208,7 +214,7 @@ namespace hpx::components::stubs {
         }
 
         template <typename Component, typename Target>
-        static hpx::id_type migrate_component(Target const& target,
+        static naming::address migrate_component(Target const& target,
             hpx::id_type const& to_migrate, std::shared_ptr<Component> const& p)
         {
             // The following get yields control while the action above

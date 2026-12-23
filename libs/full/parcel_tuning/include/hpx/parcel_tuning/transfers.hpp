@@ -17,8 +17,10 @@
 #include <hpx/modules/tuning.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <vector>
+#endif
 
 namespace hpx::tuning {
 

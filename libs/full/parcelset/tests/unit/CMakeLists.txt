@@ -11,8 +11,10 @@ if(NOT HPX_WITH_NETWORKING)
 endif()
 
 set(tests
+    configured_parcelports
     device_conduit
     fast_path_fallback
+    inactive_parcelport_endpoint
     optimistic_archive
     put_parcels
     receive_device
@@ -21,12 +23,29 @@ set(tests
     zero_copy_parcel
 )
 
+if(HPX_WITH_PARCELPORT_COUNTERS)
+  list(APPEND tests zero_copy_counters)
+  # This regression requires host chunks to arrive through the parcelport.
+  set(zero_copy_counters_PARAMETERS
+      LOCALITIES
+      2
+      THREADS_PER_LOCALITY
+      2
+      TIMEOUT
+      60
+      ARGS
+      --hpx:ini=hpx.parcel.conduit_host_chunks=0
+  )
+endif()
+
 # parcels keep buffers for their zero-copy chunks only with thrust (the
 # serialization of device memory)
 if(HPX_WITH_THRUST AND (HPX_WITH_CUDA OR HPX_WITH_HIP))
   list(APPEND tests delayed_serialization)
 endif()
 
+# there are no parcelports without a second locality
+set(configured_parcelports_PARAMETERS LOCALITIES 2)
 set(device_conduit_PARAMETERS LOCALITIES 2)
 set(fast_path_fallback_PARAMETERS LOCALITIES 2)
 set(put_parcels_PARAMETERS LOCALITIES 2)
@@ -54,6 +73,18 @@ foreach(test ${tests})
   )
 
 endforeach()
+
+if(HPX_WITH_PARCELPORT_COUNTERS)
+  foreach(optimization array zero_copy zero_copy_receive)
+    add_hpx_unit_test(
+      "modules.parcelset" zero_copy_counters_no_${optimization}_optimization
+      EXECUTABLE zero_copy_counters
+      PSEUDO_DEPS_NAME zero_copy_counters ${zero_copy_counters_PARAMETERS}
+      RUN_SERIAL
+      ARGS --hpx:ini=hpx.parcel.${optimization}_optimization!=0
+    )
+  endforeach()
+endif()
 
 # run zero_copy_parcel with three additional configurations
 add_hpx_unit_test(
@@ -105,7 +136,8 @@ if(HPX_WITH_ITTNOTIFY AND HPX_WITH_PARCEL_PROFILING)
     "modules.parcelset" itt_parcel_events
     --collector=$<TARGET_FILE:hpx_itt_test_collector>
     LOCALITIES 2
-    THREADS_PER_LOCALITY 2 TIMEOUT 300
+    THREADS_PER_LOCALITY 2
+    TIMEOUT 300
     RUN_SERIAL
     ARGS --hpx:ini=hpx.parcel.zero_copy_optimization=1
          --hpx:ini=hpx.parcel.zero_copy_receive_optimization=1

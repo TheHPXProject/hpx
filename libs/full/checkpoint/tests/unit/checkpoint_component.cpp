@@ -1,4 +1,5 @@
 // Copyright (c) 2018 Adrian Serio
+// Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -17,6 +18,8 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -111,6 +114,13 @@ struct data_client : hpx::components::client_base<data_client, data_server>
     }
 };
 
+// Saves the given client on the locality this runs on
+checkpoint save_there(data_client const& c)
+{
+    return save_checkpoint(c).get();
+}
+HPX_PLAIN_ACTION(save_there, save_there_action)
+
 int main()
 {
     // Test 1
@@ -162,6 +172,72 @@ int main()
     //]
 
     HPX_TEST(D.get_data().get() == E.get_data().get());
+
+    // Test 3
+    // Checkpoint a component that lives on another locality: its state is
+    // obtained there (get_ptr works only where the component lives), the
+    // checkpoint is written here
+    for (hpx::id_type const& there : hpx::find_remote_localities())
+    {
+        std::vector<int> vec4{7, 8, 9};
+        data_client F(there, std::move(vec4));
+
+        // The same checkpoint as one taken on the component's locality
+        checkpoint c_remote = save_checkpoint(F).get();
+        checkpoint c_there = hpx::async(save_there_action(), there, F).get();
+        HPX_TEST(c_remote == c_there);
+
+        // Restoring creates a new instance here, with the same state
+        data_client G;
+        restore_checkpoint(c_remote, G);
+        HPX_TEST_EQ(hpx::get_colocation_id(hpx::launch::sync, G.get_id()),
+            hpx::find_here());
+        HPX_TEST(F.get_data().get() == G.get_data().get());
+    }
+
+    // Test 4
+    // A file written where the component lives, read and restored on any
+    // locality (all of them see the same file here)
+    for (hpx::id_type const& where : hpx::find_all_localities())
+    {
+        std::vector<int> vec5{4, 5, 6};
+        data_client H(where, std::move(vec5));
+
+        std::string const path = (std::filesystem::temp_directory_path() /
+            ("checkpoint_component_" +
+                std::to_string(hpx::naming::get_locality_id_from_id(where)) +
+                "_" +
+                std::to_string(std::chrono::steady_clock::now()
+                        .time_since_epoch()
+                        .count()) +
+                ".ckp"))
+                                     .string();
+        hpx::util::save_checkpoint_to_file(H, path).get();
+
+        for (hpx::id_type const& to : hpx::find_all_localities())
+        {
+            data_client I =
+                hpx::util::restore_checkpoint_from_file<data_client>(to, path)
+                    .get();
+            HPX_TEST_EQ(
+                hpx::get_colocation_id(hpx::launch::sync, I.get_id()), to);
+            HPX_TEST(H.get_data().get() == I.get_data().get());
+        }
+        std::filesystem::remove(path);
+
+        // A file that isn't there is an error of the returned future
+        bool caught = false;
+        try
+        {
+            hpx::util::restore_checkpoint_from_file<data_client>(where, path)
+                .get();
+        }
+        catch (hpx::exception const& e)
+        {
+            caught = e.get_error() == hpx::error::filesystem_error;
+        }
+        HPX_TEST(caught);
+    }
 
     return hpx::util::report_errors();
 }

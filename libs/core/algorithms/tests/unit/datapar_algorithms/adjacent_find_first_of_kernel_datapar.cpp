@@ -51,8 +51,10 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(adjacent_find_kernel<seq_policy, int>);
 static_assert(adjacent_find_kernel<par_policy, double, std::equal_to<>>);
 static_assert(adjacent_find_kernel<par_unseq_policy, std::uint8_t,
@@ -63,7 +65,11 @@ static_assert(adjacent_find_kernel<seq_policy, int, std::equal_to<int>,
 static_assert(find_first_of_kernel<seq_policy, int>);
 static_assert(find_first_of_kernel<par_policy, double, std::equal_to<>>);
 static_assert(find_first_of_kernel<seq_policy, int, std::ranges::equal_to>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+
+// the other comparisons HPX knows are replaced as well
+static_assert(adjacent_find_kernel<seq_policy, int, std::not_equal_to<>>);
+static_assert(find_first_of_kernel<seq_policy, int, std::not_equal_to<>>);
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm
 static_assert(!adjacent_find_kernel<seq_policy, int>);
@@ -80,10 +86,11 @@ static_assert(!find_first_of_kernel<simd_policy, int, bool (*)(int, int)>);
 static_assert(!find_first_of_kernel<par_simd_policy, int, std::equal_to<>,
     hpx::identity, std::deque<int>::iterator>);
 
-// not for other predicates, for projections, for value types the backends
+// not for predicates that aren't known comparisons or marked with
+// hpx::simd_safe, for projections, for value types the backends
 // don't put into packs, for ranges that aren't contiguous and for volatile
 // elements
-static_assert(!adjacent_find_kernel<seq_policy, int, std::not_equal_to<>>);
+static_assert(!adjacent_find_kernel<seq_policy, int, bool (*)(int, int)>);
 static_assert(!adjacent_find_kernel<seq_policy, int, std::equal_to<long long>>);
 static_assert(
     !adjacent_find_kernel<seq_policy, int, std::equal_to<>, int (*)(int)>);
@@ -93,7 +100,7 @@ static_assert(!adjacent_find_kernel<seq_policy, int, std::equal_to<>,
     hpx::identity, std::deque<int>::iterator>);
 static_assert(!adjacent_find_kernel<seq_policy, int, std::equal_to<>,
     hpx::identity, int volatile*>);
-static_assert(!find_first_of_kernel<seq_policy, int, std::not_equal_to<>>);
+static_assert(!find_first_of_kernel<seq_policy, int, bool (*)(int, int)>);
 static_assert(
     !find_first_of_kernel<seq_policy, int, std::equal_to<>, int (*)(int)>);
 static_assert(!find_first_of_kernel<seq_policy, int, std::equal_to<>,

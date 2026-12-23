@@ -13,6 +13,8 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/parallel/algorithms/detail/adjacent_find.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -72,8 +74,10 @@ namespace hpx::parallel::detail {
     // The vectorpack policies take the kernel where the iterators and the
     // predicate allow it (datapar_zip_predicate_applies). The other policies
     // take it, with datapar_kernel_policy_t<ExPolicy>, where
-    // datapar_equality_applies accepts the call; the predicate is then
-    // replaced by hpx::parallel::detail::equal_to.
+    // datapar_equality_applies accepts the call; a known comparison is then
+    // replaced by the operation of hpx::parallel::detail that compares packs,
+    // a predicate marked with hpx::simd_safe is called with packs (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent_, typename PredProj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
@@ -100,6 +104,21 @@ namespace hpx::parallel::detail {
                 first, last, std::forward<PredProj>(pred_projected));
         }
     }
+
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::adjacent_find_kernel) instead of that of the
+    // element-wise loop (iteration_factors::adjacent_find; see
+    // parts_iteration_factor).
+    template <typename ExPolicy, typename ZipIter, typename PredProj>
+        requires(
+            (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+                datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>) &&
+            datapar_zip_predicate_applies<ExPolicy, ZipIter, PredProj>())
+    struct parts_iteration_factor<sequential_adjacent_find_t<ExPolicy>, ZipIter,
+        PredProj>
+    {
+        using factor = iteration_factors::adjacent_find_kernel;
+    };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
         typename Token, typename PredProj>

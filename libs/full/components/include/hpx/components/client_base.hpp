@@ -22,10 +22,12 @@
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/serialization.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <string>
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -259,6 +261,7 @@ namespace hpx::lcos::detail {
         [[nodiscard]] std::string const& get_registered_name() const noexcept;
         void set_registered_name(std::string name);
         bool register_as(std::string name, bool manage_lifetime);
+        [[nodiscard]] std::string release_registered_name() noexcept;
 
         // access extra data stored
         template <typename T>
@@ -708,6 +711,27 @@ namespace hpx::components {
             HPX_ASSERT(dynamic_cast<shared_state_type*>(shared_state_.get()));
             return static_cast<shared_state_type*>(shared_state_.get())
                 ->get_registered_name();
+        }
+
+        // Stop managing the lifetime of the name this client was registered
+        // under (see register_as()): the name stays registered after the last
+        // copy of this client has gone away, where it would be unregistered
+        // otherwise. Applies to all copies of this client, as they share the
+        // registration. Returns the name (empty if there was none).
+        //
+        // Useful if the name can't be unregistered from here anymore, e.g.
+        // because the locality keeping it can't be reached: unregistering it
+        // would wait for an answer that never comes. Whoever can reach that
+        // locality has to unregister (or replace) the name then.
+        [[nodiscard]] std::string release_registered_name() const noexcept
+        {
+            if (!shared_state_)
+            {
+                return {};
+            }
+            HPX_ASSERT(dynamic_cast<shared_state_type*>(shared_state_.get()));
+            return static_cast<shared_state_type*>(shared_state_.get())
+                ->release_registered_name();
         }
 
         // access extra data stored

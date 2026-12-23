@@ -21,42 +21,36 @@
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        template <typename T, std::size_t N, typename Abi>
-        struct vector_pack_type
-        {
-            static_assert(N <= datapar::experimental::max_fixed_size<T>);
-
-            using type = datapar::experimental::fixed_size_simd<T, N>;
-        };
-
-        template <typename T, typename Abi>
-        struct vector_pack_type<T, 0, Abi>
-        {
-            using abi_type = std::conditional_t<std::is_void_v<Abi>,
-                datapar::experimental::native<T>, Abi>;
-
-            using type = std::simd::basic_vec<T, abi_type>;
-        };
-
-        template <typename T, typename Abi>
-        struct vector_pack_type<T, 1, Abi>
-        {
-            using type = T;
-        };
-    }    // namespace detail
-
-    ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N, typename Abi>
-    struct vector_pack_type : detail::vector_pack_type<T, N, Abi>
+    template <typename T, std::size_t N, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::std_simd_t,
+        T, N, Abi>
     {
+        static_assert(N <= datapar::std_simd::max_fixed_size<T>);
+
+        using type = datapar::std_simd::fixed_size_simd<T, N>;
+    };
+
+    template <typename T, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::std_simd_t,
+        T, 0, Abi>
+    {
+        using abi_type = std::conditional_t<std::is_void_v<Abi>,
+            datapar::std_simd::native<T>, Abi>;
+
+        using type = std::simd::basic_vec<T, abi_type>;
+    };
+
+    template <typename T, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::std_simd_t,
+        T, 1, Abi>
+    {
+        using type = T;
     };
 
     ////////////////////////////////////////////////////////////////////
     template <typename T>
     struct vector_pack_mask_type<T,
-        std::enable_if_t<datapar::experimental::is_simd_v<T>>>
+        std::enable_if_t<datapar::std_simd::is_simd_v<T>>>
     {
         using type = T::mask_type;
     };

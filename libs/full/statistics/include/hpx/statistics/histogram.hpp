@@ -20,12 +20,14 @@
 #include <boost/accumulators/statistics_fwd.hpp>
 #include <boost/parameter/keyword.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////
 namespace boost::accumulators {

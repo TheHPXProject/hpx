@@ -20,11 +20,13 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 
-#include <atomic>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <mutex>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::components {
 
@@ -296,6 +298,13 @@ namespace hpx::components {
 
             return data->pin_count_;
         }
+
+        // Whether this instance was migrated away: a new instance has taken
+        // over, this one stays pinned for good (see mark_as_migrated).
+        [[nodiscard]] bool was_migrated() const noexcept
+        {
+            return pin_count() == ~0x0u;
+        }
         void mark_as_migrated()
         {
             auto const data = data_;    // keep alive
@@ -369,7 +378,9 @@ namespace hpx::components {
         }
 
         // This hook is invoked on the newly created object after the migration
-        // has been finished
+        // has been finished, before the object can be reached through its id
+        // at its new locality. It may suspend. If it throws, the migration
+        // fails, and the new object is destroyed.
         static constexpr void on_migrated() noexcept {}
 
         using decorates_action = void;

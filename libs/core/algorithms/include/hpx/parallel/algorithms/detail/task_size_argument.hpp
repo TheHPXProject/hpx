@@ -11,6 +11,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
 #include <cstddef>
@@ -45,7 +46,8 @@ namespace hpx::parallel::detail {
             hpx::traits::get_task_time<F>::call(f),
             hpx::traits::get_task_bytes<F>::call(f),
             hpx::traits::get_task_bytes_factor<F>::call(f),
-            hpx::traits::get_task_footprint<F>::call(f)};
+            hpx::traits::get_task_footprint<F>::call(f),
+            hpx::traits::get_task_operations_time<F>::call(f)};
     }
 
     // The bytes of an element of Iter, 0 if it isn't of a builtin type or
@@ -69,6 +71,20 @@ namespace hpx::parallel::detail {
     inline constexpr std::size_t task_size_element_bytes =
         task_size_element_bytes_of<Iter>::value;
 
+    // The value of Ratio, a std::ratio.
+    HPX_CXX_CORE_EXPORT template <typename Ratio>
+    inline constexpr float ratio_value =
+        static_cast<float>(Ratio::num) / static_cast<float>(Ratio::den);
+
+    // time times Ratio, a std::ratio, rounded down to a picosecond.
+    HPX_CXX_CORE_EXPORT template <typename Ratio>
+    [[nodiscard]] constexpr hpx::chrono::picoseconds scaled_time(
+        hpx::chrono::picoseconds const time) noexcept
+    {
+        return time / Ratio::den * Ratio::num +
+            time % Ratio::den * Ratio::num / Ratio::den;
+    }
+
     // The size of an iteration that dereferences the iterators its, calls f
     // with arguments of the types Args and, unless OutIter is void, writes
     // the result to an element of OutIter, as task_size_of_iteration
@@ -80,7 +96,11 @@ namespace hpx::parallel::detail {
     // the algorithm takes over the time of those bytes on one core (measured
     // with libs/core/algorithms/tests/performance/task_size_single_loop.cpp,
     // --per_element), more than 1 for an algorithm whose work for an element
-    // depends on the result of the operation.
+    // depends on the result of the operation. Factor may also be an
+    // operation count (iteration_factors::operations): the iteration then
+    // takes the longer of its bytes and its operations, and an operation that
+    // gives its own time (hpx::timed_task) is called the counted number of
+    // times.
     HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
         typename... Args, typename F, typename... Iters>
     [[nodiscard]] hpx::threads::task_size_and_time task_size_of_iteration_with(
@@ -98,7 +118,18 @@ namespace hpx::parallel::detail {
         }
         if (call.time.count() > 0)
         {
-            return call;
+            // an operation that gives its own time: an operation count
+            // calls it Calls times per iteration
+            if constexpr (iteration_factors::is_operation_count_v<Factor>)
+            {
+                auto const time =
+                    scaled_time<typename Factor::calls>(call.time);
+                return {hpx::threads::task_size_of_duration(time), time};
+            }
+            else
+            {
+                return call;
+            }
         }
 
         if constexpr (hpx::traits::is_memory_bound_builtin_operation<
@@ -112,12 +143,64 @@ namespace hpx::parallel::detail {
                 constexpr std::size_t bytes =
                     (task_size_element_bytes<Iters> + ...) +
                     task_size_element_bytes<OutIter>;
-                return util::detail::iteration_memory_task_size(bytes,
-                    static_cast<float>(Factor::num) /
-                        static_cast<float>(Factor::den));
+                // the bytes times their factor, and for an operation count
+                // the time of the operations: the calls of the operation,
+                // each the time of its size times that of the elements' kind
+                auto result = util::detail::iteration_memory_task_size(bytes,
+                    ratio_value<iteration_factors::bytes_factor_t<Factor>>);
+                if constexpr (iteration_factors::is_operation_count_v<Factor>)
+                {
+                    result.operations =
+                        scaled_time<typename Factor::template iteration_time<
+                            std::iter_value_t<Iters>...>>(
+                            hpx::threads::task_size_duration(size));
+                    if (result.operations > result.time)
+                    {
+                        result.time = result.operations;
+                        result.size =
+                            hpx::threads::task_size_of_duration(result.time);
+                    }
+                }
+                return result;
             }
         }
         return {size, hpx::chrono::picoseconds(0)};
+    }
+
+    // The factor of an iteration of the loop the parts of a parallel
+    // algorithm run: Tag is the dispatch point the algorithm calls for its
+    // parts (sequential_find_t<policy_kind_t<ExPolicy>>, for instance), Args
+    // the types the choice of the loop depends on. Without a specialization
+    // the parts run the algorithm's own loop, whose factor the algorithm has.
+    // Another implementation of the dispatch point, taken for some of these
+    // types, specializes this for them with its own factor (a member type
+    // factor), next to its overload of the dispatch point and under the same
+    // condition, so that the factor describes the loop that runs. Only
+    // implementations whose factor differs from the algorithm's need to
+    // specialize it.
+    HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
+    struct parts_iteration_factor
+    {
+    };
+
+    // The size of an iteration as task_size_of_iteration_with gives it, with
+    // the factor of the loop the parts run (Parts, a parts_iteration_factor)
+    // where it has one, else with Factor, the algorithm's factor.
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
+        typename Parts, typename... Args, typename F, typename... Iters>
+    [[nodiscard]] hpx::threads::task_size_and_time task_size_of_parts_iteration(
+        F const& f, Iters const&... its) noexcept
+    {
+        if constexpr (requires { typename Parts::factor; })
+        {
+            return task_size_of_iteration_with<OutIter, typename Parts::factor,
+                Args...>(f, its...);
+        }
+        else
+        {
+            return task_size_of_iteration_with<OutIter, Factor, Args...>(
+                f, its...);
+        }
     }
 
     // Whether the iterators dest and first refer to the same element, for
@@ -168,8 +251,25 @@ namespace hpx::parallel::detail {
     [[nodiscard]] hpx::threads::task_size_and_time
     task_size_of_iteration_writing(F const& f, Iters const&... its) noexcept
     {
-        return task_size_of_iteration_with<OutIter, std::ratio<1>, Args...>(
-            f, its...);
+        return task_size_of_iteration_with<OutIter,
+            iteration_factors::memory_bound, Args...>(f, its...);
+    }
+
+    // The size of an iteration as task_size_of_iteration_into gives it, with
+    // the factor Factor (see task_size_of_iteration_with).
+    HPX_CXX_CORE_EXPORT template <typename OutIter, typename Factor,
+        typename... Args, typename F, typename Iter>
+    [[nodiscard]] hpx::threads::task_size_and_time
+    task_size_of_iteration_into_with(F const& f, OutIter const& dest,
+        Iter const& first, bool const has_elements) noexcept
+    {
+        auto size =
+            task_size_of_iteration_with<OutIter, Factor, Args...>(f, first);
+        if (task_size_writes_input(dest, first, has_elements))
+        {
+            size = task_size_in_place<OutIter>(size);
+        }
+        return size;
     }
 
     // The size of an iteration that reads an element of first, calls f with
@@ -184,12 +284,9 @@ namespace hpx::parallel::detail {
         F const& f, OutIter const& dest, Iter const& first,
         bool const has_elements) noexcept
     {
-        auto size = task_size_of_iteration_writing<OutIter, Args...>(f, first);
-        if (task_size_writes_input(dest, first, has_elements))
-        {
-            size = task_size_in_place<OutIter>(size);
-        }
-        return size;
+        return task_size_of_iteration_into_with<OutIter,
+            iteration_factors::memory_bound, Args...>(
+            f, dest, first, has_elements);
     }
 
     // The size of an iteration that reads an element of dest, calls f with

@@ -1,4 +1,4 @@
-# Copyright (c) 2007-2023 Hartmut Kaiser
+# Copyright (c) 2007-2026 Hartmut Kaiser
 # Copyright (c) 2011-2012 Bryce Adelstein-Lelbach
 #
 # SPDX-License-Identifier: BSL-1.0
@@ -17,6 +17,7 @@ set(tests
     make_future
     make_ready_future
     shared_future
+    wait_or_handle_timeout
 )
 
 if(HPX_WITH_CXX20_COROUTINES)

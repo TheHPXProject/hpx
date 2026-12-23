@@ -49,8 +49,10 @@ inline constexpr auto pack_less = [](auto const& a, auto const& b) {
     return a < b;
 };
 
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD) ||                         \
-    defined(HPX_HAVE_DATAPAR_EVE) || defined(HPX_HAVE_DATAPAR_SVE)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
 static_assert(min_max_kernel<seq_policy, int>);
 static_assert(min_max_kernel<par_policy, double, std::less<>>);
 static_assert(min_max_kernel<par_unseq_policy, std::uint8_t, std::ranges::less,
@@ -59,7 +61,7 @@ static_assert(min_max_kernel<seq_policy, int, std::less<int>>);
 static_assert(min_max_kernel<seq_policy, float, std::greater<float>>);
 static_assert(
     min_max_kernel<seq_policy, int, std::less<>, hpx::identity, int const*>);
-#elif defined(HPX_HAVE_DATAPAR_EMULATION)
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the scalar algorithm
 static_assert(!min_max_kernel<seq_policy, int>);
@@ -158,8 +160,9 @@ template <typename T, typename F>
 std::size_t min_position(std::vector<T> const& v, F f)
 {
     return static_cast<std::size_t>(
-        detail::datapar_min_max_element<0>::smallest(
-            v.data(), v.size(), f, hpx::identity{}) -
+        detail::datapar_min_max_element<
+            hpx::parallel::traits::datapar_packs<>>::smallest(v.data(),
+            v.size(), f, hpx::identity{}) -
         v.data());
 }
 
@@ -167,8 +170,9 @@ template <typename T, typename F>
 std::size_t max_position(std::vector<T> const& v, F f)
 {
     return static_cast<std::size_t>(
-        detail::datapar_min_max_element<0>::largest(
-            v.data(), v.size(), f, hpx::identity{}) -
+        detail::datapar_min_max_element<
+            hpx::parallel::traits::datapar_packs<>>::largest(v.data(), v.size(),
+            f, hpx::identity{}) -
         v.data());
 }
 
@@ -176,9 +180,9 @@ template <typename T, typename F>
 std::optional<std::pair<std::size_t, std::size_t>> min_max_positions(
     std::vector<T> const& v, F f)
 {
-    auto const result =
-        detail::datapar_min_max_element<0>::smallest_and_largest(
-            v.data(), v.size(), f, hpx::identity{});
+    auto const result = detail::datapar_min_max_element<
+        hpx::parallel::traits::datapar_packs<>>::smallest_and_largest(v.data(),
+        v.size(), f, hpx::identity{});
     if (!result)
     {
         return std::nullopt;

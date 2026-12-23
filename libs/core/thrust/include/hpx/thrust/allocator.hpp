@@ -16,8 +16,10 @@
 #include <thrust/mr/memory_resource.h>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <new>
+#endif
 
 namespace hpx::thrust {
 

@@ -17,7 +17,9 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx {
@@ -59,6 +61,14 @@ namespace hpx {
             hpx::id_type id_;    // holds component alive
         };
 
+        // Each migration of an object uses a shared_ptr of its own, created
+        // independently of those used by other migrations of the same object.
+        // A copy may outlive its migration: the parcel sent to the target
+        // locality holds one, and is destroyed some time after the target
+        // has answered. If that migration has failed, the next one may have
+        // succeeded and deleted the object meanwhile. This must not look at
+        // the object for that reason, unless its own migration has succeeded
+        // (see mark_ptr_as_migrated).
         HPX_CXX_EXPORT struct get_ptr_for_migration_deleter
         {
             explicit get_ptr_for_migration_deleter(hpx::id_type id) noexcept
@@ -70,10 +80,15 @@ namespace hpx {
             void operator()(Component* p)
             {
                 // delete the object once the shared_ptr goes out of scope
-                auto const pin_count =
-                    traits::component_pin_support<Component>::pin_count(p);
-                if (pin_count == ~0x0u)
+                if (migrated_)
                 {
+                    // only a migratable component is marked as migrated
+                    if constexpr (traits::component_supports_migration<
+                                      Component>::call())
+                    {
+                        HPX_ASSERT(p->was_migrated());
+                    }
+
                     components::component_type const type =
                         components::get_component_type<Component>();
                     components::deleter(type)(id_.get_gid(),
@@ -85,6 +100,12 @@ namespace hpx {
             }
 
             hpx::id_type id_;    // holds component alive
+
+            // Whether the migration this shared_ptr was created for has
+            // succeeded. The reference count of the shared_ptr synchronizes
+            // the access: this is set while holding a reference, and read
+            // after the last reference was released.
+            bool migrated_ = false;
         };
 
         HPX_CXX_EXPORT template <typename Component, typename Deleter>
@@ -107,15 +128,15 @@ namespace hpx {
                     "component id");
             }
 
+            // The shared_ptr pins the component, if requested. Pinned first:
+            // if creating the shared_ptr fails, it calls the deleter, which
+            // unpins the component.
             Component* p = get_lva<Component>::call(addr.address_);
-            std::shared_ptr<Component> ptr(p, Deleter(id));
-
-            // the shared_ptr pins the component, if requested
             if (pin_object)
             {
-                traits::component_pin_support<Component>::pin(ptr.get());
+                traits::component_pin_support<Component>::pin(p);
             }
-            return ptr;
+            return std::shared_ptr<Component>(p, Deleter(id));
         }
 
         ///////////////////////////////////////////////////////////////////////
@@ -128,6 +149,20 @@ namespace hpx {
             // do not pin/unpin the object
             return get_ptr_postproc<Component, get_ptr_for_migration_deleter>(
                 addr, id, false);
+        }
+
+        // The migration the given shared_ptr was created for (by
+        // get_ptr_for_migration) has succeeded: the local instance is deleted
+        // once the last copy of this shared_ptr goes out of scope.
+        HPX_CXX_EXPORT template <typename Component>
+        void mark_ptr_as_migrated(std::shared_ptr<Component> const& ptr)
+        {
+            auto* deleter =
+                std::get_deleter<get_ptr_for_migration_deleter>(ptr);
+            HPX_ASSERT(deleter != nullptr);
+
+            ptr->mark_as_migrated();
+            deleter->migrated_ = true;
         }
 
         ///////////////////////////////////////////////////////////////////////

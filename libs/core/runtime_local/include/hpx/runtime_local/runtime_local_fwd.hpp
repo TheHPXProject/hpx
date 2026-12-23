@@ -35,7 +35,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 namespace hpx {
 
@@ -55,7 +57,10 @@ namespace hpx {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT runtime_local::os_thread_data
     get_os_thread_data(std::string const& label);
 
-    /// Enumerate all OS threads that have registered with the runtime.
+    /// Enumerate a snapshot of the runtime's OS thread metadata.
+    /// Callbacks run without the mapper lock and may query current metadata.
+    /// Entries can change after the snapshot. Return false from the callback
+    /// to stop enumeration early.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool enumerate_os_threads(
         hpx::function<bool(os_thread_data const&)> const& f);
 

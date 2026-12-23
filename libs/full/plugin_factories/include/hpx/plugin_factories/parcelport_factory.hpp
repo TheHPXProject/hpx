@@ -22,11 +22,13 @@
 #include <hpx/plugin_factories/plugin_factory_base.hpp>
 #include <hpx/plugin_factories/unique_plugin_name.hpp>
 
-#include <algorithm>
 #include <cctype>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::plugins {

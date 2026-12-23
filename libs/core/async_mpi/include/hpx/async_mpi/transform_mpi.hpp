@@ -17,9 +17,11 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/mpi_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::mpi::experimental {
 
@@ -272,6 +274,7 @@ namespace hpx::mpi::experimental {
         };
     }    // namespace detail
 
+    /// Customization point for transforming sender operations using MPI.
     HPX_CXX_CORE_EXPORT inline constexpr struct transform_mpi_t final
     {
         // Dispatch order (mirrors the previous tag_fallback semantics):

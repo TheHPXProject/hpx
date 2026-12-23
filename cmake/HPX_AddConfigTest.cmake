@@ -4,7 +4,7 @@
 # Copyright (c) 2017 Google
 # Copyright (c) 2017 Taeguk Kwon
 # Copyright (c) 2020 Giannis Gonidelis
-# Copyright (c) 2021-2025 Hartmut Kaiser
+# Copyright (c) 2021-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -454,24 +454,6 @@ function(hpx_check_for_cxx17_std_scan)
 endfunction()
 
 # ##############################################################################
-function(hpx_check_for_cxx17_copy_elision)
-  add_hpx_config_test(
-    HPX_WITH_CXX17_COPY_ELISION
-    SOURCE cmake/tests/cxx17_copy_elision.cpp
-    FILE ${ARGN}
-  )
-endfunction()
-
-# ##############################################################################
-function(hpx_check_for_cxx17_optional_copy_elision)
-  add_hpx_config_test(
-    HPX_WITH_CXX17_OPTIONAL_COPY_ELISION
-    SOURCE cmake/tests/cxx17_optional_copy_elision.cpp
-    FILE ${ARGN}
-  )
-endfunction()
-
-# ##############################################################################
 function(hpx_check_for_cxx20_coroutines)
   if(NOT HPX_WITH_CXX20_COROUTINES)
     unset(HPX_CXX20_COROUTINES_FLAGS)
@@ -503,10 +485,99 @@ function(hpx_check_for_cxx20_experimental_simd)
 endfunction()
 
 # ##############################################################################
+# Whether the test given compiles in every configuration the build may use:
+# those of a multi-configuration generator (Visual Studio, Ninja Multi-Config),
+# else the build type. The flags given come after those of the configuration, as
+# the compile options of a target do. The results are cached, one variable for
+# each set of flags.
+function(hpx_check_for_all_configurations result variable flags)
+  get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(_multi_config)
+    set(_configurations ${CMAKE_CONFIGURATION_TYPES})
+  else()
+    set(_configurations ${CMAKE_BUILD_TYPE})
+  endif()
+
+  set(${result}
+      ON
+      PARENT_SCOPE
+  )
+  if(NOT _configurations)
+    # (one check with CMAKE_CXX_FLAGS alone)
+    set(_configurations "-")
+    string(APPEND CMAKE_CXX_FLAGS " ${flags}")
+  endif()
+  foreach(_configuration ${_configurations})
+    set(_flags "${CMAKE_CXX_FLAGS}")
+    if(NOT _configuration STREQUAL "-")
+      string(TOUPPER "${_configuration}" _build_type)
+      string(APPEND CMAKE_CXX_FLAGS_${_build_type} " ${flags}")
+      string(APPEND _flags " ${CMAKE_CXX_FLAGS_${_build_type}}")
+      set(CMAKE_TRY_COMPILE_CONFIGURATION "${_configuration}")
+    endif()
+    string(MD5 _hash "${_flags}")
+    string(SUBSTRING "${_hash}" 0 8 _hash)
+    string(TOUPPER "${_hash}" _hash)
+    add_hpx_config_test(${variable}_${_hash} ${ARGN})
+    if(NOT ${variable}_${_hash})
+      set(${result}
+          OFF
+          PARENT_SCOPE
+      )
+    endif()
+  endforeach()
+endfunction()
+
+# ##############################################################################
+function(hpx_check_for_cxx20_experimental_simd_packs result flags)
+  hpx_check_for_all_configurations(
+    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_PACKS "${flags}"
+    SOURCE cmake/tests/cxx20_experimental_simd_packs.cpp
+    FILE
+  )
+  set(${result}
+      ${_supported}
+      PARENT_SCOPE
+  )
+endfunction()
+
+# ##############################################################################
+# (HPX_WITH_CXX20_EXPERIMENTAL_SIMD is the result without the instruction set)
+function(hpx_check_for_cxx20_experimental_simd_arch result flags)
+  hpx_check_for_all_configurations(
+    _supported HPX_WITH_CXX20_EXPERIMENTAL_SIMD_ARCH "${flags}"
+    SOURCE cmake/tests/cxx20_experimental_simd.cpp
+    FILE
+  )
+  set(${result}
+      ${_supported}
+      PARENT_SCOPE
+  )
+endfunction()
+
+# ##############################################################################
 function(hpx_check_for_cxx20_no_unique_address_attribute)
   add_hpx_config_test(
     HPX_WITH_CXX20_NO_UNIQUE_ADDRESS_ATTRIBUTE
     SOURCE cmake/tests/cxx20_no_unique_address_attribute.cpp
+    FILE ${ARGN}
+  )
+endfunction()
+
+# ##############################################################################
+function(hpx_check_for_cxx20_atomic_ref)
+  add_hpx_config_test(
+    HPX_WITH_CXX20_ATOMIC_REF
+    SOURCE cmake/tests/cxx20_atomic_ref.cpp
+    FILE ${ARGN}
+  )
+endfunction()
+
+# ##############################################################################
+function(hpx_check_for_cxx_atomic_builtins)
+  add_hpx_config_test(
+    HPX_WITH_CXX_ATOMIC_BUILTINS
+    SOURCE cmake/tests/cxx_atomic_builtins.cpp
     FILE ${ARGN}
   )
 endfunction()

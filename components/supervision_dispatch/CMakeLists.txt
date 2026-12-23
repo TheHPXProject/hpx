@@ -18,7 +18,9 @@ set(supervision_dispatch_headers
     hpx/supervision_dispatch/discovery.hpp
     hpx/supervision_dispatch/dispatch_api.hpp
     hpx/supervision_dispatch/dispatch_work.hpp
+    hpx/supervision_dispatch/macros.hpp
     hpx/supervision_dispatch/registry.hpp
+    hpx/supervision_dispatch/root_locality.hpp
     hpx/supervision_dispatch/testing.hpp
     hpx/supervision_dispatch/server/registry.hpp
     hpx/supervision_dispatch.hpp
@@ -26,7 +28,7 @@ set(supervision_dispatch_headers
 
 set(supervision_dispatch_sources
     component_module.cpp discovery.cpp dispatch_api.cpp registry.cpp
-    server/registry_server.cpp
+    root_locality.cpp server/registry_server.cpp
 )
 
 add_hpx_component(

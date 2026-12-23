@@ -16,10 +16,12 @@
 #include <hpx/supervision/server/supervision_manager.hpp>
 #include <hpx/supervision/supervision_fwd.hpp>
 
-#include <chrono>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <memory>
 #include <optional>
+#endif
 
 namespace hpx::supervision {
 
@@ -45,6 +47,26 @@ namespace hpx::supervision {
         /// \returns The result of applying \p ev to target's state.
         publish_result publish_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch = 0, hpx::error_code& ec = throws) const;
+
+        /// \brief Publishes a non-terminal event as a sign of life of
+        ///        target, without waiting for its observers.
+        ///
+        /// Does the same as publish_event() otherwise. The observers on a
+        /// locality that hasn't replied to all earlier events of target yet
+        /// are skipped (it may have crashed), so \p ev must be published
+        /// again and again. If this is the first event of target, the
+        /// activity observers are notified asynchronously. Later activity
+        /// notifications for target may be asynchronous as well then.
+        ///
+        /// \param target Target whose supervision state is updated. Must
+        ///               live on this locality.
+        /// \param ev Lifecycle event to apply, must not be terminal.
+        /// \param epoch Epoch associated with \p ev.
+        /// \param ec Error code receiving the operation result.
+        ///
+        /// \returns The result of applying \p ev to target's state.
+        publish_result publish_heartbeat(hpx::id_type const& target, event ev,
+            std::uint64_t epoch, hpx::error_code& ec = throws) const;
 
         /// \brief Mutates target's supervision state the same way
         ///        publish_event() does, resolving any pending
@@ -141,6 +163,56 @@ namespace hpx::supervision {
         ///
         /// \param ec Error code receiving the operation result.
         void cancel_all_waiters(hpx::error_code& ec = throws) const;
+
+        /// \brief Records that this locality has started to shut down.
+        ///
+        /// Called by the runtime as soon as this locality learns that the
+        /// application is shutting down, before any pre-shutdown function
+        /// runs: on the root locality when hpx::finalize() starts shutting
+        /// down all localities, on every other locality when the first
+        /// termination detection token arrives, and on any locality when it
+        /// stops. Idempotent and local-only.
+        ///
+        /// \note This is meant for runtime shutdown only, applications must
+        ///       not call it.
+        ///
+        /// \param removed Whether this locality has been removed by another
+        ///                one (hpx::force_disconnect()), see was_removed().
+        void start_shutdown(bool removed = false) const noexcept;
+
+        /// \brief Returns whether this locality has started to shut down,
+        ///        see start_shutdown().
+        ///
+        /// Long-running supervision services check this to end on their
+        /// own: an HPX thread that keeps running would keep the runtime's
+        /// termination detection from ever finishing, or a stopping locality
+        /// from ever stopping.
+        [[nodiscard]] bool is_shutting_down() const noexcept;
+
+        /// \brief Returns whether this locality shuts down because another
+        ///        one removed it with hpx::force_disconnect(), see
+        ///        start_shutdown().
+        ///
+        /// A removed locality can't reach the other localities anymore, so
+        /// services shutting down with the runtime skip their remote calls.
+        [[nodiscard]] bool was_removed() const noexcept;
+
+        /// \brief Refuses (or accepts again) new observers.
+        ///
+        /// While refused, registering a per-target observer
+        /// (register_observer()) or an activity observer
+        /// (register_activity_observer()) with this locality's supervision
+        /// manager fails with hpx::error::service_unavailable, also for
+        /// requests coming from other localities. Observers registered before
+        /// are still notified. Used by a locality that starts leaving (see
+        /// hpx::supervision::finalize()), so that no new observer has to be
+        /// waited for while it leaves. Local-only, not exposed as a remote
+        /// action.
+        ///
+        /// \param refuse Whether to refuse new observers from now on.
+        /// \param ec     Error code receiving the operation result.
+        void refuse_new_observers(
+            bool refuse, hpx::error_code& ec = throws) const;
 
         hpx::future<lifecycle_state> await_terminal(hpx::id_type const& target,
             std::uint64_t epoch = 0,

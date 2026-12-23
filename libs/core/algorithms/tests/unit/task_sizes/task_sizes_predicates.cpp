@@ -152,13 +152,15 @@ void test_predicate_sizes()
         [&] { hpx::is_partitioned(by_100, v.begin(), v.end(), is_zero).get(); },
         task_size::medium);
 
-    // remove compares with equal_to, remove_if calls the predicate
+    // remove compares with equal_to, remove_if calls the predicate; with
+    // remove's iteration factor (14: where the next element goes depends on
+    // each comparison) its 100 chunks of 100 make a medium task as well
     check_only_size(
         [&] {
             out = v;
             hpx::remove(by_100, out.begin(), out.end(), 2).get();
         },
-        task_size::small_);
+        task_size::medium);
     check_only_size(
         [&] {
             out = v;

@@ -17,8 +17,10 @@
 #include <hpx/collectives/detail/latch.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -67,6 +69,7 @@ namespace hpx::distributed {
           : base_type(id)
         {
         }
+        /// Creates a client for the latch identified by the shared future.
         latch(hpx::shared_future<hpx::id_type>&& id)
           : base_type(HPX_MOVE(id))
         {

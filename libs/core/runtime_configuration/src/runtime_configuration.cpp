@@ -210,7 +210,8 @@ namespace hpx::util {
             "arity = ${HPX_LCOS_COLLECTIVES_ARITY:32}",
             "cut_off = ${HPX_LCOS_COLLECTIVES_CUT_OFF:-1}",
 
-            // connect back to the given latch if specified
+            // report the startup to the locality that launched this one
+            // (see hpx::components::process::wait_on_latch)
             "[hpx.on_startup]",
             "wait_on_latch = ${HPX_ON_STARTUP_WAIT_ON_LATCH}",
 
@@ -470,6 +471,21 @@ namespace hpx::util {
             "use_caching = ${HPX_AGAS_USE_CACHING:1}",
             "rpc_timeout = ${HPX_AGAS_RPC_TIMEOUT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_AGAS_RPC_TIMEOUT)) "}",
+
+#if defined(HPX_HAVE_SUPERVISION)
+            // the time (in ms) after which supervision's failure detection
+            // suspects a peer that shows no sign of life, see
+            // hpx::supervision::get_failure_detection_timeout
+            "[hpx.supervision]",
+            "failure_detection_timeout = "
+            "${HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT:60000}",
+
+#endif
+            // the time limit (in ms) the termination detection starts with
+            // for handing its token to another locality; empty (unset) by
+            // default, the limit is then derived from hpx.agas.rpc_timeout
+            "[hpx.termination_detection]",
+            "send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:}",
 
             "[hpx.components]",
             "load_external = ${HPX_LOAD_EXTERNAL_COMPONENTS:1}",

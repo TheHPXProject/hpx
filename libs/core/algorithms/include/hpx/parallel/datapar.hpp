@@ -15,6 +15,7 @@
 #include <hpx/parallel/datapar/adjacent_difference.hpp>
 #include <hpx/parallel/datapar/adjacent_find.hpp>
 #include <hpx/parallel/datapar/copy_if.hpp>
+#include <hpx/parallel/datapar/count.hpp>
 #include <hpx/parallel/datapar/elements_per_call.hpp>
 #include <hpx/parallel/datapar/equal.hpp>
 #include <hpx/parallel/datapar/fill.hpp>
@@ -30,11 +31,14 @@
 #include <hpx/parallel/datapar/merge.hpp>
 #include <hpx/parallel/datapar/minmax.hpp>
 #include <hpx/parallel/datapar/mismatch.hpp>
+#include <hpx/parallel/datapar/partition_copy.hpp>
 #include <hpx/parallel/datapar/reduce.hpp>
 #include <hpx/parallel/datapar/replace.hpp>
+#include <hpx/parallel/datapar/scan.hpp>
 #include <hpx/parallel/datapar/search.hpp>
 #include <hpx/parallel/datapar/sort.hpp>
 #include <hpx/parallel/datapar/transfer.hpp>
+#include <hpx/parallel/datapar/transform.hpp>
 #include <hpx/parallel/datapar/transform_loop.hpp>
 #include <hpx/parallel/datapar/unique.hpp>
 #include <hpx/parallel/datapar/zip_iterator.hpp>

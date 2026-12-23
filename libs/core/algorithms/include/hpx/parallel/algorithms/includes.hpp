@@ -203,8 +203,14 @@ namespace hpx::parallel {
                     return false;
                 }
 
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = hpx::invoke(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = hpx::invoke(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(f, value2, value1))
                 {
@@ -234,8 +240,14 @@ namespace hpx::parallel {
                     return false;
                 }
 
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = hpx::invoke(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = hpx::invoke(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(f, value2, value1))
                 {
@@ -314,7 +326,7 @@ namespace hpx::parallel {
                     if (first2 != part_begin && part_count > 1)
                     {
                         auto&& element = *part_begin;
-                        auto&& value = HPX_INVOKE(
+                        auto&& value = hpx::invoke(
                             proj2, HPX_FORWARD(decltype(element), element));
                         part_begin = detail::upper_bound(
                             part_begin, part_end, value, f, proj2, tok);
@@ -332,7 +344,7 @@ namespace hpx::parallel {
                     }
 
                     auto&& element = *part_begin;
-                    auto&& value = HPX_INVOKE(
+                    auto&& value = hpx::invoke(
                         proj2, HPX_FORWARD(decltype(element), element));
                     Iter1 low = detail::lower_bound(
                         first1, last1, value, f, proj1, tok);
@@ -352,7 +364,7 @@ namespace hpx::parallel {
                     if (part_end != last2)
                     {
                         auto&& boundary = *part_end;
-                        auto&& value1 = HPX_INVOKE(
+                        auto&& value1 = hpx::invoke(
                             proj2, HPX_FORWARD(decltype(boundary), boundary));
 
                         high = detail::upper_bound(

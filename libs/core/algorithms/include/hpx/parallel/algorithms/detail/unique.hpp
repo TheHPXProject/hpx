@@ -12,6 +12,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -274,16 +275,14 @@ namespace hpx::parallel::detail {
     // (the part_size elements after part_begin) has the bits offset to
     // offset + part_size - 1, with offset the position of part_begin. A part
     // writes the words of its own bits; its first and its last word may hold
-    // bits of the neighboring parts too, these are combined with fetch_or.
-    // (The words are atomics for that, the other accesses are relaxed loads
-    // and stores, which cost the same as plain ones.)
+    // bits of the neighboring parts too, these are accessed atomically.
     class unique_copy_flags
     {
     public:
         unique_copy_flags() = default;
 
         explicit unique_copy_flags(std::size_t const count)
-          : words_(new std::atomic<std::uint64_t>[count / 64 + 1]())
+          : words_(new std::uint64_t[count / 64 + 1]())
         {
         }
 
@@ -339,6 +338,9 @@ namespace hpx::parallel::detail {
                 return dest;
             }
 
+            std::size_t const first_word = offset / 64;
+            std::size_t const last_word = (offset + part_size - 1) / 64;
+
             std::uint64_t bits = 0;
             for (std::size_t i = 0; i != part_size; ++i)
             {
@@ -346,8 +348,8 @@ namespace hpx::parallel::detail {
                 if (i == 0 || bit % 64 == 0)
                 {
                     std::size_t const word = bit / 64;
-                    bits = words_[static_cast<std::ptrdiff_t>(word)].load(
-                        std::memory_order_relaxed);
+                    bits = load_word(
+                        word, word == first_word || word == last_word);
                 }
                 ++part_begin;
                 if (((bits >> (bit % 64)) & 1) != 0)
@@ -362,18 +364,28 @@ namespace hpx::parallel::detail {
         void store_word(std::size_t const word, std::uint64_t const bits,
             bool const shared) const
         {
-            auto& w = words_[static_cast<std::ptrdiff_t>(word)];
             if (shared)
             {
-                w.fetch_or(bits, std::memory_order_relaxed);
+                hpx::atomic_ref<std::uint64_t>(words_.get()[word])
+                    .fetch_or(bits, std::memory_order_relaxed);
             }
             else
             {
-                w.store(bits, std::memory_order_relaxed);
+                words_.get()[word] = bits;
             }
         }
 
-        std::shared_ptr<std::atomic<std::uint64_t>[]> words_;
+        std::uint64_t load_word(std::size_t const word, bool const shared) const
+        {
+            if (shared)
+            {
+                return hpx::atomic_ref<std::uint64_t>(words_.get()[word])
+                    .load(std::memory_order_relaxed);
+            }
+            return words_.get()[word];
+        }
+
+        std::shared_ptr<std::uint64_t[]> words_;
     };
 
 }    // namespace hpx::parallel::detail

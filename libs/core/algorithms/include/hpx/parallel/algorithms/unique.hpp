@@ -339,6 +339,30 @@ namespace hpx::parallel {
     namespace detail {
         /// \cond NOINTERNAL
 
+        // The chunk function of hpx::unique: runs the sequential unique on a
+        // part and returns the first element of the part and the end of the
+        // elements it keeps. A named type, so that executors can recognize
+        // the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Pred, typename Proj>
+        struct unique_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Pred pred_;
+            Proj proj_;
+
+            std::pair<FwdIter, FwdIter> operator()(
+                FwdIter part_begin, std::size_t part_size)
+            {
+                FwdIter part_end = std::next(part_begin,
+                    static_cast<std::iter_difference_t<FwdIter>>(part_size));
+                return {part_begin,
+                    sequential_unique<ExPolicy>(
+                        part_begin, part_end, pred_, proj_)};
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct unique : public algorithm<unique<Iter>, Iter>
         {
@@ -417,17 +441,17 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy)
-                auto const size = task_size_of_iteration_with<void,
-                    std::ratio<4>, task_size_argument_t<FwdIter, Proj>,
+                // elements (see unique_copy), or that of the loop the parts
+                // run (see parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::unique,
+                    parts_iteration_factor<
+                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                    task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(pred, first);
-                auto f1 = [pred, proj](FwdIter part_begin,
-                              std::size_t part_size) mutable -> part_result {
-                    FwdIter part_end = std::next(part_begin, part_size);
-                    return {part_begin,
-                        sequential_unique<std::decay_t<ExPolicy>>(
-                            part_begin, part_end, pred, proj)};
-                };
+                auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
+                    std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
                 auto f2 = [first, pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(Proj, proj)](
@@ -531,18 +555,17 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy)
-                auto const size = task_size_of_iteration_with<void,
-                    std::ratio<4>, task_size_argument_t<FwdIter, Proj>,
+                // elements (see unique_copy), or that of the loop the parts
+                // run (see parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::unique,
+                    parts_iteration_factor<
+                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                    task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(pred, first);
-                auto f1 = [pred, proj](FwdIter part_begin,
-                              std::size_t part_size) mutable -> part_result {
-                    FwdIter part_end = std::next(
-                        part_begin, static_cast<difference_type>(part_size));
-                    return {part_begin,
-                        sequential_unique<std::decay_t<ExPolicy>>(
-                            part_begin, part_end, pred, proj)};
-                };
+                auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
+                    std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
                 auto f2 = [params = policy.parameters(),
                               exec = policy.executor(), first, count,
@@ -986,10 +1009,14 @@ namespace hpx::parallel {
                 // an iteration of step 1 has the size of the comparison of two
                 // elements, step 3 only copies the selected elements
                 auto const size1 =
-                    // (a builtin comparison on builtin elements 4 times the
-                    // run time of the element it reads: the comparison
-                    // decides whether the element is kept)
-                    task_size_of_iteration_with<void, std::ratio<4>,
+                    // (see iteration_factors::unique, or that of the loop
+                    // the parts run, see parts_iteration_factor)
+                    task_size_of_parts_iteration<void,
+                        iteration_factors::unique,
+                        parts_iteration_factor<
+                            sequential_unique_copy_t<
+                                policy_kind_no_unseq_t<ExPolicy>>,
+                            FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
                         task_size_argument_t<FwdIter1, Proj>,
                         task_size_argument_t<FwdIter1, Proj>>(pred, first);
                 // Known equality predicates compare twice, any other
@@ -1008,8 +1035,24 @@ namespace hpx::parallel {
                 }
 
                 auto f1 = [first, dest, flags, pred, proj](FwdIter1 part_begin,
-                              std::size_t part_size) mutable -> std::size_t {
-                    if constexpr (compares_twice)
+                              std::size_t part_size,
+                              auto const&... start) mutable -> std::size_t {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the part is copied to its place in
+                    // step 1, which makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
+                    {
+                        HPX_UNUSED(first);
+                        HPX_UNUSED(flags);
+                        std::size_t const val(start...);
+                        auto part_dest = dest;
+                        std::advance(part_dest, val);
+                        return val +
+                            static_cast<std::size_t>(std::distance(part_dest,
+                                sequential_unique_copy<policy_type>(part_begin,
+                                    part_size, part_dest, pred, proj)));
+                    }
+                    else if constexpr (compares_twice)
                     {
                         HPX_UNUSED(first);
                         HPX_UNUSED(dest);

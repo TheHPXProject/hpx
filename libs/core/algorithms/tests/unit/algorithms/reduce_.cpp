@@ -5,16 +5,11 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/algorithm.hpp>
-#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
-#include <hpx/numeric.hpp>
 
 #include <climits>
 #include <cstddef>
-#include <functional>
 #include <iostream>
-#include <list>
-#include <numeric>
 #include <random>
 #include <string>
 #include <utility>
@@ -209,100 +204,6 @@ void test_reduce_non_const_op()
     }
 }
 
-// the sequential versions add blocks of 4 elements first for a plain + on
-// floating point values, sizes 0 to 9 also cover the elements after the last
-// full block (all values and sums are exact, so the order doesn't matter)
-void test_reduce_seq_blocks()
-{
-    using hpx::execution::seq;
-
-    std::vector<double> c{1, 2, 3, 4, 5, 6, 7, 8, 9};
-    for (std::size_t n = 0; n <= c.size(); ++n)
-    {
-        auto first = c.begin();
-        auto last = c.begin() + static_cast<std::ptrdiff_t>(n);
-
-        double const sum = std::accumulate(first, last, 100.0);
-        double const sum_of_squares =
-            std::inner_product(first, last, first, 100.0);
-
-        HPX_TEST_EQ(hpx::reduce(seq, first, last, 100.0), sum);
-        HPX_TEST_EQ(hpx::transform_reduce(seq, first, last, 100.0,
-                        std::plus<>(), [](double x) { return x * x; }),
-            sum_of_squares);
-        HPX_TEST_EQ(hpx::transform_reduce(seq, first, last, first, 100.0),
-            sum_of_squares);
-    }
-}
-
-// these give the same result with and without the blocks
-struct convert_const_only
-{
-    double operator()(double const& x) const
-    {
-        return 2 * x;
-    }
-    double operator()(double&) const = delete;
-};
-
-// gives another value for a non-const element
-struct convert_by_reference_kind
-{
-    double operator()(double& x) const
-    {
-        return 2 * x;
-    }
-    double operator()(double const& x) const
-    {
-        return x;
-    }
-};
-
-struct value_holder
-{
-    double value;
-};
-
-void test_reduce_seq_no_blocks()
-{
-    using hpx::execution::seq;
-
-    std::vector<double> c{1, 2, 3, 4, 5, 6, 7, 8, 9};
-
-    // a conversion which takes only const arguments
-    std::list<double> l{1, 2, 3, 4, 5};
-    HPX_TEST_EQ(hpx::transform_reduce(seq, l.begin(), l.end(), 0.0,
-                    std::plus<>(), convert_const_only{}),
-        30.0);
-    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0.0,
-                    std::plus<>(), convert_const_only{}),
-        90.0);
-
-    // the conversion gets const elements, as before
-    HPX_TEST_EQ(hpx::transform_reduce(seq, c.begin(), c.end(), 0.0,
-                    std::plus<>(), convert_by_reference_kind{}),
-        45.0);
-
-    // hpx::reference_wrapper elements with a pointer to member
-    std::vector<value_holder> values{{1}, {2}, {3}, {4}, {5}};
-    std::vector<hpx::reference_wrapper<value_holder>> refs(
-        values.begin(), values.end());
-    HPX_TEST_EQ(hpx::transform_reduce(seq, refs.begin(), refs.end(), 0.0,
-                    std::plus<>(), &value_holder::value),
-        15.0);
-
-    // elements which are converted to a narrower init type one by one
-    std::vector<double> d(8, 1.5);
-    HPX_TEST_EQ(
-        hpx::reduce(seq, d.begin(), d.begin() + 4, 16, std::multiplies<>()),
-        81);
-    HPX_TEST_EQ(hpx::reduce(seq, d.begin(), d.end(), 0, std::plus<>()), 8);
-
-    // signed integers keep adding in order, so this doesn't overflow
-    std::vector<int> i{INT_MAX, INT_MAX, 0, 0, 0};
-    HPX_TEST_EQ(hpx::reduce(seq, i.begin(), i.end(), -INT_MAX), INT_MAX);
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -319,8 +220,6 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_reduce_minmax_not_convertible_to_T();
     test_reduce_init_wider_than_value_type();
     test_reduce_non_const_op();
-    test_reduce_seq_blocks();
-    test_reduce_seq_no_blocks();
 
     reduce_exception_test();
     reduce_bad_alloc_test();

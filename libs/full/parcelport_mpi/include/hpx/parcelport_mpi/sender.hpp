@@ -19,6 +19,7 @@
 #include <hpx/parcelport_mpi/sender_connection.hpp>
 #include <hpx/parcelport_mpi/tag_provider.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
 #include <list>
@@ -26,6 +27,7 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::mpi {
 

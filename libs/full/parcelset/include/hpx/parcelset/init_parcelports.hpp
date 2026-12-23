@@ -11,7 +11,9 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/modules/plugin_factories.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <vector>
+#endif
 
 namespace hpx::parcelset {
 

@@ -1,5 +1,5 @@
 //  Copyright (c) 2017 Shoshana Jakobovits
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -507,9 +507,9 @@ namespace hpx::threads::detail {
     {
         topology const& topo = create_topology();
 
-        // Set the affinity for the current thread.
-        threads::mask_cref_type mask =
-            affinity_data_.get_pu_mask(topo, global_thread_num);
+        // Set the affinity for the current thread, unless it is not bound.
+        threads::mask_type const mask =
+            affinity_data_.get_binding_mask(topo, global_thread_num);
 
         if (LHPX_ENABLED(debug))
             topo.write_to_log();
@@ -608,9 +608,6 @@ namespace hpx::threads::detail {
                     nullptr, nullptr, max_background_threads_,
                     max_idle_loop_count_, max_busy_loop_count_);
                 callbacks.fast_idle_runs_ = &counter_data.fast_idle_runs_;
-                callbacks.fast_idle_rounds_ = &counter_data.fast_idle_rounds_;
-                callbacks.fast_idle_run_time_ =
-                    &counter_data.fast_idle_run_time_;
 
                 if (get_scheduler()->has_scheduler_mode(
                         policies::scheduler_mode::do_background_work,
@@ -681,7 +678,7 @@ namespace hpx::threads::detail {
         LTM_(info).format("thread_func: {} thread_num: {}, ending OS thread, "
                           "executed {} HPX threads",
             id_.name(), global_thread_num,
-            counter_data_[thread_num].executed_threads_);
+            counter_data_[thread_num].executed_threads_.load());
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -834,6 +831,24 @@ namespace hpx::threads::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // performance counters
+
+    // the value of a worker's counter, or of a plain reset value
+    constexpr std::int64_t counter_value(std::int64_t const value) noexcept
+    {
+        return value;
+    }
+
+    inline std::int64_t counter_value(
+        detail::single_writer_counter const& counter) noexcept
+    {
+        return counter.load();
+    }
+
+    inline std::int64_t counter_value(std::atomic<bool> const& flag) noexcept
+    {
+        return flag.load(std::memory_order_relaxed) ? 1 : 0;
+    }
+
     template <typename InIter, typename OutIter, typename ProjSrc,
         typename ProjDest>
     OutIter copy_projected(InIter first, InIter last, OutIter dest,
@@ -841,7 +856,8 @@ namespace hpx::threads::detail {
     {
         while (first != last)
         {
-            HPX_INVOKE(destproj, *dest++) = HPX_INVOKE(srcproj, *first++);
+            HPX_INVOKE(destproj, *dest++) =
+                counter_value(HPX_INVOKE(srcproj, *first++));
         }
         return dest;
     }
@@ -851,7 +867,7 @@ namespace hpx::threads::detail {
     {
         while (first != last)
         {
-            init = HPX_MOVE(init) + HPX_INVOKE(proj, *first++);
+            init = HPX_MOVE(init) + counter_value(HPX_INVOKE(proj, *first++));
         }
         return init;
     }
@@ -866,7 +882,7 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            executed_threads = counter_data_[num].executed_threads_;
+            executed_threads = counter_data_[num].executed_threads_.load();
             reset_executed_threads = counter_data_[num].reset_executed_threads_;
 
             if (reset)    //-V1051
@@ -927,7 +943,7 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            executed_phases = counter_data_[num].executed_thread_phases_;
+            executed_phases = counter_data_[num].executed_thread_phases_.load();
             reset_executed_phases =
                 counter_data_[num].reset_executed_thread_phases_;
 
@@ -966,8 +982,8 @@ namespace hpx::threads::detail {
     {
         HPX_ASSERT(num < counter_data_.size());
 
-        ++counter_data_[num].executed_threads_;
-        ++counter_data_[num].executed_thread_phases_;
+        counter_data_[num].executed_threads_.add(1);
+        counter_data_[num].executed_thread_phases_.add(1);
     }
 
 #if defined(HPX_HAVE_THREAD_IDLE_RATES)
@@ -982,8 +998,8 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            num_phases = counter_data_[num].executed_thread_phases_;
+            exec_total = counter_data_[num].exec_times_.load();
+            num_phases = counter_data_[num].executed_thread_phases_.load();
 
             reset_exec_total =
                 counter_data_[num].reset_thread_phase_duration_times_;
@@ -1048,8 +1064,8 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            num_threads = counter_data_[num].executed_threads_;
+            exec_total = counter_data_[num].exec_times_.load();
+            num_threads = counter_data_[num].executed_threads_.load();
 
             reset_exec_total = counter_data_[num].reset_thread_duration_times_;
             reset_num_threads = counter_data_[num].reset_thread_duration_;
@@ -1114,9 +1130,9 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            tfunc_total = counter_data_[num].tfunc_times_;
-            num_phases = counter_data_[num].executed_thread_phases_;
+            exec_total = counter_data_[num].exec_times_.load();
+            tfunc_total = counter_data_[num].tfunc_times_.load();
+            num_phases = counter_data_[num].executed_thread_phases_.load();
 
             reset_exec_total =
                 counter_data_[num].reset_thread_phase_overhead_times_;
@@ -1207,9 +1223,9 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            tfunc_total = counter_data_[num].tfunc_times_;
-            num_threads = counter_data_[num].executed_threads_;
+            exec_total = counter_data_[num].exec_times_.load();
+            tfunc_total = counter_data_[num].tfunc_times_.load();
+            num_threads = counter_data_[num].executed_threads_.load();
 
             reset_exec_total = counter_data_[num].reset_thread_overhead_times_;
             reset_tfunc_total =
@@ -1292,7 +1308,7 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
+            exec_total = counter_data_[num].exec_times_.load();
             reset_exec_total =
                 counter_data_[num].reset_cumulative_thread_duration_;
 
@@ -1341,8 +1357,8 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            tfunc_total = counter_data_[num].tfunc_times_;
+            exec_total = counter_data_[num].exec_times_.load();
+            tfunc_total = counter_data_[num].tfunc_times_.load();
 
             reset_exec_total =
                 counter_data_[num].reset_cumulative_thread_overhead_;
@@ -1416,7 +1432,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total =
                 counter_data_[num].reset_background_tfunc_times_;
 
@@ -1523,7 +1539,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total =
                 counter_data_[num].reset_background_send_tfunc_times_;
 
@@ -1633,7 +1649,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total =
                 counter_data_[num].reset_background_receive_tfunc_times_;
 
@@ -1749,7 +1765,7 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total = counter_data_[num].reset_tfunc_times_;
 
             if (reset)    //-V1051
@@ -1806,11 +1822,14 @@ namespace hpx::threads::detail {
 
         if (reset)
         {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
+            // Copy tfunc first: a worker adds a phase to exec before it
+            // updates tfunc, so a phase that ends between the two copies
+            // can then only make the next idle time larger, not negative.
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_creation_idle_rate_time_total_);
+            copy_projected(counter_data_.begin(), counter_data_.end(),
+                counter_data_.begin(), &scheduling_counter_data::exec_times_,
                 &scheduling_counter_data::reset_creation_idle_rate_time_);
         }
 
@@ -1820,10 +1839,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (creation_total / double(tfunc_total - exec_total));
@@ -1853,11 +1873,14 @@ namespace hpx::threads::detail {
 
         if (reset)
         {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
+            // Copy tfunc first: a worker adds a phase to exec before it
+            // updates tfunc, so a phase that ends between the two copies
+            // can then only make the next idle time larger, not negative.
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
+            copy_projected(counter_data_.begin(), counter_data_.end(),
+                counter_data_.begin(), &scheduling_counter_data::exec_times_,
                 &scheduling_counter_data::reset_cleanup_idle_rate_time_);
         }
 
@@ -1867,10 +1890,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (cleanup_total / double(tfunc_total - exec_total));
@@ -1932,8 +1956,8 @@ namespace hpx::threads::detail {
         if (num == static_cast<std::size_t>(-1))
             return avg_idle_rate_all(reset);
 
-        std::int64_t exec_time = counter_data_[num].exec_times_;
-        std::int64_t tfunc_time = counter_data_[num].tfunc_times_;
+        std::int64_t exec_time = counter_data_[num].exec_times_.load();
+        std::int64_t tfunc_time = counter_data_[num].tfunc_times_.load();
         std::int64_t const reset_exec_time =
             counter_data_[num].reset_idle_rate_time_;
         std::int64_t const reset_tfunc_time =
@@ -1972,7 +1996,7 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::idle_loop_counts_);
         }
-        return counter_data_[num].idle_loop_counts_;
+        return counter_data_[num].idle_loop_counts_.load();
     }
 
     template <typename Scheduler>
@@ -1981,20 +2005,17 @@ namespace hpx::threads::detail {
     {
         if (num_thread == static_cast<std::size_t>(-1))
         {
-            return fast_idle_runs{
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    static_cast<std::int64_t>(0),
-                    &scheduling_counter_data::fast_idle_runs_),
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    static_cast<std::int64_t>(0),
-                    &scheduling_counter_data::fast_idle_rounds_),
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    static_cast<std::int64_t>(0),
-                    &scheduling_counter_data::fast_idle_run_time_)};
+            fast_idle_runs result;
+            for (auto const& data : counter_data_)
+            {
+                fast_idle_runs const runs = data.fast_idle_runs_.snapshot();
+                result.count += runs.count;
+                result.rounds += runs.rounds;
+                result.time_ns += runs.time_ns;
+            }
+            return result;
         }
-        return fast_idle_runs{counter_data_[num_thread].fast_idle_runs_,
-            counter_data_[num_thread].fast_idle_rounds_,
-            counter_data_[num_thread].fast_idle_run_time_};
+        return counter_data_[num_thread].fast_idle_runs_.snapshot();
     }
 
     template <typename Scheduler>
@@ -2007,7 +2028,7 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::busy_loop_counts_);
         }
-        return counter_data_[num].busy_loop_counts_;
+        return counter_data_[num].busy_loop_counts_.load();
     }
 
     template <typename Scheduler>
@@ -2035,7 +2056,8 @@ namespace hpx::threads::detail {
         std::size_t i = 0;
         for (auto const& data : counter_data_)
         {
-            if (!data.tasks_active_ && sched_->Scheduler::is_core_idle(i))
+            if (!data.tasks_active_.load(std::memory_order_relaxed) &&
+                sched_->Scheduler::is_core_idle(i))
             {
                 ++count;
             }
@@ -2051,7 +2073,8 @@ namespace hpx::threads::detail {
         std::size_t i = 0;
         for (auto const& data : counter_data_)
         {
-            if (!data.tasks_active_ && sched_->Scheduler::is_core_idle(i))
+            if (!data.tasks_active_.load(std::memory_order_relaxed) &&
+                sched_->Scheduler::is_core_idle(i))
             {
                 set(mask, i);
             }
@@ -2064,7 +2087,12 @@ namespace hpx::threads::detail {
     void scheduled_thread_pool<Scheduler>::init_perf_counter_data(
         std::size_t pool_threads)
     {
-        counter_data_.resize(pool_threads);
+        // the counters are atomics, which can't be moved, so the storage is
+        // replaced (before the workers start) only when its size changes
+        if (counter_data_.size() != pool_threads)
+        {
+            counter_data_ = std::vector<scheduling_counter_data>(pool_threads);
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -2167,7 +2195,7 @@ namespace hpx::threads::detail {
         std::unique_lock<typename Scheduler::pu_mutex_type> l(
             sched_->Scheduler::get_pu_mutex(virt_core), std::defer_lock);
 
-        util::yield_while([&l]() { return !l.try_lock(); },
+        util::yield_while_lock([&l]() { return !l.try_lock(); },
             "scheduled_thread_pool::suspend_processing_unit_direct");
 
         if (threads_.size() <= virt_core || !threads_[virt_core].joinable())
@@ -2207,7 +2235,7 @@ namespace hpx::threads::detail {
         // deadlocks when multiple HPX threads try to resume or suspend pus.
         std::unique_lock<typename Scheduler::pu_mutex_type> l(
             sched_->Scheduler::get_pu_mutex(virt_core), std::defer_lock);
-        util::yield_while([&l]() { return !l.try_lock(); },
+        util::yield_while_lock([&l]() { return !l.try_lock(); },
             "scheduled_thread_pool::resume_processing_unit_direct");
 
         if (threads_.size() <= virt_core || !threads_[virt_core].joinable())

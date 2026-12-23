@@ -11,10 +11,12 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/modules/serialization.hpp>
 
-#include <chrono>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <memory>
 #include <string>
+#endif
 
 namespace hpx::parcelset {
 
@@ -25,6 +27,14 @@ namespace hpx::parcelset {
         std::uint64_t bytes_sent = 0;
         std::uint64_t chunks_received = 0;
         std::uint64_t bytes_received = 0;
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // The time the chunks took, in nanoseconds, from handing each to the
+        // conduit until it was sent, or received. The times of chunks that
+        // move concurrently add up.
+        std::uint64_t send_time = 0;
+        std::uint64_t receive_time = 0;
+#endif
     };
 
     /// A device conduit moves the data of zero-copy chunks of device memory

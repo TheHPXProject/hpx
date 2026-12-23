@@ -295,7 +295,8 @@ namespace hpx::execution::experimental {
 
             proxy_t& active_proxy() noexcept
             {
-                return *std::launder(reinterpret_cast<proxy_t*>(proxy_buf_));
+                void* const storage = proxy_buf_;
+                return *std::launder(static_cast<proxy_t*>(storage));
             }
 
             // ---- Child receiver -----------------------------------------
@@ -907,6 +908,17 @@ namespace hpx::execution::experimental {
             get_completion_domain_t<set_value_t>) const noexcept
         {
             return {};
+        }
+
+        // The operations of this scheduler complete on the scheduler itself.
+        // Senders that complete on it, such as continues_on(sndr, sch), ask
+        // the scheduler for its completion scheduler; without this query
+        // they have none unless an environment is given (#8526).
+        [[nodiscard]] auto query(
+            get_completion_scheduler_t<set_value_t>) const noexcept
+            -> parallel_scheduler
+        {
+            return *this;
         }
 
         // Access the backend (for connect and domain transform).

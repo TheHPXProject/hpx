@@ -181,7 +181,7 @@ void wait_for_tasks(
 
 ///////////////////////////////////////////////////////////////////////////////
 hpx::threads::thread_result_type invoke_worker_timed_no_suspension(
-    hpx::threads::thread_restart_state ex =
+    hpx::threads::thread_restart_state =
         hpx::threads::thread_restart_state::signaled)
 {
     worker_timed(delay * 1000);
@@ -191,7 +191,7 @@ hpx::threads::thread_result_type invoke_worker_timed_no_suspension(
 }
 
 hpx::threads::thread_result_type invoke_worker_timed_suspension(
-    hpx::threads::thread_restart_state ex =
+    hpx::threads::thread_restart_state =
         hpx::threads::thread_restart_state::signaled)
 {
     worker_timed(delay * 1000);
@@ -256,7 +256,7 @@ void stage_worker_static_balanced_stackless(
     }
 }
 
-void stage_worker_static_imbalanced(std::uint64_t target_thread, bool suspend)
+void stage_worker_static_imbalanced(std::uint64_t, bool suspend)
 {
     if (suspend)
     {
@@ -276,7 +276,7 @@ void stage_worker_static_imbalanced(std::uint64_t target_thread, bool suspend)
     }
 }
 
-void stage_worker_round_robin(std::uint64_t target_thread, bool suspend)
+void stage_worker_round_robin(std::uint64_t, bool suspend)
 {
     if (suspend)
     {
