@@ -13,6 +13,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/container_holder.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
 #include <hpx/serialization/detail/preprocess_zero_copy_chunks.hpp>
@@ -25,7 +26,6 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <memory>
-#include <new>
 #include <type_traits>
 #include <vector>
 #endif
@@ -36,66 +36,24 @@ namespace hpx::serialization {
 
     namespace detail {
 
-        // Holds the container of an archive in the archive itself: creating
-        // an archive doesn't allocate it.
-        HPX_CXX_CORE_EXPORT class output_container_holder
-        {
-            // The container types an archive creates. Their size doesn't
-            // depend on the type of the container they write to (they refer
-            // to it).
-            template <typename Chunker>
-            using plain = output_container<std::vector<char>, Chunker>;
-            template <typename Chunker>
-            using filtered =
-                filtered_output_container<std::vector<char>, Chunker>;
-
-        public:
-            static constexpr std::size_t storage_size = (std::max) ({
-                sizeof(plain<basic_chunker>),
-                sizeof(plain<vector_chunker>),
-                sizeof(plain<counting_chunker>),
-                sizeof(filtered<basic_chunker>),
-                sizeof(filtered<vector_chunker>),
-                sizeof(filtered<counting_chunker>),
+        // The largest of the containers an output archive creates. Their size
+        // doesn't depend on the type of the container they write to (they
+        // refer to it).
+        HPX_CXX_CORE_EXPORT inline constexpr std::size_t output_container_size =
+            (std::max) ({
+                sizeof(output_container<std::vector<char>, basic_chunker>),
+                sizeof(output_container<std::vector<char>, vector_chunker>),
+                sizeof(output_container<std::vector<char>, counting_chunker>),
+                sizeof(filtered_output_container<std::vector<char>,
+                    basic_chunker>),
+                sizeof(filtered_output_container<std::vector<char>,
+                    vector_chunker>),
+                sizeof(filtered_output_container<std::vector<char>,
+                    counting_chunker>),
             });
 
-            output_container_holder() = default;
-            output_container_holder(output_container_holder const&) = delete;
-            output_container_holder(output_container_holder&&) = delete;
-            output_container_holder& operator=(
-                output_container_holder const&) = delete;
-            output_container_holder& operator=(
-                output_container_holder&&) = delete;
-
-            ~output_container_holder()
-            {
-                if (container_ != nullptr)
-                {
-                    std::destroy_at(container_);
-                }
-            }
-
-            template <typename T, typename... Ts>
-            void emplace(Ts&&... ts)
-            {
-                static_assert(sizeof(T) <= storage_size &&
-                        alignof(T) <= alignof(std::max_align_t),
-                    "the container doesn't fit into the archive");
-
-                HPX_ASSERT(container_ == nullptr);
-                container_ = ::new (static_cast<void*>(storage_))
-                    T(HPX_FORWARD(Ts, ts)...);
-            }
-
-            [[nodiscard]] erased_output_container* operator->() const noexcept
-            {
-                return container_;
-            }
-
-        private:
-            alignas(std::max_align_t) std::byte storage_[storage_size];
-            erased_output_container* container_ = nullptr;
-        };
+        HPX_CXX_CORE_EXPORT using output_container_holder =
+            container_holder<erased_output_container, output_container_size>;
 
         HPX_CXX_CORE_EXPORT template <typename Container>
         void create_output_container(output_container_holder& holder,
@@ -288,6 +246,13 @@ namespace hpx::serialization {
         {
             buffer_->flush();
         }
+
+        // The archive holds its container inside itself: it is neither
+        // copied nor moved.
+        output_archive(output_archive const&) = delete;
+        output_archive(output_archive&&) = delete;
+        output_archive& operator=(output_archive const&) = delete;
+        output_archive& operator=(output_archive&&) = delete;
 
         template <typename T>
         HPX_FORCEINLINE void invoke(T const& t)

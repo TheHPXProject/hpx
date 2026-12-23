@@ -14,6 +14,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/container_holder.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
 #include <hpx/serialization/detail/post_receive_actions.hpp>
@@ -35,6 +36,15 @@
 
 namespace hpx::serialization {
 
+    namespace detail {
+
+        // The container of an input archive refers to the buffer it reads
+        // from: its size doesn't depend on the type of the buffer.
+        HPX_CXX_CORE_EXPORT using input_container_holder =
+            container_holder<erased_input_container,
+                sizeof(input_container<std::vector<char>>)>;
+    }    // namespace detail
+
     /// Reads serialized objects from an input buffer.
     HPX_CXX_CORE_EXPORT struct input_archive : basic_archive<input_archive>
     {
@@ -45,9 +55,10 @@ namespace hpx::serialization {
             std::size_t inbound_data_size = 0,
             std::vector<serialization_chunk>* chunks = nullptr)
           : base_type(0U)
-          , buffer_(new input_container<Container>(
-                buffer, chunks, inbound_data_size))
         {
+            buffer_.emplace<input_container<Container>>(
+                buffer, chunks, inbound_data_size);
+
             // endianness needs to be saved separately as it is needed to
             // properly interpret the flags
             bool endianness = false;
@@ -113,6 +124,13 @@ namespace hpx::serialization {
                 filtered_ = true;
             }
         }
+
+        // The archive holds its container inside itself: it is neither
+        // copied nor moved.
+        input_archive(input_archive const&) = delete;
+        input_archive(input_archive&&) = delete;
+        input_archive& operator=(input_archive const&) = delete;
+        input_archive& operator=(input_archive&&) = delete;
 
         template <typename T>
         HPX_FORCEINLINE void invoke(T& t)
@@ -476,7 +494,7 @@ namespace hpx::serialization {
             return true;
         }
 
-        std::unique_ptr<erased_input_container> buffer_;
+        detail::input_container_holder buffer_;
         bool filtered_ = false;
 
         // the marker of the next chunk if next_chunk_from_transport has read
