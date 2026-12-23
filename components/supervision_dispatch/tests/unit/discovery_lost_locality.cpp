@@ -144,8 +144,15 @@ namespace {
             }
         }
         HPX_TEST_NEQ(w.locality, hpx::invalid_id);
-        progress("worker {} is locality {}", spawn_id,
-            hpx::naming::get_locality_id_from_id(w.locality));
+        if (w.locality == hpx::invalid_id)
+        {
+            progress("worker {} didn't join", spawn_id);
+        }
+        else
+        {
+            progress("worker {} is locality {}", spawn_id,
+                hpx::naming::get_locality_id_from_id(w.locality));
+        }
         return w;
     }
 
