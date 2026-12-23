@@ -158,10 +158,6 @@ namespace hpx::agas::server {
                 endpoints, prefix);
         }
 
-        // (a locality that had this id before may have been released before
-        // its name was recorded, see release_name)
-        released_.erase(prefix);
-
         // Now that we've inserted the locality into the partition table
         // successfully, we need to put the locality's GID into the GVA
         // table so that parcels can be sent to the memory of a locality.
@@ -227,6 +223,7 @@ namespace hpx::agas::server {
 
         std::unique_lock<mutex_type> l(mutex_);
 
+        // The id isn't given out again, so its entry isn't needed anymore
         // (see release_name above)
         released_.erase(prefix);
 
@@ -347,10 +344,9 @@ namespace hpx::agas::server {
         }
 
         // Only if the name is still bound to this locality: never remove the
-        // binding of another locality that took the name since. (A locality
-        // that gets this id again, e.g. with --hpx:node, isn't told apart:
-        // a release of the old one that arrives only after the new one has
-        // registered removes the new one's name.)
+        // binding of another locality that took the name since. (No other
+        // locality gets this id, see allocate, so a release that arrives late
+        // can't remove the name of a later locality.)
         if (symbol_ != nullptr)
         {
             symbol_->unbind_if_equals(locality_name_key(name),

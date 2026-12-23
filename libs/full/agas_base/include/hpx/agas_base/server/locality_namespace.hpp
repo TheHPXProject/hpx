@@ -98,8 +98,8 @@ namespace hpx::agas::server {
 
         // The registered localities that were released before their name was
         // recorded (see release_name): they don't get a name anymore. An id
-        // leaves it when its partition is created or removed, so that a
-        // locality that gets the id again isn't affected.
+        // leaves it when its locality is freed (the id isn't given out again,
+        // see freed_).
         std::set<std::uint32_t> released_;
         symbol_namespace* symbol_;
 
