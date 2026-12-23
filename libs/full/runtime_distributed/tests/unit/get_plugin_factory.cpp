@@ -18,8 +18,8 @@
 
 #include <hpx/init.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
-#include <hpx/runtime_distributed.hpp>
 
 #include "get_plugin_factory_test_base.hpp"
 
