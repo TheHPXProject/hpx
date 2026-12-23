@@ -330,6 +330,20 @@ void test_type()
 
 int hpx_main()
 {
+    std::deque<int> const input{2, 5, 9};
+    std::deque<int> const expected{2, 3, 4};
+    auto in_place = input;
+    auto const end = hpx::adjacent_difference(hpx::execution::simd,
+        in_place.cbegin(), in_place.cend(), in_place.begin());
+    HPX_TEST(end == in_place.end());
+    HPX_TEST(in_place == expected);
+
+    auto output = input;
+    auto const out_end = hpx::adjacent_difference(
+        hpx::execution::simd, input.begin(), input.end(), output.begin());
+    HPX_TEST(out_end == output.end());
+    HPX_TEST(output == expected);
+
     test_type<int>();
     test_type<std::int8_t>();
     test_type<std::uint8_t>();

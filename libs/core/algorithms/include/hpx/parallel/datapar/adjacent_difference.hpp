@@ -232,6 +232,11 @@ namespace hpx::parallel::detail {
             std::less<> const less;
             return less(dest_begin, src_end) && less(src_begin, dest_end);
         }
+        else if constexpr (requires { first == dest; })
+        {
+            // Noncontiguous iterators can still refer to the same element.
+            return first == dest;
+        }
         else
         {
             return false;
