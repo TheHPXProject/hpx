@@ -23,7 +23,9 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <memory>
+#include <new>
 #include <type_traits>
 #include <vector>
 #endif
@@ -34,63 +36,120 @@ namespace hpx::serialization {
 
     namespace detail {
 
+        // Holds the container of an archive in the archive itself: creating
+        // an archive doesn't allocate it.
+        HPX_CXX_CORE_EXPORT class output_container_holder
+        {
+            // The container types an archive creates. Their size doesn't
+            // depend on the type of the container they write to (they refer
+            // to it).
+            template <typename Chunker>
+            using plain = output_container<std::vector<char>, Chunker>;
+            template <typename Chunker>
+            using filtered =
+                filtered_output_container<std::vector<char>, Chunker>;
+
+        public:
+            static constexpr std::size_t storage_size = (std::max) ({
+                sizeof(plain<basic_chunker>),
+                sizeof(plain<vector_chunker>),
+                sizeof(plain<counting_chunker>),
+                sizeof(filtered<basic_chunker>),
+                sizeof(filtered<vector_chunker>),
+                sizeof(filtered<counting_chunker>),
+            });
+
+            output_container_holder() = default;
+            output_container_holder(output_container_holder const&) = delete;
+            output_container_holder(output_container_holder&&) = delete;
+            output_container_holder& operator=(
+                output_container_holder const&) = delete;
+            output_container_holder& operator=(
+                output_container_holder&&) = delete;
+
+            ~output_container_holder()
+            {
+                if (container_ != nullptr)
+                {
+                    std::destroy_at(container_);
+                }
+            }
+
+            template <typename T, typename... Ts>
+            void emplace(Ts&&... ts)
+            {
+                static_assert(sizeof(T) <= storage_size &&
+                        alignof(T) <= alignof(std::max_align_t),
+                    "the container doesn't fit into the archive");
+
+                HPX_ASSERT(container_ == nullptr);
+                container_ = ::new (static_cast<void*>(storage_))
+                    T(HPX_FORWARD(Ts, ts)...);
+            }
+
+            [[nodiscard]] erased_output_container* operator->() const noexcept
+            {
+                return container_;
+            }
+
+        private:
+            alignas(std::max_align_t) std::byte storage_[storage_size];
+            erased_output_container* container_ = nullptr;
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Container>
-        std::unique_ptr<erased_output_container> create_output_container(
+        void create_output_container(output_container_holder& holder,
             Container& buffer, std::vector<serialization_chunk>* chunks,
             binary_filter* filter,
             std::size_t zero_copy_serialization_threshold, std::false_type)
         {
-            std::unique_ptr<erased_output_container> res;
             if (filter == nullptr)
             {
                 if (chunks == nullptr)
                 {
-                    res.reset(
-                        new output_container<Container, basic_chunker>(buffer));
+                    holder.emplace<output_container<Container, basic_chunker>>(
+                        buffer);
                 }
                 else
                 {
-                    res.reset(new output_container<Container, vector_chunker>(
-                        buffer, chunks, zero_copy_serialization_threshold));
+                    holder.emplace<output_container<Container, vector_chunker>>(
+                        buffer, chunks, zero_copy_serialization_threshold);
                 }
             }
             else
             {
                 if (chunks == nullptr)
                 {
-                    res.reset(
-                        new filtered_output_container<Container, basic_chunker>(
-                            buffer));
+                    holder.emplace<
+                        filtered_output_container<Container, basic_chunker>>(
+                        buffer);
                 }
                 else
                 {
-                    res.reset(new filtered_output_container<Container,
-                        vector_chunker>(
-                        buffer, chunks, zero_copy_serialization_threshold));
+                    holder.emplace<
+                        filtered_output_container<Container, vector_chunker>>(
+                        buffer, chunks, zero_copy_serialization_threshold);
                 }
             }
-            return res;
         }
 
         HPX_CXX_CORE_EXPORT template <typename Container>
-        std::unique_ptr<erased_output_container> create_output_container(
+        void create_output_container(output_container_holder& holder,
             Container& buffer, std::vector<serialization_chunk>* chunks,
             binary_filter* filter,
             std::size_t zero_copy_serialization_threshold, std::true_type)
         {
-            std::unique_ptr<erased_output_container> res;
             if (filter == nullptr)
             {
-                res.reset(new output_container<Container, counting_chunker>(
-                    buffer, chunks, zero_copy_serialization_threshold));
+                holder.emplace<output_container<Container, counting_chunker>>(
+                    buffer, chunks, zero_copy_serialization_threshold);
             }
             else
             {
-                res.reset(
-                    new filtered_output_container<Container, counting_chunker>(
-                        buffer, chunks, zero_copy_serialization_threshold));
+                holder.emplace<
+                    filtered_output_container<Container, counting_chunker>>(
+                    buffer, chunks, zero_copy_serialization_threshold);
             }
-            return res;
         }
     }    // namespace detail
 
@@ -120,11 +179,12 @@ namespace hpx::serialization {
             binary_filter* filter = nullptr,
             std::size_t zero_copy_serialization_threshold = 0)
           : base_type(make_flags(flags, chunks))
-          , buffer_(detail::create_output_container(buffer, chunks, filter,
+        {
+            detail::create_output_container(buffer_, buffer, chunks, filter,
                 zero_copy_serialization_threshold,
                 typename traits::serialization_access_data<
-                    Container>::preprocessing_only()))
-        {
+                    Container>::preprocessing_only());
+
             // cache the preprocessing flag in the base class to avoid asking
             // the buffer repeatedly
             if (buffer_->is_preprocessing())
@@ -533,7 +593,7 @@ namespace hpx::serialization {
             return true;
         }
 
-        std::unique_ptr<erased_output_container> buffer_;
+        detail::output_container_holder buffer_;
         bool filtered_ = false;
 
         // a host chunk was reported to the transport (host_chunk_waiting)
