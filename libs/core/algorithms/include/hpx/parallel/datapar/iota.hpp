@@ -57,8 +57,20 @@ namespace hpx::parallel::detail {
                 // value types, the packs only for value types the backend
                 // puts into packs)
                 using unsigned_type = std::make_unsigned_t<value_type>;
-                if constexpr (datapar_kernel_value_type_v<unsigned_type,
-                                  traits::policy_datapar_backend_t<ExPolicy>>)
+
+                // the kernel stores through a pointer to unsigned_type, which
+                // may access the elements only where it is their unsigned
+                // counterpart (or a byte type); wchar_t, char16_t and char32_t
+                // have unsigned types that are distinct types, and take the
+                // element-wise loop
+                constexpr bool unsigned_may_alias = sizeof(value_type) == 1 ||
+                    std::is_same_v<value_type, unsigned_type> ||
+                    std::is_same_v<value_type,
+                        std::make_signed_t<unsigned_type>>;
+
+                if constexpr (unsigned_may_alias &&
+                    datapar_kernel_value_type_v<unsigned_type,
+                        traits::policy_datapar_backend_t<ExPolicy>>)
                 {
                     if constexpr (traits::is_vector_pack_v<
                                       traits::datapar_pack_t<
@@ -164,8 +176,17 @@ namespace hpx::parallel::detail {
 
                 if (len >= size)
                 {
+                    // the packs stay aligned after the first one only where
+                    // a pack's bytes are a multiple of its alignment (not for
+                    // packs of 3 lanes, for one)
+                    constexpr bool stride_keeps_alignment =
+                        (size * sizeof(value_type)) %
+                            traits::vector_pack_alignment_v<V> ==
+                        0;
+
                     std::size_t const packs = len / size;
-                    first = util::detail::is_pack_aligned<V>(first) ?
+                    first = (stride_keeps_alignment &&
+                                util::detail::is_pack_aligned<V>(first)) ?
                         store_packs<true>(first, packs, value) :
                         store_packs<false>(first, packs, value);
                     len -= packs * size;

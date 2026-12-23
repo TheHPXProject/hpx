@@ -109,6 +109,14 @@ void test_iota(T value)
 
     test_iota<Element>(fixed_size_simd<1>, IteratorTag(), value);
     test_iota<Element>(par_fixed_size_simd<2>, IteratorTag(), value);
+
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION) ||                             \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD)
+    // packs of 3 and 6 lanes: after the first pack the next ones are not
+    // aligned, so the kernel stores them unaligned
+    test_iota<Element>(fixed_size_simd<3>, IteratorTag(), value);
+    test_iota<Element>(par_fixed_size_simd<6>, IteratorTag(), value);
+#endif
 }
 
 template <typename Element, typename T>
@@ -145,6 +153,12 @@ int hpx_main()
     // element-wise loop
     test_iota<int>(std::int8_t(100));
     test_iota<std::int64_t>(std::uint16_t(65000));
+
+    // character types whose unsigned types are distinct types: the
+    // element-wise loop
+    test_iota<wchar_t>(wchar_t(100));
+    test_iota<char16_t>(char16_t(65000));
+    test_iota<char32_t>(char32_t(100));
 
     // elements that aren't integers
     test_iota<double>(10);
