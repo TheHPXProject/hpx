@@ -24,16 +24,20 @@ external dependencies require updating the Bazel build.
   `rules_cc`, `platforms`, `bazel_skylib`) and the hermetic `hwloc` module
   extension (`bazel/third_party/hwloc.bzl`). Also the single source of truth for
   Bazel's `HPX_VERSION_{MAJOR,MINOR,SUBMINOR}` via `module_version()`.
-- `BUILD.bazel`: Core library targets (`//:hpx_core_headers`, `//:hpx_core`),
-  C++20 module target (`//:hpx_core_module`, tagged `manual`), `_DEFAULT_DEFINES`,
-  and configuration `label_flag`s (`//:std_module`, `//:hwloc`).
-- `bazel/codegen.bzl`: Pure-Starlark rule (`hpx_generated_files`) expanding
-  HPX's existing `.in` templates via `ctx.actions.expand_template` and writing
-  per-module `config/defines.hpp` stubs via `ctx.actions.write`. Mirrors CMake's
-  `configure_file(... @ONLY)` steps.
-- `bazel/core_modules.bzl` & `bazel/standard_headers.bzl`: Declarative metadata
-  generated from `libs/core/*/CMakeLists.txt` and `cmake/standard_headers.inc`
-  by `tools/sync_bazel.py`.
+- `BUILD.bazel`: Core targets (`//:hpx_core_headers`, `//:hpx_core`,
+  `//:hpx_core_module`), full distributed targets (`//:hpx_full_headers`,
+  `//:hpx_full`, `//:hpx_init`, `//:hpx_full_module`), default defines
+  (`_DEFAULT_DEFINES`, `_DISTRIBUTED_DEFINES`), and flags (`//:std_module`,
+  `//:hwloc`, `//:with_distributed_runtime`).
+- `bazel/codegen.bzl`: Pure-Starlark rules (`hpx_generated_files`,
+  `hpx_full_generated_files`) expanding HPX's existing `.in` templates via
+  `ctx.actions.expand_template` and writing per-module `config/defines.hpp`
+  stubs via `ctx.actions.write`. Mirrors CMake's `configure_file(... @ONLY)`
+  steps.
+- `bazel/core_modules.bzl`, `bazel/full_modules.bzl`, &
+  `bazel/standard_headers.bzl`: Declarative metadata generated from
+  `libs/core/*/CMakeLists.txt`, `libs/full/*/CMakeLists.txt`, and
+  `cmake/standard_headers.inc` by `tools/sync_bazel.py`.
 
 ## What Does NOT Need Manual Edits
 
@@ -102,17 +106,20 @@ Always run all applicable checks after updating Bazel files:
    python3 tools/sync_bazel.py --check
    ```
 
-1. **Header build & local runtime test**:
+1. **Header builds & runtime tests**:
 
    ```bash
-   bazel test --test_output=errors //tests/bazel:header_local_runtime_test
+   bazel test --test_output=errors \
+       //tests/bazel:header_local_runtime_test \
+       //tests/bazel:header_full_runtime_test
    ```
 
-1. **C++20 module (`HPX.Core`) build & test (Clang 22+)**:
+1. **C++20 module (`HPX.Core` & `HPX.Full`) builds & tests (Clang 22+)**:
 
    ```bash
    CC=clang bazel test --config=cxx_modules --test_output=errors \
-       //tests/bazel:module_local_runtime_test
+       //tests/bazel:module_local_runtime_test \
+       //tests/bazel:module_full_runtime_test
    ```
 
 1. **C++23 `import std;` mode (when testing with a `std` module target)**:
@@ -120,7 +127,8 @@ Always run all applicable checks after updating Bazel files:
    ```bash
    CC=clang bazel test --config=cxx_modules --config=cxx23 \
        --@hpx//:std_module=<std_module_target> \
-       //tests/bazel:module_local_runtime_test
+       //tests/bazel:module_local_runtime_test \
+       //tests/bazel:module_full_runtime_test
    ```
 
 ## Conventions

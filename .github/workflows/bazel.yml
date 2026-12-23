@@ -30,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check bazel/core_modules.bzl and bazel/standard_headers.bzl
+      - name: Check bazel/core_modules.bzl, bazel/full_modules.bzl, and bazel/standard_headers.bzl
         run: ./tools/sync_bazel.py --check
 
   header-test:
@@ -58,13 +58,14 @@ jobs:
           restore-keys: |
             bazel-header-${{ runner.os }}-
 
-      - name: Build and test hpx_core (headers)
+      - name: Build and test hpx_core and hpx_full (headers)
         run: |
           bazel test \
             --disk_cache=~/.cache/bazel-disk \
             --repository_cache=~/.cache/bazel-repo \
             --test_output=errors \
-            //tests/bazel:header_local_runtime_test
+            //tests/bazel:header_local_runtime_test \
+            //tests/bazel:header_full_runtime_test
 
   module-test:
     name: Bazel C++20 Module Build & Test (Clang)
@@ -82,11 +83,12 @@ jobs:
           chmod +x /usr/local/bin/bazel
           bazel --version
 
-      - name: Build and test hpx_core_module (HPX.Core)
+      - name: Build and test hpx_core_module (HPX.Core) and hpx_full_module (HPX.Full)
         env:
           CC: clang
         run: |
           bazel test \
             --config=cxx_modules \
             --test_output=errors \
-            //tests/bazel:module_local_runtime_test
+            //tests/bazel:module_local_runtime_test \
+            //tests/bazel:module_full_runtime_test

@@ -14,6 +14,16 @@ cc_test(
 )
 
 cc_test(
+    name = "header_full_runtime_test",
+    size = "small",
+    srcs = ["header_full_runtime_test.cpp"],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+cc_test(
     name = "module_local_runtime_test",
     size = "small",
     srcs = ["module_local_runtime_test.cpp"],
@@ -22,4 +32,19 @@ cc_test(
     ],
     tags = ["manual"],
     deps = ["//:hpx_core_module"],
+)
+
+cc_test(
+    name = "module_full_runtime_test",
+    size = "small",
+    srcs = ["module_full_runtime_test.cpp"],
+    features = [
+        "cpp_modules",
+    ],
+    tags = ["manual"],
+    deps = [
+        "//:hpx_core_module",
+        "//:hpx_full_module",
+        "//:hpx_init",
+    ],
 )

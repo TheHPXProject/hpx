@@ -27,6 +27,15 @@ load(
     "NO_CXX_MODULE",
     "NO_GLOBAL_HEADER",
 )
+load(
+    "//bazel:full_modules.bzl",
+    "FULL_ADD_TO_GLOBAL_HEADER",
+    "FULL_EXCLUDE_FROM_GLOBAL_HEADER",
+    "FULL_EXTRA_MACRO_HEADERS",
+    "FULL_NO_CONFIG_HEADER",
+    "FULL_NO_CXX_MODULE",
+    "FULL_NO_GLOBAL_HEADER",
+)
 load("//bazel:standard_headers.bzl", "STANDARD_HEADERS")
 
 _COPYRIGHT_YEAR = "2026"
@@ -61,19 +70,18 @@ def _is_excluded(rel_path, patterns):
             return True
     return False
 
-def _group_module_headers(hdr_files):
+def _group_module_headers(hdr_files, lib_prefix = "libs/core/"):
     """Group header Files into {module_name: sorted list of include-relative paths}."""
     by_mod = {}
-    marker = "libs/core/"
     inc_marker = "/include/"
     for f in hdr_files:
         p = f.short_path
         if not (p.endswith(".hpp") or p.endswith(".h")):
             continue
-        idx = p.find(marker)
+        idx = p.find(lib_prefix)
         if idx < 0:
             continue
-        rest = p[idx + len(marker):]
+        rest = p[idx + len(lib_prefix):]
         inc_idx = rest.find(inc_marker)
         if inc_idx < 0:
             continue
@@ -160,7 +168,8 @@ def _hpx_generated_files_impl(ctx):
     ))
 
     # 4. hpx/config/modules_enabled.hpp
-    enabled_defines = "\n".join(["#define HPX_HAVE_MODULE_" + m.upper() for m in modules]) + "\n"
+    all_enabled_modules = sorted(list(modules) + list(ctx.attr.extra_enabled_modules))
+    enabled_defines = "\n".join(["#define HPX_HAVE_MODULE_" + m.upper() for m in all_enabled_modules]) + "\n"
     header_outs.append(_expand(
         ctx,
         ctx.file.modules_enabled_tpl,
@@ -200,7 +209,11 @@ def _hpx_generated_files_impl(ctx):
         "hpx/config/third_party_headers.hpp",
         {
             "@cxx_macro_standard_headers@": "\n".join(macro_std_lines) + "\n",
-            "@module_third_party_headers@": "",
+            "@module_third_party_headers@": (
+                "#if defined(__linux__)\n" +
+                "#include <sys/mman.h>\n" +
+                "#endif\n"
+            ),
         },
     ))
 
@@ -312,6 +325,7 @@ hpx_generated_files = rule(
         "out_dir": attr.string(mandatory = True),
         "version": attr.string(mandatory = True),
         "modules": attr.string_list(mandatory = True),
+        "extra_enabled_modules": attr.string_list(default = []),
         "defines": attr.string_list(default = []),
         "with_cxx_modules": attr.bool(default = False),
         "module_hdrs": attr.label_list(allow_files = True, mandatory = True),
@@ -342,6 +356,153 @@ hpx_generated_files = rule(
         ),
         "third_party_headers_tpl": attr.label(
             default = Label("//:cmake/templates/third_party_headers.hpp.in"),
+            allow_single_file = True,
+        ),
+        "global_header_tpl": attr.label(
+            default = Label("//:cmake/templates/global_module_header.hpp.in"),
+            allow_single_file = True,
+        ),
+        "global_header_modules_tpl": attr.label(
+            default = Label("//:cmake/templates/global_module_header_modules.hpp.in"),
+            allow_single_file = True,
+        ),
+        "hpx_ixx_tpl": attr.label(
+            default = Label("//:cmake/templates/hpx.ixx.in"),
+            allow_single_file = True,
+        ),
+    },
+)
+
+def _hpx_full_generated_files_impl(ctx):
+    out_dir = ctx.attr.out_dir
+    modules = ctx.attr.modules
+    header_outs = []
+
+    # 1. hpx/parcelports/static_parcelports.hpp
+    pp_export_decls = ""
+    pp_init_defs = ""
+    for pp in ctx.attr.static_parcelports:
+        pp_export_decls += (
+            "HPX_EXPORT hpx::plugins::parcelport_factory_base *\n" +
+            "    " + pp + "_factory_init(\n" +
+            "        std::vector<hpx::plugins::parcelport_factory_base *>& factories);\n"
+        )
+        pp_init_defs += "        " + pp + "_factory_init(factories);\n"
+
+    header_outs.append(_expand(
+        ctx,
+        ctx.file.static_parcelports_tpl,
+        "hpx/parcelports/static_parcelports.hpp",
+        {
+            "@parcelport_export_declarations@": pp_export_decls,
+            "@parcelport_init_definitions@": pp_init_defs,
+            "@device_conduit_export_declarations@": "",
+            "@device_conduit_init_definitions@": "",
+        },
+    ))
+
+    # 2. Per-module hpx/<mod>/config/defines.hpp and umbrella hpx/modules/<mod>.hpp
+    hdrs_by_mod = _group_module_headers(ctx.files.module_hdrs, lib_prefix = "libs/full/")
+    cxx_module_names = []
+
+    for m in modules:
+        mod_def_out = ctx.actions.declare_file(out_dir + "/hpx/" + m + "/config/defines.hpp")
+        ctx.actions.write(output = mod_def_out, content = _EMPTY_DEFINES_HEADER)
+        header_outs.append(mod_def_out)
+
+        if m in FULL_NO_GLOBAL_HEADER:
+            continue
+
+        mod_hdrs = hdrs_by_mod.get(m, [])
+        mod_hdr_set = {h: True for h in mod_hdrs}
+        excl_patterns = FULL_EXCLUDE_FROM_GLOBAL_HEADER.get(m, [])
+        add_list = FULL_ADD_TO_GLOBAL_HEADER.get(m, [])
+        no_cfg = m in FULL_NO_CONFIG_HEADER
+        gen_mod = m not in FULL_NO_CXX_MODULE
+
+        include_list = []
+        seen = {}
+        for h in mod_hdrs:
+            if _is_detail_header(h) or _is_excluded(h, excl_patterns) or h in seen:
+                continue
+            seen[h] = True
+            include_list.append(h)
+        for h in add_list:
+            if h in mod_hdr_set and not _is_excluded(h, excl_patterns) and h not in seen:
+                seen[h] = True
+                include_list.append(h)
+
+        mod_headers_block = "\n".join(["#include <" + h + ">" for h in include_list])
+        if not no_cfg:
+            mod_headers_block = "#include <hpx/config.hpp>\n\n" + mod_headers_block
+
+        macro_hdrs = []
+        default_macro = "hpx/" + m + "/macros.hpp"
+        if default_macro in mod_hdr_set:
+            macro_hdrs.append(default_macro)
+        for extra in FULL_EXTRA_MACRO_HEADERS.get(m, []):
+            if extra in mod_hdr_set and extra not in macro_hdrs:
+                macro_hdrs.append(extra)
+
+        if ctx.attr.with_cxx_modules and gen_mod:
+            cxx_module_names.append(m)
+            header_outs.append(_expand(
+                ctx,
+                ctx.file.global_header_modules_tpl,
+                "hpx/modules/" + m + ".hpp",
+                {
+                    "@HPX_COPYRIGHT_YEAR@": _COPYRIGHT_YEAR,
+                    "@libname@": "full",
+                    "@libname_upper@": "FULL",
+                    "@libname_cap@": "Full",
+                    "@module_headers@": mod_headers_block,
+                    "@module_config_header@": "" if no_cfg else "#include <hpx/config.hpp>",
+                    "@module_macro_headers@": "\n".join(["#include <" + h + ">" for h in macro_hdrs]),
+                },
+            ))
+        else:
+            header_outs.append(_expand(
+                ctx,
+                ctx.file.global_header_tpl,
+                "hpx/modules/" + m + ".hpp",
+                {
+                    "@HPX_COPYRIGHT_YEAR@": _COPYRIGHT_YEAR,
+                    "@module_headers@": mod_headers_block,
+                },
+            ))
+
+    # 3. hpx_full.cppm
+    cxx_mod_includes = "\n".join(["#include <hpx/modules/" + m + ".hpp>" for m in sorted(cxx_module_names)]) + "\n"
+    cppm_out = _expand(
+        ctx,
+        ctx.file.hpx_ixx_tpl,
+        "hpx_full.cppm",
+        {
+            "@HPX_COPYRIGHT_YEAR@": _COPYRIGHT_YEAR,
+            "@uppercase_lib@": "FULL",
+            "@cap_libname@": "Full",
+            "@cxx_module_headers@": cxx_mod_includes,
+        },
+    )
+
+    return [
+        DefaultInfo(files = depset(header_outs)),
+        OutputGroupInfo(
+            headers = depset(header_outs),
+            cppm = depset([cppm_out]),
+        ),
+    ]
+
+hpx_full_generated_files = rule(
+    implementation = _hpx_full_generated_files_impl,
+    attrs = {
+        "out_dir": attr.string(mandatory = True),
+        "modules": attr.string_list(mandatory = True),
+        "static_parcelports": attr.string_list(default = ["parcelport_tcp"]),
+        "with_cxx_modules": attr.bool(default = False),
+        "module_hdrs": attr.label_list(allow_files = True, mandatory = True),
+        "static_parcelports_tpl": attr.label(
+            default = Label("//:libs/full/parcelports/cmake/templates/static_parcelports.hpp.in"),
             allow_single_file = True,
         ),
         "global_header_tpl": attr.label(
