@@ -37,8 +37,8 @@ namespace hpx::execution::experimental {
     /// are combined as necessary to run for the amount of time specified.
     ///
     /// \note \a hpx::merge doesn't measure the iterations: it calculates the
-    ///       chunk size from the number of cores, one chunk per core, and the
-    ///       times given to the constructor have no effect.
+    ///       chunk size from the number of cores (at most one chunk per core),
+    ///       and the times given to the constructor have no effect.
     ///
     HPX_CXX_CORE_EXPORT struct auto_chunk_size
     {
