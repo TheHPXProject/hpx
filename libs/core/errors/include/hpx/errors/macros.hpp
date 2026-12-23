@@ -1,4 +1,4 @@
-//  Copyright (c) 2025 Hartmut Kaiser
+//  Copyright (c) 2025-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -201,8 +201,30 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 // From hpx/errors/define_error_info.hpp
-#define HPX_DEFINE_ERROR_INFO(NAME, TYPE)                                      \
-    HPX_CXX_CORE_EXPORT struct NAME : ::hpx::error_info<NAME, TYPE>            \
+//
+// HPX_DEFINE_ERROR_INFO(NAME, TYPE) defines the tag of a piece of information
+// that can be attached to an exception. An optional first argument gives the
+// keyword the tag is exported with when HPX is built with C++ modules. It
+// defaults to HPX_CXX_CORE_EXPORT, which exports only from the core
+// libraries; a tag of a library in libs/full passes HPX_CXX_EXPORT instead:
+//
+//     HPX_DEFINE_ERROR_INFO(HPX_CXX_EXPORT, lost_locality, std::uint32_t);
+//
+#define HPX_DEFINE_ERROR_INFO(...)                                             \
+    HPX_DEFINE_ERROR_INFO_(__VA_ARGS__)                                        \
+    /**/
+
+#define HPX_DEFINE_ERROR_INFO_(...)                                            \
+    HPX_PP_EXPAND(HPX_PP_CAT(                                                  \
+        HPX_DEFINE_ERROR_INFO_, HPX_PP_NARGS(__VA_ARGS__))(__VA_ARGS__))       \
+    /**/
+
+#define HPX_DEFINE_ERROR_INFO_2(NAME, TYPE)                                    \
+    HPX_DEFINE_ERROR_INFO_3(HPX_CXX_CORE_EXPORT, NAME, TYPE)                   \
+    /**/
+
+#define HPX_DEFINE_ERROR_INFO_3(PREFIX, NAME, TYPE)                            \
+    PREFIX struct NAME : ::hpx::error_info<NAME, TYPE>                         \
     {                                                                          \
         explicit NAME(TYPE const& value) noexcept(                             \
             std::is_nothrow_copy_constructible_v<TYPE>)                        \

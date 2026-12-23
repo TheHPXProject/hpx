@@ -282,6 +282,20 @@ Process launch
   ``hpx::error::network_error`` if the process ended before, so a caller can
   bound the wait and end the process if it doesn't connect in time.
 
+AGAS
+====
+
+- ``hpx::agas::find_symbols`` returns the names held by the remaining
+  localities while a locality is being lost, instead of failing with
+  ``hpx::error::locality_was_disconnected`` (:hpx-pr:`8883`).
+- The error HPX reports for a call to a lost locality names that locality:
+  ``hpx::parcelset::is_locality_lost_error(e, locality_id)`` tells whether
+  ``e`` reports the loss of ``locality_id``, and
+  ``hpx::parcelset::with_lost_locality`` adds the locality to such an error.
+  An error that came back from another locality names none, so a caller that
+  gathers results from several localities can tell a lost locality from one
+  whose answer failed because of another (:hpx-pr:`8883`).
+
 Supervision Module
 ==================
 
