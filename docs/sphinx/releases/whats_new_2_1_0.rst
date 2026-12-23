@@ -296,6 +296,15 @@ AGAS
   gathers results from several localities can tell a lost locality from one
   whose answer failed because of another (:hpx-pr:`8883`).
 
+Parcel transport
+================
+
+- The TCP parcelport gives up on a refused connect to a locality that went
+  away after a few attempts once the runtime runs, on any thread. On threads
+  other than |hpx| threads (an I/O thread, for instance) it used to retry for
+  up to 100 seconds, as for the connects at startup, which kept that thread
+  busy and stalled the parcel layer meanwhile (:hpx-pr:`8882`).
+
 Supervision Module
 ==================
 
