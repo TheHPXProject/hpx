@@ -26,6 +26,7 @@
 #include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <concepts>
 #include <cstddef>
 #include <iterator>
 #include <type_traits>
@@ -182,6 +183,26 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The predicate the kernels call in place of pred where
+    // datapar_find_if_applies accepts the call: for a comparison bound to a
+    // value the one datapar_unary_pack_function gives, a predicate marked
+    // with hpx::simd_safe as it is (in a std::reference_wrapper it keeps
+    // referring to the caller's predicate, which needn't be copyable then).
+    template <typename T, typename Pred>
+    constexpr auto datapar_find_if_predicate(Pred const& pred)
+    {
+        using pred_type = std::unwrap_ref_decay_t<Pred>;
+        if constexpr (datapar_wrapped_bound_comparison<pred_type, T>())
+        {
+            pred_type const& p = pred;
+            return datapar_unary_pack_function<T>(p);
+        }
+        else
+        {
+            return pred;
+        }
+    }
+
     // Whether find_if and find_if_not called with ExPolicy, one of the
     // policies other than the vectorpack ones, on a range of Iter run the
     // kernels below with datapar_kernel_policy_t<ExPolicy>, where the result
@@ -195,7 +216,9 @@ namespace hpx::parallel::detail {
     // pack. Each element is tested on its own, so a lane gives the answer of
     // the element-wise loop; the kernels stop at the first pack with a match.
     // The predicate and the projection may come in a std::reference_wrapper
-    // (is_partitioned passes them so). For these policies an admitted call
+    // (is_partitioned passes them so); a predicate marked with
+    // hpx::simd_safe is called as it is passed, so it must be copyable or
+    // come in a std::reference_wrapper. For these policies an admitted call
     // must run the kernel: to_non_simd leaves them unchanged, so a fallback
     // would select the same overload again.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
@@ -219,7 +242,8 @@ namespace hpx::parallel::detail {
                     traits::policy_datapar_backend_t<ExPolicy>> &&
                 datapar_identity_v<std::unwrap_ref_decay_t<Proj>> &&
                 (datapar_wrapped_bound_comparison<pred_type, value_type>() ||
-                    hpx::traits::is_simd_safe_v<pred_type, value_type>) )
+                    (hpx::traits::is_simd_safe_v<pred_type, value_type> &&
+                        std::copy_constructible<std::decay_t<Pred>>) ))
             {
                 using pack =
                     traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
@@ -227,8 +251,8 @@ namespace hpx::parallel::detail {
                 if constexpr (traits::is_vector_pack_v<pack>)
                 {
                     using predicate =
-                        decltype(datapar_unary_pack_function<value_type>(
-                            std::declval<pred_type const&>()));
+                        decltype(datapar_find_if_predicate<value_type>(
+                            std::declval<std::decay_t<Pred> const&>()));
                     return requires(predicate& pred, pack const& v) {
                         requires std::is_same_v<
                             std::remove_cvref_t<decltype(pred(v))>,
@@ -238,15 +262,6 @@ namespace hpx::parallel::detail {
             }
         }
         return false;
-    }
-
-    // The predicate the kernels call in place of pred where
-    // datapar_find_if_applies accepts the call.
-    template <typename T, typename Pred>
-    constexpr auto datapar_find_if_predicate(Pred const& pred)
-    {
-        std::unwrap_ref_decay_t<Pred> const& p = pred;
-        return datapar_unary_pack_function<T>(p);
     }
 
     ///////////////////////////////////////////////////////////////////////////

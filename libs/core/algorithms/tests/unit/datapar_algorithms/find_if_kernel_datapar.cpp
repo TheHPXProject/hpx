@@ -75,6 +75,35 @@ struct hpx::traits::is_simd_safe<counted_less_than<T>, T> : std::true_type
 {
 };
 
+// the same, not copyable, counting in itself: the kernels can take it only
+// in a std::reference_wrapper, which keeps referring to it
+template <typename T>
+struct referenced_less_than
+{
+    T value;
+    mutable std::size_t calls = 0;
+
+    explicit referenced_less_than(T v)
+      : value(v)
+    {
+    }
+
+    referenced_less_than(referenced_less_than const&) = delete;
+    referenced_less_than& operator=(referenced_less_than const&) = delete;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        ++calls;
+        return v < V(value);
+    }
+};
+
+template <typename T>
+struct hpx::traits::is_simd_safe<referenced_less_than<T>, T> : std::true_type
+{
+};
+
 #if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
     defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
     defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
@@ -86,6 +115,8 @@ static_assert(find_if_kernel<seq_policy, int, counted_less_than<int>>);
 static_assert(
     find_if_kernel<seq_policy, int, std::reference_wrapper<equal_to_value<int>>,
         std::reference_wrapper<hpx::identity>>);
+static_assert(find_if_kernel<seq_policy, int,
+    std::reference_wrapper<referenced_less_than<int> const>>);
 #elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 // the emulation runs each pack operation as a loop over the lanes, slower
 // than the element-wise loop
@@ -99,6 +130,9 @@ static_assert(!find_if_kernel<simd_policy, int, equal_to_value<int>>);
 // for projections, for ranges that aren't contiguous and for volatile
 // elements
 static_assert(!find_if_kernel<seq_policy, int, bool (*)(int)>);
+// (a predicate marked with hpx::simd_safe is called as it is passed, so it
+// must be copyable)
+static_assert(!find_if_kernel<seq_policy, int, referenced_less_than<int>>);
 static_assert(
     !find_if_kernel<seq_policy, int, equal_to_value<int>, int (*)(int)>);
 static_assert(!find_if_kernel<seq_policy, int, equal_to_value<int>,
@@ -183,6 +217,11 @@ void test_calls()
     using iterator = typename std::vector<T>::iterator;
     constexpr bool kernel = detail::datapar_find_if_applies<seq_policy,
         iterator, counted_less_than<T>, hpx::identity>();
+    constexpr bool referenced_kernel =
+        detail::datapar_find_if_applies<seq_policy, iterator,
+            std::reference_wrapper<referenced_less_than<T> const>,
+            hpx::identity>();
+    static_assert(referenced_kernel == kernel);
 
     for (std::size_t const size : {std::size_t(256), std::size_t(1000)})
     {
@@ -197,6 +236,20 @@ void test_calls()
         else
         {
             HPX_TEST_EQ(calls, size);
+        }
+
+        // the kernels call the caller's predicate, not a copy of it
+        referenced_less_than<T> const pred(T(2));
+        HPX_TEST(hpx::find_if_not(hpx::execution::seq, c.begin(), c.end(),
+                     std::cref(pred)) == c.end());
+        if constexpr (referenced_kernel)
+        {
+            HPX_TEST_LT(pred.calls, size);
+            HPX_TEST_LT(std::size_t(0), pred.calls);
+        }
+        else
+        {
+            HPX_TEST_EQ(pred.calls, size);
         }
     }
 }
