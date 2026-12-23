@@ -95,7 +95,9 @@ void reset_keeps_the_filter()
 {
     using hpx::serialization::archive_flags;
 
-    std::vector<char> buffer;
+    // Sized, not only reserved: if reset() reopened the window, it would
+    // have room for the second value, which would then bypass the filter.
+    std::vector<char> buffer(4096);
     identity_filter filter;
 
     std::uint32_t const flags = static_cast<std::uint32_t>(
