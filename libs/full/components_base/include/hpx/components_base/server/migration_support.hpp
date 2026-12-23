@@ -298,6 +298,13 @@ namespace hpx::components {
 
             return data->pin_count_;
         }
+
+        // Whether this instance was migrated away: a new instance has taken
+        // over, this one stays pinned for good (see mark_as_migrated).
+        [[nodiscard]] bool was_migrated() const noexcept
+        {
+            return pin_count() == ~0x0u;
+        }
         void mark_as_migrated()
         {
             auto const data = data_;    // keep alive

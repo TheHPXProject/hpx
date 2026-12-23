@@ -248,6 +248,32 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::remove_if: records for each element of
+        // a part whether it is removed. A named type, so that executors can
+        // recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
+            typename Pred, typename Proj>
+        struct remove_if_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Pred pred_;
+            Proj proj_;
+
+            void operator()(ZipIter part_begin, std::size_t part_size) const
+            {
+                using hpx::get;
+
+                // (copies, as a predicate or a projection may change when
+                // called)
+                auto pred = pred_;
+                auto proj = proj_;
+                auto const& iters = part_begin.get_iterator_tuple();
+                sequential_remove_if<ExPolicy>(
+                    get<0>(iters), part_size, get<1>(iters), pred, proj);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct remove_if : public algorithm<remove_if<FwdIter>, FwdIter>
         {
@@ -295,19 +321,9 @@ namespace hpx::parallel {
                     // (see iteration_factors::remove)
                     task_size_of_iteration_with<void, iteration_factors::remove,
                         task_size_argument_t<Iter, Proj>>(pred, first);
-                auto f1 = [pred = HPX_FORWARD(Pred, pred),
-                              proj = HPX_FORWARD(Proj, proj)](
-                              zip_iterator part_begin,
-                              std::size_t part_size) -> void {
-                    // (copies, as a predicate or a projection may change
-                    // when called; MSVC complains if they are captured by
-                    // reference)
-                    auto part_pred = pred;
-                    auto part_proj = proj;
-                    auto const& iters = part_begin.get_iterator_tuple();
-                    sequential_remove_if<ExPolicy>(get<0>(iters), part_size,
-                        get<1>(iters), part_pred, part_proj);
-                };
+                auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
+                    zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [flags, first, count](auto&&...) -> Iter {
                     return sequential_remove_if<ExPolicy>(
