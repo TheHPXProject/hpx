@@ -19,8 +19,10 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <memory>
 #include <numeric>
@@ -224,6 +226,76 @@ namespace hpx::parallel::detail {
         return dest;
     }
 
+    // Flags and bits, eight lanes at a time where a bool is one byte and
+    // the bytes of an integer are in memory from its lowest one on: the
+    // eight flags of eight bits (bit i to the byte of flag i, 0 or 1), and
+    // the eight bits of eight flags (the flag of byte i to bit i).
+    inline constexpr bool datapar_flags_are_bytes_v =
+        sizeof(bool) == 1 && std::endian::native == std::endian::little;
+
+    HPX_FORCEINLINE void datapar_store_flags8(
+        std::uint64_t const bits, bool* flags) noexcept
+    {
+        // byte i keeps bit i of the bits copied into all bytes, then becomes
+        // 0 or 1
+        std::uint64_t const lanes =
+            ((bits & 0xff) * 0x0101010101010101) & 0x8040201008040201;
+        std::uint64_t const bytes =
+            ((lanes + 0x7f7f7f7f7f7f7f7f) >> 7) & 0x0101010101010101;
+        std::memcpy(flags, &bytes, 8);
+    }
+
+    HPX_FORCEINLINE std::uint64_t datapar_load_flags8(
+        bool const* flags) noexcept
+    {
+        // the multiplication moves the low bit of byte i to bit 56 + i
+        std::uint64_t bytes;
+        std::memcpy(&bytes, flags, 8);
+        return ((bytes & 0x0101010101010101) * 0x0102040810204080) >> 56;
+    }
+
+    // the flags of the lanes of a pack from its bits (the first lane is the
+    // lowest bit)
+    template <std::size_t Lanes>
+    HPX_FORCEINLINE void datapar_store_flags(
+        std::uint64_t const bits, bool* flags) noexcept
+    {
+        if constexpr (datapar_flags_are_bytes_v && Lanes % 8 == 0)
+        {
+            [&]<std::size_t... G>(std::index_sequence<G...>) {
+                (datapar_store_flags8(bits >> (8 * G), flags + 8 * G), ...);
+            }(std::make_index_sequence<Lanes / 8>());
+        }
+        else
+        {
+            std::generate_n(flags, Lanes, [b = bits]() mutable {
+                bool const flag = (b & 1) != 0;
+                b >>= 1;
+                return flag;
+            });
+        }
+    }
+
+    // the bits of the lanes of a pack from their flags
+    template <std::size_t Lanes>
+    HPX_FORCEINLINE std::uint64_t datapar_load_flags(bool const* flags) noexcept
+    {
+        if constexpr (datapar_flags_are_bytes_v && Lanes % 8 == 0)
+        {
+            return [&]<std::size_t... G>(std::index_sequence<G...>) {
+                return ((datapar_load_flags8(flags + 8 * G) << (8 * G)) | ...);
+            }(std::make_index_sequence<Lanes / 8>());
+        }
+        else
+        {
+            return std::accumulate(std::make_reverse_iterator(flags + Lanes),
+                std::make_reverse_iterator(flags), std::uint64_t(0),
+                [](std::uint64_t const higher, bool const flag) {
+                    return (higher << 1) | static_cast<std::uint64_t>(flag);
+                });
+        }
+    }
+
     // Step 1 of the parallel algorithm: stores for each element of
     // [first, first + count) whether the predicate holds for it.
     template <typename Pack, typename T, typename Pred, typename Proj>
@@ -235,13 +307,10 @@ namespace hpx::parallel::detail {
         {
             Pack const pack =
                 traits::vector_pack_load<Pack, T>::unaligned(first);
-            std::generate_n(flags, lanes,
-                [bits = traits::vector_pack_mask_to_bits(
-                     HPX_INVOKE(pred, HPX_INVOKE(proj, pack)))]() mutable {
-                    bool const removed = (bits & 1) != 0;
-                    bits >>= 1;
-                    return removed;
-                });
+            datapar_store_flags<lanes>(
+                traits::vector_pack_mask_to_bits(
+                    HPX_INVOKE(pred, HPX_INVOKE(proj, pack))),
+                flags);
         }
 
         std::transform(first, first + count, flags, [&](T& value) {
@@ -269,13 +338,7 @@ namespace hpx::parallel::detail {
 
         for (; count >= lanes; count -= lanes, src += lanes, flags += lanes)
         {
-            // (the first flag is the lowest bit)
-            std::uint64_t const bits =
-                std::accumulate(std::make_reverse_iterator(flags + lanes),
-                    std::make_reverse_iterator(flags), std::uint64_t(0),
-                    [](std::uint64_t const higher, bool const flag) {
-                        return (higher << 1) | static_cast<std::uint64_t>(flag);
-                    });
+            std::uint64_t const bits = datapar_load_flags<lanes>(flags);
             dest = datapar_remove_store(
                 traits::vector_pack_load<Pack, T>::unaligned(src),
                 traits::vector_pack_mask_from_bits<mask_type>(bits), src, dest);
