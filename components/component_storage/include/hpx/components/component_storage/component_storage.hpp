@@ -38,9 +38,10 @@ namespace hpx { namespace components {
         // hpx::new_<component_storage[]>, hpx::local_new and
         // hpx::util::restore_checkpoint.
         //
-        // Given the id of a locality instead (which is never the id of a
-        // storage), this creates a new storage there, as it did before. This
-        // is deprecated: use hpx::new_<component_storage>(locality).
+        // The id of a locality is never the id of a storage: given one, this
+        // throws hpx::exception with hpx::error::bad_parameter. (Before
+        // 2.1.0, it created a new storage there.)
+        // Create a storage with hpx::new_<component_storage>(locality).
         explicit component_storage(hpx::id_type id);
 
         component_storage(hpx::future<hpx::id_type>&& f);

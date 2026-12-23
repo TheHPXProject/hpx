@@ -7,7 +7,8 @@
 // Verify that a component_storage client created from the id of a storage
 // refers to that storage, like any other client, also where HPX creates the
 // clients itself (hpx::new_ for several storages, hpx::local_new). Created
-// from the id of a locality, it still creates a new storage there.
+// from the id of a locality, it throws (before 2.1.0, it created a new
+// storage there).
 
 #include <hpx/config.hpp>
 
@@ -53,19 +54,32 @@ void test_client(hpx::id_type const& where)
 {
     std::int64_t const before = storages_on(where);
 
-    // The recommended way, and the deprecated one: both create one storage
+    // A storage is created with hpx::new_
     component_storage const created = hpx::new_<component_storage>(where);
     check_storage(created, where);
-    component_storage const deprecated(where);
-    check_storage(deprecated, where);
-    HPX_TEST(created.get_id() != deprecated.get_id());
-    HPX_TEST_EQ(storages_on(where), before + 2);
+    HPX_TEST_EQ(storages_on(where), before + 1);
+
+    // The id of a locality is refused (it created a storage before 2.1.0),
+    // and nothing is created
+    {
+        bool refused = false;
+        try
+        {
+            component_storage const refused_storage(where);
+        }
+        catch (hpx::exception const& e)
+        {
+            refused = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(refused);
+        HPX_TEST_EQ(storages_on(where), before + 1);
+    }
 
     // A client created from the id of a storage refers to that storage
     {
         component_storage const same(created.get_id());
         HPX_TEST_EQ(same.get_id(), created.get_id());
-        HPX_TEST_EQ(storages_on(where), before + 2);
+        HPX_TEST_EQ(storages_on(where), before + 1);
     }
 
     // hpx::new_ for several storages creates the clients from their ids
@@ -81,7 +95,7 @@ void test_client(hpx::id_type const& where)
             ids.insert(storage.get_id());
         }
         HPX_TEST_EQ(ids.size(), std::size_t(3));
-        HPX_TEST_EQ(storages_on(where), before + 5);
+        HPX_TEST_EQ(storages_on(where), before + 4);
     }
 }
 
