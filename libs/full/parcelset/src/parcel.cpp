@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <new>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -218,6 +219,67 @@ namespace hpx::parcelset::detail {
     {
         data_ = detail::parcel_data();
         action_.reset();
+    }
+
+    // Allocates parcels for std::allocate_shared, the parcel and the count
+    // of its owners in one allocation. A friend of parcel: it constructs
+    // parcels with parcel's private move constructor.
+    template <typename T>
+    struct received_parcel_allocator
+    {
+        using value_type = T;
+
+        received_parcel_allocator() = default;
+
+        template <typename U>
+        constexpr received_parcel_allocator(
+            received_parcel_allocator<U> const&) noexcept
+        {
+        }
+
+        [[nodiscard]] T* allocate(std::size_t n)
+        {
+            return std::allocator<T>().allocate(n);
+        }
+
+        void deallocate(T* p, std::size_t n) noexcept
+        {
+            std::allocator<T>().deallocate(p, n);
+        }
+
+        template <typename U, typename... Ts>
+        void construct(U* p, Ts&&... ts)
+        {
+            ::new (static_cast<void*>(p)) U(HPX_FORWARD(Ts, ts)...);
+        }
+    };
+
+    template <typename T, typename U>
+    constexpr bool operator==(received_parcel_allocator<T> const&,
+        received_parcel_allocator<U> const&) noexcept
+    {
+        return true;
+    }
+
+    template <typename T, typename U>
+    constexpr bool operator!=(received_parcel_allocator<T> const&,
+        received_parcel_allocator<U> const&) noexcept
+    {
+        return false;
+    }
+
+    parcel::parcel(parcel&& rhs) noexcept
+      : data_(HPX_MOVE(rhs.data_))
+      , action_(HPX_MOVE(rhs.action_))
+      , split_gids_(std::exchange(rhs.split_gids_, split_gids_type{}))
+      , keep_alive_(std::exchange(rhs.keep_alive_, keep_alive_type{}))
+      , post_receive_actions_(std::exchange(rhs.post_receive_actions_,
+            serialization::detail::post_receive_actions::actions_type{}))
+      , receive_completion_(HPX_MOVE(rhs.receive_completion_))
+      , size_(rhs.size_)
+      , buffer_size_(rhs.buffer_size_)
+      , num_chunks_(rhs.num_chunks_)
+    {
     }
 
     char const* parcel::get_action_name() const
@@ -500,7 +562,30 @@ namespace hpx::parcelset::detail {
         }
     }    // namespace
 
-    bool parcel::load_schedule(serialization::input_archive& ar,
+    bool parcel::load_schedule_into(parcelset::parcel& p,
+        serialization::input_archive& ar, std::size_t num_thread,
+        bool& deferred_schedule, char const** action_name)
+    {
+        parcel received;
+        loaded const result =
+            received.load_and_schedule(ar, num_thread, deferred_schedule);
+        if (action_name != nullptr)
+        {
+            *action_name = received.get_action_name();
+        }
+
+        if (result == loaded::scheduled)
+        {
+            p = parcelset::parcel();
+            return false;
+        }
+
+        p = parcelset::parcel(std::allocate_shared<parcel>(
+            received_parcel_allocator<parcel>(), HPX_MOVE(received)));
+        return result == loaded::migrated;
+    }
+
+    parcel::loaded parcel::load_and_schedule(serialization::input_archive& ar,
         std::size_t num_thread, bool& deferred_schedule)
     {
         load_data(ar);
@@ -519,6 +604,18 @@ namespace hpx::parcelset::detail {
         // make sure this parcel destination matches the proper locality
         HPX_ASSERT(destination_locality() == data_.addr_.locality_);
 
+        // make sure this parcel ended up on the right locality
+        std::uint32_t const here = agas::get_locality_id();
+        if (hpx::get_runtime_ptr() && here != naming::invalid_locality_id &&
+            naming::get_locality_id_from_gid(destination_locality()) != here)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "hpx::parcelset::decode_message",
+                "parcel destination does not match locality which received "
+                "the parcel ({}), {}",
+                here, *this);
+        }
+
         std::pair<naming::address_type, naming::component_type> const p =
             determine_lva();
 
@@ -535,7 +632,7 @@ namespace hpx::parcelset::detail {
             // If the object was migrated, just load the action and return.
             action_->load(ar);
             take_post_receive_actions(ar);
-            return true;
+            return loaded::migrated;
         }
 
         // schedule later if this is de-serialized with zero-copy semantics
@@ -546,7 +643,7 @@ namespace hpx::parcelset::detail {
         {
             action_->load(ar);
             take_post_receive_actions(ar);
-            return false;
+            return loaded::kept;
         }
 
         // An action that needs a thread of its own can't be scheduled before
@@ -560,14 +657,15 @@ namespace hpx::parcelset::detail {
             action_->load(ar);
             take_post_receive_actions(ar);
             deferred_schedule = true;
-            return false;
+            return loaded::kept;
         }
 
         // continuation support, this is handled in the transfer action
         action_->load_schedule(ar, HPX_MOVE(data_.dest_), p.first, p.second,
             num_thread, deferred_schedule);
 
-        return false;
+        // a direct action that is deferred isn't scheduled yet
+        return deferred_schedule ? loaded::kept : loaded::scheduled;
     }
 
     bool parcel::schedule_action(std::size_t num_thread)

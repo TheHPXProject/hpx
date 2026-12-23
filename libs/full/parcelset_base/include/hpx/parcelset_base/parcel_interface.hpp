@@ -121,9 +121,6 @@ namespace hpx::parcelset::detail {
 
         virtual bool schedule_action(std::size_t num_thread) = 0;
 
-        virtual bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule) = 0;
-
         virtual void load(serialization::input_archive& ar, unsigned n) = 0;
         virtual void save(
             serialization::output_archive& ar, unsigned n) const = 0;
@@ -221,9 +218,14 @@ namespace hpx::parcelset {
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
 
-        // returns true if parcel was migrated, false if scheduled locally
+        // Loads the next parcel from ar and schedules its action if it can.
+        // The parcel holds what was loaded afterwards only if its action
+        // wasn't scheduled: a parcel that is scheduled isn't allocated.
+        // Returns true if the parcel's target was migrated. action_name, if
+        // given, receives the name of the parcel's action.
         bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule);
+            std::size_t num_thread, bool& deferred_schedule,
+            char const** action_name = nullptr);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
         // generate unique parcel id

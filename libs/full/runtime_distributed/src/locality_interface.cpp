@@ -157,6 +157,7 @@ namespace hpx::parcelset {
         locality_interface_functions()
         {
             detail::create_parcel = &detail::impl::create_parcel;
+            detail::load_schedule_parcel = &detail::parcel::load_schedule_into;
             detail::create_locality = &detail::impl::create_locality;
             detail::locality_was_disconnected =
                 &detail::impl::locality_was_disconnected;

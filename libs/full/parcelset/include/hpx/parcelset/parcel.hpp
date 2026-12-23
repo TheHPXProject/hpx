@@ -61,12 +61,20 @@ namespace hpx::parcelset::detail {
     {
     private:
         parcel(parcel const&) = delete;
-        parcel(parcel&&) = delete;
+
+        // Takes over what rhs holds: load_schedule_into moves a parcel it
+        // loaded on its stack into one of its own, created by
+        // std::allocate_shared with received_parcel_allocator.
+        parcel(parcel&& rhs) noexcept;
 
         parcel& operator=(parcel const&) = delete;
         parcel& operator=(parcel&&) = delete;
 
         friend class hpx::parcelset::parcel;
+
+        // constructs parcels for std::allocate_shared (see parcel.cpp)
+        template <typename T>
+        friend struct received_parcel_allocator;
 
         bool is_valid() const override;
 
@@ -135,9 +143,12 @@ namespace hpx::parcelset::detail {
 
         bool schedule_action(std::size_t num_thread) override;
 
-        // returns true if parcel was migrated, false if scheduled locally
-        bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule) override;
+        // Loads the next parcel from ar into one on the stack and schedules
+        // its action if it can; moves the parcel into p only if its action
+        // wasn't scheduled (see parcelset::parcel::load_schedule).
+        static bool load_schedule_into(parcelset::parcel& p,
+            serialization::input_archive& ar, std::size_t num_thread,
+            bool& deferred_schedule, char const** action_name);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
         // generate unique parcel id
@@ -156,6 +167,16 @@ namespace hpx::parcelset::detail {
 
         std::pair<naming::address_type, naming::component_type> determine_lva()
             const;
+
+        // what load_and_schedule did with the parcel
+        enum class loaded
+        {
+            scheduled,    // its action is scheduled (or has run)
+            kept,         // loaded only, the caller keeps the parcel
+            migrated      // its target was migrated, the caller routes it
+        };
+        loaded load_and_schedule(serialization::input_archive& ar,
+            std::size_t num_thread, bool& deferred_schedule);
 
         detail::parcel_data data_;
         std::unique_ptr<actions::base_action> action_;

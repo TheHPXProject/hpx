@@ -383,16 +383,22 @@ namespace hpx::parcelset {
                     std::size_t const archive_pos = archive.current_pos();
                     std::int64_t const serialize_time =
                         timer.elapsed_nanoseconds();
+                    char const* action_name = nullptr;
+                    char const** const want_action_name = &action_name;
+#else
+                    char const** const want_action_name = nullptr;
 #endif
-                    // de-serialize parcel and add it to incoming parcel queue
+                    // de-serialize parcel and add it to incoming parcel
+                    // queue; p holds the parcel only if its action wasn't
+                    // scheduled
                     parcelset::parcel p;
 
                     // deferred_schedule will be set to false if the action to
                     // be loaded is a non direct action. If we only got one
                     // parcel to decode, deferred_schedule will be preset to
                     // false and the direct action will be called directly
-                    bool const migrated =
-                        p.load_schedule(archive, num_thread, deferred_schedule);
+                    bool const migrated = p.load_schedule(archive, num_thread,
+                        deferred_schedule, want_action_name);
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
                     std::int64_t const add_parcel_time =
@@ -406,22 +412,8 @@ namespace hpx::parcelset {
                     action_data.serialization_time_ =
                         add_parcel_time - serialize_time;
                     action_data.num_parcels_ = 1;
-                    pp.add_received_data(p.get_action_name(), action_data);
+                    pp.add_received_data(action_name, action_data);
 #endif
-                    // make sure this parcel ended up on the right locality
-                    std::uint32_t const here = agas::get_locality_id();
-                    if (hpx::get_runtime_ptr() &&
-                        here != naming::invalid_locality_id &&
-                        (naming::get_locality_id_from_gid(
-                             p.destination_locality()) != here))
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "hpx::parcelset::decode_message",
-                            "parcel destination does not match locality "
-                            "which received the parcel ({}), {}",
-                            here, p);
-                    }
-
                     if (migrated && !deferred_data)
                     {
                         // route parcels to migrated targets, but only if their

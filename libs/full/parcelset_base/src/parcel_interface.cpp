@@ -14,6 +14,7 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <hpx/parcelset_base/detail/locality_interface_functions.hpp>
 #include <hpx/parcelset_base/locality.hpp>
 #include <hpx/parcelset_base/locality_interface.hpp>
 #include <hpx/parcelset_base/parcel_interface.hpp>
@@ -233,10 +234,11 @@ namespace hpx::parcelset {
 
     // returns true if parcel was migrated, false if scheduled locally
     bool parcel::load_schedule(serialization::input_archive& ar,
-        std::size_t num_thread, bool& deferred_schedule)
+        std::size_t num_thread, bool& deferred_schedule,
+        char const** action_name)
     {
-        *this = parcelset::create_parcel();
-        return data_->load_schedule(ar, num_thread, deferred_schedule);
+        return detail::load_schedule_parcel(
+            *this, ar, num_thread, deferred_schedule, action_name);
     }
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
