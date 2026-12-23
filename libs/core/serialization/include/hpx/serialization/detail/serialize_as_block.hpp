@@ -8,8 +8,10 @@
 
 #include <hpx/config.hpp>
 #include <hpx/serialization/basic_archive.hpp>
-#include <hpx/serialization/input_archive.hpp>
-#include <hpx/serialization/output_archive.hpp>
+// both archives through serialize.hpp, as the other serialization headers do:
+// with reflection, input_archive.hpp included first reaches serialize.hpp
+// (through access.hpp) before input_archive is complete
+#include <hpx/serialization/serialize.hpp>
 
 #include <cstddef>
 #include <cstring>
