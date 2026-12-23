@@ -122,6 +122,7 @@ set(serialization_headers
     hpx/serialization/detail/preprocess_zero_copy_chunks.hpp
     hpx/serialization/detail/raw_ptr.hpp
     hpx/serialization/detail/receive_device.hpp
+    hpx/serialization/detail/serialize_as_block.hpp
     hpx/serialization/detail/serialize_collection.hpp
     hpx/serialization/detail/to_size.hpp
     hpx/serialization/detail/refl_serialize_impl.hpp
@@ -286,5 +287,6 @@ add_hpx_module(
     hpx/serialization/detail/preprocess_keep_alive.hpp
     hpx/serialization/detail/preprocess_zero_copy_chunks.hpp
     hpx/serialization/detail/receive_device.hpp
+    hpx/serialization/detail/serialize_as_block.hpp
   CMAKE_SUBDIRS examples tests
 )

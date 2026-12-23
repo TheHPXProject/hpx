@@ -52,10 +52,8 @@ namespace hpx::actions::detail {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
-            ar & parent_id_ & parent_phase_ & parent_locality_ & priority_ &
-                stacksize_;
-            // clang-format on
+            serialization::detail::serialize_as_block(ar, parent_id_,
+                parent_phase_, parent_locality_, priority_, stacksize_);
         }
     };
 }    // namespace hpx::actions::detail

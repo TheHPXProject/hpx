@@ -625,7 +625,8 @@ namespace hpx::naming {
                             serialization::detail::saved_gid_types>())
                     {
                         HPX_ASSERT(ar.enable_type_checking() &&
-                            !ar.endianess_differs());
+                            !ar.endianess_differs() &&
+                            !ar.disable_array_optimization());
                         saved->add(ar.current_pos());
                     }
                 }

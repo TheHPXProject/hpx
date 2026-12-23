@@ -35,8 +35,8 @@ namespace hpx::serialization::detail {
     //
     // The archive must write everything into one buffer: with zero-copy chunks
     // or a filter (compression) the positions don't refer to that buffer. It
-    // must use type checking and the native byte order, as archives do by
-    // default.
+    // must use type checking, the native byte order and array optimization,
+    // as archives do by default.
     HPX_CXX_EXPORT class saved_gid_types
     {
     public:
