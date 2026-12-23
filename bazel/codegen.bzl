@@ -121,6 +121,20 @@ def _hpx_generated_files_impl(ctx):
             define_lines.append("#if !defined({d})\n#define {d}\n#endif".format(d = d))
             config_strings_lines.append('    "{d}",'.format(d = d))
 
+    # Detect std::execution policy support from <version> so libstdc++/MSVC
+    # get both C++17 and C++20 policies while libc++ (which omits them unless
+    # experimental library support is enabled) continues to compile cleanly.
+    define_lines.append("""\
+#include <version>
+#if defined(__cpp_lib_execution)
+#if __cpp_lib_execution >= 201603L && !defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#define HPX_HAVE_CXX17_STD_EXECUTION_POLICES
+#endif
+#if __cpp_lib_execution >= 201902L && !defined(HPX_HAVE_CXX20_STD_EXECUTION_POLICES)
+#define HPX_HAVE_CXX20_STD_EXECUTION_POLICES
+#endif
+#endif""")
+
     header_outs.append(_expand(
         ctx,
         ctx.file.config_defines_tpl,

@@ -236,11 +236,11 @@ def _generate_core_modules_bzl(root: Path) -> str:
             continue
 
         all_non_detail = {
-            str(p.relative_to(inc_base))
+            p.relative_to(inc_base).as_posix()
             for p in inc_base.rglob("*")
             if p.is_file()
             and p.suffix in (".hpp", ".h")
-            and not _is_detail_header(str(p.relative_to(inc_base)))
+            and not _is_detail_header(p.relative_to(inc_base).as_posix())
         }
 
         raw_excl = _extract_add_module_arg(txt, "EXCLUDE_FROM_GLOBAL_HEADER")
@@ -281,7 +281,7 @@ def _generate_core_modules_bzl(root: Path) -> str:
 
     inc_local_dir = core_dir / "include_local/include"
     include_local_generated = sorted(
-        str(p.relative_to(inc_local_dir))[: -len(".in")]
+        p.relative_to(inc_local_dir).as_posix()[: -len(".in")]
         for p in inc_local_dir.rglob("*.in")
         if p.is_file()
     )
@@ -363,11 +363,11 @@ def _generate_full_modules_bzl(root: Path) -> str:
             continue
 
         all_non_detail = {
-            str(p.relative_to(inc_base))
+            p.relative_to(inc_base).as_posix()
             for p in inc_base.rglob("*")
             if p.is_file()
             and p.suffix in (".hpp", ".h")
-            and not _is_detail_header(str(p.relative_to(inc_base)))
+            and not _is_detail_header(p.relative_to(inc_base).as_posix())
         }
 
         raw_excl = _extract_add_module_arg(txt, "EXCLUDE_FROM_GLOBAL_HEADER") + EXTRA_FULL_EXCLUDES.get(m, [])

@@ -73,6 +73,7 @@ def _hwloc_repo_impl(repo_context):
             "--disable-levelzero " +
             "--disable-libudev " +
             "--disable-plugin-dlopen " +
+            "--disable-gl " +
             "CFLAGS='-O2 -fPIC' " +
             "CXXFLAGS='-O2 -fPIC' && " +
             "make -j{jobs} && " +
