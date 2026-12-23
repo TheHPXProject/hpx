@@ -420,12 +420,16 @@ namespace hpx::parcelset {
                     archive.flush();
                     arg_size = archive.bytes_written();
 
-                    // The first pass has counted exactly what the parcels
-                    // wrote, unless a device conduit moved some of their data
-                    // (it writes its descriptors instead, which the first
-                    // pass doesn't know about)
+                    // The first pass has counted at most what the parcels
+                    // wrote: it counts each parcel on its own, while an
+                    // object that more than one parcel of the message refers
+                    // to is written in full only once, the others write a
+                    // back-reference to it (flush has trimmed the room that
+                    // wasn't used). A device conduit that moved some of their
+                    // data writes its descriptors instead, which the first
+                    // pass doesn't know about.
                     HPX_ASSERT(!presize || archive.enable_device_transport() ||
-                        arg_size == expected_size);
+                        arg_size <= expected_size);
 
                     // (with compression the buffer holds less than was
                     // written)
