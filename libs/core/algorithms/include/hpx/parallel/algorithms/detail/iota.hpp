@@ -68,10 +68,15 @@ namespace hpx::parallel::detail {
     constexpr FwdIter sequential_iota_n_helper(
         FwdIter first, std::size_t count, T value)
     {
-        return std::for_each_n(first, count, [&value](auto&& element) {
-            element = std::as_const(value);
-            ++value;
-        });
+        // (the ranges algorithm, as an iterator of a sized range need not
+        // have an iterator_category)
+        return std::ranges::for_each_n(first,
+            static_cast<std::iter_difference_t<FwdIter>>(count),
+            [&value](auto&& element) {
+                element = std::as_const(value);
+                ++value;
+            })
+            .in;
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>

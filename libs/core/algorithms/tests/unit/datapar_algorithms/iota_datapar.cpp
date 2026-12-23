@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <type_traits>
@@ -134,6 +135,11 @@ int hpx_main()
     test_iota<std::int8_t>(std::int64_t(1000));
     test_iota<std::uint8_t>(-3);
     test_iota<std::int16_t>(std::uint32_t(65000));
+
+    // signed elements starting at their largest value: the next values wrap
+    // in the conversion of the wider value, the kernel must not overflow
+    test_iota<int>(std::int64_t((std::numeric_limits<int>::max)()));
+    test_iota<std::int8_t>(std::int64_t(127));
 
     // values narrower than the elements wrap before the conversion: the
     // element-wise loop
