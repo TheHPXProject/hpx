@@ -1733,8 +1733,8 @@ namespace hpx::components::server {
                 {
                     if (respond_to && !reply_sent)
                     {
-                        // Preserve the shutdown failure if the initiator has
-                        // itself disconnected and cannot receive the error.
+                        // The error reply is best effort: the parcelport may
+                        // stop before the posted parcel reaches the initiator.
                         hpx::detail::try_catch_exception_ptr(
                             [&] { hpx::set_lco_error(respond_to, failure); },
                             [](std::exception_ptr const&) {});
