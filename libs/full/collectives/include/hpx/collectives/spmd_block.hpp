@@ -183,15 +183,7 @@ namespace hpx::lcos {
         /// Synchronizes the images in the given vector.
         void sync_images(std::vector<std::size_t> const& input_images) const
         {
-            if (std::find(input_images.begin(), input_images.end(),
-                    image_id_) == input_images.end())
-            {
-                return;
-            }
-
-            std::set<std::size_t> images(
-                input_images.begin(), input_images.end());
-            sync_images(images);
+            sync_images(input_images.begin(), input_images.end());
         }
 
         /// Synchronizes the images in the given iterator range.
@@ -199,6 +191,16 @@ namespace hpx::lcos {
         typename std::enable_if<std::input_iterator<Iterator>>::type
         sync_images(Iterator begin, Iterator end) const
         {
+            if constexpr (std::forward_iterator<Iterator>)
+            {
+                if (std::find_if(begin, end, [this](std::size_t image) {
+                        return image == image_id_;
+                    }) == end)
+                {
+                    return;
+                }
+            }
+
             std::set<std::size_t> images(begin, end);
             sync_images(images);
         }
@@ -209,7 +211,12 @@ namespace hpx::lcos {
             util::all_of<typename std::is_integral<I>::type...>::value>::type
         sync_images(I... i)
         {
-            std::set<std::size_t> images = {(std::size_t) i...};
+            if (!((static_cast<std::size_t>(i) == image_id_) || ...))
+            {
+                return;
+            }
+
+            std::set<std::size_t> images = {static_cast<std::size_t>(i)...};
             sync_images(images);
         }
 
@@ -255,15 +262,8 @@ namespace hpx::lcos {
         hpx::future<void> sync_images(hpx::launch::async_policy const& policy,
             std::vector<std::size_t> const& input_images) const
         {
-            if (std::find(input_images.begin(), input_images.end(),
-                    image_id_) == input_images.end())
-            {
-                return hpx::make_ready_future();
-            }
-
-            std::set<std::size_t> images(
-                input_images.begin(), input_images.end());
-            return sync_images(policy, images);
+            return sync_images(
+                policy, input_images.begin(), input_images.end());
         }
 
         /// Asynchronously synchronizes the images in the given iterator range.
@@ -273,6 +273,16 @@ namespace hpx::lcos {
         sync_images(hpx::launch::async_policy const& policy, Iterator begin,
             Iterator end) const
         {
+            if constexpr (std::forward_iterator<Iterator>)
+            {
+                if (std::find_if(begin, end, [this](std::size_t image) {
+                        return image == image_id_;
+                    }) == end)
+                {
+                    return hpx::make_ready_future();
+                }
+            }
+
             std::set<std::size_t> images(begin, end);
             return sync_images(policy, images);
         }
@@ -284,7 +294,12 @@ namespace hpx::lcos {
             hpx::future<void>>::type
         sync_images(hpx::launch::async_policy const& policy, I... i) const
         {
-            std::set<std::size_t> images = {(std::size_t) i...};
+            if (!((static_cast<std::size_t>(i) == image_id_) || ...))
+            {
+                return hpx::make_ready_future();
+            }
+
+            std::set<std::size_t> images = {static_cast<std::size_t>(i)...};
             return sync_images(policy, images);
         }
 

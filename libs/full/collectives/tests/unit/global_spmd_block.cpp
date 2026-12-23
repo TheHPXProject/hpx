@@ -14,6 +14,9 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <iterator>
+#include <sstream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -60,7 +63,12 @@ void bulk_test_function(hpx::lcos::spmd_block block, std::size_t arg)
     {
         ++c[2];
     }
-    block.sync_images(o + 2, o + 3);
+    auto variadic = block.sync_images(hpx::launch::async, o + 2, o + 3, o + 2);
+    if (image_id != o + 2 && image_id != o + 3)
+    {
+        HPX_TEST(variadic.is_ready());
+    }
+    variadic.get();
     if ((image_id == o + 2) || (image_id == o + 3))
     {
         HPX_TEST_EQ(c[2], (std::size_t) 2);
@@ -89,16 +97,36 @@ void bulk_test_function(hpx::lcos::spmd_block block, std::size_t arg)
         HPX_TEST_EQ(c[3], (std::size_t) 6);
     }
 
-    for (int i = 0; i != 2; ++i)
-    {
-        auto sync = block.sync_images(hpx::launch::async, vec_images);
+    auto check_async_subset = [image_id, o](hpx::future<void> sync) {
         if (image_id < o + 4)
         {
             HPX_TEST(sync.is_ready());
         }
         sync.get();
+    };
+    for (int i = 0; i != 2; ++i)
+    {
+        check_async_subset(block.sync_images(hpx::launch::async, vec_images));
         block.sync_images(vec_images);
     }
+    check_async_subset(block.sync_images(
+        hpx::launch::async, vec_images.begin(), vec_images.end()));
+
+    // Stream iterators share a cursor and cannot be scanned twice.
+    using image_iterator = std::istream_iterator<std::size_t>;
+    std::string const input = std::to_string(o + 6) + " " +
+        std::to_string(o + 4) + " " + std::to_string(o + 5) + " " +
+        std::to_string(o + 4);
+    std::istringstream sync_input(input);
+    block.sync_images(image_iterator(sync_input), image_iterator());
+    std::istringstream async_input(input);
+    check_async_subset(block.sync_images(
+        hpx::launch::async, image_iterator(async_input), image_iterator()));
+
+    block.sync_images();
+    auto empty_variadic = block.sync_images(hpx::launch::async);
+    HPX_TEST(empty_variadic.is_ready());
+    empty_variadic.get();
 
     std::vector<std::size_t> const empty;
     block.sync_images(empty);
