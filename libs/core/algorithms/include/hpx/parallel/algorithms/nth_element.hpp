@@ -269,6 +269,57 @@ namespace hpx::parallel {
                 return end;
             }
 
+            // The partitioning of the policy path: partitions [first, last)
+            // around the pivot (with a parallel partition) until the nth
+            // element is in place. Returns the end of the range.
+            template <typename ExPolicy, typename RandomIt, typename Sent,
+                typename Comp>
+            static RandomIt partition_around_nth(ExPolicy const& policy,
+                RandomIt first, RandomIt const nth, Sent last, Comp& comp)
+            {
+                RandomIt last_iter = detail::advance_to_sentinel(first, last);
+                RandomIt const return_last = last_iter;
+
+                // a range of one element is already in place, and pivot9
+                // needs at least two
+                while (last_iter - first > 1)
+                {
+                    detail::pivot9(first, last_iter, comp);
+
+                    RandomIt partition_iter =
+                        hpx::parallel::detail::partition<RandomIt>().call(
+                            policy, first + 1, last_iter,
+                            [val = *first, &comp](auto const& elem) {
+                                return HPX_INVOKE(comp, elem, val);
+                            },
+                            hpx::identity_v);
+
+                    --partition_iter;
+
+                    // swap first element and partitionIter (ending element of
+                    // first group)
+                    std::ranges::iter_swap(first, partition_iter);
+
+                    // if nth element < partitioned index, it lies in
+                    // [first, partitionIter)
+                    if (partition_iter < nth)
+                    {
+                        first = partition_iter + 1;
+                    }
+                    // else it lies in [partitionIter + 1, last)
+                    else if (partition_iter > nth)
+                    {
+                        last_iter = partition_iter;
+                    }
+                    else
+                    {
+                        // partitionIter == nth
+                        break;
+                    }
+                }
+                return return_last;
+            }
+
             template <typename ExPolicy, typename RandomIt, typename Sent,
                 typename Pred, typename Proj>
             static decltype(auto) parallel(ExPolicy&& policy, RandomIt first,
@@ -357,66 +408,74 @@ namespace hpx::parallel {
                             RandomIt>::get(HPX_MOVE(nth));
                     }
 
-                    RandomIt partition_iter, return_last;
-
-                    try
+                    if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
                     {
-                        RandomIt last_iter =
-                            detail::advance_to_sentinel(first, last);
-                        return_last = last_iter;
-
-                        auto comp = wrapped_comp_type(
-                            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-                        // a range of one element is already in place, and
-                        // pivot9 needs at least two
-                        while (last_iter - first > 1)
+                        // run the partitioning on the policy's executor, so
+                        // that the caller gets the future right away
+                        return util::detail::algorithm_result<ExPolicy,
+                            RandomIt>::
+                            get(execution::async_execute(policy.executor(),
+                                [policy = policy(hpx::execution::non_task),
+                                    first, nth, last,
+                                    comp = wrapped_comp_type(
+                                        HPX_FORWARD(Pred, pred),
+                                        HPX_FORWARD(Proj,
+                                            proj))]() mutable -> RandomIt {
+                                    using non_task_policy =
+                                        std::decay_t<decltype(policy)>;
+                                    try
+                                    {
+                                        return partition_around_nth(
+                                            policy, first, nth, last, comp);
+                                    }
+                                    catch (...)
+                                    {
+                                        // rethrows into the future (or
+                                        // terminates for unsequenced policies)
+                                        using result_type =
+                                            decltype(detail::handle_exception<
+                                                non_task_policy,
+                                                RandomIt>::call(std::
+                                                    current_exception()));
+                                        if constexpr (std::is_same_v<
+                                                          result_type,
+                                                          RandomIt>)
+                                        {
+                                            return detail::handle_exception<
+                                                non_task_policy, RandomIt>::
+                                                call(std::current_exception());
+                                        }
+                                        else
+                                        {
+                                            return detail::handle_exception<
+                                                non_task_policy, RandomIt>::
+                                                call(std::current_exception())
+                                                    .get();
+                                        }
+                                    }
+                                }));
+                    }
+                    else
+                    {
+                        try
                         {
-                            detail::pivot9(first, last_iter, comp);
-
-                            partition_iter =
-                                hpx::parallel::detail::partition<RandomIt>()
-                                    .call(
-                                        policy(hpx::execution::non_task),
-                                        first + 1, last_iter,
-                                        [val = *first, &comp](
-                                            auto const& elem) {
-                                            return HPX_INVOKE(comp, elem, val);
-                                        },
-                                        hpx::identity_v);
-
-                            --partition_iter;
-
-                            // swap first element and partitionIter
-                            // (ending element of first group)
-                            std::ranges::iter_swap(first, partition_iter);
-
-                            // if nth element < partitioned index,
-                            // it lies in [first, partitionIter)
-                            if (partition_iter < nth)
-                            {
-                                first = partition_iter + 1;
-                            }
-                            // else it lies in [partitionIter + 1, last)
-                            else if (partition_iter > nth)
-                            {
-                                last_iter = partition_iter;
-                            }
-                            else
-                            {
-                                // partitionIter == nth
-                                break;
-                            }
+                            auto comp =
+                                wrapped_comp_type(HPX_FORWARD(Pred, pred),
+                                    HPX_FORWARD(Proj, proj));
+                            return util::detail::
+                                algorithm_result<ExPolicy, RandomIt>::get(
+                                    partition_around_nth(
+                                        policy(hpx::execution::non_task), first,
+                                        nth, last, comp));
+                        }
+                        catch (...)
+                        {
+                            return util::detail::algorithm_result<ExPolicy,
+                                RandomIt>::get(detail::
+                                    handle_exception<ExPolicy, RandomIt>::call(
+                                        std::current_exception()));
                         }
                     }
-                    catch (...)
-                    {
-                        return util::detail::algorithm_result<ExPolicy,
-                            RandomIt>::get(detail::handle_exception<ExPolicy,
-                            RandomIt>::call(std::current_exception()));
-                    }
-
-                    return util::detail::algorithm_result<ExPolicy,
-                        RandomIt>::get(HPX_MOVE(return_last));
                 }
             }
         };

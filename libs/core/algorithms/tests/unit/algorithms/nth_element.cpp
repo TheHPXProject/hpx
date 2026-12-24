@@ -9,9 +9,11 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
@@ -458,6 +460,54 @@ void nth_element_small_range_test()
         });
 }
 
+////////////////////////////////////////////////////////////////////////////
+// With par(task), the partitioning runs on the policy's executor: the future
+// is returned before it is done. The comparator waits until the future was
+// returned, so a partitioning that ran on the calling thread would wait for
+// the deadline and fail the test instead of hanging.
+template <typename Call>
+void test_nth_element_task_returns_early(Call call)
+{
+    std::vector<std::size_t> c(TEST_SIZE);
+    std::iota(std::begin(c), std::end(c), std::size_t(0));
+    std::shuffle(std::begin(c), std::end(c), gen);
+
+    std::atomic<bool> returned(false);
+    std::atomic<bool> timed_out(false);
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    auto comp = [&](std::size_t a, std::size_t b) {
+        while (!returned.load(std::memory_order_acquire))
+        {
+            if (std::chrono::steady_clock::now() > deadline)
+            {
+                timed_out = true;
+                break;
+            }
+            hpx::this_thread::yield();
+        }
+        return a < b;
+    };
+
+    std::size_t const nth = TEST_SIZE / 3;
+    auto f = call(std::begin(c),
+        std::begin(c) + static_cast<std::ptrdiff_t>(nth), std::end(c), comp);
+    returned.store(true, std::memory_order_release);
+    f.get();
+
+    HPX_TEST(!timed_out.load());
+    HPX_TEST_EQ(c[nth], nth);
+}
+
+void nth_element_task_returns_early_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_task_returns_early(
+        [](auto first, auto nth, auto last, auto comp) {
+            return hpx::nth_element(par(task), first, nth, last, comp);
+        });
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -469,6 +519,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     nth_element_test();
     nth_element_small_range_test();
+    nth_element_task_returns_early_test();
     nth_element_exception_test();
     nth_element_bad_alloc_test();
     return hpx::local::finalize();

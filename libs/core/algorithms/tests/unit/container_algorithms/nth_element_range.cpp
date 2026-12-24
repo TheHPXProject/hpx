@@ -11,11 +11,15 @@
 #include <hpx/init.hpp>
 #include <hpx/iterator_support/tests/iter_sent.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <numeric>
 #include <random>
 #include <string>
 #include <unordered_set>
@@ -298,6 +302,57 @@ void nth_element_test()
 }
 
 ////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////
+// With par(task), the partitioning runs on the policy's executor: the future
+// is returned before it is done, and it holds the end of the range. The
+// comparator waits until the future was returned, so a partitioning that ran
+// on the calling thread would wait for the deadline and fail the test.
+template <typename Call>
+void test_nth_element_task_returns_early(Call call)
+{
+    std::vector<std::size_t> c(10007);
+    std::iota(std::begin(c), std::end(c), std::size_t(0));
+    std::shuffle(std::begin(c), std::end(c), gen);
+
+    std::atomic<bool> returned(false);
+    std::atomic<bool> timed_out(false);
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    auto comp = [&](std::size_t a, std::size_t b) {
+        while (!returned.load(std::memory_order_acquire))
+        {
+            if (std::chrono::steady_clock::now() > deadline)
+            {
+                timed_out = true;
+                break;
+            }
+            hpx::this_thread::yield();
+        }
+        return a < b;
+    };
+
+    std::size_t const nth = c.size() / 3;
+    auto f = call(c, std::begin(c) + static_cast<std::ptrdiff_t>(nth), comp);
+    returned.store(true, std::memory_order_release);
+    auto const result = f.get();
+
+    HPX_TEST(!timed_out.load());
+    HPX_TEST(result == std::end(c));
+    HPX_TEST_EQ(c[nth], nth);
+}
+
+void nth_element_task_returns_early_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_task_returns_early([](auto& c, auto nth, auto comp) {
+        return hpx::ranges::nth_element(
+            par(task), std::begin(c), nth, std::end(c), comp);
+    });
+    test_nth_element_task_returns_early([](auto& c, auto nth, auto comp) {
+        return hpx::ranges::nth_element(par(task), c, nth, comp);
+    });
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -309,6 +364,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     gen.seed(seed);
 
     nth_element_test();
+    nth_element_task_returns_early_test();
     return hpx::local::finalize();
 }
 
