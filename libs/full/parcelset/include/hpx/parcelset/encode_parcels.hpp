@@ -198,7 +198,6 @@ namespace hpx::parcelset {
             action_data.serialization_time_ =
                 timer.elapsed_nanoseconds() - serialize_time;
             action_data.num_parcels_ = 1;
-            pp.add_sent_data(p.get_action_name(), action_data);
 #endif
             archive.flush();
 
@@ -221,6 +220,13 @@ namespace hpx::parcelset {
             p.size() = size;
             p.num_chunks() = buffer.chunks_.size();
             encode_finalize(buffer, archive.bytes_written());
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS) &&                                   \
+    defined(HPX_HAVE_PARCELPORT_ACTION_COUNTERS)
+            // only now that nothing can throw anymore: the usual path counts
+            // a parcel whose single pass failed
+            pp.add_sent_data(p.get_action_name(), action_data);
+#endif
             return true;
         }
     }    // namespace detail
