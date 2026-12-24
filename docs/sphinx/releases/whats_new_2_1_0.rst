@@ -41,8 +41,11 @@ see ``traits::component_supports_checkpoint``). Other references, including
 those to localities other than the console, are listed in the checkpoint;
 ``bind_restored`` needs a translation for each of them.
 ``component_storage::bind_restored`` gives the restored components new ids and
-makes them refer to each other as before. A storage can be migrated itself,
-with the components stored in it.
+makes them refer to each other as before.
+``hpx::components::migrate_from_storage`` without a template argument re-creates
+a stored component without knowing its type: each type that can be saved
+registers a loader next to its saver (see ``hpx::components::loader``). A
+storage can be migrated itself, with the components stored in it.
 
 ``hpx::util::save_checkpoint`` saves the component of a client from any
 locality: its state is taken on the locality where it lives (``get_ptr`` works
@@ -261,6 +264,14 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
+  ``std::any_cast`` does, instead of a reference into the ``any``, which
+  dangled once a temporary ``any`` was destroyed. Use
+  ``hpx::any_cast<T const&>`` to get a reference to the stored value. A new
+  overload for an rvalue ``any`` moves the value out instead of copying it.
+  Binding the result to a non-``const`` reference or casting to a move-only
+  ``T`` from a ``const`` ``any`` no longer compiles, and
+  ``auto const& x = hpx::any_cast<T>(a)`` now refers to a copy.
 
 Process launch
 ==============

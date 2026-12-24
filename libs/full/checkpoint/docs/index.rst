@@ -243,8 +243,11 @@ run::
     auto ids = restored.bind_restored(translations).get();
 
 The components can then be created again with
-``hpx::components::migrate_from_storage``. A checkpoint can be restored by
-another run of the application as well.
+``hpx::components::migrate_from_storage``. Without a template argument, it
+re-creates a component with the type the storage has recorded for it, so the
+code restoring a checkpoint doesn't need to know the types of the components in
+it; the module of the type has to be loaded on the target locality. A
+checkpoint can be restored by another run of the application as well.
 
 The example below saves a storage on another locality to a file there:
 

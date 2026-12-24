@@ -373,6 +373,38 @@ namespace hpx::detail {
             }
         }
 
+        template <direction D, typename... Args>
+        auto emplace_back_realloc(
+            std::size_t s, std::size_t new_capacity, Args&&... args) -> T&
+        {
+            auto* new_storage = detail::storage<T>::alloc(new_capacity);
+            T* elem = nullptr;
+            try
+            {
+                elem =
+                    hpx::construct_at(static_cast<T*>(new_storage->data() + s),
+                        HPX_FORWARD(Args, args)...);
+            }
+            catch (...)
+            {
+                detail::storage<T>::dealloc(new_storage);
+                throw;
+            }
+
+            if (s != 0)
+            {
+                uninitialized_move_and_destroy(
+                    data<D>(), new_storage->data(), s);
+            }
+            if constexpr (D == direction::indirect)
+            {
+                detail::storage<T>::dealloc(indirect());
+            }
+            new_storage->size(s + 1);
+            set_indirect(new_storage);
+            return *elem;
+        }
+
         [[nodiscard]] static constexpr auto calculate_new_capacity(
             std::size_t size_to_fit, std::size_t starting_capacity) noexcept
             -> std::size_t
@@ -906,32 +938,38 @@ namespace hpx::detail {
         template <typename... Args>
         auto emplace_back(Args&&... args) -> T&
         {
-            std::size_t s;    // NOLINT(cppcoreguidelines-init-variables)
             if (is_direct())
             {
-                s = direct_size();
-                if (s < N)
+                auto const s = direct_size();
+                if constexpr (N > 0)
                 {
-                    set_direct_and_size(s + 1);
-                    return *hpx::construct_at(
-                        static_cast<T*>(direct_data() + s),
-                        HPX_FORWARD(Args, args)...);
+                    if (s < N)
+                    {
+                        auto* elem = hpx::construct_at(
+                            static_cast<T*>(direct_data() + s),
+                            HPX_FORWARD(Args, args)...);
+                        set_direct_and_size(s + 1);
+                        return *elem;
+                    }
                 }
-                realloc(calculate_new_capacity(N + 1, N));
-            }
-            else
-            {
-                s = size<direction::indirect>();
-                if (s == capacity<direction::indirect>())
-                {
-                    realloc(calculate_new_capacity(s + 1, s));
-                }
+
+                return emplace_back_realloc<direction::direct>(s,
+                    calculate_new_capacity(N + 1, N),
+                    HPX_FORWARD(Args, args)...);
             }
 
-            set_size<direction::indirect>(s + 1);
-            return *hpx::construct_at(
-                static_cast<T*>(data<direction::indirect>() + s),
-                HPX_FORWARD(Args, args)...);
+            auto const s = size<direction::indirect>();
+            if (s < capacity<direction::indirect>())
+            {
+                auto* elem = hpx::construct_at(
+                    static_cast<T*>(data<direction::indirect>() + s),
+                    HPX_FORWARD(Args, args)...);
+                set_size<direction::indirect>(s + 1);
+                return *elem;
+            }
+
+            return emplace_back_realloc<direction::indirect>(s,
+                calculate_new_capacity(s + 1, s), HPX_FORWARD(Args, args)...);
         }
 
         void push_back(T const& value)

@@ -26,7 +26,9 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -452,6 +454,26 @@ namespace hpx { namespace parallel { namespace detail {
         {
             using kernel_policy = datapar_kernel_policy_t<ExPolicy>;
             using value_type = std::iter_value_t<InIter>;
+
+            if (first == last)
+            {
+                return {first, dest};
+            }
+
+            // A store can change the object denoted by new_value. In that
+            // case the scalar loop must read it at each matching element.
+            auto const* replacement = std::addressof(new_value);
+            auto const* out_begin = std::to_address(dest);
+            auto const* out_end = std::to_address(
+                dest + hpx::parallel::detail::distance(first, last));
+            std::less<void const volatile*> const less;
+            if (less(replacement, out_end) && less(out_begin, replacement + 1))
+            {
+                return sequential_replace_copy_if_t<ExPolicy>::invoke_default(
+                    first, last, dest, HPX_FORWARD(F, f), new_value,
+                    HPX_FORWARD(Proj, proj));
+            }
+
             if constexpr (!std::is_void_v<
                               typename datapar_replace_old_value_type<
                                   std::decay_t<F>>::type>)

@@ -14,9 +14,41 @@
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#include <type_traits>
 #include <utility>
 
 namespace hpx::parallel::detail {
+
+    // The function the chunks of lexicographical_compare call for each pair
+    // of elements: cancels the token at the first pair where either element
+    // compares less than the other. A function object with a force-inlined
+    // call operator rather than a lambda, so that it is inlined into the
+    // chunk's loop however large the function that loop ends up in has
+    // grown (GCC 13 called a lambda here once per element).
+    HPX_CXX_CORE_EXPORT template <typename Reference, typename Token,
+        typename Pred, typename Proj1, typename Proj2>
+    struct lexicographical_compare_element
+    {
+        Pred& pred_;
+        Token& tok_;
+        Proj1& proj1_;
+        Proj2& proj2_;
+
+        HPX_HOST_DEVICE HPX_FORCEINLINE void operator()(
+            Reference t, std::size_t i) const
+        {
+            // Note: replacing hpx::invoke() with HPX_INVOKE() below
+            // may make gcc/cuda generate errors
+            using hpx::get;
+            if (hpx::invoke(pred_, hpx::invoke(proj1_, get<0>(t)),
+                    hpx::invoke(proj2_, get<1>(t))) ||
+                hpx::invoke(pred_, hpx::invoke(proj2_, get<1>(t)),
+                    hpx::invoke(proj1_, get<0>(t))))
+            {
+                tok_.cancel(i);
+            }
+        }
+    };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_lexicographical_compare_t final
@@ -52,22 +84,11 @@ namespace hpx::parallel::detail {
             ZipIterator it, std::size_t part_count, Token& tok, Pred&& pred,
             Proj1&& proj1, Proj2&& proj2)
         {
-            using reference = typename ZipIterator::reference;
-
-            // Note: replacing hpx::invoke() with HPX_INVOKE() below
-            // may make gcc/cuda generate errors
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
-                [&pred, &tok, &proj1, &proj2](
-                    reference t, std::size_t i) -> void {
-                    using hpx::get;
-                    if (hpx::invoke(pred, hpx::invoke(proj1, get<0>(t)),
-                            hpx::invoke(proj2, get<1>(t))) ||
-                        hpx::invoke(pred, hpx::invoke(proj2, get<1>(t)),
-                            hpx::invoke(proj1, get<0>(t))))
-                    {
-                        tok.cancel(i);
-                    }
-                });
+                lexicographical_compare_element<typename ZipIterator::reference,
+                    Token, std::remove_reference_t<Pred>,
+                    std::remove_reference_t<Proj1>,
+                    std::remove_reference_t<Proj2>>{pred, tok, proj1, proj2});
         }
     };
 

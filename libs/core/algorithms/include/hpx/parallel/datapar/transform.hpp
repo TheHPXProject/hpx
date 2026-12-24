@@ -38,9 +38,12 @@ namespace hpx::parallel::detail {
     // the output's type, for elements and for packs (see
     // datapar_conversion_applies). Each lane gets what the call with its
     // elements gives, so floating point qualifies as well. x * x on
-    // std::uint8_t (an int for elements) keeps the scalar loop, as do the
-    // operations the backend has no fast instruction for. The unsequenced
-    // policies have loops of their own (see unseq/transform_loop.hpp).
+    // std::uint8_t (an int for elements) runs in the kernel too where the
+    // output is std::uint8_t, as the store wraps it as the lanes do (see
+    // datapar_wrapping_conversion_applies), and keeps the scalar loop for a
+    // wider output, as do the operations the backend has no fast instruction
+    // for. The unsequenced policies have loops of their own (see
+    // unseq/transform_loop.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
         typename OutIter, typename Iter, typename... Iters>
     constexpr bool datapar_transform_applies() noexcept
@@ -68,7 +71,9 @@ namespace hpx::parallel::detail {
                         traits::policy_datapar_backend_t<ExPolicy>>())
                 {
                     return datapar_conversion_applies<ExPolicy, function, T,
-                        pack, Iter, Iters...>();
+                               pack, Iter, Iters...>() ||
+                        datapar_wrapping_conversion_applies<ExPolicy, function,
+                            T, pack, Iter, Iters...>();
                 }
             }
         }

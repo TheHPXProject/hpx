@@ -948,10 +948,8 @@ namespace hpx::execution::experimental::detail {
         // nothing is allocated
         HPX_ASSERT(start < num_threads_ && count <= num_threads_);
 
-        // Claims the words one after the other: a slot that another claim
-        // holds only until it gives its words back (it failed on a later
-        // word) looks taken for a moment, so a failed claim is tried again a
-        // few times before the slots count as used by a running region.
+        // On multiword pools, another claim must not observe provisional
+        // reservations. A release can only make more slots available.
         auto const claim_words = [&]() noexcept {
             for (std::size_t w = 0; w != num_masks_; ++w)
             {
@@ -986,16 +984,13 @@ namespace hpx::execution::experimental::detail {
             return true;
         };
 
-        for (std::size_t attempt = 0; !claim_words(); ++attempt)
         {
-            if (attempt == claim_attempts || num_masks_ == 1)
+            std::unique_lock lock(slot_claim_mtx_, std::defer_lock);
+            if (num_masks_ > 1)
+                lock.lock();
+            if (!claim_words())
             {
-                // a single word is claimed at once: nothing to wait for
                 return false;
-            }
-            for (std::size_t k = 0; k != (std::size_t(16) << attempt); ++k)
-            {
-                HPX_SMT_PAUSE;
             }
         }
 
@@ -1052,6 +1047,10 @@ namespace hpx::execution::experimental::detail {
             claimed += static_cast<std::size_t>(std::popcount(taken));
         };
 
+        std::unique_lock lock(slot_claim_mtx_, std::defer_lock);
+        if (num_masks_ > 1)
+            lock.lock();
+
         // the slot of the calling thread first
         std::size_t caller_word = static_cast<std::size_t>(-1);
         std::uint64_t caller_bit = 0;
@@ -1094,6 +1093,9 @@ namespace hpx::execution::experimental::detail {
             }
             return false;
         }
+
+        if (lock.owns_lock())
+            lock.unlock();
 
         // the slots in the same order, the calling thread's in its place:
         // the shares of a dynamic region take the items of the next shares
@@ -1862,9 +1864,16 @@ namespace hpx::execution::experimental::detail {
         }
 
         std::size_t const n = region_shares(num_threads_, size, count);
-        if (free_slot_count() < n)
         {
-            return false;
+            // Check capacity before allocating, without observing provisional
+            // reservations from another multiword claim.
+            std::unique_lock lock(slot_claim_mtx_, std::defer_lock);
+            if (num_masks_ > 1)
+                lock.lock();
+            if (free_slot_count() < n)
+            {
+                return false;
+            }
         }
 
         region r(body);

@@ -1325,12 +1325,20 @@ namespace hpx::execution::experimental::detail {
 
             void start() & noexcept
             {
-                auto stop_token =
-                    stdexec::get_stop_token(stdexec::get_env(receiver));
-                if (stop_token.stop_requested())
+                // Only stop when the predecessor advertises stopped
+                // completion. Otherwise the surrounding sender's operation
+                // state may not have storage for that completion.
+                if constexpr (stdexec::sends_stopped<Sender,
+                                  hpx::execution::experimental::env_of_t<
+                                      std::decay_t<Receiver>>>)
                 {
-                    stdexec::set_stopped(HPX_MOVE(receiver));
-                    return;
+                    auto stop_token =
+                        stdexec::get_stop_token(stdexec::get_env(receiver));
+                    if (stop_token.stop_requested())
+                    {
+                        stdexec::set_stopped(HPX_MOVE(receiver));
+                        return;
+                    }
                 }
                 hpx::execution::experimental::start(op_state);
             }
