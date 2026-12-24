@@ -28,6 +28,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -261,6 +262,56 @@ namespace hpx::serialization {
         [[nodiscard]] constexpr std::size_t bytes_read() const noexcept
         {
             return current_pos();
+        }
+
+        // The number of bytes the archive can still hold for data that is not
+        // sent as a zero-copy chunk.
+        [[nodiscard]] std::size_t bytes_left() const noexcept
+        {
+            return buffer_->bytes_left();
+        }
+
+        // Both functions throw if the message can't hold the given number of
+        // elements. To be called before allocating memory for them: the number
+        // comes from the message, it may be wrong.
+
+        // for elements that are loaded one by one
+        void check_bytes_left(
+            std::size_t const count, std::size_t const element_size) const
+        {
+            if (count > bytes_left() / element_size)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "input_archive::check_bytes_left",
+                    "archive data binary stream is too short for {} elements",
+                    count);
+            }
+        }
+
+        // for an array that is loaded by load_binary_chunk right after this
+        void check_array_size(
+            std::size_t const count, std::size_t const element_size)
+        {
+            if (count <= bytes_left() / element_size)
+            {
+                return;
+            }
+
+            // the data may be sent separately from the archive
+            if (!disable_data_chunking() &&
+                count <=
+                    (std::numeric_limits<std::size_t>::max)() / element_size &&
+                buffer_->next_is_chunk(count * element_size))
+            {
+                return;
+            }
+            if (try_get_extra_data<detail::device_transport>() != nullptr &&
+                next_chunk_from_transport())
+            {
+                return;
+            }
+
+            check_bytes_left(count, element_size);
         }
 
         // Whether the data comes through a filter (e.g. decompression): the

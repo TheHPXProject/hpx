@@ -8,6 +8,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/serialization/basic_archive.hpp>
 #include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
@@ -32,6 +33,16 @@ namespace hpx::serialization {
         ar >> size;    //-V128
 
         std::size_t const count = detail::to_size(size);
+
+        // the characters are never sent as a zero-copy chunk
+        if (count > bytes_left(ar) / sizeof(Char))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                "hpx::serialization::serialize",
+                "archive data binary stream is too short for a string of {} "
+                "characters",
+                count);
+        }
 
         s.clear();
         if (s.size() < count)

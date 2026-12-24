@@ -11,9 +11,12 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/serialization/array.hpp>
+#include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/serialize_buffer_fwd.hpp>
+#include <hpx/serialization/traits/is_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
@@ -397,6 +400,19 @@ namespace hpx::serialization {
         void load(Archive& ar, unsigned int const)
         {
             ar >> size_ >> alloc_;    // -V128
+
+            constexpr bool is_bitwise = std::is_default_constructible_v<T> &&
+                (hpx::traits::is_bitwise_serializable_v<T> ||
+                    !hpx::traits::is_not_bitwise_serializable_v<T>);
+            if (is_bitwise && !ar.disable_array_optimization() &&
+                !ar.endianess_differs())
+            {
+                ar.check_array_size(size_, sizeof(T));
+            }
+            else if constexpr (detail::needs_full_size_v<T>)
+            {
+                ar.check_bytes_left(size_, sizeof(T));
+            }
 
             data_ = buffer_type(
                 detail::array_allocator<allocator_type>()(alloc_, size_),

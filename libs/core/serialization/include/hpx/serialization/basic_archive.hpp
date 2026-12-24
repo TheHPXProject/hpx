@@ -480,6 +480,12 @@ namespace hpx::serialization {
     {
         return ar.current_pos();
     }
+
+    HPX_CXX_CORE_EXPORT template <typename Archive>
+    std::size_t bytes_left(Archive const& ar) noexcept
+    {
+        return ar.bytes_left();
+    }
 }    // namespace hpx::serialization
 
 #include <hpx/config/warnings_suffix.hpp>

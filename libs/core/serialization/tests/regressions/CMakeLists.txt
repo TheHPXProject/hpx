@@ -10,6 +10,7 @@ set(tests
     not_bitwise_shared_ptr_serialization
     serialization_exception_ptr
     serialization_unsigned_buffer
+    wrong_container_length
     address_leak_vulnerability
     memory_read_vulnerability
     vtable_hijack_vulnerability
