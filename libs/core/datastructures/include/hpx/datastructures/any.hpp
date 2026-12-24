@@ -1527,14 +1527,32 @@ namespace hpx {
     /// \returns static_cast<T>(*std::any_cast<U>(&operand))
     HPX_CXX_CORE_EXPORT template <typename T, typename IArch, typename OArch,
         typename Char, typename Copyable>
-    T const& any_cast(
-        util::basic_any<IArch, OArch, Char, Copyable> const& operand)
+    T any_cast(util::basic_any<IArch, OArch, Char, Copyable> const& operand)
     {
-        using nonref = std::remove_reference_t<T>;
+        using nonref = std::remove_cv_t<std::remove_reference_t<T>>;
 
-        return hpx::any_cast<nonref const&>(
-            const_cast<util::basic_any<IArch, OArch, Char, Copyable>&>(
-                operand));
+        nonref const* result = hpx::any_cast<nonref>(&operand);
+        if (!result)
+            throw hpx::bad_any_cast(operand.type(), typeid(T));
+        return static_cast<T>(*result);
+    }
+
+    /// \brief \copybrief hpx::any_cast(util::basic_any<IArch,OArch,Char,Copyable>* operand)
+    /// Let \a U be \a std::remove_cv_t<std::remove_reference_t<T>>
+    /// The program is ill-formed if \a std::is_constructible_v<T, U> is false.
+    ///
+    /// \param operand target any object
+    /// \returns static_cast<T>(std::move(*std::any_cast<U>(&operand)))
+    HPX_CXX_CORE_EXPORT template <typename T, typename IArch, typename OArch,
+        typename Char, typename Copyable>
+    T any_cast(util::basic_any<IArch, OArch, Char, Copyable>&& operand)
+    {
+        using nonref = std::remove_cv_t<std::remove_reference_t<T>>;
+
+        nonref* result = hpx::any_cast<nonref>(&operand);
+        if (!result)
+            throw hpx::bad_any_cast(operand.type(), typeid(T));
+        return static_cast<T>(HPX_MOVE(*result));
     }
 }    // namespace hpx
 
