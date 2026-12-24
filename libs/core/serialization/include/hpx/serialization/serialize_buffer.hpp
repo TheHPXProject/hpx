@@ -415,9 +415,11 @@ namespace hpx::serialization {
 
 namespace hpx::traits {
 
+    // save() writes the allocator too, even for an empty buffer
     template <typename T, typename Allocator>
     struct needs_preprocessing<serialization::serialize_buffer<T, Allocator>>
-      : std::bool_constant<detail::elements_need_preprocessing_v<T>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T> ||
+            needs_preprocessing_v<Allocator>>
     {
     };
 }    // namespace hpx::traits

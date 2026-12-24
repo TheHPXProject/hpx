@@ -32,8 +32,8 @@ namespace hpx::serialization {
     void serialize_struct(Archive& archive, T& t, unsigned int const version,
         hpx::traits::detail::size<N> arity)
     {
-        auto&& data = detail::struct_members(t, arity);
-        serialize(archive, data, version);
+        detail::struct_members(
+            t, arity, [&](auto&& data) { serialize(archive, data, version); });
     }
 
     HPX_CXX_CORE_EXPORT template <typename Archive, typename T>

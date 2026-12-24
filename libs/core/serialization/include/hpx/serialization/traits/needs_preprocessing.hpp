@@ -9,7 +9,6 @@
 #include <hpx/config.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/traits/brace_initializable_traits.hpp>
-#include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 
 #if !defined(HPX_HAVE_CXX26_REFLECTION)
 #include <hpx/serialization/detail/struct_members.hpp>
@@ -61,6 +60,14 @@ namespace hpx::traits {
         template <typename Tuple>
         struct members_need_preprocessing;
 
+        // the type of the tuple struct_members passes on (only declared:
+        // used in unevaluated operands)
+        struct members_tuple
+        {
+            template <typename Tuple>
+            std::decay_t<Tuple> operator()(Tuple&&) const;
+        };
+
         template <typename... Ts>
         struct members_need_preprocessing<std::tuple<Ts...>>
           : std::bool_constant<any_needs_preprocessing_v<Ts...>>
@@ -110,7 +117,8 @@ namespace hpx::traits {
 #if !defined(HPX_HAVE_CXX26_REFLECTION)
                 return members_need_preprocessing<
                     decltype(serialization::detail::struct_members(
-                        std::declval<T&>(), arity<T>()))>::value;
+                        std::declval<T&>(), arity<T>(),
+                        members_tuple{}))>::value;
 #else
                 return reflected_members_need_preprocessing<T>();
 #endif
@@ -126,12 +134,19 @@ namespace hpx::traits {
 
         // Whether the elements of a container that may hold an incomplete
         // type (std::vector, std::list, std::map, ...) leave the container
-        // without the preprocessing pass: only elements that are bitwise
-        // serializable or strings. Looking at other element types could
-        // instantiate the trait for the type being defined (struct node {
-        // std::vector<node> children; }).
+        // without the preprocessing pass: only elements that access::serialize
+        // saves as bytes (or not at all), and strings. Looking at other element
+        // types could instantiate the trait for the type being defined (struct
+        // node { std::vector<node> children; }). is_bitwise_serializable is not
+        // enough: it is true for a trivially copyable type with a serialize
+        // function of its own, which access::serialize calls instead.
         template <typename T>
-        struct is_plain_element : std::false_type
+        struct is_plain_element
+          : std::bool_constant<
+                serialization::access::serialize_method_of<T>() ==
+                    serialization::detail::serialize_method::bitwise ||
+                serialization::access::serialize_method_of<T>() ==
+                    serialization::detail::serialize_method::empty>
         {
         };
 
@@ -143,9 +158,7 @@ namespace hpx::traits {
 
         template <typename... Ts>
         inline constexpr bool elements_need_preprocessing_v =
-            !((is_plain_element<std::remove_cv_t<Ts>>::value ||
-                  is_bitwise_serializable_v<std::remove_cv_t<Ts>>) &&
-                ...);
+            !(is_plain_element<std::remove_cv_t<Ts>>::value && ...);
     }    // namespace detail
 
     template <typename T, typename Enable>

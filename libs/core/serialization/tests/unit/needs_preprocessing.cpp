@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <list>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <tuple>
@@ -117,6 +118,30 @@ namespace test {
         }
     };
 
+    // trivially copyable, but saved through its serialize function
+    struct trivial_intrusive
+    {
+        int i;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            ar & i;
+        }
+    };
+
+    // an allocator that saves its state
+    struct allocator_with_state : std::allocator<char>
+    {
+        int id = 0;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            ar & id;
+        }
+    };
+
     // a recursive type: the trait mustn't instantiate itself for node
     struct node
     {
@@ -124,6 +149,12 @@ namespace test {
         int value;
     };
 }    // namespace test
+
+// serialized member by member also if all types are bitwise serializable
+// (HPX_SERIALIZATION_WITH_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
+HPX_IS_NOT_BITWISE_SERIALIZABLE(test::plain_members)
+HPX_IS_NOT_BITWISE_SERIALIZABLE(test::member_that_defers)
+HPX_IS_NOT_BITWISE_SERIALIZABLE(test::node)
 
 template <>
 struct hpx::traits::needs_preprocessing<test::says_no> : std::false_type
@@ -179,8 +210,12 @@ static_assert(needs_preprocessing_v<std::multiset<test::intrusive>>);
 static_assert(needs_preprocessing_v<std::vector<std::vector<double>>>);
 static_assert(needs_preprocessing_v<std::vector<test::says_no>>);
 static_assert(needs_preprocessing_v<std::map<int, test::intrusive>>);
+static_assert(needs_preprocessing_v<std::list<test::trivial_intrusive>>);
+static_assert(needs_preprocessing_v<std::vector<test::trivial_intrusive>>);
 static_assert(
     !needs_preprocessing_v<hpx::serialization::serialize_buffer<char>>);
+static_assert(needs_preprocessing_v<
+    hpx::serialization::serialize_buffer<char, test::allocator_with_state>>);
 
 // wrappers around callables answer from the callable and the arguments
 static_assert(!needs_preprocessing_v<decltype(hpx::bind(
