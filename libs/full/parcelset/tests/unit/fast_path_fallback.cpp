@@ -13,7 +13,9 @@
 // fast path setting at its default, -1) it checks that parcels of a type that
 // says it needs no preprocessing (hpx::traits::needs_preprocessing) skipped
 // the pass, and the 20 of a type that doesn't say so did not. With
-// --no-fast-path (the setting 0) it checks that no parcel skipped it.
+// --no-fast-path (the setting 0) it checks that no parcel skipped it. A save
+// that throws during the one-pass encode must send the parcel on the usual
+// path as well, instead of giving the exception to the caller.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -30,6 +32,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -94,6 +97,53 @@ std::int32_t add_counted_plain(counted_plain c, std::int32_t b)
     return c.value + b;
 }
 HPX_PLAIN_ACTION(add_counted_plain)
+
+///////////////////////////////////////////////////////////////////////////////
+// throws once from a save that no preprocessing save of the same value came
+// before, which only happens in the one-pass encode: the usual path runs the
+// preprocessing pass first
+std::atomic<bool> throw_armed(false);
+std::atomic<int> thrown(0);
+
+struct throws_once
+{
+    std::int32_t value = 0;
+    mutable bool preprocessed = false;
+
+    template <typename Archive>
+    void save(Archive& ar, unsigned) const
+    {
+        if (ar.is_preprocessing())
+        {
+            preprocessed = true;
+        }
+        else if (!preprocessed && throw_armed.exchange(false))
+        {
+            ++thrown;
+            throw std::runtime_error("throws_once: thrown from save");
+        }
+        ar << value;
+    }
+
+    template <typename Archive>
+    void load(Archive& ar, unsigned)
+    {
+        ar >> value;
+    }
+
+    HPX_SERIALIZATION_SPLIT_MEMBER()
+};
+
+template <>
+struct hpx::traits::needs_preprocessing<throws_once> : std::false_type
+{
+};
+
+std::int32_t add_throws_once(throws_once c, std::int32_t b)
+{
+    return c.value + b;
+}
+HPX_PLAIN_ACTION(add_throws_once)
 
 ///////////////////////////////////////////////////////////////////////////////
 struct value_server : hpx::components::component_base<value_server>
@@ -200,6 +250,28 @@ int hpx_main(hpx::program_options::variables_map& vm)
         {
             HPX_TEST_EQ(preprocessing_saves.load(), 20);
         }
+
+        // a save that throws in the one-pass encode: the parcel takes the
+        // usual path, the caller sees no exception; the save throws in the
+        // first of the parcels that takes the fast path
+        throw_armed = true;
+        for (std::int32_t i = 0; i != 20; ++i)
+        {
+            throws_once c;
+            c.value = i;
+            HPX_TEST_EQ(
+                hpx::async<add_throws_once_action>(there, c, 1).get(), i + 1);
+        }
+
+        if (vm.count("fast-path") != 0 || vm.count("plain-fast-path") != 0)
+        {
+            HPX_TEST_EQ(thrown.load(), 1);
+        }
+        else if (vm.count("no-fast-path") != 0)
+        {
+            HPX_TEST_EQ(thrown.load(), 0);
+        }
+        throw_armed = false;
     }
 
     // plain values: no stop

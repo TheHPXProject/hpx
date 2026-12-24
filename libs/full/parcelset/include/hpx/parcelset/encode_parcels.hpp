@@ -161,8 +161,10 @@ namespace hpx::parcelset {
     /// (see basic_archive::enable_optimistic_save). Returns false if a value
     /// in the parcel needs the preprocessing pass (a managed id_type, a
     /// future or task_group that is not ready): the buffer is then cleared,
-    /// and the parcel is not changed. Exceptions go to the caller. The
-    /// parcel must have no serialization filter. The archive gets no device
+    /// and the parcel is not changed. An exception thrown while saving the
+    /// parcel also makes it return false, so that the usual path encodes
+    /// the parcel again and handles the failure as it does for any parcel
+    /// (encode_parcels). The parcel must have no serialization filter. The archive gets no device
     /// conduit sender: with the conduit's flags (device_conduit_flags), data
     /// the conduit would move, or a large host chunk the conduit isn't ready
     /// for yet, also makes it return false, so that the usual path moves it
@@ -196,8 +198,19 @@ namespace hpx::parcelset {
         std::size_t const archive_pos = archive.current_pos();
         std::int64_t const serialize_time = timer.elapsed_nanoseconds();
 #endif
-        archive << p;
-        if (archive.needs_await())
+        bool saved = false;
+        try
+        {
+            archive << p;
+            saved = !archive.needs_await();
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+            // the usual path encodes the parcel again and reports what it
+            // throws
+        }
+        if (!saved)
         {
             buffer.data_.clear();
             buffer.chunks_.clear();
