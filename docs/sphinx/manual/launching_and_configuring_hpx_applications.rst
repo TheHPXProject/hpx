@@ -1486,7 +1486,10 @@ The ``hpx.parcel`` configuration section
    * * ``hpx.parcel.array_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        array optimizations during serialization of :term:`parcel` data. The default is
-       ``1``.
+       ``1``. If |hpx| was configured with
+       ``HPX_SERIALIZATION_WITH_ALL_TYPES_ARE_BITWISE_SERIALIZABLE=ON``, array
+       optimizations can't be disabled; a value of ``0`` disables the zero copy
+       optimizations only.
    * * ``hpx.parcel.zero_copy_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        zero copy optimizations during serialization of :term:`parcel` data. The default

@@ -14,6 +14,7 @@
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/util.hpp>
@@ -63,7 +64,15 @@ namespace hpx::parcelset {
         if (hpx::util::get_entry_as<int>(ini, key + ".array_optimization", 1) ==
             0)
         {
+#if !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
             allow_array_optimizations_ = false;
+#else
+            // If all types are bitwise serializable, the serialization layer
+            // has no element-wise fallback for the types it copies as raw
+            // bytes (it asserts that array optimizations are enabled, see
+            // hpx/serialization/vector.hpp). Array optimizations stay on, only
+            // the zero-copy optimizations are disabled.
+#endif
             allow_zero_copy_optimizations_ = false;
             allow_zero_copy_receive_optimizations_ = false;
         }
