@@ -328,13 +328,6 @@ namespace hpx { namespace performance_counters { namespace papi {
             std::set<std::string> names;
             get_runtime().get_thread_mapper().enumerate_os_threads(
                 [&](hpx::os_thread_data const& thread) {
-                    // Only discover records with a live native handle.
-                    if (thread.native_handle_ ==
-                        hpx::util::thread_mapper::invalid_tid)
-                    {
-                        return true;
-                    }
-
                     std::string label = thread.label_;
                     if (label.starts_with("locality#") &&
                         label.find('/') != std::string::npos)

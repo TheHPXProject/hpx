@@ -231,13 +231,12 @@ namespace hpx::util {
         auto const preferred_it = label_map_.find(preferred);
         if (preferred_it != label_map_.end())
         {
-            return {static_cast<std::uint32_t>(preferred_it->second), true};
+            return {preferred_it->second, true};
         }
 
         auto const fallback_it = label_map_.find(fallback);
-        return {fallback_it == label_map_.end() ?
-                invalid_index :
-                static_cast<std::uint32_t>(fallback_it->second),
+        return {fallback_it == label_map_.end() ? invalid_index :
+                                                  fallback_it->second,
             false};
     }
 
