@@ -7,6 +7,7 @@
 set(tests
     not_bitwise_serializable
     serialization_array
+    serialization_as_block
     serialization_valarray
     serialization_builtins
     serialization_char

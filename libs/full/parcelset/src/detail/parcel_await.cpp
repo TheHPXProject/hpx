@@ -1,5 +1,5 @@
 //  Copyright (c) 2016 Thomas Heller
-//  Copyright (c) 2021 Hartmut Kaiser
+//  Copyright (c) 2021-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -83,6 +83,20 @@ namespace hpx::parcelset::detail {
 
         p.size() = data.size() + overhead;
         p.num_chunks() = archive.get_num_chunks();
+
+        // The bytes the parcel itself writes into the message buffer (the
+        // archive's header is written once per message). The data of the
+        // chunks that are sent zero-copy is counted in the size, but it
+        // doesn't go into the buffer. Each such chunk adds itself and the
+        // chunk for the bytes that follow it to the chunks of the archive.
+        p.buffer_size() = data.size();
+        if (auto const* chunks = archive.try_get_extra_data<
+                serialization::detail::preprocess_zero_copy_chunks>())
+        {
+            HPX_ASSERT(chunks->bytes <= data.size());
+            p.buffer_size() -= chunks->bytes;
+            p.num_chunks() += 2 * chunks->count;
+        }
 
         auto* split_gids = archive.try_get_extra_data<
             serialization::detail::preprocess_gid_types>();

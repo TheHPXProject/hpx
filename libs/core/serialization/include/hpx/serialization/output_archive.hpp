@@ -13,8 +13,11 @@
 #include <hpx/assert.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/archive_header.hpp>
+#include <hpx/serialization/detail/container_holder.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
+#include <hpx/serialization/detail/preprocess_zero_copy_chunks.hpp>
 #include <hpx/serialization/detail/raw_ptr.hpp>
 #include <hpx/serialization/output_container.hpp>
 #include <hpx/serialization/traits/is_serialization_supported.hpp>
@@ -22,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -33,63 +37,78 @@ namespace hpx::serialization {
 
     namespace detail {
 
+        // The largest of the containers an output archive creates. Their size
+        // doesn't depend on the type of the container they write to (they
+        // refer to it).
+        HPX_CXX_CORE_EXPORT inline constexpr std::size_t output_container_size =
+            (std::max) ({
+                sizeof(output_container<std::vector<char>, basic_chunker>),
+                sizeof(output_container<std::vector<char>, vector_chunker>),
+                sizeof(output_container<std::vector<char>, counting_chunker>),
+                sizeof(filtered_output_container<std::vector<char>,
+                    basic_chunker>),
+                sizeof(filtered_output_container<std::vector<char>,
+                    vector_chunker>),
+                sizeof(filtered_output_container<std::vector<char>,
+                    counting_chunker>),
+            });
+
+        HPX_CXX_CORE_EXPORT using output_container_holder =
+            container_holder<erased_output_container, output_container_size>;
+
         HPX_CXX_CORE_EXPORT template <typename Container>
-        std::unique_ptr<erased_output_container> create_output_container(
+        void create_output_container(output_container_holder& holder,
             Container& buffer, std::vector<serialization_chunk>* chunks,
             binary_filter* filter,
             std::size_t zero_copy_serialization_threshold, std::false_type)
         {
-            std::unique_ptr<erased_output_container> res;
             if (filter == nullptr)
             {
                 if (chunks == nullptr)
                 {
-                    res.reset(
-                        new output_container<Container, basic_chunker>(buffer));
+                    holder.emplace<output_container<Container, basic_chunker>>(
+                        buffer);
                 }
                 else
                 {
-                    res.reset(new output_container<Container, vector_chunker>(
-                        buffer, chunks, zero_copy_serialization_threshold));
+                    holder.emplace<output_container<Container, vector_chunker>>(
+                        buffer, chunks, zero_copy_serialization_threshold);
                 }
             }
             else
             {
                 if (chunks == nullptr)
                 {
-                    res.reset(
-                        new filtered_output_container<Container, basic_chunker>(
-                            buffer));
+                    holder.emplace<
+                        filtered_output_container<Container, basic_chunker>>(
+                        buffer);
                 }
                 else
                 {
-                    res.reset(new filtered_output_container<Container,
-                        vector_chunker>(
-                        buffer, chunks, zero_copy_serialization_threshold));
+                    holder.emplace<
+                        filtered_output_container<Container, vector_chunker>>(
+                        buffer, chunks, zero_copy_serialization_threshold);
                 }
             }
-            return res;
         }
 
         HPX_CXX_CORE_EXPORT template <typename Container>
-        std::unique_ptr<erased_output_container> create_output_container(
+        void create_output_container(output_container_holder& holder,
             Container& buffer, std::vector<serialization_chunk>* chunks,
             binary_filter* filter,
             std::size_t zero_copy_serialization_threshold, std::true_type)
         {
-            std::unique_ptr<erased_output_container> res;
             if (filter == nullptr)
             {
-                res.reset(new output_container<Container, counting_chunker>(
-                    buffer, chunks, zero_copy_serialization_threshold));
+                holder.emplace<output_container<Container, counting_chunker>>(
+                    buffer, chunks, zero_copy_serialization_threshold);
             }
             else
             {
-                res.reset(
-                    new filtered_output_container<Container, counting_chunker>(
-                        buffer, chunks, zero_copy_serialization_threshold));
+                holder.emplace<
+                    filtered_output_container<Container, counting_chunker>>(
+                    buffer, chunks, zero_copy_serialization_threshold);
             }
-            return res;
         }
     }    // namespace detail
 
@@ -112,6 +131,12 @@ namespace hpx::serialization {
     public:
         using base_type = basic_archive<output_archive>;
 
+        /// Creates an archive that writes into \a buffer. The archive may
+        /// write directly into the memory of the buffer, which it looks up
+        /// only when it changes the buffer itself: as long as values are
+        /// written into the archive, the buffer must not be changed other
+        /// than through the archive (no resize, reserve or assignment, which
+        /// may move its memory or change its size).
         template <typename Container>
         explicit output_archive(Container& buffer,
             std::uint32_t const flags = 0U,
@@ -119,11 +144,12 @@ namespace hpx::serialization {
             binary_filter* filter = nullptr,
             std::size_t zero_copy_serialization_threshold = 0)
           : base_type(make_flags(flags, chunks))
-          , buffer_(detail::create_output_container(buffer, chunks, filter,
+        {
+            detail::create_output_container(buffer_, buffer, chunks, filter,
                 zero_copy_serialization_threshold,
                 typename traits::serialization_access_data<
-                    Container>::preprocessing_only()))
-        {
+                    Container>::preprocessing_only());
+
             // cache the preprocessing flag in the base class to avoid asking
             // the buffer repeatedly
             if (buffer_->is_preprocessing())
@@ -131,37 +157,22 @@ namespace hpx::serialization {
                 flags_ = flags_ | archive_flags::archive_is_preprocessing;
             }
 
-            // endianness needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool const endianness = endian_big();
-            save_binary(
-                detail::fundamental_types::none, &endianness, sizeof(bool));
+            // the version of the archive format, the byte order, the flags (to
+            // make sure both ends have the same assumptions about the archive
+            // format), the zero-copy limit and whether a filter follows, in one
+            // block
+            detail::archive_header header;
+            header.endian_big = endian_big();
+            header.has_filter = filter != nullptr;
+            header.flags = flags_;
+            header.zero_copy_serialization_threshold =
+                zero_copy_serialization_threshold;
 
-            // type checking needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool const type_checking = enable_type_checking();
-            save_binary(
-                detail::fundamental_types::none, &type_checking, sizeof(bool));
+            std::byte data[detail::archive_header::size];
+            header.write(data);
+            save_binary(detail::fundamental_types::none, data, sizeof(data));
 
-            // send flags to the other end to make sure both ends have the same
-            // assumptions about the archive format
-            save(flags_);
-
-            // send the zero-copy limit
-            bool const has_zero_copy_serialization_threshold =
-                zero_copy_serialization_threshold != 0;
-            save(has_zero_copy_serialization_threshold);
-
-            if (has_zero_copy_serialization_threshold)
-            {
-                save(static_cast<std::uint64_t>(
-                    zero_copy_serialization_threshold));
-            }
-
-            bool const has_filter = filter != nullptr;
-            save(has_filter);
-
-            if (has_filter && enable_compression())
+            if (header.has_filter && enable_compression())
             {
                 *this << detail::raw_ptr(filter);
                 buffer_->set_filter(filter);
@@ -221,6 +232,13 @@ namespace hpx::serialization {
         {
             buffer_->flush();
         }
+
+        // The archive holds its container inside itself: it is neither
+        // copied nor moved.
+        output_archive(output_archive const&) = delete;
+        output_archive(output_archive&&) = delete;
+        output_archive& operator=(output_archive const&) = delete;
+        output_archive& operator=(output_archive&&) = delete;
 
         template <typename T>
         HPX_FORCEINLINE void invoke(T const& t)
@@ -389,7 +407,13 @@ namespace hpx::serialization {
                 t = detail::fundamental_types::none;
             }
 
-            size_ += buffer_->save_binary(t, address, count);
+            HPX_ASSERT(buffer_->window_fits_container());
+            std::size_t saved = buffer_->window_.try_save(t, address, count);
+            if (saved == 0)
+            {
+                saved = buffer_->save_binary(t, address, count);
+            }
+            size_ += saved;
         }
 
         /// Writes \a count bytes at \a address as a zero-copy chunk, or copies
@@ -445,6 +469,19 @@ namespace hpx::serialization {
             {
                 // device memory must not be copied on the host
                 HPX_ASSERT(memory == chunk_memory::host);
+
+                // The preprocessing archive has no chunk list, so it counts
+                // the data of a chunk that the archive it precedes sends
+                // zero-copy as written into the archive. It records that
+                // chunk separately as well (see preprocess_zero_copy_chunks).
+                if (is_preprocessing() && !disable_array_optimization() &&
+                    count >= buffer_->get_zero_copy_serialization_threshold())
+                {
+                    auto& chunks =
+                        get_extra_data<detail::preprocess_zero_copy_chunks>();
+                    chunks.bytes += count;
+                    ++chunks.count;
+                }
                 size_ += buffer_->save_binary(t, address, count);
             }
             else
@@ -514,7 +551,7 @@ namespace hpx::serialization {
             return true;
         }
 
-        std::unique_ptr<erased_output_container> buffer_;
+        detail::output_container_holder buffer_;
         bool filtered_ = false;
 
         // a host chunk was reported to the transport (host_chunk_waiting)

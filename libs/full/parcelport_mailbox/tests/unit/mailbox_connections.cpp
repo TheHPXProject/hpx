@@ -358,9 +358,10 @@ using buffer_type = hpx::parcelset::parcel_buffer<>;
 
 // Every byte depends on its position and on the message, so that bytes that end
 // up in the wrong place are noticed.
-std::vector<char> make_data(std::size_t const size, std::uint32_t const message)
+hpx::parcelset::parcel_data_type make_data(
+    std::size_t const size, std::uint32_t const message)
 {
-    std::vector<char> data(size);
+    hpx::parcelset::parcel_data_type data(size);
     for (std::size_t i = 0; i != size; ++i)
     {
         std::uint32_t const n = static_cast<std::uint32_t>(i) + message * 7919;
@@ -369,7 +370,7 @@ std::vector<char> make_data(std::size_t const size, std::uint32_t const message)
     return data;
 }
 
-std::vector<char> zero_copy_data = make_data(11000, 0);
+hpx::parcelset::parcel_data_type zero_copy_data = make_data(11000, 0);
 
 // A message of size bytes, plus zero-copy chunks of the given sizes.
 buffer_type make_message(
@@ -450,7 +451,7 @@ struct fixture
 
     struct message
     {
-        std::vector<char> data;
+        hpx::parcelset::parcel_data_type data;
         std::vector<hpx::serialization::serialization_chunk> chunks;
     };
 

@@ -511,7 +511,7 @@ namespace hpx::parcelset::policies::tcp {
         hpx::util::atomic_count operation_in_flight_;
 
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
     };
 }    // namespace hpx::parcelset::policies::tcp
 

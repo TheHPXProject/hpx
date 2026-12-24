@@ -12,6 +12,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parcelport_tcp/receiver.hpp>
+#include <hpx/serialization/detail/archive_header.hpp>
 
 #include <asio/error.hpp>
 #include <asio/io_context.hpp>
@@ -19,9 +20,11 @@
 #include <asio/steady_timer.hpp>
 #include <asio/write.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -30,12 +33,26 @@
 
 namespace {
 
-    // Native endianness, type checking off, flags 0, no zero-copy threshold,
-    // and no filter. The parcel count is absent, so decode throws
-    // hpx::exception before it can replace the null zero-copy chunk.
-    constexpr char archive_prologue[] = {
-        static_cast<char>(hpx::endian::native == hpx::endian::big), 0, 0, 0, 0,
-        0, 0, 0};
+    // The archive's header only (native byte order, flags 0, no zero-copy
+    // threshold, no filter), written as the output archive writes it. The
+    // parcel count is absent, so decode throws hpx::exception before it can
+    // replace the null zero-copy chunk.
+    std::array<char, hpx::serialization::detail::archive_header::size>
+    archive_prologue_bytes() noexcept
+    {
+        hpx::serialization::detail::archive_header header;
+        header.endian_big = hpx::endian::native == hpx::endian::big;
+
+        std::byte data[hpx::serialization::detail::archive_header::size];
+        header.write(data);
+
+        std::array<char, hpx::serialization::detail::archive_header::size>
+            bytes{};
+        std::memcpy(bytes.data(), data, sizeof(data));
+        return bytes;
+    }
+
+    auto const archive_prologue = archive_prologue_bytes();
 
     // Larger than the prologue, so chunk accounting in the archive constructor
     // stays on this chunk. Zero would not take the null-buffer path.
@@ -68,8 +85,8 @@ namespace {
         append_bytes(message, num_non_zero_copy_chunks);
         append_bytes(message, chunk_index);
         append_bytes(message, zero_copy_chunk_size);
-        message.insert(message.end(), archive_prologue,
-            archive_prologue + sizeof(archive_prologue));
+        message.insert(
+            message.end(), archive_prologue.begin(), archive_prologue.end());
         return message;
     }
 

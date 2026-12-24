@@ -70,7 +70,7 @@ namespace hpx::parcelset::policies::lci {
         ::lci::tag_t original_tag;
         receiver_base::buffer_type buffer;
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
         parcelport* pp_;
         parcelport::device_t* device_p;
         std::shared_ptr<receiver_connection_sendrecv>* sharedPtr_p;

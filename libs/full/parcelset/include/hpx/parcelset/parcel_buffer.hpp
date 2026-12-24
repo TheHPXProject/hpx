@@ -8,6 +8,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/allocator_support.hpp>
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/modules/serialization.hpp>
@@ -29,7 +30,13 @@ namespace hpx::parcelset {
         struct conduit_sends;
     }    // namespace detail
 
-    HPX_CXX_EXPORT template <typename BufferType = std::vector<char>,
+    // The data of a message. resize() doesn't zero the bytes it adds:
+    // encode_parcels sizes the buffer before writing all of it, and the
+    // receivers size it before reading the message into it.
+    HPX_CXX_EXPORT using parcel_data_type =
+        std::vector<char, util::default_init_allocator<char>>;
+
+    HPX_CXX_EXPORT template <typename BufferType = parcel_data_type,
         typename ChunkType = serialization::serialization_chunk>
     struct parcel_buffer
     {

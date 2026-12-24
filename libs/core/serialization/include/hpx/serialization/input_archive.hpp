@@ -14,6 +14,8 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
+#include <hpx/serialization/detail/archive_header.hpp>
+#include <hpx/serialization/detail/container_holder.hpp>
 #include <hpx/serialization/detail/device_chunk_transport.hpp>
 #include <hpx/serialization/detail/polymorphic_nonintrusive_factory.hpp>
 #include <hpx/serialization/detail/post_receive_actions.hpp>
@@ -35,6 +37,15 @@
 
 namespace hpx::serialization {
 
+    namespace detail {
+
+        // The container of an input archive refers to the buffer it reads
+        // from: its size doesn't depend on the type of the buffer.
+        HPX_CXX_CORE_EXPORT using input_container_holder =
+            container_holder<erased_input_container,
+                sizeof(input_container<std::vector<char>>)>;
+    }    // namespace detail
+
     /// Reads serialized objects from an input buffer.
     HPX_CXX_CORE_EXPORT struct input_archive : basic_archive<input_archive>
     {
@@ -45,23 +56,33 @@ namespace hpx::serialization {
             std::size_t inbound_data_size = 0,
             std::vector<serialization_chunk>* chunks = nullptr)
           : base_type(0U)
-          , buffer_(new input_container<Container>(
-                buffer, chunks, inbound_data_size))
         {
-            // endianness needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool endianness = false;
-            load_binary(
-                detail::fundamental_types::none, &endianness, sizeof(bool));
-            if (endianness)
+            buffer_.emplace<input_container<Container>>(
+                buffer, chunks, inbound_data_size);
+
+            // the version of the archive format, the byte order, the flags of
+            // the other end (to make sure both ends have the same assumptions
+            // about the archive format), its zero-copy limit and whether a
+            // filter follows, in one block
+            std::byte data[detail::archive_header::size];
+            load_binary(detail::fundamental_types::none, data, sizeof(data));
+            detail::archive_header header;
+            header.read(data);
+
+            if (header.version != detail::archive_header::current_version)
             {
-                flags_ = static_cast<std::uint32_t>(
-                    hpx::serialization::archive_flags::endian_big);
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "hpx::serialization::input_archive::input_archive",
+                    "unsupported version of the archive format: {} (this "
+                    "build reads version {})",
+                    static_cast<unsigned>(header.version),
+                    static_cast<unsigned>(
+                        detail::archive_header::current_version));
             }
 
 #if !defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
-            if ((endianness && (endian::native == endian::little)) ||
-                (!endianness && (endian::native == endian::big)))
+            if ((header.endian_big && (endian::native == endian::little)) ||
+                (!header.endian_big && (endian::native == endian::big)))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_request,
                     "hpx::serialization::input_archive::input_archive",
@@ -71,41 +92,12 @@ namespace hpx::serialization {
             }
 #endif
 
-            // type checking needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool type_checking = false;
-            load_binary(
-                detail::fundamental_types::none, &type_checking, sizeof(bool));
-            if (type_checking)
-            {
-                flags_ = flags_ |
-                    hpx::serialization::archive_flags::enable_type_checking;
-            }
-
-            // Load flags sent by the other end to make sure both ends have
-            // the same assumptions about the archive format. It is safe to
-            // overwrite the flags_ now.
-            std::uint32_t flags = 0;
-            load(flags);
-            flags_ = flags;
-
-            // load the zero-copy limit used by the other end
-            std::uint64_t zero_copy_serialization_threshold = 0;
-            bool has_zero_copy_serialization_threshold = false;
-            load(has_zero_copy_serialization_threshold);
-
-            if (has_zero_copy_serialization_threshold)
-            {
-                load(zero_copy_serialization_threshold);
-            }
-
+            flags_ = header.flags;
             buffer_->set_zero_copy_serialization_threshold(
-                detail::clamp_to_size(zero_copy_serialization_threshold));
+                detail::clamp_to_size(
+                    header.zero_copy_serialization_threshold));
 
-            bool has_filter = false;
-            load(has_filter);
-
-            if (has_filter && enable_compression())
+            if (header.has_filter && enable_compression())
             {
                 serialization::binary_filter* filter = nullptr;
                 *this >> detail::raw_ptr(filter);
@@ -113,6 +105,13 @@ namespace hpx::serialization {
                 filtered_ = true;
             }
         }
+
+        // The archive holds its container inside itself: it is neither
+        // copied nor moved.
+        input_archive(input_archive const&) = delete;
+        input_archive(input_archive&&) = delete;
+        input_archive& operator=(input_archive const&) = delete;
+        input_archive& operator=(input_archive&&) = delete;
 
         template <typename T>
         HPX_FORCEINLINE void invoke(T& t)
@@ -310,7 +309,13 @@ namespace hpx::serialization {
                 expected = detail::fundamental_types::none;
             }
 
-            size_ += buffer_->load_binary(expected, address, count);
+            std::size_t loaded =
+                buffer_->window_.try_load(expected, address, count);
+            if (loaded == 0)
+            {
+                loaded = buffer_->load_binary(expected, address, count);
+            }
+            size_ += loaded;
         }
 
         /// Reads \a count bytes written by save_binary_chunk into the memory
@@ -470,7 +475,7 @@ namespace hpx::serialization {
             return true;
         }
 
-        std::unique_ptr<erased_input_container> buffer_;
+        detail::input_container_holder buffer_;
         bool filtered_ = false;
 
         // the marker of the next chunk if next_chunk_from_transport has read

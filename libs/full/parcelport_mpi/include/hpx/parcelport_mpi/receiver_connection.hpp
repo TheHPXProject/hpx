@@ -478,7 +478,7 @@ namespace hpx::parcelset::policies::mpi {
         Parcelport& pp_;
 
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
     };
 }    // namespace hpx::parcelset::policies::mpi
 
