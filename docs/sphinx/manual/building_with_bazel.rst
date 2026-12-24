@@ -150,36 +150,127 @@ C++20 module tests (requires Clang 22+):
 Maintaining the Bazel build files
 =================================
 
-Regular additions, removals, or renames of ``.cpp`` source files and public
-``.hpp``/``.h`` headers under ``libs/core/``, ``libs/full/``, and ``init/``
-are picked up automatically via ``glob`` and do not require Bazel edits.
+Architecture overview
+---------------------
 
-For metadata that mirrors CMake, run the sync script after CMake changes:
+- ``MODULE.bazel``: Bazel 9+ Bzlmod dependencies (``asio``, ``stdexec``,
+  ``boost.*``, ``rules_cc``, ``platforms``, ``bazel_skylib``) and the hermetic
+  ``hwloc`` module extension (``bazel/third_party/hwloc.bzl``). Also serves as
+  the single source of truth for Bazel's ``HPX_VERSION_{MAJOR,MINOR,SUBMINOR}``
+  via ``module_version()``.
+- ``BUILD.bazel``: Core targets (``//:hpx_core_headers``, ``//:hpx_core``,
+  ``//:hpx_core_module``), full distributed targets (``//:hpx_full_headers``,
+  ``//:hpx_full``, ``//:hpx_init``, ``//:hpx_full_module``), and configuration
+  flags (``//:std_module``, ``//:hwloc``, ``//:with_distributed_runtime``).
+- ``bazel/codegen.bzl``: Pure-Starlark rules (``hpx_generated_files``,
+  ``hpx_full_generated_files``) expanding |hpx|'s existing ``.in`` templates
+  via ``ctx.actions.expand_template`` and writing per-module
+  ``config/defines.hpp`` files via ``ctx.actions.write``. Mirrors CMake's
+  ``configure_file(... @ONLY)`` steps.
+- ``bazel/core_modules.bzl``, ``bazel/full_modules.bzl``,
+  ``bazel/standard_headers.bzl``, and ``bazel/default_defines.bzl``:
+  Declarative metadata generated from ``CMakeLists.txt``,
+  ``libs/{core,full}/*/CMakeLists.txt``, and ``cmake/standard_headers.inc`` by
+  ``tools/sync_bazel.py``.
+
+What does not need manual edits
+-------------------------------
+
+- Adding, removing, or renaming ``.cpp`` source files under
+  ``libs/core/<mod>/src/``, ``libs/full/<mod>/src/``, or ``init/src/`` (unless
+  gated on an optional SDK or compression library).
+- Adding, removing, or renaming ``.hpp``/``.h`` headers under
+  ``libs/core/<mod>/include/``, ``libs/full/<mod>/include/``, or
+  ``init/include/`` (``detail/`` headers are automatically skipped and
+  ``hpx/<mod>/macros.hpp`` is auto-detected).
+- Editing existing ``.in`` templates without adding new ``@VAR@`` placeholders.
+
+Step-by-step update procedures
+------------------------------
+
+1. **Sync CMake module, define, and standard-header metadata**:
+
+   Whenever ``libs/{core,full}/*/CMakeLists.txt`` changes
+   (``ADD_TO_GLOBAL_HEADER``, ``EXCLUDE_FROM_GLOBAL_HEADER``,
+   ``MACRO_HEADERS``, ``GLOBAL_HEADER_GEN``, ``GLOBAL_HEADER_MODULE_GEN``,
+   new/removed modules, or default-on module options), root ``CMakeLists.txt``
+   flips a tracked ``hpx_option`` default, or ``cmake/standard_headers.inc``
+   changes, run:
+
+   .. code-block:: bash
+
+      python3 tools/sync_bazel.py
+      python3 tools/sync_bazel.py --check
+
+   If a new optional-SDK module was added under ``libs/core/`` or
+   ``libs/full/`` (e.g. a new GPU or parcelport backend), add its directory
+   name to ``OPTIONAL_SDK_MODULES`` or ``OPTIONAL_FULL_SDK_MODULES`` in
+   ``tools/sync_bazel.py`` before running the sync.
+
+2. **Update default defines or excluded sources** (``tools/sync_bazel.py`` and
+   ``BUILD.bazel``):
+
+   - *New relevant default-on root CMake option / ``HPX_HAVE_*`` macro*: Add
+     it to ``_TRACKED_ROOT_CORE_OPTIONS``,
+     ``_TRACKED_ROOT_PLATFORM_CORE_OPTIONS``, or
+     ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS`` (or ``_STATIC_CORE_DEFINES``) in
+     ``tools/sync_bazel.py`` and re-run ``python3 tools/sync_bazel.py``.
+   - *New optional ``.cpp`` source* (e.g. requiring zlib/bzip2 or an optional
+     SDK): Add its path to ``exclude`` in ``_CORE_SRCS`` or ``_FULL_SRCS`` in
+     ``BUILD.bazel``.
+
+3. **Update configured header templates** (``bazel/codegen.bzl``):
+
+   Only needed when |hpx| adds a new ``.in`` template, adds a new ``@VAR@``
+   placeholder to an existing ``.in`` template, or changes release date/tag:
+
+   - Add any new ``.in`` file as an ``attr.label(allow_single_file = True)``
+     on ``hpx_generated_files`` or ``hpx_full_generated_files`` and expand it
+     with ``_expand(...)``.
+   - Add any new ``@VAR@`` key to the corresponding ``substitutions`` dict.
+   - For release bumps, update ``version`` in ``MODULE.bazel`` (picked up
+     automatically via ``module_version()``) and ``_VERSION_DATE`` /
+     ``_VERSION_TAG`` in ``bazel/codegen.bzl``.
+
+4. **Update external dependencies** (``MODULE.bazel`` and ``BUILD.bazel``):
+
+   - Prefer Bazel Central Registry (BCR) modules (``bazel_dep(...)`` in
+     ``MODULE.bazel`` and add the target to ``_BOOST_DEPS`` or ``deps`` in
+     ``BUILD.bazel``).
+   - For non-BCR dependencies (such as ``hwloc``), add or update a repository
+     rule / module extension under ``bazel/third_party/``.
+
+Verification
+------------
+
+Run all applicable checks after updating Bazel files:
 
 .. code-block:: bash
 
-   python3 tools/sync_bazel.py
+   # 1. Metadata sync check
    python3 tools/sync_bazel.py --check
 
-``tools/sync_bazel.py`` regenerates and drift-checks:
+   # 2. Header builds and runtime tests
+   bazel test --test_output=errors \
+       //tests/bazel:header_local_runtime_test \
+       //tests/bazel:header_full_runtime_test
 
-- ``bazel/core_modules.bzl`` (from ``libs/core/*/CMakeLists.txt``)
-- ``bazel/full_modules.bzl`` (from ``libs/full/*/CMakeLists.txt``)
-- ``bazel/standard_headers.bzl`` (from ``cmake/standard_headers.inc``)
-- ``bazel/default_defines.bzl`` (from ``CMakeLists.txt`` and module
-  ``CMakeLists.txt``)
+   # 3. C++20 module (HPX.Core & HPX.Full) builds and tests (Clang 22+)
+   CC=clang bazel test --config=cxx_modules --test_output=errors \
+       //tests/bazel:module_local_runtime_test \
+       //tests/bazel:module_full_runtime_test
 
-Manual edits are only needed when:
+   # 4. C++23 `import std;` mode (when testing with a `std` module target)
+   CC=clang bazel test --config=cxx_modules --config=cxx23 \
+       --@hpx//:std_module=<std_module_target> \
+       //tests/bazel:module_local_runtime_test \
+       //tests/bazel:module_full_runtime_test
 
-- Adding a new relevant default-on root CMake option (add it to
-  ``_TRACKED_ROOT_CORE_OPTIONS``, ``_TRACKED_ROOT_PLATFORM_CORE_OPTIONS``, or
-  ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS`` in ``tools/sync_bazel.py`` and re-run
-  it).
-- Adding a new ``.in`` configured header template or a new ``@VAR@``
-  placeholder (update ``bazel/codegen.bzl``).
-- Adding a new optional-SDK module or feature-gated header/source (update
-  ``tools/sync_bazel.py`` or ``exclude`` in ``BUILD.bazel``).
-- Bumping |hpx|'s release version (update ``version`` in ``MODULE.bazel`` and
-  ``_VERSION_DATE``/``_VERSION_TAG`` in ``bazel/codegen.bzl``).
-- Adding a new external dependency (update ``MODULE.bazel`` and
-  ``BUILD.bazel``).
+Conventions
+-----------
+
+- Every new file must include the BSL-1.0 SPDX license header required by
+  ``REUSE.toml``.
+- Keep ``//:hpx_core_module`` and ``//:hpx_full_module`` tagged ``manual`` so
+  plain ``bazel build //...`` works without ``--experimental_cpp_modules``.
+- Do not reference external/downstream repositories in comments or code.
