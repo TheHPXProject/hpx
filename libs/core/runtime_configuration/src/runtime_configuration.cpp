@@ -1349,8 +1349,11 @@ namespace hpx::util {
         if (util::section const* sec = get_section("hpx.stacks");
             nullptr != sec)
         {
-            return hpx::util::get_entry_as<std::size_t>(
-                *sec, "keep_resident", 0);
+            // read signed, so that a negative value is not taken as a huge
+            // byte count; it means the default
+            auto const keep =
+                hpx::util::get_entry_as<std::int64_t>(*sec, "keep_resident", 0);
+            return keep > 0 ? static_cast<std::size_t>(keep) : 0;
         }
         return 0;    // default: one page
     }

@@ -499,8 +499,11 @@ The |hpx| configuration section
        The default, ``0``, keeps one page. The check that decides whether a
        stack is advised at all looks at the bottom of this part: a thread
        that stays within it costs nothing when it is recycled, and for a
-       deeper thread only the pages below it are advised. The memory kept is
-       at most this value times the number of stacks in the thread pools.
+       deeper thread only the pages below it are advised. Each stack in the
+       thread pools keeps at least this part resident (this value rounded up
+       to whole pages, at least one page); other pages can stay resident as
+       well, for instance with ``MADV_FREE`` until the kernel reclaims them.
+       Negative values are treated as ``0``.
        Larger values help where ``madvise`` and the page faults after it are
        expensive (some RISC-V systems, for instance).
 

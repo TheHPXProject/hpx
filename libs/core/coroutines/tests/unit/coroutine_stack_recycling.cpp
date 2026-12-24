@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -268,6 +269,11 @@ namespace {
 
         // The whole stack kept: never advised.
         posix::keep_resident = stack_size;
+        HPX_TEST(!advised_after(3 * page));
+
+        // Values close to the largest std::size_t keep the whole stack as
+        // well (no overflow when they are rounded up to pages).
+        posix::keep_resident = (std::numeric_limits<std::size_t>::max)();
         HPX_TEST(!advised_after(3 * page));
 
         posix::keep_resident = old_keep;

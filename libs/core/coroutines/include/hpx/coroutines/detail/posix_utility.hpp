@@ -79,9 +79,10 @@ namespace hpx::threads::coroutines::detail::posix {
     // (hpx.stacks.keep_resident), rounded up to whole pages; at least one
     // page. The watermark sits at the bottom of this part, so a thread that
     // stays within it costs nothing when it is recycled, and a deeper thread
-    // has only the pages below it advised. The pages kept are bounded by this
-    // value times the number of pooled stacks. 0 (the default) keeps one
-    // page, as before this setting existed.
+    // has only the pages below it advised. Other pages can stay resident as
+    // well: with mode 0, with MADV_FREE until the kernel reclaims them, and
+    // when no advice happens or it fails. 0 (the default) keeps one page, as
+    // before this setting existed.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::size_t keep_resident;
 
 #if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
@@ -179,6 +180,12 @@ namespace hpx::threads::coroutines::detail::posix {
     {
         std::size_t const page = hpx::util::hardware::page_size();
 
+        // A request for at least the whole stack keeps all of it; checked
+        // before the rounding below, which would overflow for values close
+        // to the largest std::size_t.
+        if (keep_resident >= size)
+            return 0;
+
         // Round up to whole pages, and keep at least the first page: it is
         // initialized when the stack is created and must stay resident.
         std::size_t keep = (keep_resident + page - 1) / page * page;
@@ -234,7 +241,8 @@ namespace hpx::threads::coroutines::detail::posix {
             // (MADV_FREE) may also leave prior stack contents readable
             // until reclaim; mode 0 never discards them. HPX does not scrub
             // stacks here -- that would defeat the TLB win. Even on Linux,
-            // mode 2 excludes the top page, skips clean watermarks, and can
+            // mode 2 excludes the resident part (keep_resident, at least the
+            // top page), skips clean watermarks, and can
             // fail. Do not rely on any recycling mode to scrub secrets.
             //
             // madvise rounds the length up to whole pages, which would reach
