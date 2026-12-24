@@ -52,8 +52,9 @@ namespace hpx::parcelset::policies::mpi {
         }
 
     public:
-        receiver_connection(
-            int src, std::vector<char> header_buffer, Parcelport& pp)
+        // header_data: the received header, read here only (the piggybacked
+        // data and transmission chunks are copied out of it)
+        receiver_connection(int src, char* header_data, Parcelport& pp)
           : state_(connection_state::initialized)
           , src_(src)
           , request_(MPI_REQUEST_NULL)
@@ -64,7 +65,7 @@ namespace hpx::parcelset::policies::mpi {
           , ack_(0)
           , pp_(pp)
         {
-            header header_ = header(header_buffer.data());
+            header header_ = header(header_data);
             header_.assert_valid();
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
