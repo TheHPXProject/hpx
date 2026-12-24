@@ -158,11 +158,34 @@ namespace hpx::serialization {
                         "Can not bitwise serialize a class that is abstract");
 
 #if !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
-                    if (disable_array_optimization() || endianess_differs())
+                    // The raw bytes are fine with array optimizations
+                    // disabled, only a different endianness needs a
+                    // conversion. access::serialize would come back here for
+                    // a type without serialization functions of its own.
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+                    if (endianess_differs())
                     {
-                        access::serialize(*this, t, 0);
-                        return;
+#if !defined(HPX_HAVE_CXX26_REFLECTION)
+                        // has_struct_serialization_v alone is true for classes
+                        // with a constructor that takes one argument per member
+                        if constexpr (std::is_aggregate_v<T> &&
+                            hpx::traits::has_struct_serialization_v<T>)
+                        {
+                            // member-wise, which converts each member
+                            serialize_struct(*this, t, 0);
+                            return;
+                        }
+                        else
+#endif
+                        {
+                            HPX_THROW_EXCEPTION(hpx::error::bad_request,
+                                "hpx::serialization::input_archive::load",
+                                "can't convert the endianness of a type that "
+                                "has no serialization functions and isn't an "
+                                "aggregate");
+                        }
                     }
+#endif
 #else
                     HPX_ASSERT(
                         !(disable_array_optimization() || endianess_differs()));

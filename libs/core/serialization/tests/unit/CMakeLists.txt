@@ -15,6 +15,7 @@ set(tests
     serialization_chunk_memory
     serialization_custom_constructor
     serialization_deque
+    serialization_element_wise_fallback
     serialization_error_code
     serialization_filtered_chunks
     serialization_list
