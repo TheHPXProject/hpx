@@ -176,6 +176,7 @@ The |hpx| configuration section
    os_threads = 1
    cores = all
    localities = 1
+   locality_name = ${HPX_LOCALITY_NAME}
    program_name =
    cmd_line =
    lock_detection = ${HPX_LOCK_DETECTION:0}
@@ -242,6 +243,14 @@ The |hpx| configuration section
    * * ``hpx.localities``
      * This setting reflects the number of localities the application is running
        on. Defaults to ``1``.
+   * * ``hpx.locality_name``
+     * The explicit name of this locality, under which the other localities
+       find it with ``hpx::find_locality(name)``, and which
+       ``hpx::get_locality_name()`` returns. A name belongs to one locality at a
+       time: a locality whose name is taken doesn't start. The name is free
+       again once its locality has disconnected or is found lost. Defaults to
+       the value of the environment variable ``HPX_LOCALITY_NAME``, no name if
+       that isn't set.
    * * ``hpx.program_name``
      * This setting reflects the program name of the application instance.
        Initialized from the command line ``argv[0]``.
