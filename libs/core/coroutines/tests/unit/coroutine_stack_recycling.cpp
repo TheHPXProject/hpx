@@ -378,6 +378,13 @@ namespace {
         c.release_stack();
         HPX_TEST(!c.stack_dirty());
 
+        // the whole stack kept: there is nothing to release, so a deep
+        // thread leaves no mark
+        posix::keep_resident = static_cast<std::size_t>(coroutine_stack_size);
+        c.rebind(make_function(6 * page), invalid_thread_id);
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        HPX_TEST(!c.stack_dirty());
+
         posix::keep_resident = old_keep;
     }
 #endif

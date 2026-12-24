@@ -324,7 +324,12 @@ namespace hpx::threads::coroutines::detail::posix {
         if ((reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull)) != *watermark)
         {
             *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
-            dirty = true;
+
+            // nothing to release where the whole stack is kept (the part
+            // release_stack would advise is empty): don't queue it
+            std::size_t const page = hpx::util::hardware::page_size();
+            if (resident_offset(size) / page != 0)
+                dirty = true;
         }
         return false;
     }
@@ -407,7 +412,10 @@ namespace hpx::threads::coroutines::detail::posix {
         return false;
     }
 
-    inline void free_stack(void* stack, std::size_t size) noexcept
+    // stacks are never marked as dirty here
+    constexpr void rebind_dirty_stack(void*, std::size_t, bool&) noexcept {}
+
+    inline void free_stack(void* stack, std::size_t /* size */) noexcept
     {
         delete[] static_cast<stack_aligner*>(stack);
     }
