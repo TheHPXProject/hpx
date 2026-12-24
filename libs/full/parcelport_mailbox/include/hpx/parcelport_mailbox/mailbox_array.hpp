@@ -14,6 +14,7 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
@@ -202,6 +203,22 @@ namespace hpx::parcelset::policies::mailbox {
             // a page has to hold more than its header, and the counters after
             // the pages have to be aligned
             HPX_ASSERT(mtu > header_size && mtu % 4 == 0);
+
+            // A page written from its pieces is written up to the end of its
+            // last word (put_page_words), so it has to end at a word: the mtu
+            // comes from the settings, so this is checked in every build.
+            if constexpr (direct_tx)
+            {
+                if (mtu % sizeof(std::uint64_t) != 0)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "mailbox_array::mailbox_array",
+                        "the page size (mtu) of a transport that writes "
+                        "pages from their pieces has to be a multiple of 8 "
+                        "bytes, it is {}",
+                        mtu);
+                }
+            }
 
             produced_locals_ =
                 std::make_unique<std::atomic<std::uint32_t>[]>(num_pes);

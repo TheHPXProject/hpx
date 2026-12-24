@@ -146,8 +146,10 @@ namespace hpx::parcelset::policies::mailbox {
         // pieces go to f as words, f(words, n), gathered in words where
         // they are short or not aligned. The first used bytes of words are
         // already taken (a multiple of a word, such as the room for a page's
-        // header). Returns the number of bytes left in words, fewer than its
-        // size and the whole words first: the caller hands them over.
+        // header). Returns the number of bytes left in words, at most its
+        // size and the whole words first: the caller hands them over. A full
+        // buffer is only handed over when more bytes follow, so that a page
+        // that fills it exactly, header included, stays one run.
         template <typename F>
         std::size_t gather_words(page_piece const* pieces,
             std::size_t num_pieces, word_buffer& words, std::size_t used, F& f)
@@ -171,6 +173,10 @@ namespace hpx::parcelset::policies::mailbox {
                 std::size_t size = pieces[i].size;
                 while (size != 0)
                 {
+                    // more bytes follow: make room for them
+                    if (used == buffer_size)
+                        flush();
+
                     // a long aligned run that starts at a word of the whole
                     // (the buffer holds whole words) is used where it is
                     if (reinterpret_cast<std::uintptr_t>(data) % word == 0 &&
@@ -190,8 +196,6 @@ namespace hpx::parcelset::policies::mailbox {
                     used += n;
                     data += n;
                     size -= n;
-                    if (used == buffer_size)
-                        flush();
                 }
             }
             return used;

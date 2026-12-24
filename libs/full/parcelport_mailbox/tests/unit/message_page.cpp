@@ -208,7 +208,8 @@ void test_pieces()
     mailbox::word_buffer buffer{};
 
     for (std::size_t const size :
-        {0, 1, 7, 8, 9, 100, 1024, 4095, 4096, 4097, 20000, 65488})
+        // 4048: a page with its header fills the buffer exactly
+        {0, 1, 7, 8, 9, 100, 1024, 4048, 4095, 4096, 4097, 20000, 65488})
     {
         std::vector<std::uint64_t> words((size + 7) / 8 + 1);
         auto* const stream = reinterpret_cast<unsigned char*>(words.data());
@@ -253,12 +254,13 @@ void test_pieces()
                     out.insert(out.end(), b, b + n * 8);
                 });
             HPX_TEST_EQ(out.size(), size / 8 * 8);
-            if (size < sizeof(mailbox::word_buffer))
+            if (size <= sizeof(mailbox::word_buffer))
                 HPX_TEST_EQ(calls, std::size_t(size >= 8 ? 1 : 0));
             unsigned char rest[8];
             std::memcpy(rest, &tail, 8);
             out.insert(out.end(), rest, rest + size % 8);
-            HPX_TEST(std::memcmp(out.data(), stream, size) == 0);
+            // memcmp mustn't get the null pointer of an empty vector
+            HPX_TEST(size == 0 || std::memcmp(out.data(), stream, size) == 0);
             for (std::size_t i = size % 8; i != 8; ++i)
                 HPX_TEST_EQ(rest[i], 0);
 
