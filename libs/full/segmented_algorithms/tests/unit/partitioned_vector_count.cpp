@@ -163,7 +163,7 @@ namespace {
         run_all_policies(values, 1, num - 2, 3);
 
         // Range confined to a single partition.
-        run_all_policies(values, 5, 9, 3);
+        run_all_policies(values, 5, 9, 6);
 
         // Empty range.
         run_all_policies(values, 3, 3, 3);
