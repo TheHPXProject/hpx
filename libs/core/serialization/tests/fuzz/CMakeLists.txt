@@ -29,9 +29,17 @@ foreach(fuzzer ${fuzzers})
   add_hpx_pseudo_dependencies(tests.fuzz.modules.serialization ${test_name})
   add_hpx_pseudo_dependencies(${test_name} ${fuzzer}_fuzzer)
 
-  # runs the seeds once; fuzzing for longer is done by hand
-  add_test(NAME ${test_name}
-           COMMAND ${fuzzer}_fuzzer -runs=0
-                   ${CMAKE_CURRENT_SOURCE_DIR}/corpus/${fuzzer}
+  # write the seeds, then run each of them once; fuzzing for longer is done by
+  # hand
+  set(seeds ${CMAKE_CURRENT_BINARY_DIR}/seeds/${fuzzer})
+  add_test(NAME ${test_name}.seeds COMMAND ${fuzzer}_fuzzer --write-seeds
+                                           ${seeds}
+  )
+  add_test(NAME ${test_name} COMMAND ${fuzzer}_fuzzer -runs=0 ${seeds})
+  set_tests_properties(
+    ${test_name}.seeds PROPERTIES FIXTURES_SETUP ${test_name}.seeds
+  )
+  set_tests_properties(
+    ${test_name} PROPERTIES FIXTURES_REQUIRED ${test_name}.seeds
   )
 endforeach()

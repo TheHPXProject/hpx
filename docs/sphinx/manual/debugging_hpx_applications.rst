@@ -193,14 +193,14 @@ above, for instance with
 ``-fsanitize=address,undefined`` in ``CMAKE_EXE_LINKER_FLAGS`` and
 ``CMAKE_SHARED_LINKER_FLAGS``. Without ``-fno-sanitize-recover=undefined``,
 UndefinedBehaviorSanitizer only prints its reports and the fuzzer doesn't stop at
-them. The tests only run the seed inputs once. To fuzz, run a target with a new directory for the
-inputs it finds and the seeds next to its source:
+them. The tests only run the seed inputs once. To fuzz, let a target write its
+seeds, then run it with a new directory for the inputs it finds and the seeds:
 
 .. code-block:: shell-session
 
+   $ ./bin/input_archive_fuzzer --write-seeds seeds
    $ mkdir new_inputs
-   $ ./bin/input_archive_fuzzer new_inputs \
-       ../libs/core/serialization/tests/fuzz/corpus/input_archive
+   $ ./bin/input_archive_fuzzer new_inputs seeds
 
 .. _debugging_core:
 
