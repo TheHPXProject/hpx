@@ -536,6 +536,9 @@ namespace hpx::supervision::server {
         // agent, its locality is therefore probed every
         // initial_notification_probe_interval, and agent is dropped once
         // a probe can't be sent there, or the locality was disconnected.
+        // This starts only once the event is ready to go to that locality:
+        // an earlier heartbeat to it that is never answered is ended only by
+        // failure detection or force_disconnect.
         hpx::future<void> wait_for_initial_notification(
             hpx::id_type const& target, hpx::id_type const& agent,
             std::shared_ptr<initial_delivery_state> notification);

@@ -139,6 +139,11 @@ Registering observers
     disconnected, the observer is unregistered, and the event is delivered to
     the other observers on that locality without waiting any longer.
 
+    This check starts only once the event is ready to go to that locality. If
+    an earlier heartbeat to the same locality is still unanswered when it
+    dies, the event waits for that heartbeat first, and only failure detection
+    or :hpx:func:`hpx::force_disconnect` ends that wait.
+
     Events that are published for one target at the same time, by different
     threads, may reach an observer in any order. Their epochs and sequence
     numbers tell the order in which they were applied: compare the epochs

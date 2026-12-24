@@ -259,9 +259,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
         {
             observer_worker.terminate(hpx::launch::sync);
         }
-        catch (std::exception const&)
+        catch (std::exception const& e)
         {
             // it was killed already
+            std::cout << "the worker is gone already: " << e.what() << "\n";
         }
 
         hpx::error_code ec(hpx::throwmode::lightweight);

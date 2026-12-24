@@ -179,8 +179,8 @@ namespace hpx::supervision::server {
         // supervision_manager::wait_for_initial_notification().
         constexpr std::chrono::seconds initial_notification_probe_interval{1};
 
-        // The most probes kept while they aren't answered: one that is never
-        // answered must not be kept forever.
+        // The most probes of one wait that may be outstanding: one that is
+        // never answered stays a pending call, so no more are sent then.
         constexpr std::size_t max_unanswered_probes = 4;
 
         // Sends a request that needs no observer and is answered right away
@@ -1472,21 +1472,31 @@ namespace hpx::supervision::server {
         // is published while the notification is on its way.
         return hpx::async([this, target, agent, agent_locality,
                               notification = HPX_MOVE(notification)]() {
-            // The probes sent before: a new one is sent every round, as one
-            // that was sent before the locality died may never be answered.
+            // The probes not answered yet. A new one is sent every round, as
+            // one that was sent before the locality died may never be
+            // answered, but only while fewer than max_unanswered_probes are
+            // outstanding: dropping a probe's future wouldn't end the call.
             std::vector<hpx::future<lifecycle_state>> probes;
             while (notification->delivered.wait_for(
                        initial_notification_probe_interval) !=
                 hpx::future_status::ready)
             {
-                bool const lost =
-                    parcelset::locality_was_disconnected(agent_locality) ||
-                    std::ranges::any_of(
-                        probes, [&](hpx::future<lifecycle_state> const& probe) {
-                            return probe.has_exception() &&
+                // A probe is classified in the same pass that removes it:
+                // once it is ready, its result doesn't change anymore.
+                bool lost =
+                    parcelset::locality_was_disconnected(agent_locality);
+                std::erase_if(
+                    probes, [&](hpx::future<lifecycle_state> const& probe) {
+                        if (!probe.is_ready())
+                        {
+                            return false;
+                        }
+                        lost = lost ||
+                            (probe.has_exception() &&
                                 is_observer_locality_lost(
-                                    agent, probe.get_exception_ptr());
-                        });
+                                    agent, probe.get_exception_ptr()));
+                        return true;
+                    });
 
                 if (lost)
                 {
@@ -1507,15 +1517,10 @@ namespace hpx::supervision::server {
                     return;
                 }
 
-                std::erase_if(
-                    probes, [](hpx::future<lifecycle_state> const& probe) {
-                        return probe.is_ready();
-                    });
-                if (probes.size() == max_unanswered_probes)
+                if (probes.size() < max_unanswered_probes)
                 {
-                    probes.erase(probes.begin());
+                    probes.push_back(probe_locality(agent_locality, agent));
                 }
-                probes.push_back(probe_locality(agent_locality, agent));
             }
         });
     }
