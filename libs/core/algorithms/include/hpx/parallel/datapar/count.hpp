@@ -124,7 +124,8 @@ namespace hpx::parallel::detail {
     // the lanes of a mask count what the element-wise loop counts. For these
     // policies an admitted call must run the kernel: to_non_simd leaves them
     // unchanged, so a fallback would select the same overload again.
-    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
     constexpr bool datapar_count_auto_applies() noexcept
     {
         // (nested, the value type is named only for contiguous iterators, the
