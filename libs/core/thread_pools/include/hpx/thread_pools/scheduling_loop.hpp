@@ -328,6 +328,7 @@ namespace hpx::threads::detail {
             (std::min) (scheduler.get_steal_staged_threshold(),
                 params.max_idle_loop_count_ / 2);
 
+        std::int64_t yields_without_work = 0;
         auto added = static_cast<std::size_t>(-1);
         thread_id_ref_type next_thrd;
         while (true)
@@ -529,9 +530,18 @@ namespace hpx::threads::detail {
                     {
                         if (HPX_LIKELY(next_thrd == nullptr))
                         {
-                            // schedule other work
+                            // A polling thread can keep picking itself up,
+                            // resetting idle_loop_count on every yield. Give
+                            // staged work on busy workers a chance to run
+                            // without scanning their queues on every yield.
+                            bool const steal = enable_stealing_staged ||
+                                (enable_stealing &&
+                                    ++yields_without_work >
+                                        steal_staged_threshold);
                             scheduler.wait_or_add_new(num_thread, running,
-                                idle_loop_count, enable_stealing_staged, added);
+                                idle_loop_count, steal, added);
+                            if (steal || added != 0)
+                                yields_without_work = 0;
                         }
 
                         // schedule this thread again, make sure it ends up at
