@@ -88,7 +88,8 @@ namespace hpx::threads::coroutines {
             return impl_.stack_dirty();
         }
 
-        // advise a dirty stack; the coroutine must not be running
+        // advise a dirty stack; the coroutine must not be running (a rebind
+        // clears the mark, so a suspended coroutine is never dirty)
         bool release_stack() noexcept
         {
             return impl_.release_stack();

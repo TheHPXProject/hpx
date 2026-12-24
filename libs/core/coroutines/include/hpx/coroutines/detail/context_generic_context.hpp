@@ -287,7 +287,8 @@ namespace hpx::threads::coroutines {
                 return stack_dirty_;
             }
 
-            // advise a dirty stack; the coroutine must not be running
+            // advise a dirty stack; the coroutine must not be running (a rebind
+            // clears the mark, so a suspended coroutine is never dirty)
             bool release_stack() noexcept
             {
                 if (!stack_dirty_ || !ctx_)
@@ -321,6 +322,11 @@ namespace hpx::threads::coroutines {
                 {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
                     increment_stack_recycle_count();
+#endif
+#if defined(HPX_USE_POSIX_STACK_UTILITIES)
+                    posix::rebind_dirty_stack(
+                        static_cast<char*>(stack_pointer_) - stack_size_,
+                        stack_size_, stack_dirty_);
 #endif
                     ctx_ = boost::context::detail::make_fcontext(
                         stack_pointer_, stack_size_, funp_);

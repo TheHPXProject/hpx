@@ -332,8 +332,30 @@ namespace {
         HPX_TEST_EQ(unbinds(c), before);
 #endif
 
-        // a shallow thread on a dirty stack leaves the mark in place
+        // a shallow thread on a dirty stack: the rebind clears the mark,
+        // and the thread's exit marks the stack again, since the pages of
+        // the thread before are still to be released
         c.rebind(make_function(page / 2), invalid_thread_id);
+        HPX_TEST(!c.stack_dirty());
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        HPX_TEST(c.stack_dirty());
+
+        // a thread on a dirty stack that is suspended deep in it: it isn't
+        // marked while its frames live there, so release_stack can't advise
+        // them; resumed, it finds its data (use_stack checks it), and its
+        // exit marks the stack
+        c.rebind(
+            [levels = static_cast<unsigned int>(6 * page / 2048)](
+                coroutine::arg_type) {
+                use_stack(levels);
+                return coroutine::result_type{
+                    thread_schedule_state::terminated, invalid_thread_id};
+            },
+            invalid_thread_id);
+        HPX_TEST(!c.stack_dirty());
+        HPX_TEST_EQ(c().first, thread_schedule_state::pending);
+        HPX_TEST(!c.stack_dirty());
+        HPX_TEST(!c.release_stack());
         HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
         HPX_TEST(c.stack_dirty());
 

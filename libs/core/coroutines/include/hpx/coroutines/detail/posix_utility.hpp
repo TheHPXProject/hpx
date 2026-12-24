@@ -329,6 +329,21 @@ namespace hpx::threads::coroutines::detail::posix {
         return false;
     }
 
+    // A stack marked as dirty (mode 3) goes to a new thread before it was
+    // released. Clear the mark: the new thread's frames live on this stack
+    // from now on, and a release must not advise them while the thread is
+    // suspended. Overwrite the watermark instead, so that the new thread's
+    // exit finds the stack deep and marks it again: the pages the previous
+    // thread wrote are released then, together with the new thread's.
+    inline void rebind_dirty_stack(
+        void* stack, std::size_t size, bool& dirty) noexcept
+    {
+        if (!dirty)
+            return;
+        dirty = false;
+        *const_cast<void**>(watermark_address(stack, size)) = nullptr;
+    }
+
     inline void free_stack(void* stack, std::size_t size) noexcept
     {
 #if defined(HPX_HAVE_THREAD_GUARD_PAGE)
