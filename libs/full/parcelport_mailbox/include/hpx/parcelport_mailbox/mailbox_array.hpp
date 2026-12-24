@@ -200,13 +200,12 @@ namespace hpx::parcelset::policies::mailbox {
         {
             HPX_ASSERT(my_pe < num_pes);
             HPX_ASSERT(std::has_single_bit(slots));
-            // a page has to hold more than its header, and the counters after
-            // the pages have to be aligned
-            HPX_ASSERT(mtu > header_size && mtu % 4 == 0);
 
             // A page written from its pieces is written up to the end of its
             // last word (put_page_words), so it has to end at a word: the mtu
-            // comes from the settings, so this is checked in every build.
+            // comes from the settings, so this is checked in every build. It
+            // comes before the assertion below, which a multiple of 8 meets,
+            // so that a wrong setting gives this exception in every build.
             if constexpr (direct_tx)
             {
                 if (mtu % sizeof(std::uint64_t) != 0)
@@ -219,6 +218,10 @@ namespace hpx::parcelset::policies::mailbox {
                         mtu);
                 }
             }
+
+            // a page has to hold more than its header, and the counters after
+            // the pages have to be aligned
+            HPX_ASSERT(mtu > header_size && mtu % 4 == 0);
 
             produced_locals_ =
                 std::make_unique<std::atomic<std::uint32_t>[]>(num_pes);
@@ -252,6 +255,31 @@ namespace hpx::parcelset::policies::mailbox {
                 tx_words_.resize(num_pes);
             }
             rx_beg_ = base_ + layout_.rx_offset();
+
+            // put_words writes aligned words. The landing pages follow each
+            // other at multiples of the mtu, a multiple of 8 (see above), so
+            // they are all aligned if the first one is. Where that one is
+            // depends on the memory of the transport and on its scratch
+            // space, which no setting can fix, so it is checked here, before
+            // anything is written to it.
+            if constexpr (direct_tx)
+            {
+                if (reinterpret_cast<std::uintptr_t>(rx_beg_) %
+                        sizeof(std::uint64_t) !=
+                    0)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::internal_server_error,
+                        "mailbox_array::mailbox_array",
+                        "the landing pages of transport {} have to be "
+                        "aligned at 8 bytes for it to write pages from their "
+                        "pieces, its memory and its {} bytes of scratch "
+                        "space leave them at an offset of {}",
+                        Transport::name, layout_.scratch_bytes,
+                        reinterpret_cast<std::uintptr_t>(rx_beg_) %
+                            sizeof(std::uint64_t));
+                }
+            }
+
             // the counters are aligned, see mailbox_layout
             void* const produced = base_ + layout_.produced_offset();
             void* const consumed = base_ + layout_.consumed_offset();
