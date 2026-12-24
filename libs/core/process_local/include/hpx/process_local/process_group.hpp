@@ -35,7 +35,8 @@ namespace hpx::process {
     /// through a pidfd, preserving the group's identity even when another
     /// part of the application collects the child. Earlier kernels can't
     /// signal the group anymore once the child was collected, stop the group
-    /// before that.
+    /// before that. The same holds for newer kernels if a seccomp filter
+    /// denies signals through the pidfd.
     ///
     /// On Windows the child runs in a job object: it starts suspended and
     /// is resumed once it is in the job, so that nothing it starts can

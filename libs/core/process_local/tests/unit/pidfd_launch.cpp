@@ -184,7 +184,8 @@ void test_execute_failure()
               << ", successes=" << successes << ".\n";
 }
 
-void test_group_probe_failure(int expected_error)
+// With no_pidfd_wait, waitid doesn't know P_PIDFD either (Linux 5.3)
+void test_group_probe_failure(int expected_error, bool no_pidfd_wait = false)
 {
 #if defined(SYS_pidfd_send_signal)
     std::cout.flush();
@@ -193,13 +194,21 @@ void test_group_probe_failure(int expected_error)
     HPX_TEST(worker >= 0);
     if (worker == 0)
     {
+        // the lower half of the first argument, P_PIDFD is 3
+        constexpr unsigned id_type_offset = offsetof(seccomp_data, args) +
+            (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__ ? sizeof(__u32) : 0);
+        unsigned const wait_call =
+            no_pidfd_wait ? static_cast<unsigned>(SYS_waitid) : ~0U;
         sock_filter filters[] = {
             BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
-            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_send_signal, 0, 1),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_send_signal, 3, 0),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, wait_call, 0, 3),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, id_type_offset),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 3, 0, 1),
             BPF_STMT(BPF_RET | BPF_K,
                 SECCOMP_RET_ERRNO | static_cast<unsigned>(expected_error)),
             BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
-        sock_fprog const program{4, filters};
+        sock_fprog const program{7, filters};
         HPX_TEST_EQ(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
         int const installed =
             ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
@@ -235,13 +244,17 @@ void test_group_probe_failure(int expected_error)
 
         // The child was collected. Its id may belong to another group now, it
         // must not be signaled anymore: use the id of a group that exists.
-        ::setpgid(0, 0);
-        std::int64_t const reused =
-            (target & ~std::int64_t(0xffffffff)) | ::getpid();
-        HPX_TEST_EQ(
-            hpx::process::process_handle::pid_handle::signal_group(reused, 0),
-            -1);
-        HPX_TEST_EQ(errno, ESRCH);
+        // This can't be checked without P_PIDFD.
+        if (!no_pidfd_wait)
+        {
+            ::setpgid(0, 0);
+            std::int64_t const reused =
+                (target & ~std::int64_t(0xffffffff)) | ::getpid();
+            HPX_TEST_EQ(hpx::process::process_handle::pid_handle::signal_group(
+                            reused, 0),
+                -1);
+            HPX_TEST_EQ(errno, ESRCH);
+        }
         HPX_TEST(!group.running());
         ::_exit(hpx::util::report_errors());
     }
@@ -397,6 +410,7 @@ int main()
     test_group_probe_failure(EPERM);
     test_group_probe_failure(ENOSYS);
     test_group_probe_failure(EINVAL);
+    test_group_probe_failure(EINVAL, true);
     test_signal_denied(EPERM);
     test_signal_denied(ENOSYS);
 #endif
