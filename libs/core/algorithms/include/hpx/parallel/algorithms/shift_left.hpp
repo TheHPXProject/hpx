@@ -168,7 +168,7 @@ namespace hpx::parallel {
             auto fin = first;
             auto const dist = static_cast<std::size_t>(
                 detail::advance_and_get_distance(fin, last));
-            bool const non_positive = std::cmp_less_equal(n, 0);
+            bool const non_positive = std::cmp_less_equal(+n, 0);
             bool const noop = non_positive || std::cmp_greater_equal(n, dist);
             // C++20 [alg.shift]: n <= 0 -> do nothing, return last;
             //                    n >= dist -> do nothing, return first.
@@ -260,12 +260,12 @@ namespace hpx::parallel {
                 auto dist =
                     static_cast<std::size_t>(detail::distance(first, last));
                 // C++20 [alg.shift]: if n <= 0, do nothing and return last.
-                if (std::cmp_less_equal(n, 0))
+                if (std::cmp_less_equal(+n, 0))
                 {
                     return std::next(first, dist);
                 }
                 // C++20 [alg.shift]: if n >= dist, do nothing and return first.
-                if (std::cmp_greater_equal(n, dist))
+                if (std::cmp_greater_equal(+n, dist))
                 {
                     return first;
                 }
