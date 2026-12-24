@@ -2656,11 +2656,13 @@ hpx_option(
   ADVANCED
 )
 if(HPX_WITH_JCC_ERRATUM_MITIGATION)
-  if("${__target_arch}" STREQUAL "x86_64"
-     OR "${__target_arch}" STREQUAL "x86"
-     OR "${__target_arch}" STREQUAL "i386"
-     OR "${__target_arch}" STREQUAL "ix86"
-  )
+  # the target architectures can be a list (CMAKE_OSX_ARCHITECTURES): the flag
+  # is added only if all of them are x86
+  set(__jcc_other_archs ${__target_arch})
+  if(__jcc_other_archs)
+    list(REMOVE_ITEM __jcc_other_archs x86_64 x86 i386 ix86)
+  endif()
+  if(__target_arch AND NOT __jcc_other_archs)
     if(MSVC)
       set(__jcc_flag -QIntel-jcc-erratum)
     elseif(CMAKE_COMPILER_IS_GNUCXX)
@@ -2679,7 +2681,7 @@ if(HPX_WITH_JCC_ERRATUM_MITIGATION)
     endif()
   else()
     hpx_warn(
-      "HPX_WITH_JCC_ERRATUM_MITIGATION=ON has no effect for the target architecture ${__target_arch}"
+      "HPX_WITH_JCC_ERRATUM_MITIGATION=ON has no effect for the target architectures ${__target_arch} (only if all of them are x86)"
     )
   endif()
 endif()
