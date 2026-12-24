@@ -32,7 +32,6 @@ cc_library(
     includes = ["install/include"],
     linkopts = select({
         "@platforms//os:linux": ["-lm", "-ldl", "-lpthread"],
-        "@platforms//os:macos": ["-framework", "CoreFoundation", "-framework", "IOKit"],
         "//conditions:default": ["-lm"],
     }),
     deps = [":hwloc_archive"],

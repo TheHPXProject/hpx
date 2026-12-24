@@ -8,9 +8,6 @@
 # does not read this file and keeps its own standard.
 common --enable_platform_specific_config
 build:linux --cxxopt=-std=c++20
-build:macos --cxxopt=-std=c++20
-build:freebsd --cxxopt=-std=c++20
-build:windows --cxxopt=/std:c++20
 
 # C++20 module build configuration
 build:cxx_modules --experimental_cpp_modules

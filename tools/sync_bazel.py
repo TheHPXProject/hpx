@@ -512,6 +512,7 @@ _TRACKED_ROOT_CORE_OPTIONS = [
     ("HPX_WITH_THREAD_STACK_MMAP", "HPX_HAVE_THREAD_STACK_MMAP"),
     ("HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF", "HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF"),
     ("HPX_WITH_TUPLE_RVALUE_SWAP", "HPX_HAVE_TUPLE_RVALUE_SWAP"),
+    ("HPX_WITH_WORK_REQUESTING_SCHEDULERS", "HPX_HAVE_WORK_REQUESTING_SCHEDULERS"),
 ]
 
 _TRACKED_ROOT_DISTRIBUTED_OPTIONS = [
@@ -523,11 +524,6 @@ _TRACKED_ROOT_DISTRIBUTED_OPTIONS = [
     ("HPX_WITH_NETWORKING", "HPX_HAVE_NETWORKING"),
     ("HPX_WITH_PARCELPORT_TCP", "HPX_HAVE_PARCELPORT_TCP"),
     ("HPX_WITH_SUPERVISION", "HPX_HAVE_SUPERVISION"),
-]
-
-# Platform-gated root options: (option_name, define_name, excluded_os)
-_TRACKED_ROOT_PLATFORM_CORE_OPTIONS = [
-    ("HPX_WITH_WORK_REQUESTING_SCHEDULERS", "HPX_HAVE_WORK_REQUESTING_SCHEDULERS", "macos"),
 ]
 
 # Module options inside inactive CMake branches (e.g. gated behind C++26
@@ -648,12 +644,6 @@ def _generate_default_defines_bzl(root: Path) -> str:
             core_defines.append(define_name)
     core_defines = sorted(set(core_defines))
 
-    non_macos_core_defines: list[str] = []
-    for opt_name, define_name, excluded_os in _TRACKED_ROOT_PLATFORM_CORE_OPTIONS:
-        if excluded_os == "macos" and root_opts.get(opt_name, False):
-            non_macos_core_defines.append(define_name)
-    non_macos_core_defines = sorted(set(non_macos_core_defines))
-
     distributed_defines: list[str] = []
     for opt_name, define_name in _TRACKED_ROOT_DISTRIBUTED_OPTIONS:
         if root_opts.get(opt_name, False):
@@ -710,9 +700,6 @@ def _generate_default_defines_bzl(root: Path) -> str:
         '"""',
         "",
         _fmt_list("CORE_DEFAULT_DEFINES", core_defines),
-        "",
-        "# Core defines enabled by default on all platforms except macOS.",
-        _fmt_list("CORE_NON_MACOS_DEFAULT_DEFINES", non_macos_core_defines),
         "",
         "# Distributed runtime defines (HPX_HAVE_PARCEL_COALESCING is omitted because",
         "# components/ are not part of the Bazel build).",

@@ -16,7 +16,6 @@ load(
 load(
     "//bazel:default_defines.bzl",
     "CORE_DEFAULT_DEFINES",
-    "CORE_NON_MACOS_DEFAULT_DEFINES",
     "DISTRIBUTED_DEFAULT_DEFINES",
 )
 load(
@@ -157,9 +156,6 @@ _FULL_SRCS = glob(
 hpx_generated_files(
     name = "hpx_core_gen",
     defines = CORE_DEFAULT_DEFINES + select({
-        "@platforms//os:macos": [],
-        "//conditions:default": CORE_NON_MACOS_DEFAULT_DEFINES,
-    }) + select({
         ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
     }),
@@ -181,9 +177,6 @@ hpx_generated_files(
 hpx_generated_files(
     name = "hpx_core_module_gen",
     defines = CORE_DEFAULT_DEFINES + select({
-        "@platforms//os:macos": [],
-        "//conditions:default": CORE_NON_MACOS_DEFAULT_DEFINES,
-    }) + select({
         ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
     }),
@@ -263,15 +256,13 @@ cc_library(
     }),
     includes = CORE_MODULE_INCLUDES + ["gen_headers"],
     linkopts = select({
-        "@platforms//os:windows": [],
-        "@platforms//os:android": [],
         "@platforms//os:linux": [
             "-lpthread",
             "-lrt",
             "-ldl",
             "-latomic",
         ],
-        "//conditions:default": ["-lpthread"],
+        "//conditions:default": [],
     }),
     local_defines = [
         "HPX_CORE_EXPORTS",

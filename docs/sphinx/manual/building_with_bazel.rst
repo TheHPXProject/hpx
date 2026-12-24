@@ -17,12 +17,12 @@ traditional header-based consumption and C++20 modules (``HPX.Core`` and
 
 .. note::
 
-   The Bazel build currently covers ``libs/core``, ``libs/full`` (with the TCP
-   parcelport), and ``init/``. Optional SDK modules (CUDA/HIP/SYCL, MPI,
-   GASNet, LCI, LCW, OpenSHMEM, NCCL, UCX, Likwid, Tracy), ``components/``
-   (such as ``hpx::cout``, performance counters, and the parcel coalescing
-   plugin), and ``wrap/`` (``hpx/hpx_main.hpp``) are not currently part of the
-   Bazel build.
+   The Bazel build is currently tested on Linux and covers ``libs/core``,
+   ``libs/full`` (with the TCP parcelport), and ``init/``. Optional SDK modules
+   (CUDA/HIP/SYCL, MPI, GASNet, LCI, LCW, OpenSHMEM, NCCL, UCX, Likwid, Tracy),
+   ``components/`` (such as ``hpx::cout``, performance counters, and the parcel
+   coalescing plugin), and ``wrap/`` (``hpx/hpx_main.hpp``) are not currently
+   part of the Bazel build.
 
 Using |hpx| from a Bazel project
 ================================
@@ -42,8 +42,7 @@ C++20 (or newer):
 
 .. code-block:: bash
 
-   build --cxxopt=-std=c++20       # Linux / macOS
-   # build --cxxopt=/std:c++20     # Windows
+   build --cxxopt=-std=c++20
 
 Available targets
 -----------------
@@ -211,8 +210,7 @@ Step-by-step update procedures
    ``BUILD.bazel``):
 
    - *New relevant default-on root CMake option / ``HPX_HAVE_*`` macro*: Add
-     it to ``_TRACKED_ROOT_CORE_OPTIONS``,
-     ``_TRACKED_ROOT_PLATFORM_CORE_OPTIONS``, or
+     it to ``_TRACKED_ROOT_CORE_OPTIONS`` or
      ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS`` (or ``_STATIC_CORE_DEFINES``) in
      ``tools/sync_bazel.py`` and re-run ``python3 tools/sync_bazel.py``.
    - *New optional ``.cpp`` source* (e.g. requiring zlib/bzip2 or an optional
