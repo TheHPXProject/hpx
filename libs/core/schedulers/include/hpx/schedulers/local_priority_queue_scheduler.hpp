@@ -150,6 +150,10 @@
 //       Stealing staged tasks is enabled after idle_loop_count_steal_staged
 //       (30) consecutive iterations of the scheduling loop without work (but
 //       at most max_idle_loop_count / 2), and right away in fast idle mode.
+//       Before requeuing a yielding thread, a worker also checks for
+//       staged work on other workers once the number of yields without
+//       adding work exceeds the same threshold. This lets a polling
+//       worker help even if it never goes idle.
 //       Staged tasks are stolen only from a victim that has at least
 //       min_tasks_to_steal_staged_early of them (10): a worker with fewer
 //       converts them soon itself, and stealing them would move them away
