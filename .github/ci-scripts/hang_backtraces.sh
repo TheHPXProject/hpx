@@ -21,6 +21,13 @@
 # allowed to attach (root with CAP_SYS_PTRACE in a container, or passwordless
 # sudo); if it isn't, the file holds gdb's error.
 #
+# Before gdb's output, the file lists the kernel's view of each thread: its
+# state, the kernel function it waits in, its system call and, where the
+# kernel lets us read it, its kernel stack. gdb reads nothing from a process
+# that is exiting: its threads are gone or in the kernel's exit path, and a
+# hang there shows only as "Couldn't get registers: No such process". The
+# kernel's view still shows where the threads are.
+#
 # After the OS threads, the file lists the HPX threads and the backtraces of
 # the suspended ones (tools/gdb/hpx.py): a test that hangs usually waits in an
 # HPX thread for something that doesn't come, which the OS threads don't show
@@ -48,6 +55,25 @@ if [ "$(id -u)" != 0 ] && sudo -n true 2>/dev/null; then
   gdb_cmd=(sudo -n gdb)
 fi
 
+# The kernel's view of the threads of the process in /proc/<pid> (see above);
+# what can't be read is left out.
+task_states() {
+  local proc=$1 task
+  echo "Threads (id, name, state, kernel wait channel, system call):"
+  for task in "$proc"/task/[0-9]*; do
+    [ -d "$task" ] || continue
+    printf '  %s %s %s wchan=%s syscall=%s\n' "${task##*/}" \
+      "$(cat "$task/comm" 2>/dev/null)" \
+      "$(awk '/^State:/ { print $2, $3 }' "$task/status" 2>/dev/null)" \
+      "$(cat "$task/wchan" 2>/dev/null)" \
+      "$(cut -d' ' -f1 "$task/syscall" 2>/dev/null)"
+    if [ -r "$task/stack" ]; then
+      sed 's/^/      /' "$task/stack" 2>/dev/null
+    fi
+  done
+  echo
+}
+
 # When killed, let the captures that are running finish first (each one is
 # bounded), so that whoever waits for this script finds complete files.
 trap 'wait; exit 0' TERM
@@ -58,7 +84,12 @@ while true; do
     pid=${proc#/proc/}
     [ -n "${dumped[$pid]}" ] && continue
 
-    exe=$(readlink "$proc/exe" 2>/dev/null) || continue
+    # (once the main thread has exited, its link can't be read, the ones of
+    # the threads that are left still can: a process that hangs while it
+    # exits)
+    exe=$(readlink "$proc/exe" 2>/dev/null) ||
+      exe=$(readlink "$proc"/task/[0-9]*/exe 2>/dev/null | head -n 1)
+    [ -n "$exe" ] || continue
     [ "${exe%/*}" = "$bin_dir" ] || continue
 
     name=${exe##*/}
@@ -86,9 +117,22 @@ while true; do
       echo "${name} (pid ${pid}), running for ${age}s:"
       tr '\0' ' ' < "$proc/cmdline"
       echo
+      task_states "$proc"
+      # gdb doesn't attach to a process whose main thread has exited (a
+      # zombie), it does to one of the threads that are left
+      target=$pid
+      if [ "$(awk '/^State:/ { print $2 }' "$proc/status" 2>/dev/null)" = Z ]; then
+        for task in "$proc"/task/[0-9]*; do
+          if [ "$(awk '/^State:/ { print $2 }' "$task/status" 2>/dev/null)" != Z ]; then
+            target=${task##*/}
+            echo "(the main thread has exited, attaching to thread ${target})"
+            break
+          fi
+        done
+      fi
       # (the HPX threads last: if loading the script fails, the OS threads
       # are written all the same)
-      timeout 60 "${gdb_cmd[@]}" -p "$pid" -batch -nx \
+      timeout 60 "${gdb_cmd[@]}" -p "$target" -batch -nx \
         -ex 'set pagination off' -ex 'info threads' \
         -ex 'thread apply all bt' \
         -ex "source ${hpx_gdb}" \
