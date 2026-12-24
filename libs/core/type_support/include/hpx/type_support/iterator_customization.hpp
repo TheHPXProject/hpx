@@ -24,8 +24,9 @@ namespace hpx::traits {
     //
     // The rules are those of the customization points ([iterator.cust.swap],
     // [iterator.cust.move]): an iter_swap or iter_move found by
-    // argument-dependent lookup with a deleted declaration of the name in
-    // scope (two arguments of any types for iter_swap, none for iter_move),
+    // argument-dependent lookup with a declaration of the name in scope that
+    // blocks the ordinary lookup (two arguments of any types for iter_swap,
+    // none for iter_move),
     // for operands of which at least one has class (unions included) or
     // enumeration type. The generic std::iter_swap, which the lookup finds
     // for the iterators of the standard library, is ambiguous with the
@@ -38,7 +39,10 @@ namespace hpx::traits {
         template <typename Iter1, typename Iter2>
         void iter_swap(Iter1, Iter2) = delete;
 
-        void iter_move() = delete;
+        // (declared, not deleted: MSVC finds no iter_move by
+        // argument-dependent lookup beside a deleted one, VSO-3077350; with
+        // no parameters it never takes part in overload resolution either)
+        void iter_move();
 
         template <typename T>
         inline constexpr bool class_or_enum_v =
