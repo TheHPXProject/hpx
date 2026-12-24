@@ -209,10 +209,11 @@ namespace hpx {
             {
                 // Leave the barrier unchanged and report without holding the
                 // lock, the violation handler may re-enter the barrier. There
-                // is nothing to wait for, so report the phase as done.
+                // is nothing to wait for, so return the token of the previous
+                // phase, for which wait returns immediately.
                 l.unlock();
                 HPX_CONTRACT_ASSERT(update <= old_arrived);
-                return {old_phase, true};
+                return {old_phase - 1, true};
             }
 
             std::ptrdiff_t const result = (arrived_ -= update);

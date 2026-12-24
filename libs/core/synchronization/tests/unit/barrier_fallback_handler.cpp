@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cstddef>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -65,11 +66,14 @@ int hpx_main()
     {
         hpx::barrier<> b(1);
         lock_probe = &b;
-        [[maybe_unused]] auto token = b.arrive(2);
+        auto token = b.arrive(2);
         lock_probe = nullptr;
 
         HPX_TEST_EQ(handler_call_count.load(), 2);
         HPX_TEST_EQ(last_condition, std::string("update <= old_arrived"));
+
+        // returns immediately, as arrive_and_wait does for a rejected arrival
+        b.wait(std::move(token));
 
         b.arrive_and_wait();
     }
