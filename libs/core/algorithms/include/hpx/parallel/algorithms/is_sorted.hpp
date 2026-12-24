@@ -462,9 +462,6 @@ namespace hpx::parallel {
                         return result::get(std::next(first, count));
                 }
 
-                util::invoke_projected<Pred, Proj> pred_projected{
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
-
                 decltype(auto) policy =
                     hpx::execution::experimental::adapt_placement_mode(
                         HPX_FORWARD(ExPolicy, orgpolicy),
@@ -482,6 +479,8 @@ namespace hpx::parallel {
                         util::invoke_projected<Pred, Proj>>,
                     task_size_argument_t<FwdIter_, Proj>,
                     task_size_argument_t<FwdIter_, Proj>>(pred, first);
+                util::invoke_projected<Pred, Proj> pred_projected{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
                 hpx::parallel::util::cancellation_token<difference_type> tok(
                     count);
