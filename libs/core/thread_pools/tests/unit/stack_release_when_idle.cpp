@@ -198,10 +198,18 @@ namespace {
             auto const written_kb =
                 static_cast<long>(threads_per_round * (written - page) / 1024);
 
+            // a sample that couldn't be read counts as nothing given back:
+            // the next check reads again, and the test fails if none could
             long given_back_kb = 0;
+            auto const given_back = [&] {
+                memory_kb const now = read_memory();
+                given_back_kb = now.resident >= 0 ?
+                    during_round.resident - now.resident :
+                    0;
+                return given_back_kb;
+            };
             for (std::chrono::milliseconds wait(100);
-                (given_back_kb = during_round.resident -
-                        read_memory().resident) < written_kb / 2 &&
+                given_back() < written_kb / 2 &&
                 wait <= std::chrono::milliseconds(3200);
                 wait *= 2)
             {
