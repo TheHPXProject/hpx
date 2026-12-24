@@ -191,7 +191,30 @@ public:
             transport_.sending_[dst_] = transport_.delay_;
         }
 
-    private:
+    protected:
+        // the place of to in its page of the receiving ring: the pages
+        // follow each other from rx_offset() on
+        std::size_t offset_in_page(unsigned char const* to) const
+        {
+            auto const& layout = transport_.net_.layout;
+            auto const& mine = transport_.net_.memory[transport_.my_pe_];
+            return (static_cast<std::size_t>(to - mine.data()) -
+                       layout.rx_offset()) %
+                layout.mtu;
+        }
+
+        std::size_t mtu() const noexcept
+        {
+            return transport_.net_.layout.mtu;
+        }
+
+        // writes to the same place in the memory of the destination
+        void write(unsigned char* to, void const* from, std::size_t count)
+        {
+            std::memcpy(transport_.net_.remote(transport_.my_pe_, dst_, to),
+                from, count);
+        }
+
         test_transport& transport_;
         std::size_t dst_;
         std::size_t num_pages_ = 0;
@@ -248,6 +271,41 @@ public:
     static constexpr bool private_tx = true;
 
     using test_transport::test_transport;
+};
+
+// A transport that writes words into a page from any memory: the pages aren't
+// staged at all, the mailbox array writes them from the pieces of a message.
+class direct_tx_transport : public test_transport
+{
+public:
+    static constexpr bool direct_tx = true;
+
+    using test_transport::test_transport;
+
+    class batch : public test_transport::batch
+    {
+    public:
+        using test_transport::batch::batch;
+
+        void put_words(std::size_t k, unsigned char* to,
+            std::uint64_t const* words, std::size_t n)
+        {
+            // the pages one after the other, each in one or more calls
+            HPX_TEST(k + 1 == num_pages_ || k == num_pages_);
+            if (k == num_pages_)
+                ++num_pages_;
+            HPX_TEST_NEQ(n, std::size_t(0));
+            HPX_TEST_EQ(
+                reinterpret_cast<std::uintptr_t>(words) % 8, std::size_t(0));
+            HPX_TEST_EQ(
+                reinterpret_cast<std::uintptr_t>(to) % 8, std::size_t(0));
+
+            // the words are within the page
+            HPX_TEST_LTE(offset_in_page(to) + n * 8, mtu());
+
+            write(to, words, n * 8);
+        }
+    };
 };
 
 class test_locality
@@ -314,7 +372,9 @@ struct test_policy
     static constexpr bool needs_poll = !Deferred;
 
     // where the network expects the pages to be sent from
-    static constexpr bool shared_tx = !mailbox::detail::private_tx<Transport>();
+    static constexpr bool shared_tx =
+        !mailbox::detail::private_tx<Transport>() &&
+        !mailbox::detail::direct_tx<Transport>();
 
     static void poll() noexcept
     {
@@ -674,6 +734,28 @@ void test_bad_destination()
     }
 }
 
+// A transport that writes pages from their pieces needs pages that end at a
+// word, the others take any multiple of 4 bytes.
+template <typename Policy>
+void test_mtu_words()
+{
+    using mailbox_type = typename Policy::mailbox_type;
+    constexpr std::size_t odd_mtu = mtu + 4;
+    static_assert(odd_mtu % 8 == 4);
+
+    network net(2, 1, odd_mtu, Policy::shared_tx);
+    bool caught = false;
+    try
+    {
+        mailbox_type mailboxes(2, 0, odd_mtu, 1, true, 0, net, 0);
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::bad_parameter;
+    }
+    HPX_TEST_EQ(caught, mailbox_type::direct_tx);
+}
+
 // The calling thread sends what fits into the mailbox, if nothing else is being
 // sent to the destination. It doesn't call the handlers.
 template <typename Policy>
@@ -805,6 +887,7 @@ void test_all()
     }
     test_too_large<Policy>();
     test_bad_destination<Policy>();
+    test_mtu_words<Policy>();
 
     HPX_TEST_EQ(Policy::num_polls != 0, Policy::needs_poll);
 }
@@ -815,6 +898,8 @@ int main()
     test_all<test_policy<true>>();
     test_all<test_policy<false, private_tx_transport>>();
     test_all<test_policy<true, private_tx_transport>>();
+    test_all<test_policy<false, direct_tx_transport>>();
+    test_all<test_policy<true, direct_tx_transport>>();
     return hpx::util::report_errors();
 }
 #else
