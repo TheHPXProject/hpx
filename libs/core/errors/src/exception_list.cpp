@@ -32,7 +32,7 @@ namespace hpx {
                 {    // skip leading newline
                     result += msg.substr(pos1, pos - pos1 + 1);
                     pos = msg.find_first_of('\n', pos1 = pos + 1);
-                    if (std::string::npos != pos)
+                    if (pos1 < msg.size())
                     {
                         result += "  ";
                     }
