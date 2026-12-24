@@ -35,6 +35,23 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // The first element of [first, last) for which f, called with packs,
+    // gives a true lane: with util::const_loop_find_n, which only reads the
+    // elements (a search mustn't write to the range another thread may read
+    // at the same time) and looks up the lane once, after the loop.
+    template <typename ExPolicy, typename Iterator, typename Sentinel,
+        typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iterator datapar_find_position(
+        Iterator first, Sentinel last, F&& f)
+    {
+        auto const count = hpx::parallel::detail::distance(first, last);
+        std::size_t const pos = util::const_loop_find_n<std::decay_t<ExPolicy>>(
+            first, static_cast<std::size_t>(count), HPX_FORWARD(F, f));
+        return std::next(
+            first, static_cast<std::iter_difference_t<Iterator>>(pos));
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_find
     {
@@ -43,10 +60,9 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, T const& val, Proj proj)
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&val, &proj](auto const& curr) {
-                    auto msk = HPX_INVOKE(proj, *curr) == val;
-                    return hpx::parallel::traits::find_first_of(msk);
+            return datapar_find_position<ExPolicy>(
+                first, last, [&val, &proj](auto const& v) {
+                    return HPX_INVOKE(proj, v) == val;
                 });
         }
 
@@ -270,10 +286,9 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, Pred pred, Proj proj)
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&pred, &proj](auto const& curr) {
-                    auto msk = HPX_INVOKE(pred, HPX_INVOKE(proj, *curr));
-                    return hpx::parallel::traits::find_first_of(msk);
+            return datapar_find_position<ExPolicy>(
+                first, last, [&pred, &proj](auto const& v) {
+                    return HPX_INVOKE(pred, HPX_INVOKE(proj, v));
                 });
         }
 
@@ -394,24 +409,9 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // The first lane of r, a predicate's result for packs of type V, that is
-    // false (-1 if there is none), and whether all lanes are true. Results
-    // the backends' reductions don't take (see datapar_mask_result) are
-    // negated first, which converts them to bool.
-    template <typename V, typename R>
-    [[nodiscard]] HPX_HOST_DEVICE HPX_FORCEINLINE int datapar_find_first_false(
-        R const& r) noexcept
-    {
-        if constexpr (datapar_mask_result<R, V>)
-        {
-            return hpx::parallel::traits::find_first_not_of(r);
-        }
-        else
-        {
-            return hpx::parallel::traits::find_first_of(!r);
-        }
-    }
-
+    // Whether all lanes of r, a predicate's result for packs of type V, are
+    // true. Results the backends' reductions don't take (see
+    // datapar_mask_result) are negated first, which converts them to bool.
     template <typename V, typename R>
     [[nodiscard]] HPX_HOST_DEVICE HPX_FORCEINLINE bool datapar_all_true(
         R const& r) noexcept
@@ -434,12 +434,9 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, Pred pred, Proj proj)
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&pred, &proj](auto const& curr) mutable {
-                    using pack_type =
-                        std::decay_t<decltype(HPX_INVOKE(proj, *curr))>;
-                    return datapar_find_first_false<pack_type>(
-                        HPX_INVOKE(pred, HPX_INVOKE(proj, *curr)));
+            return datapar_find_position<ExPolicy>(
+                first, last, [&pred, &proj](auto const& v) {
+                    return !HPX_INVOKE(pred, HPX_INVOKE(proj, v));
                 });
         }
 
