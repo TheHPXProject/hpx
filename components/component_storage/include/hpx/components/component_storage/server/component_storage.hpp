@@ -114,11 +114,14 @@ namespace hpx::components::server {
 
     // The data stored for a component, see component_storage::get_data. The
     // generation tells this entry apart from a later one stored for the same id
-    // (see component_storage::store).
+    // (see component_storage::store). The type is the actual type of the
+    // component, like stored_info::type.
     struct stored_data
     {
         component_data data;
         std::uint64_t generation = 0;
+        naming::component_type type =
+            to_int(hpx::components::component_enum_type::invalid);
     };
 
     // Describes the data stored for a component, see

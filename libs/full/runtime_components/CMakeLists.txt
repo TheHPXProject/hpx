@@ -24,6 +24,7 @@ set(runtime_components_headers
     hpx/runtime_components/server/console_error_sink.hpp
     hpx/runtime_components/server/console_error_sink_singleton.hpp
     hpx/runtime_components/server/console_logging.hpp
+    hpx/runtime_components/server/create_migrated_here.hpp
     hpx/runtime_components/server/save_component.hpp
 )
 
