@@ -129,6 +129,16 @@ Registering observers
     at the same time as the callback of another observer that is still
     handling an earlier event. Observers that share data have to protect it.
 
+    An event published while that state is still on its way to the new
+    observer is delivered to it only after the observer has handled the state.
+    If the observer's locality dies after it got the state, but before it
+    replied, no send fails that would tell. While an event waits for that
+    reply from an observer on another locality, the locality tracking
+    ``target`` therefore checks about once a second whether the observer's
+    locality can still be reached. Once it can't, or once that locality was
+    disconnected, the observer is unregistered, and the event is delivered to
+    the other observers on that locality without waiting any longer.
+
     Events that are published for one target at the same time, by different
     threads, may reach an observer in any order. Their epochs and sequence
     numbers tell the order in which they were applied: compare the epochs

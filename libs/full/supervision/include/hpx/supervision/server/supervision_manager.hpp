@@ -26,6 +26,7 @@
 #include <atomic>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -210,7 +211,9 @@ namespace hpx::supervision::server {
         /// agent is on its way is delivered to agent after it, and
         /// publish_event() waits for that: the callback for the current state
         /// must not publish an event for target with publish_event() (use
-        /// publish_event_no_notify()).
+        /// publish_event_no_notify()). If agent's locality is lost before it
+        /// replied to that notification, agent is dropped instead, and gets
+        /// no later event (see wait_for_initial_notification()).
         ///
         /// Throws hpx::error::service_unavailable once refuse_new_observers()
         /// was called (the locality is leaving).
@@ -470,8 +473,10 @@ namespace hpx::supervision::server {
         // future for each locality that has some of them. The observers on
         // the same locality are notified one after the other, different
         // localities at the same time. An observer gets the notification
-        // after that of the current state register_observer() sent it, and
-        // after an outstanding heartbeat for its locality. If `notification`
+        // after that of the current state register_observer() sent it
+        // (unless its locality is lost meanwhile, see
+        // wait_for_initial_notification()), and after an outstanding
+        // heartbeat for its locality. If `notification`
         // is a heartbeat itself, all observers on a locality are skipped
         // instead if one of them would have to wait, or if any other event of
         // `target` is outstanding there.
@@ -496,6 +501,50 @@ namespace hpx::supervision::server {
         hpx::future<void> fire_event(hpx::id_type const& target,
             hpx::id_type const& agent,
             lifecycle_event_notification notification);
+
+        // Unregisters the per-target observer agent of target, whose locality
+        // is lost, and delivers the last_observer_unregistered notification
+        // if it was target's last observer. Does nothing if agent isn't
+        // registered for target (anymore).
+        void drop_lost_observer(
+            hpx::id_type const& target, hpx::id_type const& agent);
+
+        // The delivery of the notification of the current state of a target
+        // that register_observer() sent to an observer, see
+        // pending_initial_notifications_.
+        struct initial_delivery_state
+        {
+            // set by complete(), so that the promise is set once only
+            std::atomic<bool> completed{false};
+            hpx::promise<void> promise;
+
+            // made ready by complete()
+            hpx::shared_future<void> delivered = promise.get_future().share();
+
+            // Makes delivered ready. Called once the observer replied, or
+            // once it was dropped because its locality is lost, whichever
+            // comes first.
+            void complete();
+        };
+
+        // Returns a future that becomes ready once the notification of the
+        // current state to agent was delivered (and the events after it may
+        // be delivered), or once agent was dropped because its locality is
+        // lost. Nothing else would complete the notification if that locality
+        // died after it got the notification, but before it replied: no send
+        // fails then. While the notification is on its way to a remote
+        // agent, its locality is therefore probed every
+        // initial_notification_probe_interval, and agent is dropped once
+        // a probe can't be sent there, or the locality was disconnected.
+        hpx::future<void> wait_for_initial_notification(
+            hpx::id_type const& target, hpx::id_type const& agent,
+            std::shared_ptr<initial_delivery_state> notification);
+
+        // Completes the notification of the current state of target sent to
+        // agent, and removes it from pending_initial_notifications_.
+        void complete_initial_notification(hpx::id_type const& target,
+            hpx::id_type const& agent,
+            std::shared_ptr<initial_delivery_state> const& notification);
 
         // Delivers `notification` to each entry in `observers` (a snapshot of
         // activity_observers_ taken by the caller), skipping any observer whose
@@ -805,8 +854,9 @@ namespace hpx::supervision::server {
             activated_at_;
 
         // A notification that was sent without waiting for it to be
-        // delivered (see register_observer() and publish_heartbeat()). id
-        // tells an entry apart from a later one for the same key.
+        // delivered (see publish_heartbeat() and
+        // reserve_activity_notification_locked()). id tells an entry apart
+        // from a later one for the same key.
         struct pending_delivery
         {
             std::uint64_t id = 0;
@@ -815,8 +865,11 @@ namespace hpx::supervision::server {
 
         // Notifications of the current state of a target sent by
         // register_observer() and not delivered yet, by (target, agent).
-        // fire_events() delivers an event to agent only after it.
-        std::map<std::pair<hpx::id_type, hpx::id_type>, pending_delivery>
+        // fire_events() delivers an event to agent only after it, see
+        // wait_for_initial_notification(). An entry is removed once its
+        // notification was completed, see initial_delivery_state::complete().
+        std::map<std::pair<hpx::id_type, hpx::id_type>,
+            std::shared_ptr<initial_delivery_state>>
             pending_initial_notifications_;
 
         // The events of a target that were sent to the observers on one
