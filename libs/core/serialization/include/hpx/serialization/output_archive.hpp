@@ -268,31 +268,17 @@ namespace hpx::serialization {
 
 #if !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
                     // The raw bytes are fine with array optimizations
-                    // disabled, only a different endianness needs a
-                    // conversion. access::serialize would come back here for
-                    // a type without serialization functions of its own.
+                    // disabled. A different endianness would need a
+                    // conversion of each member, which a type without
+                    // serialization functions of its own doesn't provide
+                    // (access::serialize would come back here).
 #if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
                     if (endianess_differs())
                     {
-#if !defined(HPX_HAVE_CXX26_REFLECTION)
-                        // has_struct_serialization_v alone is true for classes
-                        // with a constructor that takes one argument per member
-                        if constexpr (std::is_aggregate_v<T> &&
-                            hpx::traits::has_struct_serialization_v<T>)
-                        {
-                            // member-wise, which converts each member
-                            serialize_struct(*this, t, 0);
-                            return;
-                        }
-                        else
-#endif
-                        {
-                            HPX_THROW_EXCEPTION(hpx::error::bad_request,
-                                "hpx::serialization::output_archive::save",
-                                "can't convert the endianness of a type that "
-                                "has no serialization functions and isn't an "
-                                "aggregate");
-                        }
+                        HPX_THROW_EXCEPTION(hpx::error::bad_request,
+                            "hpx::serialization::output_archive::save",
+                            "can't convert the endianness of a type that has "
+                            "no serialization functions of its own");
                     }
 #endif
 #else

@@ -8,16 +8,13 @@
 // serialized as raw bytes. Saving or loading them with array optimizations
 // disabled (or with a different endianness) used to recurse until the stack
 // overflowed. With array optimizations disabled they are still serialized as
-// raw bytes; with a different endianness aggregates are serialized member by
-// member, and other such types can't be converted.
+// raw bytes; a different endianness can't be converted for them and throws.
 
 #include <hpx/config.hpp>
 
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
-#include <algorithm>
-#include <array>
 #include <bit>
 #include <cstdint>
 #include <type_traits>
@@ -32,15 +29,13 @@ struct aggregate
 };
 
 static_assert(hpx::traits::is_bitwise_serializable_v<aggregate>);
-static_assert(hpx::traits::has_struct_serialization_v<aggregate>);
 
 bool operator==(aggregate const& lhs, aggregate const& rhs)
 {
     return lhs.id == rhs.id && lhs.value == rhs.value && lhs.tag == rhs.tag;
 }
 
-// not an aggregate, but its constructor takes one argument per member, which
-// makes has_struct_serialization_v true
+// not an aggregate
 class opaque
 {
 public:
@@ -111,29 +106,26 @@ void test_different_endianness()
         static_cast<std::uint32_t>(std::endian::native == std::endian::little ?
                 hpx::serialization::archive_flags::endian_big :
                 hpx::serialization::archive_flags::endian_little);
-    std::vector<char> buffer;
 
-    aggregate const a{0x01020304, 2.5, 7};
-    HPX_TEST(round_trip(a, buffer, flags) == a);
-
-    // the member was written with the other endianness
-    std::array<char, 4> foreign{{1, 2, 3, 4}};
-    if constexpr (std::endian::native == std::endian::big)
+    // the raw bytes of these types can't be converted
     {
-        std::reverse(foreign.begin(), foreign.end());
+        std::vector<char> buffer;
+        hpx::serialization::output_archive oar(buffer, flags);
+        aggregate const a{1, 1.0, 1};
+        HPX_TEST_THROW(oar << a, hpx::exception);
     }
-    HPX_TEST(std::search(buffer.begin(), buffer.end(), foreign.begin(),
-                 foreign.end()) != buffer.end());
-
-    // the elements of a vector are converted one by one
-    std::vector<aggregate> const va{{1, 1.0, 1}, {2, 2.0, 2}};
-    HPX_TEST(round_trip(va, buffer, flags) == va);
-
-    // the bytes of a type that isn't an aggregate can't be converted
-    buffer.clear();
-    hpx::serialization::output_archive oar(buffer, flags);
-    opaque const o(1, 1.0f);
-    HPX_TEST_THROW(oar << o, hpx::exception);
+    {
+        std::vector<char> buffer;
+        hpx::serialization::output_archive oar(buffer, flags);
+        opaque const o(1, 1.0f);
+        HPX_TEST_THROW(oar << o, hpx::exception);
+    }
+    {
+        std::vector<char> buffer;
+        hpx::serialization::output_archive oar(buffer, flags);
+        std::vector<aggregate> const va{{1, 1.0, 1}, {2, 2.0, 2}};
+        HPX_TEST_THROW(oar << va, hpx::exception);
+    }
 }
 #endif
 #endif
