@@ -100,6 +100,24 @@ void test_disabled_array_optimization()
 }
 
 #if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+// f must throw the endianness guard's bad_request: another exception (a read
+// past the end of the archive, for instance) would hide a missing guard
+template <typename F>
+void test_bad_request(F&& f)
+{
+    bool thrown = false;
+    try
+    {
+        f();
+    }
+    catch (hpx::exception const& e)
+    {
+        thrown = true;
+        HPX_TEST(e.get_error() == hpx::error::bad_request);
+    }
+    HPX_TEST(thrown);
+}
+
 void test_different_endianness()
 {
     // the endianness that isn't the native one
@@ -113,19 +131,19 @@ void test_different_endianness()
         std::vector<char> buffer;
         hpx::serialization::output_archive oar(buffer, flags);
         aggregate const a{1, 1.0, 1};
-        HPX_TEST_THROW(oar << a, hpx::exception);
+        test_bad_request([&] { oar << a; });
     }
     {
         std::vector<char> buffer;
         hpx::serialization::output_archive oar(buffer, flags);
         opaque const o(1, 1.0f);
-        HPX_TEST_THROW(oar << o, hpx::exception);
+        test_bad_request([&] { oar << o; });
     }
     {
         std::vector<char> buffer;
         hpx::serialization::output_archive oar(buffer, flags);
         std::vector<aggregate> const va{{1, 1.0, 1}, {2, 2.0, 2}};
-        HPX_TEST_THROW(oar << va, hpx::exception);
+        test_bad_request([&] { oar << va; });
     }
 
     // integers are converted, so an archive with the other endianness can be
@@ -139,17 +157,17 @@ void test_different_endianness()
     {
         hpx::serialization::input_archive iar(buffer);
         aggregate a{};
-        HPX_TEST_THROW(iar >> a, hpx::exception);
+        test_bad_request([&] { iar >> a; });
     }
     {
         hpx::serialization::input_archive iar(buffer);
         opaque o;
-        HPX_TEST_THROW(iar >> o, hpx::exception);
+        test_bad_request([&] { iar >> o; });
     }
     {
         hpx::serialization::input_archive iar(buffer);
         std::vector<aggregate> va;
-        HPX_TEST_THROW(iar >> va, hpx::exception);
+        test_bad_request([&] { iar >> va; });
     }
 }
 #endif
