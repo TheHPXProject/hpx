@@ -144,6 +144,12 @@ bool stuck_observer_in_order()
 }
 HPX_PLAIN_ACTION(stuck_observer_in_order, stuck_observer_in_order_action)
 
+event stuck_observer_last()
+{
+    return stuck_recorder.last();
+}
+HPX_PLAIN_ACTION(stuck_observer_last, stuck_observer_last_action)
+
 bool stuck_observer_completed()
 {
     return stuck_recorder.last() == event::completed;
@@ -326,6 +332,7 @@ void test_replay_published_event(hpx::id_type const& remote)
     running.get();
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(2));
+    HPX_TEST(stuck_observer_last_action()(remote) == event::running);
 
     // the observer is still registered and gets the next event as well
     hpx::supervision::publish_event(o.target, event::completed, 1);

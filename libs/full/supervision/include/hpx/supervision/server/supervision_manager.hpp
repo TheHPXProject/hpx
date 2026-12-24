@@ -502,13 +502,6 @@ namespace hpx::supervision::server {
             hpx::id_type const& agent,
             lifecycle_event_notification notification);
 
-        // Unregisters the per-target observer agent of target, whose locality
-        // is lost, and delivers the last_observer_unregistered notification
-        // if it was target's last observer. Does nothing if agent isn't
-        // registered for target (anymore).
-        void drop_lost_observer(
-            hpx::id_type const& target, hpx::id_type const& agent);
-
         // The delivery of the notification of the current state of a target
         // that register_observer() sent to an observer, see
         // pending_initial_notifications_.
@@ -521,11 +514,29 @@ namespace hpx::supervision::server {
             // made ready by complete()
             hpx::shared_future<void> delivered = promise.get_future().share();
 
+            // The probing of the observer's locality, started by the first
+            // event that waits for the notification and shared by all of
+            // them (see wait_for_initial_notification()), protected by mtx.
+            hpx::spinlock mtx;
+            hpx::shared_future<void> probing;
+
             // Makes delivered ready. Called once the observer replied, or
             // once it was dropped because its locality is lost, whichever
             // comes first.
             void complete();
         };
+
+        // Unregisters the per-target observer agent of target, whose locality
+        // is lost, and delivers the last_observer_unregistered notification
+        // if it was target's last observer. Does nothing if agent isn't
+        // registered for target (anymore). If given, notification is
+        // completed once agent is unregistered, before the activity
+        // notification is delivered: an activity observer that doesn't return
+        // must not keep the events waiting for notification.
+        void drop_lost_observer(hpx::id_type const& target,
+            hpx::id_type const& agent,
+            std::shared_ptr<initial_delivery_state> const& notification =
+                nullptr);
 
         // Returns a future that becomes ready once the notification of the
         // current state to agent was delivered (and the events after it may
@@ -534,14 +545,25 @@ namespace hpx::supervision::server {
         // died after it got the notification, but before it replied: no send
         // fails then. While the notification is on its way to a remote
         // agent, its locality is therefore probed every
-        // initial_notification_probe_interval, and agent is dropped once
-        // a probe can't be sent there, or the locality was disconnected.
-        // This starts only once the event is ready to go to that locality:
-        // an earlier heartbeat to it that is never answered is ended only by
-        // failure detection or force_disconnect.
+        // initial_notification_probe_interval, by one task for all events
+        // that wait for it, and agent is dropped once a probe can't be sent
+        // there, or the locality was disconnected. At most
+        // max_unanswered_probes are outstanding: if all of them were sent
+        // before the locality died and are never answered, only the
+        // disconnection of the locality ends the wait. The probing starts
+        // only once an event is ready to go to that locality: an earlier
+        // heartbeat to it that is never answered is ended only by failure
+        // detection or force_disconnect.
         hpx::future<void> wait_for_initial_notification(
             hpx::id_type const& target, hpx::id_type const& agent,
             std::shared_ptr<initial_delivery_state> notification);
+
+        // The probing of wait_for_initial_notification(): probes the
+        // locality of agent until notification is completed, and drops agent
+        // if the locality is lost.
+        void probe_until_delivered(hpx::id_type const& target,
+            hpx::id_type const& agent, std::uint32_t agent_locality,
+            std::shared_ptr<initial_delivery_state> const& notification);
 
         // Completes the notification of the current state of target sent to
         // agent, and removes it from pending_initial_notifications_.

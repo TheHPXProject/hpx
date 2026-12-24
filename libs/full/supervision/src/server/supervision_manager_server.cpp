@@ -1360,8 +1360,9 @@ namespace hpx::supervision::server {
         });
     }
 
-    void supervision_manager::drop_lost_observer(
-        hpx::id_type const& target, hpx::id_type const& agent)
+    void supervision_manager::drop_lost_observer(hpx::id_type const& target,
+        hpx::id_type const& agent,
+        std::shared_ptr<initial_delivery_state> const& notification)
     {
         bool deactivated = false;
 
@@ -1401,6 +1402,13 @@ namespace hpx::supervision::server {
                 activity_observers_snapshot = activity_observers_;
                 slot = reserve_activity_notification_locked(l, target);
             }
+        }
+
+        // agent is unregistered: the events waiting for the notification
+        // skip it now, they need not wait for the activity notification
+        if (notification)
+        {
+            complete_initial_notification(target, agent, notification);
         }
 
         // Fired with mtx_ released, mirroring unregister_observer() below.
@@ -1468,61 +1476,85 @@ namespace hpx::supervision::server {
                 hpx::launch::sync, [](hpx::shared_future<void> const&) {});
         }
 
-        // On a thread of its own, as it waits. This happens only if an event
-        // is published while the notification is on its way.
-        return hpx::async([this, target, agent, agent_locality,
-                              notification = HPX_MOVE(notification)]() {
-            // The probes not answered yet. A new one is sent every round, as
-            // one that was sent before the locality died may never be
-            // answered, but only while fewer than max_unanswered_probes are
-            // outstanding: dropping a probe's future wouldn't end the call.
-            std::vector<hpx::future<lifecycle_state>> probes;
-            while (notification->delivered.wait_for(
-                       initial_notification_probe_interval) !=
-                hpx::future_status::ready)
+        // One task probes for all events that wait for the notification, on
+        // a thread of its own, as it waits. This happens only if an event is
+        // published while the notification is on its way.
+        hpx::shared_future<void> probing;
+        {
+            std::scoped_lock<hpx::spinlock> l(notification->mtx);
+            if (!notification->probing.valid())
             {
-                // A probe is classified in the same pass that removes it:
-                // once it is ready, its result doesn't change anymore.
-                bool lost =
-                    parcelset::locality_was_disconnected(agent_locality);
-                std::erase_if(
-                    probes, [&](hpx::future<lifecycle_state> const& probe) {
-                        if (!probe.is_ready())
+                // The task holds the state only while it runs: the state
+                // holds the task's future. A new thread is only scheduled
+                // here, so the spinlock isn't held while suspended.
+                notification->probing = hpx::async(hpx::launch::async,
+                    [this, target, agent, agent_locality,
+                        weak = std::weak_ptr(notification)]() {
+                        if (auto const state = weak.lock())
                         {
-                            return false;
+                            probe_until_delivered(
+                                target, agent, agent_locality, state);
                         }
-                        lost = lost ||
-                            (probe.has_exception() &&
-                                is_observer_locality_lost(
-                                    agent, probe.get_exception_ptr()));
-                        return true;
-                    });
-
-                if (lost)
-                {
-                    // The locality is gone, nothing can be delivered to agent
-                    // anymore. Drop it before the notification is completed:
-                    // the events waiting for it are not delivered to agent
-                    // then, so that it can't get them before the
-                    // notification if it was alive after all.
-                    LRT_(warning).format(
-                        "supervision_manager: the locality of observer {} of "
-                        "target {} is lost before it answered the "
-                        "notification of the target's current state, the "
-                        "observer is dropped",
-                        agent, target);
-
-                    drop_lost_observer(target, agent);
-                    complete_initial_notification(target, agent, notification);
-                    return;
-                }
-
-                if (probes.size() < max_unanswered_probes)
-                {
-                    probes.push_back(probe_locality(agent_locality, agent));
-                }
+                    }).share();
             }
-        });
+            probing = notification->probing;
+        }
+
+        return probing.then(
+            hpx::launch::sync, [](hpx::shared_future<void> const&) {});
+    }
+
+    void supervision_manager::probe_until_delivered(hpx::id_type const& target,
+        hpx::id_type const& agent, std::uint32_t const agent_locality,
+        std::shared_ptr<initial_delivery_state> const& notification)
+    {
+        // The probes not answered yet. A new one is sent every round, as one
+        // that was sent before the locality died may never be answered, but
+        // only while fewer than max_unanswered_probes are outstanding:
+        // dropping a probe's future wouldn't end the call.
+        std::vector<hpx::future<lifecycle_state>> probes;
+        while (notification->delivered.wait_for(
+                   initial_notification_probe_interval) !=
+            hpx::future_status::ready)
+        {
+            // A probe is classified in the same pass that removes it: once it
+            // is ready, its result doesn't change anymore.
+            bool lost = parcelset::locality_was_disconnected(agent_locality);
+            std::erase_if(
+                probes, [&](hpx::future<lifecycle_state> const& probe) {
+                    if (!probe.is_ready())
+                    {
+                        return false;
+                    }
+                    lost = lost ||
+                        (probe.has_exception() &&
+                            is_observer_locality_lost(
+                                agent, probe.get_exception_ptr()));
+                    return true;
+                });
+
+            if (lost)
+            {
+                // The locality is gone, nothing can be delivered to agent
+                // anymore. Drop it before the notification is completed: the
+                // events waiting for it are not delivered to agent then, so
+                // that it can't get them before the notification if it was
+                // alive after all.
+                LRT_(warning).format(
+                    "supervision_manager: the locality of observer {} of "
+                    "target {} is lost before it answered the notification of "
+                    "the target's current state, the observer is dropped",
+                    agent, target);
+
+                drop_lost_observer(target, agent, notification);
+                return;
+            }
+
+            if (probes.size() < max_unanswered_probes)
+            {
+                probes.push_back(probe_locality(agent_locality, agent));
+            }
+        }
     }
 
     hpx::id_type supervision_manager::register_observer(

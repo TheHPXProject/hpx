@@ -135,9 +135,13 @@ Registering observers
     replied, no send fails that would tell. While an event waits for that
     reply from an observer on another locality, the locality tracking
     ``target`` therefore checks about once a second whether the observer's
-    locality can still be reached. Once it can't, or once that locality was
-    disconnected, the observer is unregistered, and the event is delivered to
-    the other observers on that locality without waiting any longer.
+    locality can still be reached, with one check for all events that wait.
+    Once it can't, or once that locality was disconnected, the observer is
+    unregistered, and the event is delivered to the other observers on that
+    locality without waiting any longer. At most four checks are outstanding
+    at a time: if all of them were sent before the locality died and are never
+    answered, only the disconnection of that locality (failure detection or
+    :hpx:func:`hpx::force_disconnect`) ends the wait.
 
     This check starts only once the event is ready to go to that locality. If
     an earlier heartbeat to the same locality is still unanswered when it
