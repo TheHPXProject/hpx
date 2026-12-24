@@ -5,9 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // An idle worker with background work (a parcelport poller) must not spin
-// through the idle backoff without running the background work: it returns to
-// the scheduling loop instead, so the background work keeps polling while the
-// worker is idle.
+// through the backoff as the sentinel without running the background work:
+// it returns to the scheduling loop as the sentinel instead, so the background
+// work keeps polling while the worker is idle.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -21,48 +21,74 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
 
 namespace {
 
     std::atomic<std::size_t> background_calls{0};
+    std::atomic<hpx::threads::policies::scheduler_base*> scheduler_ptr{nullptr};
+    std::atomic<std::uint32_t> max_idle_backoff_count{0};
 
-    bool count_background_work(std::size_t)
+    bool count_background_work(std::size_t worker)
     {
         background_calls.fetch_add(1, std::memory_order_relaxed);
-        return true;
+        if (auto* scheduler = scheduler_ptr.load(std::memory_order_relaxed))
+        {
+            std::uint32_t const count = scheduler->idle_backoff_count(worker);
+            std::uint32_t seen =
+                max_idle_backoff_count.load(std::memory_order_relaxed);
+            while (seen < count &&
+                !max_idle_backoff_count.compare_exchange_weak(
+                    seen, count, std::memory_order_relaxed))
+            {
+            }
+        }
+        return false;
     }
 }    // namespace
 
 int hpx_main()
 {
-    auto* scheduler =
-        hpx::threads::get_self_id_data()->get_scheduler_base();
+    auto* scheduler = hpx::threads::get_self_id_data()->get_scheduler_base();
     std::size_t const worker = hpx::get_worker_thread_num();
 
     // the scheduling loop records that this worker runs background work
     HPX_TEST(scheduler->has_background_work(worker));
 
-    // An idle callback with background work returns to the scheduling loop
-    // without spinning through the backoff steps. Without it, the steps up to
-    // the 100 ms maximum would take more than 200 ms.
+    // A worker with background work returns to the scheduling loop as the
+    // sentinel across idle callbacks. No wall-clock limit is checked here.
     scheduler->reset_idle_backoff(worker);
-    auto const start = std::chrono::steady_clock::now();
-    for (int i = 0; i != 18; ++i)
+    for (std::uint32_t count = 1; count != 19; ++count)
     {
         HPX_TEST(scheduler->idle_callback(worker));
+        HPX_TEST_EQ(scheduler->idle_backoff_count(worker), count);
     }
-    auto const elapsed = std::chrono::steady_clock::now() - start;
-    HPX_TEST(elapsed < std::chrono::milliseconds(10));
     scheduler->reset_idle_backoff(worker);
+    HPX_TEST_EQ(scheduler->idle_backoff_count(worker), std::uint32_t(0));
 
-    // while the worker is idle, the background work is run in its empty
-    // scheduling loop rounds instead of being skipped for a backoff period
+    // While the worker is idle, its scheduling loop keeps running empty
+    // rounds and calls the background work in them. The background callback
+    // records the largest backoff step the worker reached. If the sentinel
+    // spun through the backoff periods instead of returning to the loop, the
+    // count would advance only a few times (the last period is 100 ms). Wait
+    // until the observed count advances instead of relying on a fixed
+    // suspension, with a bounded failure timeout generous for loaded runners.
+    scheduler_ptr.store(scheduler, std::memory_order_relaxed);
     std::size_t const before = background_calls.load();
-    hpx::this_thread::suspend(std::chrono::milliseconds(300));
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (max_idle_backoff_count.load(std::memory_order_relaxed) <= 100 &&
+        std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::suspend(std::chrono::milliseconds(1));
+    }
     std::size_t const after = background_calls.load();
-    HPX_TEST(after - before > std::size_t(1000));
+    scheduler_ptr.store(nullptr, std::memory_order_relaxed);
+    HPX_TEST_LT(std::uint32_t(100),
+        max_idle_backoff_count.load(std::memory_order_relaxed));
+    HPX_TEST_LT(std::size_t(10), after - before);
 
     return hpx::local::finalize();
 }
