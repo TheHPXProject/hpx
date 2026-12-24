@@ -210,6 +210,7 @@ The |hpx| configuration section
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
    unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}
 
 .. _ini_hpx:
 
@@ -487,10 +488,21 @@ The |hpx| configuration section
        pages on next touch. FreeBSD's ``MADV_DONTNEED`` only lowers page
        priority and does **not** scrub residual stack data; ``MADV_FREE`` is
        not a substitute for that guarantee either. Even on Linux, mode ``2``
-       does not sanitize the entire stack: the top page is excluded, a clean
+       does not sanitize the entire stack: the resident part (see
+       ``hpx.stacks.keep_resident``) is excluded, a clean
        watermark skips advice, and failed advice leaves old contents in place
        for reuse. Do not rely on any stack recycling mode to scrub secrets;
        clear sensitive data explicitly before its lifetime ends.
+   * * ``hpx.stacks.keep_resident``
+     * The number of bytes at the top of a recycled stack that are never
+       advised by ``hpx.stacks.unbind_on_reset``, rounded up to whole pages.
+       The default, ``0``, keeps one page. The check that decides whether a
+       stack is advised at all looks at the bottom of this part: a thread
+       that stays within it costs nothing when it is recycled, and for a
+       deeper thread only the pages below it are advised. The memory kept is
+       at most this value times the number of stacks in the thread pools.
+       Larger values help where ``madvise`` and the page faults after it are
+       expensive (some RISC-V systems, for instance).
 
 The ``hpx.tracing`` configuration section
 .........................................
