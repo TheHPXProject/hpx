@@ -65,6 +65,11 @@ config_setting(
     flag_values = {":with_distributed_runtime": "true"},
 )
 
+_REQUIRES_DISTRIBUTED_RUNTIME = select({
+    ":config_distributed_runtime": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
 # ==============================================================================
 # Shared Sources, Headers, and Defines
 # ==============================================================================
@@ -307,6 +312,7 @@ cc_library(
     name = "hpx_full_headers",
     hdrs = _FULL_HDRS + [":hpx_full_gen"],
     includes = FULL_MODULE_INCLUDES + ["gen_full_headers"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
     deps = [
         ":hpx_core_headers",
         "@boost.iostreams",
@@ -323,6 +329,7 @@ cc_library(
         "HPX_EXPORTS",
         "HPX_FULL_EXPORTS",
     ],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
     deps = [
         ":hpx_core",
         "@boost.iostreams",
@@ -344,6 +351,7 @@ cc_library(
     ),
     includes = ["init/include"],
     local_defines = ["HPX_LIBRARY_EXPORTS"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
     deps = [":hpx_full"],
 )
 
@@ -368,6 +376,7 @@ cc_library(
     }),
     linkstatic = True,
     local_defines = ["HPX_LIBRARY_EXPORTS"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
     deps = [
         ":hpx_full",
         ":hpx_init",
@@ -404,6 +413,7 @@ cc_library(
     module_interfaces = [":hpx_full_cppm"],
     # Prevent users without --experimental_cpp_modules from accidentally building this.
     tags = ["manual"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
     deps = [
         ":hpx_core_module",
         ":hpx_full",
