@@ -224,6 +224,32 @@ namespace {
         HPX_TEST_EQ(step(7.5, 2.0), 4u);
     }
 
+    // the time the steps before a given one take: a period that ends right
+    // after it has ended in that step
+    void test_idle_time_before_step()
+    {
+        for (double const longest : {1000.0, 2.0})
+        {
+            HPX_TEST_EQ(
+                scheduling_policy::idle_time_before_step(0, longest), 0.0);
+            for (std::uint32_t i = 0;
+                i != hpx::threads::policies::scheduler_tuning_counters::steps;
+                ++i)
+            {
+                double const before =
+                    scheduling_policy::idle_time_before_step(i, longest);
+                HPX_TEST_EQ(
+                    scheduling_policy::step_of_idle_time(before + 0.5, longest),
+                    i);
+            }
+        }
+        HPX_TEST_EQ(scheduling_policy::idle_time_before_step(6, 1000.0), 63.0);
+
+        // all steps past the last one count as the last one
+        HPX_TEST_EQ(
+            scheduling_policy::idle_time_before_step(1000, 1000.0), 1023.0);
+    }
+
     void test_at_least_one_round()
     {
         rules_for_test t;
@@ -313,6 +339,7 @@ int main()
     test_at_least_one_round();
     test_no_spin_sleeps_at_once();
     test_step_of_idle_time();
+    test_idle_time_before_step();
     test_wake_target_by_size();
 #endif
 

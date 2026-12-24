@@ -237,9 +237,11 @@ namespace hpx::threads::policies {
             std::size_t no_sentinel = 0;
 #if defined(HPX_HAVE_NETWORKING)
             bool const background_work = has_background_work(num_thread);
-            bool const is_sentinel = may_become_sentinel && background_work &&
-                sentinel_.data_.worker.load(std::memory_order_relaxed) ==
-                    num_thread + 1;
+            bool const is_sentinel = may_become_sentinel &&
+                (data.polling_sentinel ||
+                    (background_work &&
+                        sentinel_.data_.worker.load(
+                            std::memory_order_relaxed) == num_thread + 1));
             if (may_become_sentinel &&
                 (is_sentinel ||
                     sentinel_.data_.worker.compare_exchange_strong(
@@ -258,11 +260,25 @@ namespace hpx::threads::policies {
                     // empty round. Keep the sentinel role so the other
                     // workers can go to sleep; it is given up in
                     // reset_idle_backoff() once this worker finds work, before
-                    // it suspends, and when its scheduling loop exits. The
-                    // step is still reported to a tuner.
-                    if constexpr (Rules::counts)
+                    // it suspends, and when its scheduling loop exits.
+                    //
+                    // The step count goes on, but the steps don't last their
+                    // periods anymore. For a tuner, remember when this
+                    // started: the scheduler's on_found_work counts the idle
+                    // period by the time it took.
+                    if (!data.polling_sentinel)
                     {
-                        rules.on_sentinel(num_thread, count, false);
+                        if constexpr (Rules::counts)
+                        {
+                            data.sentinel_idle_before =
+                                rules.sleeps_at_once(num_thread) ?
+                                static_cast<double>(count) *
+                                    static_cast<double>(step.period.count()) :
+                                rules.idle_time_before_step(num_thread, count);
+                            data.sentinel_start =
+                                std::chrono::steady_clock::now();
+                        }
+                        data.polling_sentinel = true;
                     }
                     return true;
                 }
