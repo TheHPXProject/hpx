@@ -79,11 +79,16 @@ std::vector<std::size_t> const sizes = {0, 1, 3, 37, 1003, 10007};
 
 // the ranges: 0, 1, 2, ... and 100, 101, ... (wrapping in the narrow
 // types), each behind offset elements and before two elements that stay as
-// they are
+// they are. The first and the second ranges are surrounded by different
+// values, so that exchanging any of them shows
+constexpr int guard1 = 7;
+constexpr int guard2 = 9;
+
 template <typename T>
-std::vector<T> make_range(std::size_t offset, std::size_t size, int first)
+std::vector<T> make_range(
+    std::size_t offset, std::size_t size, int first, int guard)
 {
-    std::vector<T> c(offset + size + 2, T(7));
+    std::vector<T> c(offset + size + 2, static_cast<T>(guard));
     std::iota(c.begin() + static_cast<std::ptrdiff_t>(offset), c.end() - 2,
         static_cast<T>(first));
     return c;
@@ -101,10 +106,11 @@ void test_swap_ranges(ExPolicy policy, IteratorTag)
         {
             for (std::size_t const offset2 : {0, 1, 3})
             {
-                auto c1 = make_range<T>(offset1, size, 0);
-                auto c2 = make_range<T>(offset2, size, 100);
-                auto const expected1 = make_range<T>(offset1, size, 100);
-                auto const expected2 = make_range<T>(offset2, size, 0);
+                auto c1 = make_range<T>(offset1, size, 0, guard1);
+                auto c2 = make_range<T>(offset2, size, 100, guard2);
+                auto const expected1 =
+                    make_range<T>(offset1, size, 100, guard1);
+                auto const expected2 = make_range<T>(offset2, size, 0, guard2);
 
                 auto const first1 =
                     c1.begin() + static_cast<std::ptrdiff_t>(offset1);
@@ -133,8 +139,8 @@ void test_swap_ranges_bounded(ExPolicy policy, IteratorTag)
         std::size_t const shorter = size / 2;
         for (std::size_t offset = 0; offset != 4; ++offset)
         {
-            auto c1 = make_range<T>(offset, size, 0);
-            auto c2 = make_range<T>(1, shorter, 100);
+            auto c1 = make_range<T>(offset, size, 0, guard1);
+            auto c2 = make_range<T>(1, shorter, 100, guard2);
 
             auto const first1 =
                 c1.begin() + static_cast<std::ptrdiff_t>(offset);
@@ -150,12 +156,12 @@ void test_swap_ranges_bounded(ExPolicy policy, IteratorTag)
             HPX_TEST(result.in2 == make_iterator<IteratorTag>(c2.end() - 2));
 
             // the first range: the second's values, then its own
-            auto expected1 = make_range<T>(offset, size, 0);
-            auto const values2 = make_range<T>(0, shorter, 100);
+            auto expected1 = make_range<T>(offset, size, 0, guard1);
+            auto const values2 = make_range<T>(0, shorter, 100, guard2);
             std::copy(values2.begin(), values2.end() - 2,
                 expected1.begin() + static_cast<std::ptrdiff_t>(offset));
             HPX_TEST(c1 == expected1);
-            HPX_TEST(c2 == make_range<T>(1, shorter, 0));
+            HPX_TEST(c2 == make_range<T>(1, shorter, 0, guard2));
         }
     }
 }
@@ -164,15 +170,15 @@ template <typename T, typename ExPolicy, typename IteratorTag>
 void test_swap_ranges_async(ExPolicy policy, IteratorTag)
 {
     std::size_t const size = 10007;
-    auto c1 = make_range<T>(1, size, 0);
-    auto c2 = make_range<T>(0, size, 100);
+    auto c1 = make_range<T>(1, size, 0, guard1);
+    auto c2 = make_range<T>(0, size, 100, guard2);
     auto f =
         hpx::swap_ranges(policy, make_iterator<IteratorTag>(c1.begin() + 1),
             make_iterator<IteratorTag>(c1.end() - 2),
             make_iterator<IteratorTag>(c2.begin()));
     HPX_TEST(f.get() == make_iterator<IteratorTag>(c2.end() - 2));
-    HPX_TEST(c1 == make_range<T>(1, size, 100));
-    HPX_TEST(c2 == make_range<T>(0, size, 0));
+    HPX_TEST(c1 == make_range<T>(1, size, 100, guard1));
+    HPX_TEST(c2 == make_range<T>(0, size, 0, guard2));
 }
 
 template <typename T, typename IteratorTag>
