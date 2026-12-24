@@ -9,6 +9,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <iostream>
@@ -647,6 +648,18 @@ void make_heap_projection_and_rvalue_test()
         HPX_TEST(std::to_address(it) == v.data() + v.size());
         HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
     }
+
+    // 3. Reject non-borrowed owning temporaries (prevents dangling iterators
+    //    and async use-after-free)
+    using par_task_t = decltype(hpx::execution::par(hpx::execution::task));
+    static_assert(
+        !std::invocable<decltype(hpx::ranges::make_heap), std::vector<int>>);
+    static_assert(!std::invocable<decltype(hpx::ranges::make_heap),
+                  std::vector<int>, std::greater<>>);
+    static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
+                  std::vector<int>>);
+    static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
+                  std::vector<int>, std::greater<>>);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
