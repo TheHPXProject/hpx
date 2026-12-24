@@ -8,7 +8,8 @@
 // serialized as raw bytes. Saving or loading them with array optimizations
 // disabled (or with a different endianness) used to recurse until the stack
 // overflowed. With array optimizations disabled they are still serialized as
-// raw bytes; a different endianness can't be converted for them and throws.
+// raw bytes; a different endianness can't be converted for them, and saving or
+// loading them throws.
 
 #include <hpx/config.hpp>
 
@@ -125,6 +126,30 @@ void test_different_endianness()
         hpx::serialization::output_archive oar(buffer, flags);
         std::vector<aggregate> const va{{1, 1.0, 1}, {2, 2.0, 2}};
         HPX_TEST_THROW(oar << va, hpx::exception);
+    }
+
+    // integers are converted, so an archive with the other endianness can be
+    // written; loading the raw bytes of these types from it throws
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive oar(buffer, flags);
+        std::vector<std::uint32_t> const values{2, 1, 1};
+        oar << values;
+    }
+    {
+        hpx::serialization::input_archive iar(buffer);
+        aggregate a{};
+        HPX_TEST_THROW(iar >> a, hpx::exception);
+    }
+    {
+        hpx::serialization::input_archive iar(buffer);
+        opaque o;
+        HPX_TEST_THROW(iar >> o, hpx::exception);
+    }
+    {
+        hpx::serialization::input_archive iar(buffer);
+        std::vector<aggregate> va;
+        HPX_TEST_THROW(iar >> va, hpx::exception);
     }
 }
 #endif
