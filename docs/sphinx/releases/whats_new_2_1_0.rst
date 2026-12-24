@@ -108,6 +108,18 @@ and for a deeper thread only the pages below it are advised. The default,
 ``0``, keeps one page, as before. Larger values help where ``madvise`` and the
 page faults after it are expensive.
 
+Releasing thread stacks when a worker is idle
+=============================================
+
+``hpx.stacks.unbind_on_reset=3`` (environment variable
+``HPX_STACKS_UNBIND_ON_RESET``) takes ``madvise`` off the path of a thread
+that ends: its stack is only marked, and a worker thread that has been idle
+long enough advises the marked stacks of its queues with ``MADV_FREE``.
+Recycling a thread then costs what it costs without any advice (mode ``0``),
+and the memory is still given back when the program is idle. The local,
+local-priority (and the static schedulers built on them), work-requesting and
+shared-priority schedulers support it. The default stays ``1``.
+
 Breaking changes
 ================
 

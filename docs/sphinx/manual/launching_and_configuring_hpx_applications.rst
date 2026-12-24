@@ -478,11 +478,19 @@ The |hpx| configuration section
        ``MADV_FREE`` when available, otherwise keeps pages resident; this
        avoids the cross-CPU TLB shootdowns caused by ``MADV_DONTNEED`` on
        recursive fork-join workloads (see :hpx-issue:`6793`). ``2`` restores
-       the legacy ``MADV_DONTNEED`` behaviour.
-       Modes ``0`` and ``1`` do **not** guarantee that recycled stack pages
-       are zero-filled before reuse: with ``MADV_FREE``, prior contents remain
-       visible until the kernel actually reclaims the page (and mode ``0``
-       never discards them). That can expose leftover stack data from one HPX
+       the legacy ``MADV_DONTNEED`` behaviour. ``3`` takes the advice off the
+       thread's path: when a thread that went below the resident part ends,
+       its stack is only marked, and a worker thread that has been idle long
+       enough to clean up terminated threads advises the marked stacks of its
+       queues with ``MADV_FREE`` (a few at a time, stopping as soon as it has
+       work again). Recycling a thread then costs what it costs in mode
+       ``0``, and the memory is given back when the program is idle; a
+       program that is never idle keeps its stacks resident, as in mode
+       ``0``. Without ``MADV_FREE``, mode ``3`` never advises.
+       Modes ``0``, ``1`` and ``3`` do **not** guarantee that recycled stack
+       pages are zero-filled before reuse: with ``MADV_FREE``, prior contents
+       remain visible until the kernel actually reclaims the page (and mode
+       ``0`` never discards them). That can expose leftover stack data from one HPX
        thread to a later HPX thread that reuses the same stack in the same
        process. On Linux, ``MADV_DONTNEED`` (mode ``2``) faults in fresh zero
        pages on next touch. FreeBSD's ``MADV_DONTNEED`` only lowers page
