@@ -2819,8 +2819,9 @@ if(HPX_WITH_FUZZING)
   endif()
   # coverage feedback for the fuzzers from the HPX code they call
   hpx_add_compile_flag(-fsanitize=fuzzer-no-link)
-  # the runtime for that coverage, needed by all other executables
-  hpx_add_link_flag(-fsanitize=fuzzer-no-link)
+  # the runtime for that coverage, needed by all other executables, also by
+  # those that only use HPX
+  hpx_add_link_flag(-fsanitize=fuzzer-no-link PUBLIC)
 endif()
 
 if(HPX_WITH_VIM_YCM)
