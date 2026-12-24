@@ -334,12 +334,11 @@ namespace hpx::threads::policies {
         void create_thread(thread_init_data& data, thread_id_ref_type* id,
             error_code& ec) override
         {
-            std::size_t const queue_size = queues_.size();
             std::size_t num_thread = select_target_thread(data.schedulehint);
 
             num_thread = select_active_pu(num_thread);
 
-            HPX_ASSERT(num_thread < queue_size);
+            HPX_ASSERT(num_thread < queues_.size());
             queues_[num_thread]->create_thread(data, id, ec);
 
             LTM_(debug)
