@@ -147,8 +147,8 @@ namespace hpx::parallel::detail {
 
             using element_type =
                 typename std::iterator_traits<InIter>::value_type;
-            // Incrementing a single-pass iterator may invalidate even a
-            // projected view. Keep the element and compare before advancing.
+            // Project the saved element directly in each comparison. Copying
+            // its projected value would reject move-only keys.
             element_type base_val = *first;
             *dest++ = base_val;
             while (++first != last)

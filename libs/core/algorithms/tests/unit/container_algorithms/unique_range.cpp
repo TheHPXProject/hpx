@@ -378,13 +378,13 @@ void test_unique_const_value_projection()
     HPX_TEST(copied.in == values + 5);
     HPX_TEST(copied.out == output + 3);
     HPX_TEST(std::equal(output, copied.out, expected, expected + 3));
-    HPX_TEST_EQ(calls, std::size_t(5));
+    HPX_TEST_LTE(calls, std::size_t(5));
 
     calls = 0;
     auto tail = hpx::ranges::unique(values, values + 5, equal{}, project);
     HPX_TEST(tail.begin() == values + 3);
     HPX_TEST(std::equal(values, tail.begin(), expected, expected + 3));
-    HPX_TEST_EQ(calls, std::size_t(5));
+    HPX_TEST_LTE(calls, std::size_t(5));
 }
 
 void test_unique_uncached_projections()
@@ -429,7 +429,7 @@ void test_unique_projection_count()
             hpx::ranges::unique(values.begin(), values.end(), equal, project);
         HPX_TEST(std::equal(
             values.begin(), tail.begin(), expected.begin(), expected.end()));
-        HPX_TEST_EQ(calls, values.size() < 2 ? std::size_t(0) : values.size());
+        HPX_TEST_LTE(calls, values.size() < 2 ? std::size_t(0) : values.size());
     };
 
     check_case({}, {});

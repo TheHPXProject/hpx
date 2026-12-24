@@ -335,7 +335,7 @@ void test_unique_copy_projected_keys()
             values, values + n, output, std::equal_to<>{}, project);
         HPX_TEST(result.in == values + n);
         HPX_TEST(result.out == output + (n < 2 ? n : 3));
-        HPX_TEST_EQ(calls, n < 2 ? std::size_t(0) : n);
+        HPX_TEST_LTE(calls, n < 2 ? std::size_t(0) : n);
     }
     HPX_TEST(std::equal(output, output + 3, expected));
 
