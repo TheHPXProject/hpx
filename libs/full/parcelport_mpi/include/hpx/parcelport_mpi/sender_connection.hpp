@@ -75,34 +75,30 @@ namespace hpx::parcelset::policies::mpi {
           , needs_ack_handshake_(enable_ack_handshakes)
           , ack_(0)
           , pp_(pp)
+          , there_(parcelset::locality(locality(dst_)))
         {
         }
 
         // Prepare a connection whose last send has completed for a send to
         // dst (sender::send_immediate reuses its connections). The header
-        // buffer keeps its capacity.
-        void reuse(int dst, bool enable_ack_handshakes) noexcept
+        // buffer keeps its capacity. Throws only if the locality of a new
+        // destination can't be created; the connection is unchanged then.
+        void reuse(int dst, bool enable_ack_handshakes)
         {
             HPX_ASSERT(state_ == connection_state::initialized);
             HPX_ASSERT(request_ptr_ == nullptr && !handler_);
 
             if (dst != dst_)
             {
+                there_ = parcelset::locality(locality(dst));
                 dst_ = dst;
-                there_ = parcelset::locality();
             }
             needs_ack_handshake_ = enable_ack_handshakes;
             ack_ = 0;
         }
 
-        // The locality is created when it is asked for first: sends that
-        // need no postprocessing (send_immediate) never ask.
-        parcelset::locality const& destination() const
+        constexpr parcelset::locality const& destination() const noexcept
         {
-            if (!there_)
-            {
-                there_ = parcelset::locality(locality(dst_));
-            }
             return there_;
         }
 
@@ -158,7 +154,7 @@ namespace hpx::parcelset::policies::mpi {
             HPX_ASSERT(!handler_);
             error_code ec;
             if (parcel_postprocess)
-                parcel_postprocess(ec, destination(), shared_from_this());
+                parcel_postprocess(ec, there_, shared_from_this());
             return true;
         }
 
@@ -429,7 +425,7 @@ namespace hpx::parcelset::policies::mpi {
 
         parcelset::parcelport* pp_;
 
-        mutable parcelset::locality there_;
+        parcelset::locality there_;
     };
 }    // namespace hpx::parcelset::policies::mpi
 

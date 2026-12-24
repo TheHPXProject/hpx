@@ -38,6 +38,13 @@ namespace hpx::parcelset::policies::mpi {
         using connection_ptr = std::shared_ptr<connection_type>;
         using connection_list = std::deque<connection_ptr>;
 
+        sender()
+        {
+            // release_immediate_connection runs in background work, which
+            // must not throw: adding to the idle connections never allocates
+            idle_connections_.reserve(max_idle_connections);
+        }
+
         constexpr static void run() noexcept {}
 
         connection_ptr create_connection(
@@ -162,9 +169,14 @@ namespace hpx::parcelset::policies::mpi {
                 return;
             }
 
+            // the next send moves its own buffer in, so don't keep the
+            // capacity of this one's
+            connection->buffer_ = parcel_buffer_type();
+
             std::unique_lock l(idle_connections_mtx_);
             if (idle_connections_.size() < max_idle_connections)
             {
+                // doesn't allocate, see the constructor
                 idle_connections_.push_back(HPX_MOVE(connection));
             }
         }
