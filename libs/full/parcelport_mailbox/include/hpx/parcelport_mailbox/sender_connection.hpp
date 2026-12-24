@@ -254,8 +254,8 @@ namespace hpx::parcelset::policies::mailbox {
     }
 
     // The pieces of the payload of one page: the parts of the segments that
-    // hold the stream bytes [offset, offset + chunk_size). Returns the number of payload bytes (0 for an
-    // empty chunk).
+    // hold the stream bytes [offset, offset + chunk_size). Returns the number
+    // of payload bytes (0 for an empty chunk).
     template <typename Policy>
     std::size_t sender_connection<Policy>::chunk_pieces(
         std::uint32_t chunk_idx) noexcept
