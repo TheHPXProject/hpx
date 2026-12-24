@@ -188,10 +188,12 @@ Fuzzing the serialization library
 reads arbitrary bytes the way |hpx| reads a message from another locality, so
 combine it with AddressSanitizer and UndefinedBehaviorSanitizer as described
 above, for instance with
-``-fsanitize=address,undefined -fno-omit-frame-pointer`` in
-``CMAKE_CXX_FLAGS`` and ``-fsanitize=address,undefined`` in
-``CMAKE_EXE_LINKER_FLAGS`` and ``CMAKE_SHARED_LINKER_FLAGS``. The tests only
-run the seed inputs once. To fuzz, run a target with a new directory for the
+``-fsanitize=address,undefined -fno-sanitize-recover=undefined
+-fno-omit-frame-pointer`` in ``CMAKE_CXX_FLAGS`` and
+``-fsanitize=address,undefined`` in ``CMAKE_EXE_LINKER_FLAGS`` and
+``CMAKE_SHARED_LINKER_FLAGS``. Without ``-fno-sanitize-recover=undefined``,
+UndefinedBehaviorSanitizer only prints its reports and the fuzzer doesn't stop at
+them. The tests only run the seed inputs once. To fuzz, run a target with a new directory for the
 inputs it finds and the seeds next to its source:
 
 .. code-block:: shell-session
