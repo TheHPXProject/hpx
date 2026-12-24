@@ -22,13 +22,12 @@ namespace hpx::serialization::detail {
 
     namespace {
 
-        // A gid is written as its most and its least significant half (see
-        // save(output_archive&, gid_type const&, unsigned)), each of them
-        // follows a marker for its type. A position is the one of the first
-        // half, i.e. after its marker.
+        // A gid is written as one block of its most and its least
+        // significant half (see save(output_archive&, gid_type const&,
+        // unsigned) and serialize_as_block), after a marker for its type. A
+        // position is the one of the first half, i.e. after the marker.
         constexpr std::size_t half_size = sizeof(std::uint64_t);
-        constexpr std::size_t lsb_offset =
-            half_size + sizeof(fundamental_types);
+        constexpr std::size_t lsb_offset = half_size;
         constexpr std::size_t saved_gid_size = lsb_offset + half_size;
 
         // Checks that there may be a gid at the given position: the data may
@@ -36,10 +35,12 @@ namespace hpx::serialization::detail {
         void check_position(
             std::span<char const> data, std::uint64_t const position)
         {
-            if (data.size() < saved_gid_size ||
+            if (data.size() < saved_gid_size + sizeof(fundamental_types) ||
+                position < sizeof(fundamental_types) ||
                 position > data.size() - saved_gid_size ||
-                static_cast<fundamental_types>(data[position + half_size]) !=
-                    fundamental_types::uint64)
+                static_cast<fundamental_types>(
+                    data[position - sizeof(fundamental_types)]) !=
+                    array_of_fundamental_type_v<std::byte>)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "serialization::detail::check_position",

@@ -107,7 +107,11 @@ set(serialization_headers
     hpx/serialization/detail/allow_device_receive.hpp
     hpx/serialization/detail/device_chunk_transport.hpp
     hpx/serialization/detail/allow_zero_copy_receive.hpp
+    hpx/serialization/detail/archive_header.hpp
+    hpx/serialization/detail/buffer_window.hpp
     hpx/serialization/detail/constructor_selector.hpp
+    hpx/serialization/detail/container_holder.hpp
+    hpx/serialization/detail/copy_serialized_data.hpp
     hpx/serialization/detail/non_default_constructible.hpp
     hpx/serialization/detail/pointer.hpp
     hpx/serialization/detail/polymorphic_id_factory.hpp
@@ -117,8 +121,10 @@ set(serialization_headers
     hpx/serialization/detail/post_receive_actions.hpp
     hpx/serialization/detail/preprocess_container.hpp
     hpx/serialization/detail/preprocess_keep_alive.hpp
+    hpx/serialization/detail/preprocess_zero_copy_chunks.hpp
     hpx/serialization/detail/raw_ptr.hpp
     hpx/serialization/detail/receive_device.hpp
+    hpx/serialization/detail/serialize_as_block.hpp
     hpx/serialization/detail/serialize_collection.hpp
     hpx/serialization/detail/struct_members.hpp
     hpx/serialization/detail/to_size.hpp
@@ -249,6 +255,7 @@ set(serialization_sources
     detail/polymorphic_nonintrusive_factory.cpp
     detail/post_receive_actions.cpp
     detail/preprocess_keep_alive.cpp
+    detail/preprocess_zero_copy_chunks.cpp
     detail/receive_device.cpp
     exception_ptr.cpp
 )
@@ -282,6 +289,8 @@ add_hpx_module(
     hpx/serialization/detail/post_receive_actions.hpp
     hpx/serialization/detail/preprocess_container.hpp
     hpx/serialization/detail/preprocess_keep_alive.hpp
+    hpx/serialization/detail/preprocess_zero_copy_chunks.hpp
     hpx/serialization/detail/receive_device.hpp
+    hpx/serialization/detail/serialize_as_block.hpp
   CMAKE_SUBDIRS examples tests
 )

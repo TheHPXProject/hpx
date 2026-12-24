@@ -12,6 +12,7 @@ endif()
 
 set(tests
     configured_parcelports
+    decode_chunks_index_bounds
     device_conduit
     fast_path_fallback
     inactive_parcelport_endpoint

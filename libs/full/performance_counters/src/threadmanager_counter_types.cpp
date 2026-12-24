@@ -106,6 +106,20 @@ namespace hpx::performance_counters::detail {
                 threads::thread_pool_base& pool_instance =
                     hpx::resource::get_thread_pool(index);
 
+                // -1 stands for the whole pool; a worker the pool doesn't
+                // have would index past its queues
+                if (paths.subinstanceindex_ < -1 ||
+                    (paths.subinstanceindex_ >= 0 &&
+                        static_cast<std::size_t>(paths.subinstanceindex_) >=
+                            pool_instance.get_os_thread_count()))
+                {
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "locality_pool_thread_counter_creator",
+                        "invalid worker thread of pool {}: {}",
+                        pool_instance.get_pool_name(), info.fullname_);
+                    return naming::invalid_gid;
+                }
+
                 using detail::create_raw_counter;
                 hpx::function<std::int64_t(bool)> f =
                     hpx::bind_front(pool_func, &pool_instance,
@@ -756,6 +770,20 @@ namespace hpx::performance_counters::detail {
                 // specific for given pool counter
                 threads::thread_pool_base& pool_instance =
                     hpx::resource::get_thread_pool(index);
+
+                // -1 stands for the whole pool; a worker the pool doesn't
+                // have would index past its queues
+                if (paths.subinstanceindex_ < -1 ||
+                    (paths.subinstanceindex_ >= 0 &&
+                        static_cast<std::size_t>(paths.subinstanceindex_) >=
+                            pool_instance.get_os_thread_count()))
+                {
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "locality_pool_thread_no_total_counter_creator",
+                        "invalid worker thread of pool {}: {}",
+                        pool_instance.get_pool_name(), info.fullname_);
+                    return naming::invalid_gid;
+                }
 
                 using detail::create_raw_counter;
                 hpx::function<std::int64_t(bool)> f =

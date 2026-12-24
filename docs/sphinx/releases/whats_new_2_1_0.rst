@@ -28,6 +28,20 @@ repositories with additional modules that are built as a part of |hpx|, includin
 parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
 skeleton of such a module. See :ref:`external_modules`.
 
+Explicit names of localities
+============================
+
+A locality can be given an explicit name when it is started, with the
+configuration setting ``hpx.locality_name`` (e.g.
+``--hpx:ini=hpx.locality_name=model``) or the environment variable
+``HPX_LOCALITY_NAME`` (:hpx-issue:`8859`). The name is registered with AGAS on
+the root locality, as ``/0/locality#<name>``, before ``hpx_main`` runs, also for
+localities that connect later. ``hpx::find_locality(name)`` returns the id of
+the locality with the given name, and ``hpx::get_locality_name()`` returns the
+name. A name belongs to one locality at a time: a locality whose name is taken
+doesn't start. The name is free again once its locality has disconnected or is
+found lost, so that a locality replacing it can take it.
+
 Checkpoints of a component storage
 ==================================
 
@@ -37,9 +51,11 @@ A ``hpx::components::component_storage`` can be saved with
 (:hpx-issue:`8858`). Components that the stored ones refer to are saved with
 it and go on living, if they can be saved: migratable components with a
 serialization function that don't opt out (another ``component_storage`` does,
-see ``traits::component_supports_checkpoint``). Other references, including
-those to localities other than the console, are listed in the checkpoint;
-``bind_restored`` needs a translation for each of them.
+see ``traits::component_supports_checkpoint``). Other references are listed
+in the checkpoint; ``bind_restored`` needs a translation for each of them,
+except for the console and for localities with an explicit name
+(``hpx.locality_name``), which stand for the locality with the same name in
+the restoring run.
 ``component_storage::bind_restored`` gives the restored components new ids and
 makes them refer to each other as before.
 ``hpx::components::migrate_from_storage`` without a template argument re-creates
@@ -264,6 +280,14 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
+  ``std::any_cast`` does, instead of a reference into the ``any``, which
+  dangled once a temporary ``any`` was destroyed. Use
+  ``hpx::any_cast<T const&>`` to get a reference to the stored value. A new
+  overload for an rvalue ``any`` moves the value out instead of copying it.
+  Binding the result to a non-``const`` reference or casting to a move-only
+  ``T`` from a ``const`` ``any`` no longer compiles, and
+  ``auto const& x = hpx::any_cast<T>(a)`` now refers to a copy.
 
 Process launch
 ==============

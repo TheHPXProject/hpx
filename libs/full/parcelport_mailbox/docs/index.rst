@@ -30,6 +30,10 @@ what differs between the communication libraries, it has
 * ``allocate(layout)``: the zeroed memory for the mailbox, freed by the
   destructor, and ``scratch_bytes(num_pes)``: additional space the parcelport
   needs at its beginning,
+* ``private_tx`` (optional, ``false`` if missing): ``true`` if the transport
+  can send from memory the other localities can't reach. The pages a message
+  is staged in are then kept in ordinary memory instead of in the mailbox,
+  which is half as large then,
 * ``batch``: sends up to ``max_pages`` pages (``put_page``), then the new value
   of the counter, which must not arrive before the pages (``publish``),
 * ``send_ready(dst)``: false while the pages of the last batch are still needed,

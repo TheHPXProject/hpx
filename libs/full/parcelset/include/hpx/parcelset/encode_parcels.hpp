@@ -161,8 +161,14 @@ namespace hpx::parcelset {
         bool encode_parcel_single_pass(parcelport& pp, parcelset::parcel& p,
             Buffer& buffer, int archive_flags)
         {
-            // most small parcels fit, so the buffer is allocated once
-            buffer.data_.reserve(512);
+            // Most small parcels fit into 512 bytes. The buffer is sized to
+            // that, not only reserved, so that save_binary copies each value
+            // into it (the archive's window covers the size of the container,
+            // not its capacity) instead of resizing the vector by a few bytes
+            // for each one, as encode_parcels presizes the buffer of a
+            // message. flush trims the room that isn't used. The vector's
+            // allocator doesn't initialize its bytes.
+            buffer.data_.resize(512);
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             hpx::chrono::high_resolution_timer const timer;
@@ -218,6 +224,8 @@ namespace hpx::parcelset {
                 }
             }
             p.size() = size;
+            p.buffer_size() = archive.bytes_written() - parcel_start;
+            HPX_ASSERT(p.buffer_size() <= p.size());
             p.num_chunks() = buffer.chunks_.size();
             encode_finalize(buffer, archive.bytes_written());
 
@@ -228,6 +236,20 @@ namespace hpx::parcelset {
             pp.add_sent_data(p.get_action_name(), action_data);
 #endif
             return true;
+        }
+
+        // A failed encode leaves no data in the buffer: the buffer was sized
+        // before the parcels were written, its bytes after the point of the
+        // failure were never written, and a parcelport may still hand it to
+        // the transport. Reports the exception being handled, returns the
+        // number of parcels encoded (none).
+        template <typename Buffer>
+        std::size_t encode_failed(Buffer& buffer)
+        {
+            buffer.data_.clear();
+            buffer.chunks_.clear();
+            hpx::report_error(std::current_exception());
+            return 0;
         }
     }    // namespace detail
 
@@ -305,17 +327,42 @@ namespace hpx::parcelset {
                             serialization::archive_flags::enable_compression);
                 }
 
-                // preallocate data
+                // preallocate data (the message is limited by the size of
+                // its parcels including their zero-copy chunks)
+                std::size_t parcels_buffer_size = 0;
                 std::size_t num_chunks = 0;
                 for (/**/; parcels_sent != parcels_size; ++parcels_sent)
                 {
                     if (arg_size >= max_outbound_size)
                         break;
                     arg_size += ps[parcels_sent].size();
+                    parcels_buffer_size += ps[parcels_sent].buffer_size();
                     num_chunks += ps[parcels_sent].num_chunks();
                 }
 
-                buffer.data_.reserve(arg_size);
+                // The first pass (preprocess_parcel) has counted the bytes the
+                // parcels themselves write into the buffer if large chunks go
+                // zero-copy (buffer_size). The buffer is sized to that, plus
+                // room for the archive's header and the parcel count, so that
+                // save_binary just copies each value instead of resizing the
+                // vector by a few bytes for each one (flush trims the room not
+                // used). Without zero-copy chunks the data of large chunks
+                // goes into the buffer too, and with compression the filtered
+                // container manages the size: the buffer is only reserved
+                // then.
+                bool const presize = !filter &&
+                    (archive_flags &
+                        static_cast<int>(serialization::archive_flags::
+                                disable_data_chunking)) == 0;
+                if (presize)
+                {
+                    buffer.data_.resize(parcels_buffer_size +
+                        HPX_PARCEL_SERIALIZATION_OVERHEAD);
+                }
+                else
+                {
+                    buffer.data_.reserve(arg_size);
+                }
                 buffer.chunks_.reserve(num_chunks);
 
                 // a device conduit moves the device memory of the parcels if
@@ -359,6 +406,16 @@ namespace hpx::parcelset {
 
                     if (num_parcels != static_cast<std::size_t>(-1))
                         archive << parcels_sent;    //-V128
+
+                    // the bytes the archive holds once the parcels are
+                    // written (see above)
+                    [[maybe_unused]] std::size_t expected_size = 0;
+                    if (presize)
+                    {
+                        expected_size =
+                            archive.bytes_written() + parcels_buffer_size;
+                        HPX_ASSERT(expected_size <= buffer.data_.size());
+                    }
 
                     for (std::size_t i = 0; i != parcels_sent; ++i)
                     {
@@ -417,6 +474,21 @@ namespace hpx::parcelset {
                     }
                     archive.flush();
                     arg_size = archive.bytes_written();
+
+                    // The first pass has counted at most what the parcels
+                    // wrote: it counts each parcel on its own, while an
+                    // object that more than one parcel of the message refers
+                    // to is written in full only once, the others write a
+                    // back-reference to it (flush has trimmed the room that
+                    // wasn't used). A device conduit that moved some of their
+                    // data writes its descriptors instead, which the first
+                    // pass doesn't know about.
+                    HPX_ASSERT(!presize || archive.enable_device_transport() ||
+                        arg_size <= expected_size);
+
+                    // (with compression the buffer holds less than was
+                    // written)
+                    HPX_ASSERT(filter || buffer.data_.size() == arg_size);
                 }
 
                 // store the time required for serialization
@@ -429,22 +501,19 @@ namespace hpx::parcelset {
             {
                 LPT_(fatal).format(
                     "encode_parcels: caught hpx::exception: {}", e.what());
-                hpx::report_error(std::current_exception());
-                return 0;
+                return detail::encode_failed(buffer);
             }
             catch (std::system_error const& e)
             {
                 LPT_(fatal).format(
                     "encode_parcels: caught std::system_error: {}", e.what());
-                hpx::report_error(std::current_exception());
-                return 0;
+                return detail::encode_failed(buffer);
             }
 #if ASIO_HAS_BOOST_THROW_EXCEPTION != 0
             catch (boost::exception const&)
             {
                 LPT_(fatal).format("encode_parcels: caught boost::exception");
-                hpx::report_error(std::current_exception());
-                return 0;
+                return detail::encode_failed(buffer);
             }
 #endif
             catch (std::exception const& e)
@@ -459,8 +528,7 @@ namespace hpx::parcelset {
         catch (...)
         {
             LPT_(fatal).format("encode_parcels: caught unknown exception");
-            hpx::report_error(std::current_exception());
-            return 0;
+            return detail::encode_failed(buffer);
         }
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)

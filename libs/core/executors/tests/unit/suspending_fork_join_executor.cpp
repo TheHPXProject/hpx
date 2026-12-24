@@ -1243,7 +1243,7 @@ void test_regions_across_slot_words(
     std::cerr << "test_regions_across_slot_words: " << schedule << "\n";
 
     std::size_t const num_threads = hpx::get_num_worker_threads();
-    if (num_threads <= 67)
+    if (num_threads < 66)
         return;
 
     suspending_fork_join_executor const exec(
@@ -1264,6 +1264,37 @@ void test_regions_across_slot_words(
             on_slots(first, count), &bulk_test, std::vector<int>(1000), 42);
         HPX_TEST_EQ(count1.load(), std::size_t(1000));
     };
+
+    // Holding slot 64 makes a claim of 63 and 64 fail after reaching
+    // the second word. Slot 63 must be free for the next region.
+    {
+        std::atomic<bool> release{false};
+        hpx::future<bool> held = hold_slots(exec, 64, 2, release);
+        hpx::latch start(2);
+        auto conflicting = hpx::async([&] {
+            start.arrive_and_wait();
+            try
+            {
+                hpx::parallel::execution::bulk_sync_execute(
+                    on_slots(63, 2), [](int) {}, std::vector<int>(16));
+            }
+            catch (hpx::exception const& e)
+            {
+                return e.get_error() == hpx::error::bad_request;
+            }
+            return false;
+        });
+        start.arrive_and_wait();
+        HPX_TEST_NO_THROW(run_region(62, 2));
+        HPX_TEST(conflicting.get());
+        HPX_TEST_NO_THROW(run_region(62, 2));
+        release = true;
+        HPX_TEST(held.get());
+        run_region(63, 2);
+    }
+
+    if (num_threads <= 67)
+        return;
 
     // slots 62 to 65 are held, two in each word
     std::atomic<bool> release{false};

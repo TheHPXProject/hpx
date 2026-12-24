@@ -308,7 +308,8 @@ namespace hpx::agas {
             std::string const& hostname_,
             detail::unassigned_typename_sequence const& typenames_,
             naming::gid_type prefix_, bool is_connecting_,
-            std::uint64_t const registration_id_)
+            std::uint64_t const registration_id_,
+            std::string const& locality_name_)
           : endpoints(endpoints_)
           , primary_ns_ptr(primary_ns_ptr_)
           , symbol_ns_ptr(symbol_ns_ptr_)
@@ -319,6 +320,7 @@ namespace hpx::agas {
           , prefix(prefix_)
           , is_connecting(is_connecting_)
           , registration_id(registration_id_)
+          , locality_name(locality_name_)
         {
         }
 
@@ -334,6 +336,9 @@ namespace hpx::agas {
 
         // the same for all repetitions of one registration
         std::uint64_t registration_id = 0;
+
+        // the explicit name of the locality (hpx.locality_name), if any
+        std::string locality_name;
 
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
@@ -356,6 +361,7 @@ namespace hpx::agas {
             ar & prefix;
             ar & is_connecting;
             ar & registration_id;
+            ar & locality_name;
             // clang-format on
         }
     };
@@ -405,12 +411,21 @@ namespace hpx::agas {
         // sender. None of the other members are valid.
         bool try_again = false;
 
+        // Why the root locality has refused to register the sender, e.g. as
+        // its explicit name is taken. None of the other members are valid if
+        // this isn't empty.
+        std::string refused;
+
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
             // clang-format off
             ar & try_again;
             if (try_again)
+                return;
+
+            ar & refused;
+            if (!refused.empty())
                 return;
 
             ar & prefix;
@@ -495,6 +510,13 @@ namespace hpx::agas {
             return;
         }
 
+        // A repetition of a refused registration: the refusal may have been
+        // lost, it is sent again
+        if (bbb.repeat_refusal(header))
+        {
+            return;
+        }
+
         // ignore the repetitions of a registration that was handled before
         if (!bbb.add_registration(header.registration_id))
         {
@@ -551,6 +573,31 @@ namespace hpx::agas {
                 "agas::register_worker",
                 "attempt to register locality {} more than once",
                 header.endpoints);
+        }
+
+        // The explicit name of the locality, if it was given one. A name that
+        // is taken is refused: the locality isn't registered then, it stops
+        // with an error instead.
+        if (!header.locality_name.empty() &&
+            !agas_client.assign_locality_name(prefix, header.locality_name))
+        {
+            std::string const reason = hpx::util::format(
+                "the name '{}' (hpx.locality_name) is taken by another "
+                "locality",
+                header.locality_name);
+
+            agas_client.unregister_locality(prefix);
+            bbb.send_refusal(
+                header, naming::get_locality_id_from_gid(prefix), reason);
+
+            // The localities started together can't start without this one
+            if (!header.is_connecting)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "agas::register_worker", "locality {}: {}",
+                    naming::get_locality_id_from_gid(prefix), reason);
+            }
+            return;
         }
 
         naming::address locality_addr(agas::get_locality(),
@@ -650,6 +697,11 @@ namespace hpx::agas {
         if (header.try_again)
         {
             get_big_boot_barrier().request_try_again();
+            return;
+        }
+        if (!header.refused.empty())
+        {
+            get_big_boot_barrier().refuse_registration(header.refused);
             return;
         }
 
@@ -792,6 +844,54 @@ namespace hpx::agas {
         cond.notify_all();
     }
 
+    void big_boot_barrier::send_refusal(registration_header const& header,
+        std::uint32_t const target_locality_id, std::string const& reason)
+    {
+        // The refusal is kept: the other locality repeats its registration
+        // until it gets an answer, and a repetition gets the refusal again
+        // (see repeat_refusal), also if this one gets lost
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            refusals.insert_or_assign(
+                header.registration_id, refusal{target_locality_id, reason});
+        }
+
+        notification_header hdr;
+        hdr.refused = reason;
+
+        apply_cb(
+            0, target_locality_id,
+            detail::get_bootstrap_endpoint(header.endpoints, here()),
+            [](std::error_code const&, parcelset::parcel const&) {},
+            notify_worker_action(), HPX_MOVE(hdr));
+    }
+
+    bool big_boot_barrier::repeat_refusal(registration_header const& header)
+    {
+        refusal r{};
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            auto const it = refusals.find(header.registration_id);
+            if (it == refusals.end())
+            {
+                return false;
+            }
+            r = it->second;
+        }
+
+        send_refusal(header, r.target_locality_id, r.reason);
+        return true;
+    }
+
+    void big_boot_barrier::refuse_registration(std::string const& reason)
+    {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            refused = reason;
+        }
+        cond.notify_all();
+    }
+
     void big_boot_barrier::add_locality_endpoints(
         std::uint32_t const locality_id,
         parcelset::endpoints_type const& endpoints_data)
@@ -837,7 +937,10 @@ namespace hpx::agas {
         // locality with repetitions if there is no sign of a problem.
         std::chrono::milliseconds delay = 5s;
 
-        auto const registered = [this] { return connected == 0; };
+        // refused counts as answered, see below
+        auto const registered = [this] {
+            return connected == 0 || !refused.empty();
+        };
 
         std::unique_lock<std::mutex> lock(mtx);
         while (!registered())
@@ -870,6 +973,18 @@ namespace hpx::agas {
             {
                 delay = (std::min) (2 * delay, max_delay);
             }
+        }
+
+        // The root locality has refused to register this one, which can't
+        // start then
+        if (!refused.empty())
+        {
+            std::string const reason = refused;
+            lock.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "big_boot_barrier::register_with_root",
+                "the root locality has refused to register this locality: {}",
+                reason);
         }
     }
 
@@ -990,7 +1105,8 @@ namespace hpx::agas {
             parcelset::get_parcel_handler().endpoints(), primary_ns_server,
             symbol_ns_server, cores_needed, num_threads, locality_name,
             unassigned, suggested_prefix, is_connecting,
-            std::uniform_int_distribution<std::uint64_t>()(rd));
+            std::uniform_int_distribution<std::uint64_t>()(rd),
+            rt.get_config().get_entry("hpx.locality_name", ""));
 
         // returns once the registration is complete
         register_with_root(hdr);
