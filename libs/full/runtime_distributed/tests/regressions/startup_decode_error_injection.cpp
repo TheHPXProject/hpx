@@ -31,7 +31,7 @@ std::uint32_t get_runtime_locality_id()
 HPX_PLAIN_ACTION(get_runtime_locality_id)
 
 namespace {
-    std::string startup_mode = "inject";    // inject | off | sequential
+    std::string startup_mode = "sequential";    // inject | off | sequential
     std::uint32_t current_node = static_cast<std::uint32_t>(-1);
     bool hpx_main_entered = false;
     bool check_action_ids = false;
@@ -102,7 +102,7 @@ int main(int argc, char* argv[])
     po::options_description desc_commandline(
         "Usage: " HPX_APPLICATION_STRING " [options]");
     desc_commandline.add_options()("startup-mode",
-        po::value<std::string>()->default_value("inject"),
+        po::value<std::string>()->default_value("sequential"),
         "inject | off | sequential");
 
     po::variables_map vm;
