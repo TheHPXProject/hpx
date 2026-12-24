@@ -198,8 +198,8 @@ namespace hpx::parcelset {
           , sends_on_hpx_threads_(0)
           , num_thread_(0)
           , max_background_thread_(max_background_threads(ini))
-          , fast_path_(hpx::util::get_entry_as<int>(
-                           ini, "hpx.parcel.fast_path", 0) != 0)
+          , fast_path_(
+                hpx::util::get_entry_as<int>(ini, "hpx.parcel.fast_path", -1))
         {
             std::string const endian_out =
                 get_config_entry("hpx.parcel.endian_out",
@@ -374,11 +374,12 @@ namespace hpx::parcelset {
                 connection_handler_traits<
                     ConnectionHandler>::send_immediate_parcels::value)
             {
-                // hpx.parcel.fast_path tries every parcel with one encode
-                // pass, else only those that don't need the preprocessing
-                // pass; the optimistic save gives up if a value needs it
-                // after all
-                if ((fast_path_ || !p.needs_preprocessing()) &&
+                // hpx.parcel.fast_path: 1 tries every parcel with one encode
+                // pass, -1 (the default) only those that don't need the
+                // preprocessing pass, 0 none; the optimistic save gives up if
+                // a value needs that pass after all
+                if ((fast_path_ > 0 ||
+                        (fast_path_ < 0 && !p.needs_preprocessing())) &&
                     try_send_fast(dest, p, f))
                 {
                     return;
@@ -1416,8 +1417,10 @@ namespace hpx::parcelset {
         std::atomic<std::size_t> num_thread_;
         std::size_t const max_background_thread_;
 
-        // try to send parcels with one encode pass (hpx.parcel.fast_path)
-        bool const fast_path_;
+        // which parcels to try to send with one encode pass
+        // (hpx.parcel.fast_path: 1 all, -1 those that need no preprocessing,
+        // 0 none)
+        int const fast_path_;
 
         // set once early parcel handling is finished (see initialized)
         std::atomic<bool> initialized_ = false;

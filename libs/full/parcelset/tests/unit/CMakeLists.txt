@@ -171,16 +171,27 @@ add_hpx_unit_test(
        --hpx:ini=hpx.parcel.device_conduit!=none --fast-path
 )
 
-# with the fast path setting off: only parcels whose arguments need no
-# preprocessing take it
+# with the fast path setting at its default: only parcels whose arguments need
+# no preprocessing take it
 add_hpx_unit_test(
   "modules.parcelset" fast_path_fallback_plain
   EXECUTABLE fast_path_fallback
   PSEUDO_DEPS_NAME fast_path_fallback ${fast_path_fallback_PARAMETERS}
   PARCELPORTS mpi lci lcw gasnet openshmem
   RUN_SERIAL
-  ARGS --hpx:ini=hpx.parcel.fast_path!=0 --hpx:ini=hpx.parcel.mpi.sendimm!=1
+  ARGS --hpx:ini=hpx.parcel.fast_path!=-1 --hpx:ini=hpx.parcel.mpi.sendimm!=1
        --hpx:ini=hpx.parcel.device_conduit!=none --plain-fast-path
+)
+
+# with the fast path turned off: every parcel takes the preprocessing pass
+add_hpx_unit_test(
+  "modules.parcelset" fast_path_fallback_off
+  EXECUTABLE fast_path_fallback
+  PSEUDO_DEPS_NAME fast_path_fallback ${fast_path_fallback_PARAMETERS}
+  PARCELPORTS mpi lci lcw gasnet openshmem
+  RUN_SERIAL
+  ARGS --hpx:ini=hpx.parcel.fast_path!=0 --hpx:ini=hpx.parcel.mpi.sendimm!=1
+       --hpx:ini=hpx.parcel.device_conduit!=none --no-fast-path
 )
 
 # and with the UCX device conduit: parcels without data the conduit moves still

@@ -8,11 +8,12 @@
 // preprocessing pass. Arguments that need that pass (a managed id_type, a
 // future that is not ready) must stop that encode and take the usual path.
 // This test sends such arguments to another locality and checks the results.
-// With --fast-path it also checks that 20 single parcels all skipped the
+// With --fast-path it also checks that 20 single parcels skipped the
 // preprocessing pass, without it that none did. With --plain-fast-path (the
-// fast path setting left off) it checks that parcels of a type that says it
-// needs no preprocessing (hpx::traits::needs_preprocessing) skipped the pass,
-// and the 20 of a type that doesn't say so did not.
+// fast path setting at its default, -1) it checks that parcels of a type that
+// says it needs no preprocessing (hpx::traits::needs_preprocessing) skipped
+// the pass, and the 20 of a type that doesn't say so did not. With
+// --no-fast-path (the setting 0) it checks that no parcel skipped it.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -154,8 +155,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
         there = hpx::find_remote_localities()[0];
     }
 
-    // one parcel at a time, so the destination is free for each of them (no
-    // parcelport has a per-destination can_send_immediate check yet)
+    // one parcel at a time; a parcel is still queued (and takes the usual
+    // path) if the destination is busy with the previous send when it is
+    // put: its result can arrive before the sender has released the
+    // destination (the mailbox based parcelports, GASNet and OpenSHMEM)
     if (remote)
     {
         for (std::int32_t i = 0; i != 20; ++i)
@@ -168,18 +171,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
         HPX_TEST_EQ(saves.load(), 20);
         if (vm.count("fast-path") != 0)
         {
-            HPX_TEST_EQ(preprocessing_saves.load(), 0);
+            HPX_TEST_LT(preprocessing_saves.load(), 20);
         }
-        else if (hpx::get_config_entry("hpx.parcel.fast_path", "0") == "0")
+        else if (hpx::get_config_entry("hpx.parcel.fast_path", "-1") != "1")
         {
             HPX_TEST_EQ(preprocessing_saves.load(), saves.load());
         }
 
         // a type that needs no preprocessing takes the fast path without
-        // the setting, unless the destination is still busy with the
-        // previous send (its result can arrive first): then the parcel is
-        // queued and takes the usual path, so only some of them must skip
-        // the preprocessing pass
+        // the setting (again only some of the parcels must skip the
+        // preprocessing pass)
         saves = 0;
         preprocessing_saves = 0;
         for (std::int32_t i = 0; i != 20; ++i)
@@ -194,6 +195,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
         if (vm.count("fast-path") != 0 || vm.count("plain-fast-path") != 0)
         {
             HPX_TEST_LT(preprocessing_saves.load(), 20);
+        }
+        else if (vm.count("no-fast-path") != 0)
+        {
+            HPX_TEST_EQ(preprocessing_saves.load(), 20);
         }
     }
 
@@ -264,6 +269,8 @@ int main(int argc, char* argv[])
         ("fast-path", "expect the fast path to send the single parcels")
         ("plain-fast-path", "expect the fast path to send the single parcels "
             "that need no preprocessing")
+        ("no-fast-path", "expect no single parcel to skip the preprocessing "
+            "pass")
         ;
     // clang-format on
 
