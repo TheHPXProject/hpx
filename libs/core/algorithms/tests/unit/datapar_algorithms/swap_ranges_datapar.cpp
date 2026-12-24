@@ -15,6 +15,8 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -58,6 +60,122 @@ static_assert(
 ///////////////////////////////////////////////////////////////////////////////
 // contiguous_tag: the iterators of the vector (contiguous, the kernel takes
 // them), test_iterator with the category of the tag otherwise
+// a contiguous iterator over ints with an iter_swap that counts its calls;
+// two of its types make a pair of different iterator types, as the
+// customization may be one of a pair. The kernel exchanges the elements
+// through pointers, which would bypass it, so swap_ranges doesn't take the
+// kernel for these.
+template <int Tag>
+struct counting_swap_iterator
+{
+    using iterator_concept = std::contiguous_iterator_tag;
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = int;
+    using element_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = int&;
+
+    int* p = nullptr;
+
+    int& operator*() const noexcept
+    {
+        return *p;
+    }
+    int* operator->() const noexcept
+    {
+        return p;
+    }
+    int& operator[](difference_type const n) const noexcept
+    {
+        return p[n];
+    }
+
+    counting_swap_iterator& operator++() noexcept
+    {
+        ++p;
+        return *this;
+    }
+    counting_swap_iterator operator++(int) noexcept
+    {
+        return {p++};
+    }
+    counting_swap_iterator& operator--() noexcept
+    {
+        --p;
+        return *this;
+    }
+    counting_swap_iterator operator--(int) noexcept
+    {
+        return {p--};
+    }
+    counting_swap_iterator& operator+=(difference_type const n) noexcept
+    {
+        p += n;
+        return *this;
+    }
+    counting_swap_iterator& operator-=(difference_type const n) noexcept
+    {
+        p -= n;
+        return *this;
+    }
+
+    friend counting_swap_iterator operator+(
+        counting_swap_iterator it, difference_type const n) noexcept
+    {
+        return {it.p + n};
+    }
+    friend counting_swap_iterator operator+(
+        difference_type const n, counting_swap_iterator it) noexcept
+    {
+        return {it.p + n};
+    }
+    friend counting_swap_iterator operator-(
+        counting_swap_iterator it, difference_type const n) noexcept
+    {
+        return {it.p - n};
+    }
+    friend difference_type operator-(
+        counting_swap_iterator lhs, counting_swap_iterator rhs) noexcept
+    {
+        return lhs.p - rhs.p;
+    }
+    friend bool operator==(
+        counting_swap_iterator const&, counting_swap_iterator const&) = default;
+    friend auto operator<=>(
+        counting_swap_iterator const&, counting_swap_iterator const&) = default;
+};
+
+std::atomic<std::size_t> custom_swaps(0);
+
+template <int Tag1, int Tag2>
+void iter_swap(
+    counting_swap_iterator<Tag1> lhs, counting_swap_iterator<Tag2> rhs)
+{
+    ++custom_swaps;
+    std::swap(*lhs, *rhs);
+}
+
+static_assert(std::contiguous_iterator<counting_swap_iterator<0>>);
+static_assert(hpx::traits::is_contiguous_iterator_v<counting_swap_iterator<0>>);
+
+static_assert(hpx::traits::has_custom_iter_swap_v<counting_swap_iterator<0>,
+    counting_swap_iterator<1>>);
+static_assert(hpx::traits::has_custom_iter_swap_v<counting_swap_iterator<0>,
+    counting_swap_iterator<0>>);
+static_assert(!hpx::traits::has_custom_iter_swap_v<std::vector<int>::iterator,
+    std::vector<int>::iterator>);
+static_assert(
+    !hpx::traits::has_custom_iter_swap_v<std::vector<int>::iterator, int*>);
+static_assert(!hpx::traits::has_custom_iter_swap_v<int*, int*>);
+
+static_assert(!detail::datapar_swap_ranges_applies<simd_policy,
+    counting_swap_iterator<0>, counting_swap_iterator<1>>());
+static_assert(!detail::datapar_swap_ranges_applies<simd_policy,
+    counting_swap_iterator<0>, counting_swap_iterator<0>>());
+static_assert(detail::datapar_swap_ranges_applies<simd_policy,
+    std::vector<int>::iterator, int*>());
+
 struct contiguous_tag
 {
 };
@@ -181,6 +299,30 @@ void test_swap_ranges_async(ExPolicy policy, IteratorTag)
     HPX_TEST(c2 == make_range<T>(0, size, 0, guard2));
 }
 
+// swap_ranges calls the iterators' iter_swap once per element, with every
+// policy
+template <typename ExPolicy>
+void test_swap_ranges_custom_iter_swap(ExPolicy policy)
+{
+    std::size_t const size = 1003;
+    std::vector<int> c1(size);
+    std::vector<int> c2(size);
+    std::iota(c1.begin(), c1.end(), 0);
+    std::iota(c2.begin(), c2.end(), 2000);
+    std::vector<int> const expected1 = c2;
+    std::vector<int> const expected2 = c1;
+
+    custom_swaps = 0;
+    counting_swap_iterator<0> const first1{c1.data()};
+    counting_swap_iterator<1> const first2{c2.data()};
+    auto const result = hpx::swap_ranges(policy, first1, first1 + size, first2);
+
+    HPX_TEST(result == first2 + size);
+    HPX_TEST_EQ(custom_swaps.load(), size);
+    HPX_TEST(c1 == expected1);
+    HPX_TEST(c2 == expected2);
+}
+
 template <typename T, typename IteratorTag>
 void test_swap_ranges()
 {
@@ -224,6 +366,11 @@ void test_swap_ranges()
 
 int hpx_main()
 {
+    test_swap_ranges_custom_iter_swap(hpx::execution::seq);
+    test_swap_ranges_custom_iter_swap(hpx::execution::par);
+    test_swap_ranges_custom_iter_swap(hpx::execution::simd);
+    test_swap_ranges_custom_iter_swap(hpx::execution::par_simd);
+
     test_swap_ranges<std::int8_t>();
     test_swap_ranges<std::uint8_t>();
     test_swap_ranges<std::int16_t>();
