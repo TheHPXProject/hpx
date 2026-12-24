@@ -12,6 +12,8 @@
 
 #include <hpx/coroutines/detail/posix_utility.hpp>
 
+#include <cstddef>
+
 namespace hpx::threads::coroutines::detail::posix {
 
     ///////////////////////////////////////////////////////////////////////////
