@@ -450,7 +450,7 @@ namespace hpx::ranges {
             )
         // clang-format on
         static decltype(auto) invoke_default(
-            ExPolicy&& policy, Rng& rng, Comp comp, Proj proj = Proj{})
+            ExPolicy&& policy, Rng&& rng, Comp comp, Proj proj = Proj{})
         {
             using iterator_type = std::ranges::iterator_t<Rng>;
 
@@ -458,8 +458,8 @@ namespace hpx::ranges {
                 "Requires random access iterator.");
 
             return hpx::parallel::detail::make_heap<iterator_type>().call(
-                HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
-                hpx::util::end(rng), HPX_MOVE(comp), HPX_MOVE(proj));
+                HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                std::ranges::end(rng), HPX_MOVE(comp), HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename Iter, typename Sent,
@@ -469,7 +469,7 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
-                    std::less<typename std::iterator_traits<Iter>::value_type>,
+                    hpx::parallel::detail::less,
                     hpx::parallel::traits::projected<Proj, Iter>,
                     hpx::parallel::traits::projected<Proj, Iter>
                 >
@@ -481,11 +481,9 @@ namespace hpx::ranges {
             static_assert(std::random_access_iterator<Iter>,
                 "Requires random access iterator.");
 
-            using value_type = typename std::iterator_traits<Iter>::value_type;
-
             return hpx::parallel::detail::make_heap<Iter>().call(
                 HPX_FORWARD(ExPolicy, policy), first, last,
-                std::less<value_type>(), HPX_MOVE(proj));
+                hpx::parallel::detail::less{}, HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename Rng,
@@ -495,9 +493,7 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
                 hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
-                    std::less<typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type>,
+                    hpx::parallel::detail::less,
                     hpx::parallel::traits::projected_range<Proj, Rng>,
                     hpx::parallel::traits::projected_range<Proj, Rng>
                 >
@@ -511,12 +507,10 @@ namespace hpx::ranges {
             static_assert(std::random_access_iterator<iterator_type>,
                 "Requires random access iterator.");
 
-            using value_type =
-                typename std::iterator_traits<iterator_type>::value_type;
-
             return hpx::parallel::detail::make_heap<iterator_type>().call(
-                HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
-                hpx::util::end(rng), std::less<value_type>(), HPX_MOVE(proj));
+                HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                std::ranges::end(rng), hpx::parallel::detail::less{},
+                HPX_MOVE(proj));
         }
 
         template <typename Iter, typename Sent, typename Comp,
@@ -554,7 +548,7 @@ namespace hpx::ranges {
             )
         // clang-format on
         static std::ranges::iterator_t<Rng> invoke_default(
-            Rng& rng, Comp comp, Proj proj = Proj{})
+            Rng&& rng, Comp comp, Proj proj = Proj{})
         {
             using iterator_type = std::ranges::iterator_t<Rng>;
 
@@ -562,8 +556,8 @@ namespace hpx::ranges {
                 "Requires random access iterator.");
 
             return hpx::parallel::detail::make_heap<iterator_type>().call(
-                hpx::execution::seq, hpx::util::begin(rng), hpx::util::end(rng),
-                HPX_MOVE(comp), HPX_MOVE(proj));
+                hpx::execution::seq, std::ranges::begin(rng),
+                std::ranges::end(rng), HPX_MOVE(comp), HPX_MOVE(proj));
         }
 
         template <typename Iter, typename Sent, typename Proj = hpx::identity>
@@ -572,7 +566,7 @@ namespace hpx::ranges {
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_indirect_callable_v<
                     hpx::execution::sequenced_policy,
-                    std::less<typename std::iterator_traits<Iter>::value_type>,
+                    hpx::parallel::detail::less,
                     hpx::parallel::traits::projected<Proj, Iter>,
                     hpx::parallel::traits::projected<Proj, Iter>
                 >
@@ -583,22 +577,18 @@ namespace hpx::ranges {
             static_assert(std::random_access_iterator<Iter>,
                 "Requires random access iterator.");
 
-            using value_type = typename std::iterator_traits<Iter>::value_type;
-
             return hpx::parallel::detail::make_heap<Iter>().call(
-                hpx::execution::seq, first, last, std::less<value_type>(),
+                hpx::execution::seq, first, last, hpx::parallel::detail::less{},
                 HPX_MOVE(proj));
         }
 
         template <typename Rng, typename Proj = hpx::identity>
         // clang-format off
-            requires (
+            requires(
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
                 hpx::parallel::traits::is_indirect_callable_v<
                     hpx::execution::sequenced_policy,
-                    std::less<typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type>,
+                    hpx::parallel::detail::less,
                     hpx::parallel::traits::projected_range<Proj, Rng>,
                     hpx::parallel::traits::projected_range<Proj, Rng>
                 >
@@ -612,12 +602,10 @@ namespace hpx::ranges {
             static_assert(std::random_access_iterator<iterator_type>,
                 "Requires random access iterator.");
 
-            using value_type =
-                typename std::iterator_traits<iterator_type>::value_type;
-
             return hpx::parallel::detail::make_heap<iterator_type>().call(
-                hpx::execution::seq, hpx::util::begin(rng), hpx::util::end(rng),
-                std::less<value_type>(), HPX_MOVE(proj));
+                hpx::execution::seq, std::ranges::begin(rng),
+                std::ranges::end(rng), hpx::parallel::detail::less{},
+                HPX_MOVE(proj));
         }
     } make_heap{};
 }    // namespace hpx::ranges
