@@ -41,8 +41,11 @@ see ``traits::component_supports_checkpoint``). Other references, including
 those to localities other than the console, are listed in the checkpoint;
 ``bind_restored`` needs a translation for each of them.
 ``component_storage::bind_restored`` gives the restored components new ids and
-makes them refer to each other as before. A storage can be migrated itself,
-with the components stored in it.
+makes them refer to each other as before.
+``hpx::components::migrate_from_storage`` without a template argument re-creates
+a stored component without knowing its type: each type that can be saved
+registers a loader next to its saver (see ``hpx::components::loader``). A
+storage can be migrated itself, with the components stored in it.
 
 ``hpx::util::save_checkpoint`` saves the component of a client from any
 locality: its state is taken on the locality where it lives (``get_ptr`` works

@@ -30,9 +30,9 @@ namespace hpx::components::server {
         // credits of the data, and the references to the storage are released
         // as usual: the storage lives on. The same holds if a migration fails:
         // a new instance that is discarded is marked as migrated as well (see
-        // runtime_support's discard_uncommitted_migration). One that hasn't
-        // got to on_migrated doesn't own the credits yet, the old instance
-        // goes on with them.
+        // server::detail::discard_uncommitted_migration in runtime_components).
+        // One that hasn't got to on_migrated doesn't own the credits yet, the
+        // old instance goes on with them.
         if (this->was_migrated() || !owns_credits_)
         {
             return;
@@ -395,7 +395,8 @@ namespace hpx::components::server {
                 "component_storage::get_data",
                 "no component with the id {} is stored here", id);
         }
-        return stored_data{it->second.data, it->second.info.generation};
+        return stored_data{
+            it->second.data, it->second.info.generation, it->second.info.type};
     }
 
     stored_info component_storage::get_info(naming::gid_type const& id) const
