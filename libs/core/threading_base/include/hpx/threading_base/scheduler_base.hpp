@@ -330,12 +330,19 @@ namespace hpx::threads::policies {
 #endif
 
         /// Release the idle sentinel role if this worker owns it. A worker
-        /// keeps the role across ordinary idle rounds and gives it up when it
-        /// finds work, before it suspends, or when its scheduling loop exits.
+        /// keeps the role across ordinary idle rounds only when it has
+        /// background work (see idle_callback), and gives it up when it finds
+        /// work, before it suspends, or when its scheduling loop exits. Other
+        /// workers cannot own the role here, so they do not read the
+        /// sentinel's cache line.
         void release_idle_sentinel(
             [[maybe_unused]] std::size_t num_thread) noexcept
         {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            if (!has_background_work(num_thread))
+            {
+                return;
+            }
             auto& sentinel_worker = sentinel_.data_.worker;
             if (sentinel_worker.load(std::memory_order_relaxed) ==
                 num_thread + 1)
@@ -360,7 +367,8 @@ namespace hpx::threads::policies {
             }
 
             // A worker that kept the sentinel role while it polled
-            // background work gives it up once it has work again.
+            // background work gives it up once it has work again (only
+            // workers with background work can hold the role this way).
             release_idle_sentinel(num_thread);
 #endif
         }
@@ -369,8 +377,9 @@ namespace hpx::threads::policies {
         /// this worker has background work to run when it is idle (see
         /// scheduling_callbacks::background_). A worker with background work
         /// returns to its scheduling loop instead of spinning through a
-        /// backoff period, so that the background work (the parcelports)
-        /// runs during the idle period.
+        /// backoff period as the sentinel, so that the background work (the
+        /// parcelports) runs during the idle period. The spin steps and the
+        /// tuner's accounting for them are unchanged.
         void set_has_background_work(
             std::size_t num_thread, bool enabled) noexcept
         {
