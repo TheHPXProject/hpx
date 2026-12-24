@@ -194,6 +194,30 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::lexicographical_compare: finds the first
+        // pair of elements of a part where one compares less than the other
+        // and records its position in the token. A named type, so that
+        // executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Pred,
+            typename Proj1, typename Proj2>
+        struct lexicographical_compare_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            hpx::parallel::util::cancellation_token<std::size_t> tok_;
+            Pred pred_;
+            Proj1 proj1_;
+            Proj2 proj2_;
+
+            template <typename ZipIterator>
+            void operator()(
+                ZipIterator it, std::size_t part_count, std::size_t base_idx)
+            {
+                sequential_lexicographical_compare<ExPolicy>(
+                    base_idx, it, part_count, tok_, pred_, proj1_, proj2_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT struct lexicographical_compare
           : public algorithm<lexicographical_compare, bool>
         {
@@ -262,12 +286,9 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
                     pred, first1, first2);
-                auto f1 = [tok, pred, proj1, proj2](zip_iterator it,
-                              std::size_t part_count,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_lexicographical_compare<policy_type>(
-                        base_idx, it, part_count, tok, pred, proj1, proj2);
-                };
+                auto f1 = lexicographical_compare_iteration<policy_type,
+                    std::decay_t<Pred>, std::decay_t<Proj1>,
+                    std::decay_t<Proj2>>{tok, pred, proj1, proj2};
 
                 auto f2 = [tok, first1, first2, last1, last2, pred, proj1,
                               proj2](auto&&... data) mutable -> bool {

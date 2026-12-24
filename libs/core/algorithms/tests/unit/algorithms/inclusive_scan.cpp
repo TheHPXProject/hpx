@@ -112,7 +112,7 @@ void inclusive_scan_benchmark()
 
         // verify values
         std::vector<double> e(c.size());
-        hpx::parallel::detail::sequential_inclusive_scan(
+        hpx::parallel::detail::scalar_inclusive_scan(
             std::begin(c), std::end(c), std::begin(e), val, op);
 
         bool ok = std::equal(std::begin(d), std::end(d), std::begin(e));

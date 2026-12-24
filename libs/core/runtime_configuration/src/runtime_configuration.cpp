@@ -153,6 +153,10 @@ namespace hpx::util {
             "expect_connecting_localities = "
             "${HPX_EXPECT_CONNECTING_LOCALITIES:0}",
 
+            // the explicit name of this locality, none by default (see
+            // hpx::find_locality)
+            "locality_name = ${HPX_LOCALITY_NAME}",
+
             // add placeholders for keys to be added by command line handling
             "os_threads = ${HPX_NUM_WORKER_THREADS:cores}",
             "cores = all",
@@ -472,6 +476,15 @@ namespace hpx::util {
             "rpc_timeout = ${HPX_AGAS_RPC_TIMEOUT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_AGAS_RPC_TIMEOUT)) "}",
 
+#if defined(HPX_HAVE_SUPERVISION)
+            // the time (in ms) after which supervision's failure detection
+            // suspects a peer that shows no sign of life, see
+            // hpx::supervision::get_failure_detection_timeout
+            "[hpx.supervision]",
+            "failure_detection_timeout = "
+            "${HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT:60000}",
+
+#endif
             // the time limit (in ms) the termination detection starts with
             // for handing its token to another locality; empty (unset) by
             // default, the limit is then derived from hpx.agas.rpc_timeout

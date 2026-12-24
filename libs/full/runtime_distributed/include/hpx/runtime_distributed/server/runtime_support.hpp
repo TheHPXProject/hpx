@@ -74,6 +74,22 @@ namespace hpx::components::server {
             {
             }
 
+            plugin_factory(plugin_factory const&) = default;
+            plugin_factory(plugin_factory&&) = default;
+            plugin_factory& operator=(plugin_factory const&) = default;
+            plugin_factory& operator=(plugin_factory&&) = default;
+
+            // The factory may be the last object that keeps its plugin's
+            // library loaded, and releases its reference from its destructor,
+            // code of that library. The library is kept loaded here until the
+            // factory is gone, so that it is unloaded by this code instead.
+            ~plugin_factory()
+            {
+                [[maybe_unused]] auto const module =
+                    first ? first->get_module() : util::plugin::dll_handle();
+                first.reset();
+            }
+
             std::shared_ptr<plugins::plugin_factory_base> first;
             bool isenabled;
         };
@@ -398,6 +414,11 @@ namespace hpx::components::server {
         void dijkstra_make_black();
 #endif
 
+        // the factory of a plugin loaded on this locality, see
+        // hpx::get_plugin_factory
+        std::shared_ptr<plugins::plugin_factory_base> get_plugin_factory(
+            std::string const& name, error_code& ec);
+
     protected:
         // Load all components from the ini files found in the configuration
         int load_components(util::section& ini, naming::gid_type const& prefix,
@@ -710,195 +731,19 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        // A migrated object is created on its new locality before the
-        // locality managing its id (the AGAS home of the id) has rebound the
-        // id to it. The migration may still fail after the new instance was
-        // created: if the old locality is lost before it has reported the
-        // success, or if it has given up on this locality (e.g. because it
-        // was disconnected from it). The new instance is not reachable then,
-        // as the id was never bound to it, and it has to be destroyed.
-        //
-        // This asks the AGAS home of the id where the object lives once the
-        // migration is over: the resolution of the id is held back there
-        // until the migration has ended (see primary_namespace::
-        // begin_migration). If the id is bound to the new instance, the
-        // migration was committed and nothing is to be done. If it is bound
-        // to another address, the migration was abandoned and the new
-        // instance is destroyed, but only if it is still here under this
-        // address (it may have been migrated away or destroyed meanwhile if
-        // the answer was delayed). If the id can't be resolved (it was
-        // released, or the AGAS home is gone), the new instance is left
-        // alone.
-        HPX_CXX_EXPORT template <typename Component>
-        void discard_uncommitted_migration(
-            naming::gid_type const& gid, naming::address const& addr)
-        {
-            naming::address current;
-            try
-            {
-                current = agas::resolve(launch::sync,
-                    hpx::id_type(
-                        gid, hpx::id_type::management_type::unmanaged));
-            }
-            catch (...)
-            {
-                return;    // leave the new instance alone
-            }
-
-            if (!current ||
-                (current.locality_ == addr.locality_ &&
-                    current.address_ == addr.address_))
-            {
-                return;    // the migration was committed
-            }
-
-            // The migration was abandoned. Mark the new instance as migrated
-            // (it doesn't release its id when it is destroyed then), as long
-            // as it is still here under the same address. Parcels which reach
-            // this locality for the object are forwarded from then on (to
-            // wherever the id is bound to).
-            //
-            // Both is done in one step, while the AGAS lock is held: the object
-            // may be migrated to this locality again at any time. The instance
-            // created by that migration must not be marked instead of this one,
-            // all parcels for the object would be sent around forever.
-            auto* p = get_lva<Component>::call(addr.address_);
-            bool const discard =
-                agas::mark_as_migrated(gid, addr.address_, [p]() -> bool {
-                    // Nothing should be running on the new instance, it was
-                    // not reachable. Leave it alone if something does.
-                    if (p->pin_count() != 0)
-                    {
-                        return false;
-                    }
-                    p->mark_as_migrated();
-                    return true;
-                });
-
-            if (!discard)
-            {
-                return;
-            }
-
-            LRT_(warning).format("discarding the new instance of component {} "
-                                 "on locality {}, its migration was abandoned",
-                gid, find_here());
-
-            components::deleter(addr.type_)(gid, addr);
-        }
-    }    // namespace detail
-
-    ///////////////////////////////////////////////////////////////////////////
     // This is executed on the locality the object is migrated to (step 3b of
     // the migration, see migrate_component.hpp). It creates the new instance
-    // and returns its address. The id is not rebound to it here: the locality
-    // managing the id does that once it has learnt about the success, which
-    // commits the migration.
+    // and returns its address (see create_migrated_here). The id is not
+    // rebound to it here: the locality managing the id does that once it has
+    // learnt about the success, which commits the migration.
     template <typename Component>
     naming::address runtime_support::migrate_component_to_here(
         std::shared_ptr<Component> const& p, hpx::id_type to_migrate)
     {
-        components::component_type const type =
-            components::get_component_type<typename Component::wrapped_type>();
-
-        // create a local instance by copying the bits, the id is assigned to
-        // it but not rebound in AGAS
-        naming::gid_type migrated_id = to_migrate.get_gid();
-
-        using wrapping_type = Component::wrapping_type;
-        typename wrapping_type::derived_type* new_instance = nullptr;
-
-        naming::gid_type id = create_migrated<wrapping_type>(
-            migrated_id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(*p));
-
-        // sanity checks
-        if (!id || new_instance == nullptr)
-        {
-            // we should not get here (id should not be invalid)
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "runtime_support::migrate_component_to_here",
-                "could not create copy of given component");
-        }
-        if (id != migrated_id)
-        {
-            // we should not get here either (the ids should be the same)
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "runtime_support::migrate_component_to_here",
-                "could not create copy of given component (the new id is "
-                "different from the original id)");
-        }
-
-        LRT_(info).format(
-            "successfully migrated component {} of type: {} to locality: {}",
-            id, components::get_component_type_name(type), find_here());
-
-        naming::address const addr = new_instance->get_current_address();
-
-        // Destroy the new instance if the migration is not committed (see
-        // above). This waits for the end of the migration, so it runs on a
-        // thread of its own. The id keeps its internal bits, AGAS holds back
-        // the resolution of migratable ids only.
-        naming::gid_type unmanaged_id = id;
-        naming::detail::strip_credits_from_gid(unmanaged_id);
-        auto discard = [unmanaged_id, addr]() {
-            detail::discard_uncommitted_migration<
-                typename wrapping_type::derived_type>(unmanaged_id, addr);
-        };
-
-        // At this point the object has been fully migrated. Record its current
-        // LVA so parcels resolved before an earlier migration can be rejected.
-        // No parcels reach the new instance before the migration is committed,
-        // as the id is still bound to the old instance until then.
-        //
-        // The cleanup above is started only after this, also if it fails: the
-        // migration may have been ended already (if the old locality was
-        // lost), the cleanup would delete the new instance right away, while
-        // it is still used here. It also has to see the LVA recorded here, so
-        // that marking the instance as migrated is not undone by this.
-        std::exception_ptr error;
-        try
-        {
-            // Inform the newly created component that it has been migrated.
-            // It isn't reachable through its id yet (see above), and AGAS
-            // holds no lock here, so on_migrated() may suspend, and it may
-            // throw: the migration fails then, and the new instance is
-            // discarded.
-            new_instance->on_migrated();
-        }
-        catch (...)
-        {
-            error = std::current_exception();
-        }
-
-        // The LVA is recorded also if on_migrated() threw: if this locality
-        // hosted the object before, AGAS may still record it as migrated
-        // from here, and the cleanup would then take the new instance for
-        // one that was migrated away and leave it alone (see
-        // discard_uncommitted_migration).
-        try
-        {
-            agas::unmark_as_migrated(id, addr.address_, {});
-        }
-        catch (...)
-        {
-            if (!error)
-            {
-                error = std::current_exception();
-            }
-        }
-
-        hpx::post(HPX_MOVE(discard));
-        if (error)
-        {
-            std::rethrow_exception(error);
-        }
-
         // The credits of to_migrate are given back once it goes out of
         // scope: unlike before, the id is not returned to the caller anymore
         // (which used to take over the credits).
-        return addr;
+        return create_migrated_here(p, to_migrate.get_gid());
     }
 
     // This is executed on the locality a named_target_distribution_policy

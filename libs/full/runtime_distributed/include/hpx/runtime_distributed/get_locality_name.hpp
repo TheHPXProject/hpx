@@ -30,8 +30,10 @@ namespace hpx {
     ///           be retrieved
     ///
     /// \returns  This function returns the name for the locality of the given
-    ///           id. The name is retrieved from the underlying networking layer
-    ///           and may be different for different parcel ports.
+    ///           id: the explicit name it was given (hpx.locality_name),
+    ///           which AGAS knows also if the locality can't be reached.
+    ///           Otherwise the locality is asked for its name, see
+    ///           \a get_locality_name().
     ///
     /// \see      \a std::string get_locality_name()
     HPX_CXX_EXPORT HPX_EXPORT future<std::string> get_locality_name(

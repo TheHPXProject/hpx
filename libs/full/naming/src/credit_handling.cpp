@@ -625,7 +625,8 @@ namespace hpx::naming {
                             serialization::detail::saved_gid_types>())
                     {
                         HPX_ASSERT(ar.enable_type_checking() &&
-                            !ar.endianess_differs());
+                            !ar.endianess_differs() &&
+                            !ar.disable_array_optimization());
                         saved->add(ar.current_pos());
                     }
                 }
@@ -746,6 +747,21 @@ namespace hpx {
     void save(
         serialization::output_archive& ar, hpx::id_type const& id, unsigned int)
     {
+        // An unmanaged id is written as its gid only: it has no credits to
+        // split, and the receiver doesn't need to share one object for all
+        // copies of it.
+        bool const tracked = !id ||
+            id.get_management_type() !=
+                hpx::id_type::management_type::unmanaged;
+        ar << tracked;
+        if (!tracked)
+        {
+            naming::detail::gid_serialization_data const data{
+                id.get_gid(), hpx::id_type::management_type::unmanaged};
+            ar << data;
+            return;
+        }
+
         // We serialize the intrusive ptr and use pointer tracking here. This
         // avoids multiple credit splitting if we need multiple future await
         // passes (they all work on the same archive).
@@ -754,6 +770,23 @@ namespace hpx {
 
     void load(serialization::input_archive& ar, hpx::id_type& id, unsigned int)
     {
+        bool tracked = false;
+        ar >> tracked;
+        if (!tracked)
+        {
+            naming::detail::gid_serialization_data data;
+            ar >> data;
+            if (hpx::id_type::management_type::unmanaged != data.type_)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "id_type::load",
+                    "an id_type without pointer tracking must be unmanaged");
+            }
+            id = hpx::id_type(
+                data.gid_, hpx::id_type::management_type::unmanaged);
+            return;
+        }
+
         ar >> id.impl();
     }
 }    // namespace hpx

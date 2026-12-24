@@ -145,7 +145,8 @@ def main():
                 with open(path) as f:
                     compiler = json.load(f).get('environment', {}).get(
                         'compiler')
-                break
+                if compiler is not None:
+                    break
             except (OSError, ValueError):
                 continue
 

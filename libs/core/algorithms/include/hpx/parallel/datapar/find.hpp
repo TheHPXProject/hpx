@@ -95,15 +95,17 @@ namespace hpx::parallel::detail {
             // (a volatile value is read only where the scalar loop reads it)
             using V = std::iter_value_t<Iter>;
             using U = std::remove_cvref_t<T>;
-            if constexpr (util::detail::iterator_datapar_compatible_v<Iter> &&
+            if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                              traits::policy_datapar_backend_t<ExPolicy>> &&
                 !std::is_volatile_v<std::remove_reference_t<T>> &&
-                datapar_kernel_value_type_v<V> && std::is_arithmetic_v<U> &&
-                datapar_identity_v<Proj>)
+                datapar_kernel_value_type_v<V,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
+                std::is_arithmetic_v<U> && datapar_identity_v<Proj>)
             {
                 if constexpr (std::is_same_v<std::common_type_t<V, U>, V>)
                 {
-                    return traits::is_vector_pack_v<
-                        traits::vector_pack_type_t<V, 0>>;
+                    return traits::is_vector_pack_v<traits::datapar_pack_t<
+                        datapar_native_packs_t<ExPolicy>, V>>;
                 }
             }
         }
@@ -133,8 +135,8 @@ namespace hpx::parallel::detail {
                 hpx::traits::identity_projection_for(proj));
         }
         else if constexpr (std::is_same_v<Iterator, Sentinel> &&
-            hpx::parallel::util::detail::iterator_datapar_compatible<
-                Iterator>::value)
+            hpx::parallel::util::detail::iterator_datapar_compatible<Iterator,
+                traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_find<ExPolicy>::call(first, last, val, proj);
         }
@@ -242,7 +244,8 @@ namespace hpx::parallel::detail {
         Pred pred, Proj proj = Proj())
     {
         if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          Iterator>::value)
+                          Iterator,
+                          traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_find_if<ExPolicy>::call(first, last, pred, proj);
         }
@@ -378,7 +381,8 @@ namespace hpx::parallel::detail {
         Pred pred, Proj proj = Proj())
     {
         if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          Iterator>::value)
+                          Iterator,
+                          traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_find_if_not<ExPolicy>::call(first, last, pred, proj);
         }
@@ -438,13 +442,12 @@ namespace hpx::parallel::detail {
             // (nested, the pack types are named only for datapar compatible
             // ranges)
             if constexpr (util::detail::iterator_datapar_compatible_v<
-                              zip_iterator>)
+                              zip_iterator,
+                              traits::policy_datapar_backend_t<ExPolicy>>)
             {
-                using predicate =
-                    datapar_zip_predicate<zip_iterator, std::decay_t<Pred>,
-                        std::decay_t<Proj1>, std::decay_t<Proj2>,
-                        hpx::execution::policy_traits<
-                            datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
+                using predicate = datapar_zip_predicate<zip_iterator,
+                    std::decay_t<Pred>, std::decay_t<Proj1>,
+                    std::decay_t<Proj2>, datapar_kernel_packs_t<ExPolicy>>;
                 return predicate::is_known || predicate::accepts_packs;
             }
             else
@@ -483,13 +486,12 @@ namespace hpx::parallel::detail {
         typename ExPolicy = hpx::execution::simd_policy>
     struct datapar_find_end_kernel
     {
-        static constexpr std::size_t lanes =
-            hpx::execution::policy_traits<ExPolicy>::num_lanes;
+        using packs = traits::policy_datapar_packs_t<ExPolicy>;
 
-        using V1 = traits::vector_pack_type_t<T1, lanes>;
-        using V2 = traits::vector_pack_type_t<T2, lanes>;
-        using S1 = traits::vector_pack_type_t<T1, 1>;
-        using S2 = traits::vector_pack_type_t<T2, 1>;
+        using V1 = traits::datapar_pack_t<packs, T1>;
+        using V2 = traits::datapar_pack_t<packs, T2>;
+        using S1 = traits::datapar_pack_t<packs, T1, 1>;
+        using S2 = traits::datapar_pack_t<packs, T2, 1>;
 
         static constexpr std::size_t size = traits::vector_pack_size_v<V1>;
         static_assert(size == traits::vector_pack_size_v<V2>,
@@ -931,11 +933,9 @@ namespace hpx::parallel::detail {
             return [=, &op, &proj1, &proj2](auto const& v) {
                 constexpr std::size_t lanes =
                     traits::vector_pack_size_v<std::decay_t<decltype(v)>>;
-                constexpr std::size_t policy_lanes =
-                    hpx::execution::policy_traits<
-                        std::decay_t<ExPolicy>>::num_lanes;
-                using V2 = traits::vector_pack_type_t<T2,
-                    lanes == 1 ? 1 : policy_lanes>;
+                using packs = traits::policy_datapar_packs_t<ExPolicy>;
+                using V2 = traits::datapar_pack_t<packs, T2,
+                    lanes == 1 ? 1 : packs::lanes>;
 
                 auto&& pv = HPX_INVOKE(proj1, v);
                 FwdIter2 s = s_first;

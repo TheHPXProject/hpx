@@ -64,7 +64,11 @@ namespace hpx::components::process {
     ///                    (`--hpx:ignore-batch-env`,
     ///                    `--hpx:ini=hpx.parcel.tcp.priority=1000`,
     ///                    `--hpx:ini=hpx.parcel.bootstrap=tcp`). Defaults to an
-    ///                    empty list.
+    ///                    empty list. The new locality is given an explicit
+    ///                    name with `--hpx:ini=hpx.locality_name=<name>` (see
+    ///                    \a hpx::find_locality): it is registered before this
+    ///                    returns, and if it is taken the locality doesn't
+    ///                    start.
     /// \param outer_env  Additional environment variable entries in
     ///                    `"NAME=value"` form (or just `"NAME"` to set an empty
     ///                    value) that are merged into (and override) the
@@ -91,7 +95,10 @@ namespace hpx::components::process {
     ///         another launch waits for a locality under the same name (the
     ///         same \p spawn_id), or if \p outer_args set
     ///         `hpx.on_startup.wait_on_latch` (the name under which the new
-    ///         locality reports its id belongs to the launch).
+    ///         locality reports its id belongs to the launch). Throws
+    ///         \a hpx::error::network_error if the process ends before the
+    ///         new locality has connected (e.g. as its startup fails),
+    ///         instead of waiting for it forever.
     ///
     /// \note The following environment variables are set (overriding any
     ///       inherited values) before launching:
@@ -250,6 +257,10 @@ namespace hpx::components::process {
     ///          the new locality is known then: \a child::locality() is a
     ///          future of it, which becomes ready once the child component
     ///          has answered (\c locality(hpx::launch::sync) is the id).
+    ///
+    /// \throws hpx::exception as the overload above, also
+    ///         \a hpx::error::network_error if the process ends before the
+    ///         new locality has connected.
     template <typename Initializer, typename... Initializers>
     child launch_connecting_locality(std::string const& to_launch,
         std::vector<std::string> const& outer_args,
@@ -257,16 +268,15 @@ namespace hpx::components::process {
         std::optional<std::uint64_t> spawn_id, Initializer&& initializer,
         Initializers&&... initializers)
     {
-        detail::connecting_locality_launch const launch =
-            detail::prepare_connecting_locality(
-                to_launch, outer_args, outer_env, spawn_id);
-
-        return execute(hpx::find_here(), run_exe(launch.executable),
-            set_args(launch.args), set_env(launch.env),
-            start_in_dir(launch.directory),
+        // watched as by the asynchronous launch, see above
+        child launched = launch_connecting_locality(hpx::launch::async,
+            to_launch, outer_args, outer_env, spawn_id,
             HPX_FORWARD(Initializer, initializer),
-            HPX_FORWARD(Initializers, initializers)..., throw_on_error(),
-            wait_on_latch(launch.latch));
+            HPX_FORWARD(Initializers, initializers)...);
+
+        // rethrows if the process ended before the locality has connected
+        launched.locality(hpx::launch::sync);
+        return launched;
     }
 
     /// \brief Launch an executable on another host as a new HPX locality that
