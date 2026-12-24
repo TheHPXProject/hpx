@@ -526,6 +526,131 @@ _TRACKED_ROOT_DISTRIBUTED_OPTIONS = [
     ("HPX_WITH_SUPERVISION", "HPX_HAVE_SUPERVISION"),
 ]
 
+# Root CMake BOOL options intentionally not mapped to Bazel default defines
+# (build/test/example/warning/fetch/optional-SDK/component flags). Any new
+# root BOOL option not listed here or in _TRACKED_ROOT_*_OPTIONS causes
+# tools/sync_bazel.py to fail loudly so the two builds cannot silently drift.
+_IGNORED_ROOT_BOOL_OPTIONS = {
+    "HPX_FILESYSTEM_WITH_BOOST_FILESYSTEM_COMPATIBILITY",
+    "HPX_ITERATOR_SUPPORT_WITH_BOOST_ITERATOR_TRAVERSAL_TAG_COMPATIBILITY",
+    "HPX_LIKWID_WITH_LIKWID",
+    "HPX_OPENSHMEM_REQUIRE_UCX",
+    "HPX_WITH_AGAS_DUMP_REFCNT_ENTRIES",
+    "HPX_WITH_APEX",
+    "HPX_WITH_APEX_NO_UPDATE",
+    "HPX_WITH_ASSERTS_AS_CONTRACT_ASSERTS",
+    "HPX_WITH_ASYNC_MPI",
+    "HPX_WITH_ATTACH_DEBUGGER_ON_TEST_FAILURE",
+    "HPX_WITH_BACKGROUND_THREAD_COUNTERS",
+    "HPX_WITH_BUILD_BINARY_PACKAGE",
+    "HPX_WITH_CHECK_MODULE_DEPENDENCIES",
+    "HPX_WITH_COMPILER_WARNINGS",
+    "HPX_WITH_COMPILER_WARNINGS_AS_ERRORS",
+    "HPX_WITH_COMPILE_ONLY_TESTS",
+    "HPX_WITH_COMPRESSION_BZIP2",
+    "HPX_WITH_COMPRESSION_SNAPPY",
+    "HPX_WITH_COMPRESSION_ZLIB",
+    "HPX_WITH_CONTRACTS",
+    "HPX_WITH_COROUTINE_COUNTERS",
+    "HPX_WITH_CUDA",
+    "HPX_WITH_CXX20_STD_EXECUTION_POLICES",
+    "HPX_WITH_CXX_MODULES",
+    "HPX_WITH_CXX_MODULE_STD",
+    "HPX_WITH_DEPRECATION_WARNINGS",
+    "HPX_WITH_DEVICE_CONDUIT_NCCL",
+    "HPX_WITH_DEVICE_CONDUIT_UCX",
+    "HPX_WITH_DISABLED_SIGNAL_EXCEPTION_HANDLERS",
+    "HPX_WITH_DOCUMENTATION",
+    "HPX_WITH_EXAMPLES",
+    "HPX_WITH_EXAMPLES_HDF5",
+    "HPX_WITH_EXAMPLES_OPENMP",
+    "HPX_WITH_EXAMPLES_QT4",
+    "HPX_WITH_EXAMPLES_TASKBENCH",
+    "HPX_WITH_FAIL_COMPILE_TESTS",
+    "HPX_WITH_FAULT_TOLERANCE",
+    "HPX_WITH_FETCH_APEX",
+    "HPX_WITH_FETCH_ASIO",
+    "HPX_WITH_FETCH_BOOST",
+    "HPX_WITH_FETCH_HWLOC",
+    "HPX_WITH_FETCH_LCI",
+    "HPX_WITH_FETCH_LCW",
+    "HPX_WITH_FETCH_STDEXEC",
+    "HPX_WITH_FORCE_DISCONNECT",
+    "HPX_WITH_FULL_RPATH",
+    "HPX_WITH_GCC_VERSION_CHECK",
+    "HPX_WITH_GENERIC_CONTEXT_COROUTINES",
+    "HPX_WITH_GIT_HOOKS",
+    "HPX_WITH_HIDDEN_VISIBILITY",
+    "HPX_WITH_HIP",
+    "HPX_WITH_HIPSYCL",
+    "HPX_WITH_IGNORE_COMPILER_COMPATIBILITY",
+    "HPX_WITH_IO_COUNTERS",
+    "HPX_WITH_ITTNOTIFY",
+    "HPX_WITH_LCI_BOOTSTRAP_MPI",
+    "HPX_WITH_MODULES_AS_STATIC_LIBRARIES",
+    "HPX_WITH_MODULE_COMPATIBILITY_HEADERS",
+    "HPX_WITH_NANOBENCH",
+    "HPX_WITH_NICE_THREADLEVEL",
+    "HPX_WITH_PAPI",
+    "HPX_WITH_PARALLEL_TESTS_BIND_NONE",
+    "HPX_WITH_PARCELPORT_ACTION_COUNTERS",
+    "HPX_WITH_PARCELPORT_COUNTERS",
+    "HPX_WITH_PARCELPORT_CUDA_SUPPORT",
+    "HPX_WITH_PARCELPORT_GASNET",
+    "HPX_WITH_PARCELPORT_HIP_SUPPORT",
+    "HPX_WITH_PARCELPORT_LCI",
+    "HPX_WITH_PARCELPORT_LCW",
+    "HPX_WITH_PARCELPORT_LIBFABRIC",
+    "HPX_WITH_PARCELPORT_MPI",
+    "HPX_WITH_PARCELPORT_MPI_MULTITHREADED",
+    "HPX_WITH_PARCELPORT_OPENSHMEM",
+    "HPX_WITH_PARCEL_COALESCING",
+    "HPX_WITH_PARCEL_PROFILING",
+    "HPX_WITH_PKGCONFIG",
+    "HPX_WITH_PRECOMPILED_HEADERS",
+    "HPX_WITH_PSEUDO_DEPENDENCIES",
+    "HPX_WITH_RPM",
+    "HPX_WITH_RUN_MAIN_EVERYWHERE",
+    "HPX_WITH_SANITIZERS",
+    "HPX_WITH_SPINLOCK_DEADLOCK_DETECTION",
+    "HPX_WITH_STACKOVERFLOW_DETECTION",
+    "HPX_WITH_STACKTRACES_STATIC_SYMBOLS",
+    "HPX_WITH_STATIC_EXE_LINKING",
+    "HPX_WITH_STATIC_LINKING",
+    "HPX_WITH_SUPPORT_NO_UNIQUE_ADDRESS_ATTRIBUTE",
+    "HPX_WITH_SYCL",
+    "HPX_WITH_TESTS",
+    "HPX_WITH_TESTS_BENCHMARKS",
+    "HPX_WITH_TESTS_DEBUG_LOG",
+    "HPX_WITH_TESTS_EXAMPLES",
+    "HPX_WITH_TESTS_EXTERNAL_BUILD",
+    "HPX_WITH_TESTS_HEADERS",
+    "HPX_WITH_TESTS_REGRESSIONS",
+    "HPX_WITH_TESTS_RUN_BENCHMARKS",
+    "HPX_WITH_TESTS_UNIT",
+    "HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION",
+    "HPX_WITH_THREAD_CREATION_AND_CLEANUP_RATES",
+    "HPX_WITH_THREAD_DESCRIPTION_FULL",
+    "HPX_WITH_THREAD_FULLBACKTRACE_ON_SUSPENSION",
+    "HPX_WITH_THREAD_QUEUE_WAITTIME",
+    "HPX_WITH_THREAD_TARGET_ADDRESS",
+    "HPX_WITH_THRUST",
+    "HPX_WITH_TOOLS",
+    "HPX_WITH_TRACING_CAUSAL_EVENTS",
+    "HPX_WITH_TRACING_LIFECYCLE_EVENTS",
+    "HPX_WITH_TRACING_LOCK_EVENTS",
+    "HPX_WITH_TRACING_MESSAGE_CALLSTACKS",
+    "HPX_WITH_TRACING_WORK_STEALING_EVENTS",
+    "HPX_WITH_TRACY",
+    "HPX_WITH_TRACY_VERBOSE",
+    "HPX_WITH_TUNING_TOOL",
+    "HPX_WITH_UNITY_BUILD",
+    "HPX_WITH_VALGRIND",
+    "HPX_WITH_VERIFY_LOCKS",
+    "HPX_WITH_VERIFY_LOCKS_BACKTRACE",
+    "HPX_WITH_VIM_YCM",
+}
+
 # Module options inside inactive CMake branches (e.g. gated behind C++26
 # contracts, which are OFF by default) that must not be enabled in Bazel's
 # default configuration.
@@ -559,35 +684,38 @@ _STATIC_CORE_DEFINES = [
 
 
 def _parse_cmake_tokens(body: str) -> list[str]:
-    lines: list[str] = []
-    for line in body.splitlines():
-        in_q = False
-        esc = False
-        out: list[str] = []
-        for ch in line:
-            if esc:
+    out: list[str] = []
+    in_q = False
+    esc = False
+    in_comment = False
+    for ch in body:
+        if in_comment:
+            if ch == "\n":
+                in_comment = False
                 out.append(ch)
-                esc = False
-                continue
-            if ch == "\\":
-                out.append(ch)
-                esc = True
-                continue
-            if ch == '"':
-                in_q = not in_q
-                out.append(ch)
-                continue
-            if ch == "#" and not in_q:
-                break
+            continue
+        if esc:
             out.append(ch)
-        lines.append("".join(out))
-    return re.findall(r'"(?:\\.|[^"\\])*"|\S+', "\n".join(lines))
+            esc = False
+            continue
+        if ch == "\\" and in_q:
+            out.append(ch)
+            esc = True
+            continue
+        if ch == '"':
+            in_q = not in_q
+            out.append(ch)
+            continue
+        if ch == "#" and not in_q:
+            in_comment = True
+            continue
+        out.append(ch)
+    return re.findall(r'"(?:\\.|[^"\\])*"|\S+', "".join(out), re.S)
 
 
-def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
+def _parse_bool_hpx_options(text: str, source_label: str) -> dict[str, bool]:
     # Resolve simple top-level `set(VAR ON|OFF)` variables used as defaults
-    # (e.g. `set(HPX_WITH_WORK_REQUESTING_SCHEDULERS_DEFAULT ON)` before any
-    # platform-specific `if(APPLE)` override).
+    # (e.g. `set(HPX_WITH_WORK_REQUESTING_SCHEDULERS_DEFAULT ON)`).
     var_defaults: dict[str, str] = {}
     for line in text.splitlines():
         m_set = re.match(r"^\s*set\(\s*([A-Za-z0-9_]+)\s+(ON|OFF|TRUE|FALSE)\s*\)", line, re.IGNORECASE)
@@ -595,6 +723,7 @@ def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
             var_defaults[m_set.group(1)] = m_set.group(2).upper()
 
     opts: dict[str, bool] = {}
+    unparseable: list[tuple[str, str]] = []
     pos = 0
     while True:
         m = re.search(r"\bhpx_option\s*\(", text[pos:])
@@ -609,7 +738,7 @@ def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
             ch = text[i]
             if esc:
                 esc = False
-            elif ch == "\\":
+            elif ch == "\\" and in_q:
                 esc = True
             elif ch == '"':
                 in_q = not in_q
@@ -621,22 +750,56 @@ def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
             i += 1
         toks = _parse_cmake_tokens(text[start : i - 1])
         if len(toks) >= 4 and toks[1] == "BOOL":
+            name = toks[0]
             default = toks[3].strip('"')
             var_m = re.match(r"^\$\{([A-Za-z0-9_]+)\}$", default)
-            if var_m and var_m.group(1) in var_defaults:
-                default = var_defaults[var_m.group(1)]
+            if var_m:
+                vname = var_m.group(1)
+                if vname in opts:
+                    default = "ON" if opts[vname] else "OFF"
+                elif vname in var_defaults:
+                    default = var_defaults[vname]
             default_upper = default.upper()
             if default_upper in ("ON", "TRUE"):
-                opts[toks[0]] = True
+                opts[name] = True
             elif default_upper in ("OFF", "FALSE"):
-                opts[toks[0]] = False
+                opts[name] = False
+            else:
+                unparseable.append((name, toks[3]))
         pos = i
+
+    if unparseable:
+        details = "\n".join(f"  - {n}: default={d!r}" for n, d in unparseable)
+        raise SystemExit(
+            f"Error: could not parse BOOL hpx_option default(s) in {source_label}:\n"
+            f"{details}\n"
+            "Update _parse_bool_hpx_options in tools/sync_bazel.py to handle these."
+        )
     return opts
 
 
 def _generate_default_defines_bzl(root: Path) -> str:
     root_txt = (root / "CMakeLists.txt").read_text(encoding="utf-8", errors="replace")
-    root_opts = _parse_bool_hpx_options(root_txt)
+    root_opts = _parse_bool_hpx_options(root_txt, "CMakeLists.txt")
+
+    known_root = (
+        {o for o, _ in _TRACKED_ROOT_CORE_OPTIONS}
+        | {o for o, _ in _TRACKED_ROOT_DISTRIBUTED_OPTIONS}
+        | _IGNORED_ROOT_BOOL_OPTIONS
+    )
+    unknown_root = sorted(set(root_opts) - known_root)
+    if unknown_root:
+        details = "\n".join(
+            f"  - {o} (default: {'ON' if root_opts[o] else 'OFF'})"
+            for o in unknown_root
+        )
+        raise SystemExit(
+            "Error: unknown BOOL hpx_option(s) in CMakeLists.txt:\n"
+            f"{details}\n"
+            "Add each option to _TRACKED_ROOT_CORE_OPTIONS, "
+            "_TRACKED_ROOT_DISTRIBUTED_OPTIONS, or _IGNORED_ROOT_BOOL_OPTIONS "
+            "in tools/sync_bazel.py."
+        )
 
     core_defines = list(_STATIC_CORE_DEFINES)
     for opt_name, define_name in _TRACKED_ROOT_CORE_OPTIONS:
@@ -661,7 +824,7 @@ def _generate_default_defines_bzl(root: Path) -> str:
             if mod in skip:
                 continue
             txt = cm.read_text(encoding="utf-8", errors="replace")
-            mod_opts = _parse_bool_hpx_options(txt)
+            mod_opts = _parse_bool_hpx_options(txt, cm.relative_to(root).as_posix())
             defs: list[str] = []
             for opt_name, is_on in sorted(mod_opts.items()):
                 if not is_on or opt_name in _INACTIVE_MODULE_OPTIONS:

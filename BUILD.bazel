@@ -249,6 +249,7 @@ cc_library(
     name = "hpx_core",
     srcs = _CORE_SRCS,
     hdrs = _CORE_HDRS + [":hpx_core_gen"],
+    alwayslink = True,
     defines = select({
         "@rules_cc//cc/compiler:gcc": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
         "@rules_cc//cc/compiler:clang": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
@@ -316,6 +317,7 @@ cc_library(
     name = "hpx_full",
     srcs = _FULL_SRCS,
     hdrs = _FULL_HDRS + [":hpx_full_gen"],
+    alwayslink = True,
     includes = FULL_MODULE_INCLUDES + ["gen_full_headers"],
     local_defines = [
         "HPX_EXPORTS",

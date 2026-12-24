@@ -24,6 +24,17 @@ cc_test(
 )
 
 cc_test(
+    name = "static_full_runtime_test",
+    size = "small",
+    srcs = ["static_full_runtime_test.cpp"],
+    linkstatic = True,
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+cc_test(
     name = "module_local_runtime_test",
     size = "small",
     srcs = ["module_local_runtime_test.cpp"],
