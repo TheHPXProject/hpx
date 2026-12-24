@@ -24,6 +24,7 @@
 #include <hpx/include/process.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -38,6 +39,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,26 @@ namespace {
 
     // generous, for Debug builds on loaded CI machines
     constexpr std::chrono::seconds test_deadline{60};
+
+    // when the test started, for progress() below
+    std::chrono::steady_clock::time_point const test_start =
+        std::chrono::steady_clock::now();
+
+    // Writes a line that says how far the test got, with the seconds since it
+    // started (the workers write lines of their own, see
+    // discovery_worker.cpp). The test has hung in CI now and then, on all
+    // platforms, without any check failing, and not where it could be
+    // watched: ctest shows the output of a test that timed out, and these
+    // lines tell where it waited.
+    template <typename... Ts>
+    void progress(char const* what, Ts const&... ts)
+    {
+        hpx::util::format_to(std::cerr, "discovery_lost_locality: {:.1f} s: ",
+            std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - test_start)
+                .count());
+        hpx::util::format_to(std::cerr, what, ts...) << std::endl;
+    }
 
     // The timeout of the discovery passes below. A pass waiting for a
     // registry name that never comes takes (half of) all of it, one that
@@ -107,6 +129,7 @@ namespace {
         std::vector<std::string> args{"--hpx:threads=2"};
         args.insert(args.end(), options.begin(), options.end());
 
+        progress("launching worker {}", spawn_id);
         worker w{process::launch_connecting_locality(exe, args, {}, spawn_id),
             hpx::invalid_id};
         w.child.wait();
@@ -121,6 +144,15 @@ namespace {
             }
         }
         HPX_TEST_NEQ(w.locality, hpx::invalid_id);
+        if (w.locality == hpx::invalid_id)
+        {
+            progress("worker {} didn't join", spawn_id);
+        }
+        else
+        {
+            progress("worker {} is locality {}", spawn_id,
+                hpx::naming::get_locality_id_from_id(w.locality));
+        }
         return w;
     }
 
@@ -147,11 +179,15 @@ namespace {
             return contains(
                 local_registry.snapshot_peers(hpx::launch::sync), alive);
         }));
-        HPX_TEST(std::chrono::steady_clock::now() - start < quick);
+        auto const join_time = std::chrono::steady_clock::now() - start;
+        progress("slow locality: the live worker was joined after {:.1f} s",
+            std::chrono::duration<double>(join_time).count());
+        HPX_TEST(join_time < quick);
         HPX_TEST(!pass.is_ready());
 
         // The pass itself reports the live worker only.
         auto const joined = pass.get();
+        progress("slow locality: the discovery pass returned");
         HPX_TEST_EQ(joined.size(), static_cast<std::size_t>(1));
         HPX_TEST(contains(joined, alive));
         HPX_TEST(!contains(joined, slow));
@@ -163,8 +199,10 @@ namespace {
     void test_lost_locality(hpx::supervision::registry const& handle,
         worker& lost, hpx::id_type const& alive)
     {
+        progress("lost locality: crashing the worker");
         hpx::post<crash_action>(lost.locality);
         HPX_TEST_EQ(lost.child.wait_for_exit(hpx::launch::sync), 0);
+        progress("lost locality: the worker has exited");
 
         // Failure detection fences the lost worker.
         HPX_TEST(wait_until([&] {
@@ -172,6 +210,7 @@ namespace {
             auto const state = hpx::supervision::query_state(lost.locality, ec);
             return !ec && state.last_event == hpx::supervision::event::failed;
         }));
+        progress("lost locality: the worker is fenced");
 
         // The fence removes the registry name of the lost worker once none
         // of the requests unregistering the observers on its locality was
@@ -185,6 +224,7 @@ namespace {
                     hpx::naming::get_locality_id_from_id(lost.locality)),
                 ec);
         }));
+        progress("lost locality: its registry name is gone");
 
         // The policies don't select it anymore.
         hpx::supervision::discovery_policy const both =
@@ -208,6 +248,7 @@ namespace {
         HPX_TEST(std::chrono::steady_clock::now() - start < quick);
         HPX_TEST_EQ(joined.size(), static_cast<std::size_t>(1));
         HPX_TEST(contains(joined, alive));
+        progress("lost locality: the discovery passes returned");
     }
 }    // namespace
 
@@ -221,6 +262,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // The workers launched below are joined automatically.
     hpx::supervision::registry const handle = hpx::supervision::init(
         hpx::launch::sync, hpx::supervision::init_params{.auto_join = true});
+    progress("supervision is initialized");
 
     std::string const exe = vm["launch"].as<std::string>();
     worker lost = launch_worker(exe, 1, {"--discovery=root"});
@@ -235,12 +277,14 @@ int hpx_main(hpx::program_options::variables_map& vm)
             return contains(peers, lost.locality) &&
                 contains(peers, alive.locality);
         }));
+        progress("the workers are joined");
 
         test_slow_locality(alive.locality, slow.locality);
         test_lost_locality(handle, lost, alive.locality);
 
         // shutting down would wait for the crashed locality otherwise
         HPX_TEST_EQ(hpx::force_disconnect(lost.locality), 0);
+        progress("the lost worker is disconnected");
     }
 
     // let the other workers go
@@ -248,12 +292,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         if (w->locality)
         {
+            auto const id = hpx::naming::get_locality_id_from_id(w->locality);
             hpx::async<leave_action>(w->locality).get();
+            progress("locality {} was told to leave", id);
             HPX_TEST_EQ(w->child.wait_for_exit(hpx::launch::sync), 0);
+            progress("locality {} has exited", id);
         }
     }
 
     hpx::supervision::finalize();
+    progress("supervision is finalized");
     return hpx::finalize();
 }
 
@@ -269,6 +317,7 @@ int main(int argc, char* argv[])
     init_args.cfg = {"hpx.expect_connecting_localities!=1"};
 
     HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
+    progress("the runtime has stopped");
     return hpx::util::report_errors();
 }
 
