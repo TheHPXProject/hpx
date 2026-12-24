@@ -317,40 +317,23 @@ namespace hpx::serialization {
                         sizeof(T) <= sizeof(std::int64_t),
                     "integral type is larger than supported");
 
-#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
-                if (HPX_UNLIKELY(endianess_differs()))
-                {
-                    T val = t;
-                    reverse_bytes(sizeof(T), reinterpret_cast<char*>(&val));
-                    save_binary(detail::fundamental_type_v<T>, &val, sizeof(T));
-                }
-                else
-                {
-                    save_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
-                }
-#else
-                save_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
-#endif
+                save_fundamental(t);
             }
             else
             {
                 static_assert(std::is_enum_v<T>);
-                using underlying_type = std::underlying_type_t<T>;
-
-                auto const val = static_cast<underlying_type>(t);
-                save_binary(detail::fundamental_type_v<underlying_type>, &val,
-                    sizeof(underlying_type));
+                save_fundamental(static_cast<std::underlying_type_t<T>>(t));
             }
         }
 
         void save(float const f)
         {
-            save_binary(detail::fundamental_type_v<float>, &f, sizeof(float));
+            save_fundamental(f);
         }
 
         void save(double const d)
         {
-            save_binary(detail::fundamental_type_v<double>, &d, sizeof(double));
+            save_fundamental(d);
         }
 
         void save(long double const d)
@@ -394,6 +377,19 @@ namespace hpx::serialization {
 
     private:
         friend struct basic_archive<output_archive>;
+
+        // save a value in the byte order of the archive
+        template <typename T>
+        void save_fundamental(T t)
+        {
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+            if (HPX_UNLIKELY(endianess_differs()))
+            {
+                reverse_bytes(sizeof(T), reinterpret_cast<char*>(&t));
+            }
+#endif
+            save_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
+        }
 
     public:
         void save_binary(detail::fundamental_types t, void const* address,

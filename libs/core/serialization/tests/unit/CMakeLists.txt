@@ -17,6 +17,7 @@ set(tests
     serialization_chunk_table_bounds
     serialization_custom_constructor
     serialization_deque
+    serialization_endianness_scalars
     serialization_error_code
     serialization_filtered_chunks
     serialization_list
