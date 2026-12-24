@@ -96,6 +96,18 @@ binary filters. ``Factory`` defaults to ``hpx::plugins::plugin_factory_base``;
 a plugin that isn't loaded, is disabled, or whose factory isn't a ``Factory``
 is reported as ``hpx::error::bad_plugin_type``.
 
+Resident part of recycled stacks
+================================
+
+The new configuration setting ``hpx.stacks.keep_resident`` (environment
+variable ``HPX_STACKS_KEEP_RESIDENT``) gives the number of bytes at the top of
+a recycled thread stack that ``hpx.stacks.unbind_on_reset`` never advises. The
+check that decides whether a stack is advised at all moves to the bottom of
+that part: a thread that stays within it costs nothing when it is recycled,
+and for a deeper thread only the pages below it are advised. The default,
+``0``, keeps one page, as before. Larger values help where ``madvise`` and the
+page faults after it are expensive.
+
 Breaking changes
 ================
 
