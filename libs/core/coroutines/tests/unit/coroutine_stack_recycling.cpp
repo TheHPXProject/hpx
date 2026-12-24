@@ -204,9 +204,7 @@ namespace {
 
 #if defined(__linux) || defined(linux) || defined(__linux__) ||                \
     defined(__FreeBSD__)
-#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
-    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
-    !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(HPX_HAVE_THREAD_STACK_MMAP) && !defined(HPX_HAVE_ADDRESS_SANITIZER)
     // Write 2 KB of stack per level, without yielding (only the tests below
     // use it, so it is defined in their #if): about 2 KB times
     // (levels + 1) of the stack is touched. The check after the recursive
@@ -221,7 +219,11 @@ namespace {
             write_stack(levels - 1);
         HPX_TEST_EQ(data[0], static_cast<unsigned char>(levels));
     }
+#endif
 
+#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
+    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
+    !defined(HPX_HAVE_ADDRESS_SANITIZER)
     // Run one coroutine that touches at least the given number of bytes of
     // its stack (2 KB per level of write_stack) and return whether its stack
     // was advised when it was recycled.

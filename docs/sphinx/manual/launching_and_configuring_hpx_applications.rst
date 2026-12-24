@@ -487,10 +487,13 @@ The |hpx| configuration section
        ``0``, and the memory is given back when the program is idle; a
        program that is never idle keeps its stacks resident, as in mode
        ``0``. "Idle long enough" means ``hpx.max_idle_loop_count`` rounds
-       without work in a row, and each worker thread advises only the stacks
-       of its own queues: a worker thread that always gets work again before
-       that many rounds have passed, for instance from frequent timers or a
-       thread that polls, never advises its stacks. Without ``MADV_FREE``, mode ``3`` never advises.
+       without work in a row, or in fast idle mode the fewer rounds after
+       which a worker thread takes the next step of its idle backoff (see
+       ``hpx.max_idle_loop_count``). Each worker thread advises only the
+       stacks of its own queues: a worker thread that always gets work again
+       before that many rounds have passed, for instance from frequent timers
+       or a thread that polls, never advises its stacks. Without
+       ``MADV_FREE``, mode ``3`` never advises.
        Modes ``0``, ``1`` and ``3`` do **not** guarantee that recycled stack
        pages are zero-filled before reuse: with ``MADV_FREE``, prior contents
        remain visible until the kernel actually reclaims the page (and mode
