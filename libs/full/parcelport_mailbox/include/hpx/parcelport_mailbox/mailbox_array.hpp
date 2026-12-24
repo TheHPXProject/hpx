@@ -1,4 +1,5 @@
 //  Copyright (c) 2023-2026 Christopher Taylor
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,6 +14,7 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -39,7 +41,8 @@ namespace hpx::parcelset::policies::mailbox {
     // Where things are in the memory of a PE, the same on every PE:
     //     scratch  : space for the transport, comes first as its position must
     //                not depend on the settings
-    //     tx       : npes * slots * mtu   (my outbound staging pages)
+    //     tx       : npes * slots * mtu   (my outbound staging pages), only
+    //                if the transport needs them here, see shared_tx
     //     rx       : npes * slots * mtu   (my inbound landing pages)
     //     produced : npes * npes * 4      (uint32)
     //     consumed : npes * npes * 4      (uint32)
@@ -50,6 +53,12 @@ namespace hpx::parcelset::policies::mailbox {
         std::size_t slots = 1;
         std::size_t mtu = 0;
         std::size_t scratch_bytes = 0;
+
+        // Whether the pages a message is staged in before it is sent are in
+        // this memory. Only the sender reads them, so they need to be here
+        // only if the transport can't send from other memory. Without them
+        // the memory is half as large, which matters where it is scarce.
+        bool shared_tx = true;
 
         // the pages of one of the two rings
         constexpr std::size_t ring_bytes() const noexcept
@@ -62,7 +71,7 @@ namespace hpx::parcelset::policies::mailbox {
         }
         constexpr std::size_t rx_offset() const noexcept
         {
-            return tx_offset() + ring_bytes();
+            return tx_offset() + (shared_tx ? ring_bytes() : 0);
         }
         constexpr std::size_t produced_offset() const noexcept
         {
@@ -104,6 +113,29 @@ namespace hpx::parcelset::policies::mailbox {
     // progress: the scan of one thread may read the mirror of a source while
     // another one receives from it.
     //
+    // A transport may send from memory the other PEs can't reach, it then says
+    // so with 'static constexpr bool private_tx = true;'. The staging pages
+    // are then allocated here instead of in the memory of the transport. A
+    // transport without it keeps them in its memory.
+    namespace detail {
+
+        template <typename Transport>
+        using private_tx_t = decltype(Transport::private_tx);
+
+        template <typename Transport>
+        constexpr bool private_tx() noexcept
+        {
+            if constexpr (hpx::util::is_detected_v<private_tx_t, Transport>)
+            {
+                return Transport::private_tx;
+            }
+            else
+            {
+                return false;
+            }
+        }
+    }    // namespace detail
+
     // The transport does everything that depends on the communication library.
     // See the documentation of this module for what it has to provide. The
     // addresses it gets are those in the memory of this PE, the same place in
@@ -131,7 +163,8 @@ namespace hpx::parcelset::policies::mailbox {
             std::size_t slots, bool checksum, std::size_t probe_window,
             Args&&... args)
           : layout_{num_pes, my_pe, slots, mtu,
-                Transport::scratch_bytes(num_pes)}
+                Transport::scratch_bytes(num_pes),
+                !detail::private_tx<Transport>()}
           , checksum_(checksum)
           , probe_window_(probe_window)
           , transport_(HPX_FORWARD(Args, args)...)
@@ -158,7 +191,17 @@ namespace hpx::parcelset::policies::mailbox {
             // zeroed memory is the correct start state (nothing was produced
             // or consumed)
             base_ = transport_.allocate(layout_);
-            tx_beg_ = base_ + layout_.tx_offset();
+            if (layout_.shared_tx)
+            {
+                tx_beg_ = base_ + layout_.tx_offset();
+            }
+            else
+            {
+                // the pages are written before they are read, they need not
+                // be zeroed
+                private_tx_.reset(new unsigned char[layout_.ring_bytes()]);
+                tx_beg_ = private_tx_.get();
+            }
             rx_beg_ = base_ + layout_.rx_offset();
             // the counters are aligned, see mailbox_layout
             void* const produced = base_ + layout_.produced_offset();
@@ -532,10 +575,13 @@ namespace hpx::parcelset::policies::mailbox {
         std::size_t probe_window_ = default_probe_window;
 
         unsigned char* base_ = nullptr;
-        unsigned char* tx_beg_ = nullptr;
+        unsigned char* tx_beg_ = nullptr;    // in base_ or private_tx_
         unsigned char* rx_beg_ = nullptr;
         std::uint32_t* produced_beg_ = nullptr;
         std::uint32_t* consumed_beg_ = nullptr;
+
+        // the staging pages if the transport sends from private memory
+        std::unique_ptr<unsigned char[]> private_tx_;
 
         // Local mirrors (never remote): how many pages I have published to dst
         // and consumed from src
