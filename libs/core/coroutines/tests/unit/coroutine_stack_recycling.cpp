@@ -279,6 +279,86 @@ namespace {
         posix::keep_resident = old_keep;
     }
 #endif
+
+#if defined(HPX_HAVE_THREAD_STACK_MMAP) && !defined(HPX_HAVE_ADDRESS_SANITIZER)
+    // hpx.stacks.unbind_on_reset=3: when a thread that went below the
+    // resident part ends, its stack is only marked as dirty, and its
+    // watermark restored. release_stack advises it later, once; a thread
+    // that stays within the resident part leaves no mark.
+    void test_release_dirty_stack()
+    {
+        namespace posix = hpx::threads::coroutines::detail::posix;
+        std::size_t const page = hpx::util::hardware::page_size();
+        if (static_cast<std::size_t>(coroutine_stack_size) < 8 * page)
+            return;    // not enough pages for the depths below
+
+        // Four pages kept: a thread touching half a page (with its frames
+        // and the coroutine's own) stays well within the resident part, one
+        // touching six pages goes below it.
+        std::size_t const old_keep = posix::keep_resident;
+        posix::keep_resident = 4 * page;
+
+        // a function touching at least the given number of bytes of stack
+        auto const make_function = [](std::size_t bytes) {
+            auto const levels = static_cast<unsigned int>(bytes / 2048);
+            return [levels](coroutine::arg_type) {
+                write_stack(levels);
+                return coroutine::result_type{
+                    thread_schedule_state::terminated, invalid_thread_id};
+            };
+        };
+
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+        auto const unbinds = [](coroutine& c) {
+            return c.impl()->get_stack_unbind_count(false);
+        };
+#endif
+
+        // shallow: no mark, nothing to release
+        coroutine c(
+            make_function(page / 2), invalid_thread_id, coroutine_stack_size);
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        HPX_TEST(!c.stack_dirty());
+        HPX_TEST(!c.release_stack());
+
+        // deep: marked, but not advised when the thread ends
+        c.rebind(make_function(6 * page), invalid_thread_id);
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+        auto const before = unbinds(c);
+#endif
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        HPX_TEST(c.stack_dirty());
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+        HPX_TEST_EQ(unbinds(c), before);
+#endif
+
+        // a shallow thread on a dirty stack leaves the mark in place
+        c.rebind(make_function(page / 2), invalid_thread_id);
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        HPX_TEST(c.stack_dirty());
+
+        // released once: advised (where MADV_FREE exists), then clean
+#if defined(MADV_FREE)
+        HPX_TEST(c.release_stack());
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+        HPX_TEST_EQ(unbinds(c), before + 1);
+#endif
+#else
+        HPX_TEST(!c.release_stack());
+#endif
+        HPX_TEST(!c.stack_dirty());
+        HPX_TEST(!c.release_stack());
+
+        // the watermark was restored: the next deep thread marks it again
+        c.rebind(make_function(6 * page), invalid_thread_id);
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        HPX_TEST(c.stack_dirty());
+        c.release_stack();
+        HPX_TEST(!c.stack_dirty());
+
+        posix::keep_resident = old_keep;
+    }
+#endif
 #endif
 }    // namespace
 
@@ -292,7 +372,7 @@ int main()
     for (bool guard_pages : {false, true})
     {
         posix::use_guard_pages = guard_pages;
-        for (int mode = 0; mode != 3; ++mode)
+        for (int mode = 0; mode != 4; ++mode)
         {
             posix::unbind_on_reset = mode;
 #if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
@@ -322,11 +402,15 @@ int main()
     defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
     !defined(HPX_HAVE_ADDRESS_SANITIZER)
 #if defined(MADV_FREE)
-            if (mode != 0)
+            if (mode == 1 || mode == 2)
 #else
             if (mode == 2)
 #endif
                 test_keep_resident();
+#endif
+#if defined(HPX_HAVE_THREAD_STACK_MMAP) && !defined(HPX_HAVE_ADDRESS_SANITIZER)
+            if (mode == 3)
+                test_release_dirty_stack();
 #endif
             test_recycling();
             test_exception_and_direct_execution();
