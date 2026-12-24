@@ -274,7 +274,7 @@ namespace hpx::parallel {
             // element is in place. Returns the end of the range.
             template <typename ExPolicy, typename RandomIt, typename Sent,
                 typename Comp>
-            static RandomIt partition_around_nth(ExPolicy const& policy,
+            static RandomIt partition_around_nth(ExPolicy&& policy,
                 RandomIt first, RandomIt const nth, Sent last, Comp& comp)
             {
                 RandomIt last_iter = detail::advance_to_sentinel(first, last);
@@ -411,49 +411,57 @@ namespace hpx::parallel {
                     if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
                     {
                         // run the partitioning on the policy's executor, so
-                        // that the caller gets the future right away
-                        return util::detail::algorithm_result<ExPolicy,
-                            RandomIt>::
-                            get(execution::async_execute(policy.executor(),
-                                [policy = policy(hpx::execution::non_task),
-                                    first, nth, last,
-                                    comp = wrapped_comp_type(
-                                        HPX_FORWARD(Pred, pred),
-                                        HPX_FORWARD(Proj,
-                                            proj))]() mutable -> RandomIt {
-                                    using non_task_policy =
-                                        std::decay_t<decltype(policy)>;
-                                    try
-                                    {
-                                        return partition_around_nth(
-                                            policy, first, nth, last, comp);
-                                    }
-                                    catch (...)
-                                    {
-                                        // rethrows into the future (or
-                                        // terminates for unsequenced policies)
-                                        using result_type =
-                                            decltype(detail::handle_exception<
-                                                non_task_policy,
-                                                RandomIt>::call(std::
-                                                    current_exception()));
-                                        if constexpr (std::is_same_v<
-                                                          result_type,
-                                                          RandomIt>)
+                        // that the caller gets the future right away; errors
+                        // while setting up the task go into the future, too
+                        try
+                        {
+                            return util::detail::algorithm_result<ExPolicy,
+                                RandomIt>::
+                                get(execution::async_execute(policy.executor(),
+                                    [policy = policy(hpx::execution::non_task),
+                                        first, nth, last,
+                                        comp = wrapped_comp_type(
+                                            HPX_FORWARD(Pred, pred),
+                                            HPX_FORWARD(Proj,
+                                                proj))]() mutable -> RandomIt {
+                                        using non_task_policy =
+                                            std::decay_t<decltype(policy)>;
+                                        try
                                         {
-                                            return detail::handle_exception<
-                                                non_task_policy, RandomIt>::
-                                                call(std::current_exception());
+                                            return partition_around_nth(
+                                                policy, first, nth, last, comp);
                                         }
-                                        else
+                                        catch (...)
                                         {
-                                            return detail::handle_exception<
-                                                non_task_policy, RandomIt>::
-                                                call(std::current_exception())
-                                                    .get();
+                                            // rethrows into the future (or
+                                            // terminates for unsequenced
+                                            // policies)
+                                            using handler =
+                                                detail::handle_exception<
+                                                    non_task_policy, RandomIt>;
+                                            auto ep = std::current_exception();
+                                            using result_type =
+                                                decltype(handler::call(ep));
+                                            if constexpr (std::is_same_v<
+                                                              result_type,
+                                                              RandomIt>)
+                                            {
+                                                return handler::call(ep);
+                                            }
+                                            else
+                                            {
+                                                return handler::call(ep).get();
+                                            }
                                         }
-                                    }
-                                }));
+                                    }));
+                        }
+                        catch (...)
+                        {
+                            return util::detail::algorithm_result<ExPolicy,
+                                RandomIt>::get(detail::
+                                    handle_exception<ExPolicy, RandomIt>::call(
+                                        std::current_exception()));
+                        }
                     }
                     else
                     {

@@ -20,7 +20,9 @@
 #include <numeric>
 #include <random>
 #include <ranges>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -508,6 +510,79 @@ void nth_element_task_returns_early_test()
         });
 }
 
+////////////////////////////////////////////////////////////////////////////
+// With par(task), errors while setting up the task go into the returned
+// future, as errors of the partitioning do. Copying the policy for the task
+// copies its executor parameters; once armed, the copy constructor of these
+// parameters throws (once).
+std::atomic<bool> throw_on_copy_armed(false);
+
+struct throw_on_copy_parameters
+{
+    throw_on_copy_parameters() = default;
+
+    throw_on_copy_parameters(throw_on_copy_parameters const&)
+    {
+        if (throw_on_copy_armed.exchange(false))
+        {
+            throw std::runtime_error("throw_on_copy_parameters");
+        }
+    }
+
+    throw_on_copy_parameters(throw_on_copy_parameters&&) = default;
+    throw_on_copy_parameters& operator=(
+        throw_on_copy_parameters const&) = default;
+    throw_on_copy_parameters& operator=(throw_on_copy_parameters&&) = default;
+};
+
+template <>
+struct hpx::execution::experimental::is_executor_parameters<
+    throw_on_copy_parameters> : std::true_type
+{
+};
+
+void nth_element_task_setup_exception_test()
+{
+    using namespace hpx::execution;
+
+    std::vector<std::size_t> c(TEST_SIZE);
+    std::iota(std::begin(c), std::end(c), std::size_t(0));
+    std::shuffle(std::begin(c), std::end(c), gen);
+
+    auto policy = par(task).with(throw_on_copy_parameters());
+    std::size_t const nth = TEST_SIZE / 3;
+
+    throw_on_copy_armed = true;
+    bool caught_on_call = false;
+    bool caught_on_get = false;
+    try
+    {
+        auto f = hpx::nth_element(policy, std::begin(c),
+            std::begin(c) + static_cast<std::ptrdiff_t>(nth), std::end(c));
+        try
+        {
+            f.get();
+        }
+        catch (hpx::exception_list const& e)
+        {
+            caught_on_get = true;
+            HPX_TEST_EQ(e.size(), std::size_t(1));
+        }
+        catch (...)
+        {
+            HPX_TEST(false);
+        }
+    }
+    catch (...)
+    {
+        caught_on_call = true;
+    }
+    throw_on_copy_armed = false;
+
+    HPX_TEST(!caught_on_call);
+    HPX_TEST(caught_on_get);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -520,6 +595,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     nth_element_test();
     nth_element_small_range_test();
     nth_element_task_returns_early_test();
+    nth_element_task_setup_exception_test();
     nth_element_exception_test();
     nth_element_bad_alloc_test();
     return hpx::local::finalize();
