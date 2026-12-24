@@ -5,11 +5,11 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // With hpx.parcel.mpi.sendimm=1 the MPI parcelport reuses the connections of
-// completed sends for the next ones. Every locality sends parcels of
-// different sizes to every other locality at the same time, so a reused
-// connection changes its destination and the size of its header (data
-// piggybacked on the header, sent on its own, and zero-copy chunks), and
-// checks what arrives.
+// completed sends to the same destination for the next ones. Every locality
+// sends parcels of different sizes to every other locality at the same time,
+// so the idle connections are to different destinations and a reused
+// connection changes the size of its header (data piggybacked on the header,
+// sent on its own, and zero-copy chunks), and checks what arrives.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

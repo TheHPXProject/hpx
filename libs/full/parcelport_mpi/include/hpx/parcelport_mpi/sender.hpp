@@ -141,12 +141,19 @@ namespace hpx::parcelset::policies::mpi {
         connection_ptr acquire_immediate_connection(
             int dest, parcelset::parcelport* pp, bool enable_ack_handshakes)
         {
+            // only a connection to the same destination is reused: changing
+            // the destination would assign a new locality, which allocates
             connection_ptr connection;
             {
                 std::unique_lock l(idle_connections_mtx_);
-                if (!idle_connections_.empty())
+                auto const it = std::find_if(idle_connections_.rbegin(),
+                    idle_connections_.rend(), [dest](connection_ptr const& c) {
+                        return c->destination_rank() == dest;
+                    });
+                if (it != idle_connections_.rend())
                 {
-                    connection = HPX_MOVE(idle_connections_.back());
+                    connection = HPX_MOVE(*it);
+                    *it = HPX_MOVE(idle_connections_.back());
                     idle_connections_.pop_back();
                 }
             }
@@ -156,7 +163,7 @@ namespace hpx::parcelset::policies::mpi {
                 return create_connection(dest, pp, enable_ack_handshakes);
             }
 
-            connection->reuse(dest, enable_ack_handshakes);
+            connection->reuse(enable_ack_handshakes);
             return connection;
         }
 

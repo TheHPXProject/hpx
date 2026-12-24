@@ -79,22 +79,21 @@ namespace hpx::parcelset::policies::mpi {
         {
         }
 
-        // Prepare a connection whose last send has completed for a send to
-        // dst (sender::send_immediate reuses its connections). The header
-        // buffer keeps its capacity. Throws only if the locality of a new
-        // destination can't be created; the connection is unchanged then.
-        void reuse(int dst, bool enable_ack_handshakes)
+        // Prepare a connection whose last send has completed for another
+        // send to the same destination (sender::send_immediate reuses its
+        // connections). The header buffer keeps its capacity.
+        void reuse(bool enable_ack_handshakes) noexcept
         {
             HPX_ASSERT(state_ == connection_state::initialized);
             HPX_ASSERT(request_ptr_ == nullptr && !handler_);
 
-            if (dst != dst_)
-            {
-                there_ = parcelset::locality(locality(dst));
-                dst_ = dst;
-            }
             needs_ack_handshake_ = enable_ack_handshakes;
             ack_ = 0;
+        }
+
+        constexpr int destination_rank() const noexcept
+        {
+            return dst_;
         }
 
         constexpr parcelset::locality const& destination() const noexcept
