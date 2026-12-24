@@ -203,9 +203,10 @@ void test_algorithms(ExPolicy const& policy)
         }
 
         // values of another type, for integral elements: -1 is equal to the
-        // elements of -1, 255, 257 and 2^32 + 2 aren't equal to any element
-        // of a narrower type, whatever their conversion to it gives (-1 and
-        // 1 for std::int8_t, 2 for int)
+        // elements of -1 of a signed type, not to any unsigned element (255
+        // for std::uint8_t), 255, 257 and 2^32 + 2 aren't equal to any
+        // element of a narrower type, whatever their conversion to it gives
+        // (-1 and 1 for std::int8_t, 2 for int)
         if constexpr (std::is_integral_v<T>)
         {
             for (std::int64_t const v : {std::int64_t(-1), std::int64_t(2),
@@ -214,8 +215,13 @@ void test_algorithms(ExPolicy const& policy)
             {
                 HPX_TEST_EQ(hpx::count(policy, c.begin(), c.end(), v),
                     std::count(c.begin(), c.end(), v));
-                HPX_TEST_EQ(hpx::count(policy, c.begin(), c.end(), int(v)),
-                    std::count(c.begin(), c.end(), int(v)));
+                // (unsigned elements as wide as int compare with an int
+                // value as unsigned, which compilers warn about)
+                if constexpr (std::is_signed_v<T> || sizeof(T) < sizeof(int))
+                {
+                    HPX_TEST_EQ(hpx::count(policy, c.begin(), c.end(), int(v)),
+                        std::count(c.begin(), c.end(), int(v)));
+                }
             }
         }
     }
@@ -284,6 +290,9 @@ int hpx_main()
     test_type<std::int8_t>();
     test_type<std::int16_t>();
     test_type<int>();
+    test_type<std::uint8_t>();
+    test_type<std::uint16_t>();
+    test_type<std::uint32_t>();
     test_type<std::int64_t>();
     test_type<float>();
     test_type<double>();
