@@ -77,6 +77,12 @@ The steps below are for adding runs by hand.
   `perftests_timeline.py` and `upload_history.sh` of the HPX tree the scripts
   are run from, so that all added runs are drawn the same way. Run the
   scripts from a tree at (or after) the newest commit to be added.
+- Every run is built with the JCC erratum mitigation, as `env-perftests.sh`
+  turns it on: a commit whose `env-perftests.sh` doesn't have
+  `HPX_WITH_JCC_ERRATUM_MITIGATION` gets it added for its run, or, before
+  HPX had the option, the compiler flag it adds
+  (`-DCMAKE_CXX_FLAGS=-mbranches-within-32B-boundaries`, the lane builds with
+  clang). The configure options in the run's record show which.
 - Nothing is submitted to CDash, and nothing is pushed until `push.sh` runs.
 
 ## Setup

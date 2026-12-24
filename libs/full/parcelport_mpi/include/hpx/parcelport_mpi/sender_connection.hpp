@@ -79,6 +79,23 @@ namespace hpx::parcelset::policies::mpi {
         {
         }
 
+        // Prepare a connection whose last send has completed for another
+        // send to the same destination (sender::send_immediate reuses its
+        // connections). The header buffer keeps its capacity.
+        void reuse(bool enable_ack_handshakes) noexcept
+        {
+            HPX_ASSERT(state_ == connection_state::initialized);
+            HPX_ASSERT(request_ptr_ == nullptr && !handler_);
+
+            needs_ack_handshake_ = enable_ack_handshakes;
+            ack_ = 0;
+        }
+
+        constexpr int destination_rank() const noexcept
+        {
+            return dst_;
+        }
+
         constexpr parcelset::locality const& destination() const noexcept
         {
             return there_;
@@ -98,7 +115,9 @@ namespace hpx::parcelset::policies::mpi {
         using post_handler_type = hpx::move_only_function<void(
             error_code const&, parcelset::locality const&,
             std::shared_ptr<sender_connection>)>;
-        void async_write(
+        // Returns whether the send has completed already; if not, the
+        // connection is added to the sender, which completes it.
+        bool async_write(
             handler_type&& handler, post_handler_type&& parcel_postprocess)
         {
             HPX_ASSERT(!handler_);
@@ -128,14 +147,14 @@ namespace hpx::parcelset::policies::mpi {
             {
                 postprocess_handler_ = HPX_MOVE(parcel_postprocess);
                 add_connection(sender_, shared_from_this());
+                return false;
             }
-            else
-            {
-                HPX_ASSERT(!handler_);
-                error_code ec;
-                if (parcel_postprocess)
-                    parcel_postprocess(ec, there_, shared_from_this());
-            }
+
+            HPX_ASSERT(!handler_);
+            error_code ec;
+            if (parcel_postprocess)
+                parcel_postprocess(ec, there_, shared_from_this());
+            return true;
         }
 
         bool send()

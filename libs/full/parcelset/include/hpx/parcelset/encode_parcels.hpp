@@ -187,8 +187,14 @@ namespace hpx::parcelset {
     {
         HPX_ASSERT(buffer.data_.empty());
 
-        // most small parcels fit, so the buffer is allocated once
-        buffer.data_.reserve(512);
+        // Most small parcels fit into 512 bytes. The buffer is sized to that,
+        // not only reserved, so that save_binary copies each value into it
+        // (the archive's window covers the size of the container, not its
+        // capacity) instead of resizing the vector by a few bytes for each
+        // one, as encode_parcels presizes the buffer of a message. flush
+        // trims the room that isn't used. The vector's allocator doesn't
+        // initialize its bytes.
+        buffer.data_.resize(512);
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         hpx::chrono::high_resolution_timer const timer;

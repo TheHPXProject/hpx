@@ -51,20 +51,6 @@ namespace {
             HPX_TEST_EQ(data[i], static_cast<unsigned char>(depth + i));
     }
 
-    // Write 2 KB of stack per level, without yielding: about 2 KB times
-    // (levels + 1) of the stack is touched. The check after the recursive
-    // call keeps the compiler from turning it into a loop that reuses one
-    // frame.
-    HPX_NOINLINE void write_stack(unsigned int levels)
-    {
-        unsigned char volatile data[2048];
-        for (std::size_t i = 0; i != sizeof(data); ++i)
-            data[i] = static_cast<unsigned char>(levels + i);
-        if (levels != 0)
-            write_stack(levels - 1);
-        HPX_TEST_EQ(data[0], static_cast<unsigned char>(levels));
-    }
-
     struct yield_on_delete
     {
         void operator()(unsigned int* count) const
@@ -221,6 +207,21 @@ namespace {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
     defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
     !defined(HPX_HAVE_ADDRESS_SANITIZER)
+    // Write 2 KB of stack per level, without yielding (only the tests below
+    // use it, so it is defined in their #if): about 2 KB times
+    // (levels + 1) of the stack is touched. The check after the recursive
+    // call keeps the compiler from turning it into a loop that reuses one
+    // frame.
+    HPX_NOINLINE void write_stack(unsigned int levels)
+    {
+        unsigned char volatile data[2048];
+        for (std::size_t i = 0; i != sizeof(data); ++i)
+            data[i] = static_cast<unsigned char>(levels + i);
+        if (levels != 0)
+            write_stack(levels - 1);
+        HPX_TEST_EQ(data[0], static_cast<unsigned char>(levels));
+    }
+
     // Run one coroutine that touches at least the given number of bytes of
     // its stack (2 KB per level of write_stack) and return whether its stack
     // was advised when it was recycled.

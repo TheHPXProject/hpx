@@ -22,6 +22,10 @@ set(tests
 set(chunk_table_PARAMETERS THREADS_PER_LOCALITY 4)
 # the measurement of shared rates on more than one worker
 set(shared_rates_PARAMETERS THREADS_PER_LOCALITY 4)
+# the mean time of the fast idle runs is checked against the cap, alone: the
+# other tests of this module (memory_rates, shared_rates, microbenchmarks) make
+# the runs several times as long as the cap while they run at the same time
+set(fast_idle_runs_PARAMETERS RUN_SERIAL)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

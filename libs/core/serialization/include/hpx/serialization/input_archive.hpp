@@ -190,42 +190,25 @@ namespace hpx::serialization {
                         sizeof(T) <= sizeof(std::int64_t),
                     "integral type is larger than supported");
 
-#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
-                if (HPX_UNLIKELY(endianess_differs()))
-                {
-                    T val;
-                    load_binary(detail::fundamental_type_v<T>, &val, sizeof(T));
-                    reverse_bytes(sizeof(T), reinterpret_cast<char*>(&val));
-                    t = val;
-                }
-                else
-                {
-                    load_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
-                }
-#else
-                load_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
-#endif
+                load_fundamental(t);
             }
             else
             {
                 static_assert(std::is_enum_v<T>);
-                using underlying_type = std::underlying_type_t<T>;
-
-                underlying_type val;
-                load_binary(detail::fundamental_type_v<underlying_type>, &val,
-                    sizeof(underlying_type));
+                std::underlying_type_t<T> val;
+                load_fundamental(val);
                 t = static_cast<T>(val);
             }
         }
 
         void load(float& f)
         {
-            load_binary(detail::fundamental_type_v<float>, &f, sizeof(float));
+            load_fundamental(f);
         }
 
         void load(double& d)
         {
-            load_binary(detail::fundamental_type_v<double>, &d, sizeof(double));
+            load_fundamental(d);
         }
 
         void load(long double& d)
@@ -296,6 +279,19 @@ namespace hpx::serialization {
 
     private:
         friend struct basic_archive<input_archive>;
+
+        // load a value saved in the byte order of the archive
+        template <typename T>
+        void load_fundamental(T& t)
+        {
+            load_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+            if (HPX_UNLIKELY(endianess_differs()))
+            {
+                reverse_bytes(sizeof(T), reinterpret_cast<char*>(&t));
+            }
+#endif
+        }
 
     public:
         void load_binary(detail::fundamental_types expected, void* address,
