@@ -197,14 +197,15 @@ namespace hpx::threads::coroutines::detail::posix {
         return size > keep ? (size - keep) / sizeof(void*) * sizeof(void*) : 0;
     }
 
-    inline void* const* watermark_address(void* stack, std::size_t size)
+    inline void* const* watermark_address(
+        void* stack, std::size_t size) noexcept
     {
         // resident_offset() is a multiple of the word size; step in words
         std::size_t const words = resident_offset(size) / sizeof(void*);
         return static_cast<void* const*>(stack) + words;
     }
 
-    inline void watermark_stack(void* stack, std::size_t size)
+    inline void watermark_stack(void* stack, std::size_t size) noexcept
     {
         HPX_ASSERT(size > hpx::util::hardware::page_size());
 
@@ -215,7 +216,7 @@ namespace hpx::threads::coroutines::detail::posix {
             reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
     }
 
-    inline bool reset_stack(void* stack, std::size_t size)
+    inline bool reset_stack(void* stack, std::size_t size) noexcept
     {
         // The coroutine must have exited; advice and watermark restoration
         // must run on its caller's stack, after all destructor-induced yields.
@@ -293,7 +294,7 @@ namespace hpx::threads::coroutines::detail::posix {
         return false;
     }
 
-    inline void free_stack(void* stack, std::size_t size)
+    inline void free_stack(void* stack, std::size_t size) noexcept
     {
 #if defined(HPX_HAVE_THREAD_GUARD_PAGE)
         if (use_guard_pages)
@@ -339,14 +340,14 @@ namespace hpx::threads::coroutines::detail::posix {
         return new stack_aligner[size / sizeof(stack_aligner)];
     }
 
-    inline void watermark_stack(void* stack, std::size_t size) {}    // no-op
+    constexpr void watermark_stack(void*, std::size_t) noexcept {}    // no-op
 
-    inline bool reset_stack(void* stack, std::size_t size)
+    constexpr bool reset_stack(void*, std::size_t) noexcept
     {
         return false;
     }
 
-    inline void free_stack(void* stack, std::size_t size)
+    inline void free_stack(void* stack, std::size_t size) noexcept
     {
         delete[] static_cast<stack_aligner*>(stack);
     }
@@ -366,23 +367,23 @@ namespace hpx::threads::coroutines::detail::posix {
         int int_[2];
         T* ptr;
 
-        splitter(int first_, int second_)
+        splitter(int first_, int second_) noexcept
         {
             int_[0] = first_;
             int_[1] = second_;
         }
 
-        int first()
+        int first() noexcept
         {
             return int_[0];
         }
 
-        int second()
+        int second() noexcept
         {
             return int_[1];
         }
 
-        splitter(T* ptr_)
+        splitter(T* ptr_) noexcept
           : ptr(ptr_)
         {
         }
