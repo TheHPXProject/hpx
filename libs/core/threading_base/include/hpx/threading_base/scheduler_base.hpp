@@ -38,6 +38,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 #endif
@@ -224,6 +225,24 @@ namespace hpx::threads::policies {
                 std::memory_order_relaxed);
         }
 
+        /// How long the given worker has been idle in microseconds, if it is
+        /// the sentinel and returns to its scheduling loop to poll its
+        /// background work; nothing otherwise. Only known if the scheduler
+        /// counts for a tuner. Called by the worker itself only.
+        [[nodiscard]] std::optional<double> polling_sentinel_idle_time(
+            std::size_t const num_thread) const noexcept
+        {
+            auto const& data = wait_count_data_[num_thread].data_;
+            if (!data.polling_sentinel)
+            {
+                return std::nullopt;
+            }
+            return data.sentinel_idle_before +
+                std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - data.sentinel_start)
+                    .count();
+        }
+
         /// Whether fast idle mode was switched on for any worker (by
         /// set_scheduler_mode, add_scheduler_mode or
         /// add_remove_scheduler_mode) since the given worker last asked: an
@@ -339,15 +358,11 @@ namespace hpx::threads::policies {
             [[maybe_unused]] std::size_t num_thread) noexcept
         {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
-            if (!has_background_work(num_thread))
+            auto& data = wait_count_data_[num_thread].data_;
+            if (data.polling_sentinel)
             {
-                return;
-            }
-            auto& sentinel_worker = sentinel_.data_.worker;
-            if (sentinel_worker.load(std::memory_order_relaxed) ==
-                num_thread + 1)
-            {
-                sentinel_worker.store(0, std::memory_order_relaxed);
+                data.polling_sentinel = false;
+                sentinel_.data_.worker.store(0, std::memory_order_relaxed);
             }
 #endif
         }
@@ -734,6 +749,12 @@ namespace hpx::threads::policies {
             // once without the early minima (only the worker itself reads and
             // writes it)
             bool free_pass = false;
+            // Set while this worker is the sentinel and returns to its
+            // scheduling loop to poll its background work (see
+            // idle_callback). Only the worker itself reads and writes it and
+            // the two below, so a busy worker doesn't have to look at
+            // sentinel_, which is written for every queued thread.
+            bool polling_sentinel = false;
             // Fast idle mode: the empty rounds of the scheduling loop before
             // each step, by wait_count (the last one for all later steps), 0
             // until the worker has measured its rate (see idle_round_limit).
@@ -753,6 +774,10 @@ namespace hpx::threads::policies {
             // fast_idle_entries_ when the worker last asked (see
             // fast_idle_mode_entered)
             mutable std::uint32_t fast_idle_entries = 0;
+            // for a tuner: when this worker became the polling sentinel, and
+            // the time (us) of the backoff steps it took before that
+            std::chrono::steady_clock::time_point sentinel_start;
+            double sentinel_idle_before = 0.0;
 
             pu_mutex_type wait_mtx;
             std::condition_variable wait_cond;

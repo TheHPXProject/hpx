@@ -402,15 +402,27 @@ namespace hpx::threads::policies {
         // switched on, which may have begun in normal mode (an idle period
         // that ended with rounds 0 isn't counted here, so the one skipped is
         // the first after the switch that ended in rounds, which is the
-        // period that spans it if any does). Without a tuner (fixed rules)
-        // this is empty.
+        // period that spans it if any does).
+        //
+        // A sentinel that polls its background work in the rounds is counted
+        // here in both modes, as a sentinel that found work, by the time it
+        // was idle: its steps don't last their periods, so their number says
+        // nothing about the time.
+        //
+        // Without a tuner (fixed rules) this is empty.
         void on_found_work([[maybe_unused]] std::size_t const num_thread,
             [[maybe_unused]] std::int64_t const rounds) const noexcept
         {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             if constexpr (Rules::counts)
             {
-                if (rounds != 0 &&
+                if (auto const idle_us =
+                        this->polling_sentinel_idle_time(num_thread))
+                {
+                    rules_.on_sentinel(num_thread,
+                        rules_.step_of_idle_time(num_thread, *idle_us), true);
+                }
+                else if (rounds != 0 &&
                     this->has_scheduler_mode(
                         policies::scheduler_mode::fast_idle_mode, num_thread) &&
                     !this->fast_idle_mode_entered(num_thread))

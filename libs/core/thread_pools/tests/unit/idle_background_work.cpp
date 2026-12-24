@@ -7,13 +7,15 @@
 // An idle worker with background work (a parcelport poller) must not spin
 // through the backoff as the sentinel without running the background work:
 // it returns to the scheduling loop as the sentinel instead, so the background
-// work keeps polling while the worker is idle.
+// work keeps polling while the worker is idle. The idle period is still counted
+// for a tuner once the worker finds work.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -22,6 +24,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
 
@@ -47,7 +50,64 @@ namespace {
         }
         return false;
     }
+
+    // what the scheduler counted for its tuner
+    std::atomic<std::uint32_t> sentinel_periods{0};
+    std::atomic<std::uint32_t> sentinel_found_work{0};
+    std::atomic<std::uint32_t> long_sentinel_periods{0};
+
+    // changes nothing, only reads the counters
+    struct reading_tuner final : hpx::threads::policies::scheduler_tuner
+    {
+        void attach(
+            hpx::threads::policies::scheduler_tuning_parameters&) override
+        {
+        }
+
+        [[nodiscard]] std::chrono::milliseconds update_period() const override
+        {
+            return std::chrono::milliseconds(5);
+        }
+
+        void update(
+            hpx::threads::policies::scheduler_tuning_counters const& counters,
+            hpx::threads::policies::scheduler_tuning_parameters&) override
+        {
+            using namespace hpx::threads::policies;
+
+            std::uint32_t found = 0;
+            for (std::size_t i = 0; i != scheduler_tuning_counters::steps; ++i)
+            {
+                found += counters.get_step(
+                    0, scheduler_step_counter::sentinel_found_work, i);
+            }
+            long_sentinel_periods = counters.get_step(0,
+                scheduler_step_counter::sentinel_found_work,
+                scheduler_tuning_counters::steps - 1);
+            sentinel_periods =
+                counters.get(0, scheduler_counter::idle_sentinel);
+            sentinel_found_work = found;
+        }
+    };
 }    // namespace
+
+// The only worker is idle while this thread is suspended, as the sentinel that
+// polls its background work. Its idle periods are counted once each, and those
+// longer than all backoff steps together in the last step.
+int tuned_main()
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (long_sentinel_periods.load() == 0 &&
+        std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::suspend(std::chrono::milliseconds(10));
+    }
+    HPX_TEST_LT(std::uint32_t(0), long_sentinel_periods.load());
+    HPX_TEST_EQ(sentinel_periods.load(), sentinel_found_work.load());
+
+    return hpx::local::finalize();
+}
 
 int hpx_main()
 {
@@ -57,8 +117,9 @@ int hpx_main()
     // the scheduling loop records that this worker runs background work
     HPX_TEST(scheduler->has_background_work(worker));
 
-    // A worker with background work returns to the scheduling loop as the
-    // sentinel across idle callbacks. No wall-clock limit is checked here.
+    // Each idle callback succeeds and takes one backoff step, also those past
+    // the spin steps, and finding work resets the count. Whether the worker
+    // returns to its scheduling loop in between is checked below.
     scheduler->reset_idle_backoff(worker);
     for (std::uint32_t count = 1; count != 19; ++count)
     {
@@ -75,14 +136,18 @@ int hpx_main()
     // count would advance only a few times (the last period is 100 ms). Wait
     // until the observed count advances instead of relying on a fixed
     // suspension, with a bounded failure timeout generous for loaded runners.
+    // Each suspension is longer than the last, as the count starts over when
+    // this thread resumes: a slow worker gets enough time for the steps.
     scheduler_ptr.store(scheduler, std::memory_order_relaxed);
     std::size_t const before = background_calls.load();
     auto const deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    std::chrono::milliseconds idle(1);
     while (max_idle_backoff_count.load(std::memory_order_relaxed) <= 100 &&
         std::chrono::steady_clock::now() < deadline)
     {
-        hpx::this_thread::suspend(std::chrono::milliseconds(1));
+        hpx::this_thread::suspend(idle);
+        idle *= 2;
     }
     std::size_t const after = background_calls.load();
     scheduler_ptr.store(nullptr, std::memory_order_relaxed);
@@ -118,5 +183,21 @@ int main(int argc, char* argv[])
 #endif
 
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+    hpx::threads::policies::register_scheduler_tuner(
+        "reading", [](hpx::threads::policies::scheduler_tuner_context const&) {
+            return std::make_unique<reading_tuner>();
+        });
+    init_args.cfg.emplace_back("hpx.scheduler_tuner=reading");
+    init_args.rp_callback = [](hpx::resource::partitioner& rp,
+                                hpx::program_options::variables_map const&) {
+        rp.create_thread_pool("default",
+            hpx::resource::scheduling_policy::local_priority_tuned_fifo,
+            hpx::threads::policies::scheduler_mode::default_,
+            count_background_work);
+    };
+    HPX_TEST_EQ(hpx::local::init(tuned_main, argc, argv, init_args), 0);
+#endif
     return hpx::util::report_errors();
 }

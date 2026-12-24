@@ -467,6 +467,26 @@ namespace hpx::threads::policies {
             return step;
         }
 
+        /// The time in microseconds the backoff steps before the given one
+        /// take with the periods of rule 6: an idle period that ends right
+        /// after it is counted in that step by step_of_idle_time.
+        [[nodiscard]] static double idle_time_before_step(
+            std::uint32_t const step, double const longest) noexcept
+        {
+            // all later steps are counted with the last one
+            std::uint32_t const steps = (std::min) (step,
+                static_cast<std::uint32_t>(
+                    scheduler_tuning_counters::steps - 1));
+            double period = 1.0;
+            double idle_us = 0.0;
+            for (std::uint32_t i = 0; i != steps; ++i)
+            {
+                idle_us += period;
+                period = (std::min) (2.0 * period, longest);
+            }
+            return idle_us;
+        }
+
         /// Rule 7 in fast idle mode: the scale of the empty rounds of the
         /// scheduling loop before each backoff step, which last about as
         /// long as the step times this (see
@@ -747,6 +767,11 @@ namespace hpx::threads::policies {
         /// the step is the one its time spun would have ended in on the
         /// ladder (step_of_idle_time; the clock is read before and after
         /// the sentinel's spin, which lasts the longest period).
+        ///
+        /// A sentinel with background work doesn't spin, it goes on with its
+        /// scheduling loop until it finds work. It is counted once then, by
+        /// the scheduler's on_found_work, in the step its idle time ends in
+        /// on the ladder.
         void on_sentinel(std::size_t const worker, std::uint32_t const step,
             bool const found_work) const noexcept
         {
@@ -924,6 +949,13 @@ namespace hpx::threads::policies {
         {
             return scheduling_policy::step_of_idle_time(
                 idle_us, policy_.max_idle_period(parameters_, worker));
+        }
+
+        [[nodiscard]] double idle_time_before_step(
+            std::size_t const worker, std::uint32_t const step) const noexcept
+        {
+            return scheduling_policy::idle_time_before_step(
+                step, policy_.max_idle_period(parameters_, worker));
         }
 
         // rule 7 in fast idle mode: the scale of the rounds before a step,
