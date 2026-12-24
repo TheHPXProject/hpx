@@ -97,6 +97,12 @@ namespace hpx::threads::policies {
         thread_heap_type thread_heap_large_;
         thread_heap_type thread_heap_huge_;
         thread_heap_type thread_heap_nostack_;
+
+        // set when a thread object with a dirty stack is pooled
+        // (hpx.stacks.unbind_on_reset=3), cleared when release_dirty_stacks
+        // found no more of them; only the owning worker touches it, like the
+        // free lists
+        bool may_have_dirty_stacks_ = false;
 #endif
 
         // these ought to be atomic, but if we get a race and assign a thread
@@ -432,6 +438,57 @@ namespace hpx::threads::policies {
 #endif
 
         // ----------------------------------------------------------------
+        // Release the stacks of up to max_count pooled thread objects whose
+        // last thread went below the resident part of its stack
+        // (hpx.stacks.unbind_on_reset=3). Only the owning worker calls it,
+        // when it is idle. The free lists belong to that worker alone, so
+        // the stacks are advised in place, without a lock. The oldest entries
+        // go first: recycled thread objects are pushed to the front, and new
+        // threads take them from there. Returns how many were released.
+        std::size_t release_dirty_stacks(
+            [[maybe_unused]] std::size_t thread_num,
+            [[maybe_unused]] std::size_t max_count)
+        {
+#if !defined(HPX_HAVE_ADDRESS_SANITIZER)
+            HPX_ASSERT(thread_num == thread_num_);
+
+            // nothing pooled since the last scan that found no dirty stack
+            if (!may_have_dirty_stacks_)
+                return 0;
+
+            std::size_t found = 0;
+            std::size_t released = 0;
+            for (thread_heap_type* heap :
+                {&thread_heap_small_, &thread_heap_medium_, &thread_heap_large_,
+                    &thread_heap_huge_})
+            {
+                for (auto it = heap->rbegin();
+                    it != heap->rend() && found < max_count; ++it)
+                {
+                    thread_data* thrd = get_thread_id_data(*it);
+                    if (thrd->stack_dirty())
+                    {
+                        // release_stack cleans the stack even if madvise
+                        // fails, so it counts as found either way
+                        ++found;
+                        if (thrd->release_stack())
+                            ++released;
+                    }
+                }
+            }
+
+            // the scan reached the end of all free lists: no dirty stack is
+            // left
+            if (found < max_count)
+                may_have_dirty_stacks_ = false;
+            return released;
+#else
+            // ASAN builds don't reuse thread objects
+            return 0;
+#endif
+        }
+
+        // ----------------------------------------------------------------
         void create_thread(thread_init_data& data, thread_id_ref_type* tid,
             std::size_t thread_num, error_code& ec)
         {
@@ -603,6 +660,10 @@ namespace hpx::threads::policies {
             auto const cache_or_destroy = [&](thread_heap_type& heap) {
                 if (heap.size() < parameters_.cached_threads_count_)
                 {
+                    // a stack waiting to be released makes
+                    // release_dirty_stacks look at the free lists again
+                    if (get_thread_id_data(tid)->stack_dirty())
+                        may_have_dirty_stacks_ = true;
                     heap.push_front(tid);
                 }
                 else
