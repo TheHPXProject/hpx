@@ -86,6 +86,7 @@ namespace hpx::threads::coroutines {
         std::atomic<bool> interrupted_while_reporting(false);
 
         // only lock-free atomics are safe in a signal handler
+        static_assert(std::atomic<bool>::is_always_lock_free);
         static_assert(std::atomic<pthread_t>::is_always_lock_free);
         static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
