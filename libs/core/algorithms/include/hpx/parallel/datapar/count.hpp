@@ -119,7 +119,8 @@ namespace hpx::parallel::detail {
     //    packs as datapar_unary_pack_function gives it), or
     //  - a predicate marked with hpx::simd_safe, which is called as it is
     //    passed, so it must be copyable or come in a std::reference_wrapper,
-    // that gives the mask of a pack. Each element is tested on its own, so
+    // that gives the mask of a pack and takes the elements as value_type
+    // const& (after the last pack). Each element is tested on its own, so
     // the lanes of a mask count what the element-wise loop counts. For these
     // policies an admitted call must run the kernel: to_non_simd leaves them
     // unchanged, so a fallback would select the same overload again.
@@ -156,11 +157,14 @@ namespace hpx::parallel::detail {
                         value_type>;
                 if constexpr (traits::is_vector_pack_v<pack>)
                 {
-                    if constexpr (traits::vector_pack_counter<pack>::is_fast)
+                    // (the kernel calls the predicate with the elements
+                    // after the last pack as value_type const&)
+                    using predicate =
+                        decltype(datapar_count_pack_predicate<value_type>(
+                            std::declval<std::decay_t<Pred> const&>()));
+                    if constexpr (traits::vector_pack_counter<pack>::is_fast &&
+                        std::is_invocable_v<predicate&, value_type const&>)
                     {
-                        using predicate =
-                            decltype(datapar_count_pack_predicate<value_type>(
-                                std::declval<std::decay_t<Pred> const&>()));
                         return datapar_count_predicate<pack, predicate,
                             hpx::identity>;
                     }

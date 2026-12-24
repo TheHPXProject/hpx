@@ -101,6 +101,32 @@ struct hpx::traits::is_simd_safe<referenced_less_than<T>, T> : std::true_type
 {
 };
 
+// marked as well, but it takes elements only as int& and int&&, not as int
+// const& (as the kernel calls it after the last pack)
+struct mutable_less_than
+{
+    bool operator()(int& v) const
+    {
+        return v < 2;
+    }
+    bool operator()(int&& v) const
+    {
+        return v < 2;
+    }
+
+    template <typename V>
+        requires(!std::is_arithmetic_v<V>)
+    auto operator()(V const& v) const
+    {
+        return v < V(2);
+    }
+};
+
+template <>
+struct hpx::traits::is_simd_safe<mutable_less_than, int> : std::true_type
+{
+};
+
 #if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
     defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
     defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
@@ -132,6 +158,7 @@ static_assert(!count_kernel<seq_policy, int, bool (*)(int)>);
 // (a predicate marked with hpx::simd_safe is called as it is passed, so it
 // must be copyable)
 static_assert(!count_kernel<seq_policy, int, referenced_less_than<int>>);
+static_assert(!count_kernel<seq_policy, int, mutable_less_than>);
 static_assert(!count_kernel<seq_policy, int, compare_to<int>, int (*)(int)>);
 static_assert(!count_kernel<seq_policy, int, compare_to<int>, hpx::identity,
     std::deque<int>::iterator>);
@@ -167,6 +194,13 @@ void test_algorithms(ExPolicy const& policy)
             std::count(c.begin(), c.end(), T(-1)));
         HPX_TEST_EQ(hpx::count_if(policy, c.begin(), c.end(), below_two),
             std::count_if(c.begin(), c.end(), std_below_two));
+        if constexpr (std::is_same_v<T, int>)
+        {
+            // (the element-wise loop, see mutable_less_than)
+            HPX_TEST_EQ(
+                hpx::count_if(policy, c.begin(), c.end(), mutable_less_than{}),
+                std::count_if(c.begin(), c.end(), std_below_two));
+        }
 
         // values of another type, for integral elements: -1 is equal to the
         // elements of -1, 255, 257 and 2^32 + 2 aren't equal to any element
