@@ -12,6 +12,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -19,13 +20,16 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <valarray>
 #include <vector>
 
-// about 11 trillion
-constexpr std::uint64_t wrong_length = 0xa0001000100;
+// about 11 trillion, or 4 billion where std::size_t can't hold that: the length
+// would be rejected before it gets to the checks tested here
+constexpr std::uint64_t wrong_length =
+    sizeof(std::size_t) == 8 ? 0xa0001000100 : 0xfffffff0;
 
 // larger arrays are zero-copy chunks, independent of the build configuration
 constexpr std::size_t zero_copy_threshold = 1024;
@@ -160,6 +164,14 @@ void test_round_trip(
     T out;
     iarchive >> out;
     HPX_TEST_EQ(out.size(), in.size());
+
+    // nothing has no values to compare
+    if constexpr (std::is_same_v<T, std::vector<double>> ||
+        std::is_same_v<T, hpx::serialization::serialize_buffer<double>>)
+    {
+        HPX_TEST(std::equal(in.data(), in.data() + in.size(), out.data(),
+            out.data() + out.size()));
+    }
 }
 
 int main()
