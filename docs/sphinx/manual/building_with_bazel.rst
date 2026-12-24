@@ -212,10 +212,12 @@ Step-by-step update procedures
 2. **Update default defines or excluded sources** (``tools/sync_bazel.py`` and
    ``BUILD.bazel``):
 
-   - *New relevant default-on root CMake option / ``HPX_HAVE_*`` macro*: Add
-     it to ``_TRACKED_ROOT_CORE_OPTIONS`` or
-     ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS`` (or ``_STATIC_CORE_DEFINES``) in
-     ``tools/sync_bazel.py`` and re-run ``python3 tools/sync_bazel.py``.
+   - *New root CMake ``BOOL`` option / ``HPX_HAVE_*`` macro*: Every root
+     ``BOOL`` ``hpx_option`` in ``CMakeLists.txt`` must be classified in
+     ``tools/sync_bazel.py`` — add it to ``_TRACKED_ROOT_CORE_OPTIONS``,
+     ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS``, or ``_IGNORED_ROOT_BOOL_OPTIONS``
+     (and add non-option baseline defines to ``_STATIC_CORE_DEFINES``), then
+     re-run ``python3 tools/sync_bazel.py``.
    - *New optional ``.cpp`` source* (e.g. requiring zlib/bzip2 or an optional
      SDK): Add its path to ``exclude`` in ``_CORE_SRCS`` or ``_FULL_SRCS`` in
      ``BUILD.bazel``.
