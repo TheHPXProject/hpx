@@ -52,6 +52,32 @@ namespace custom {
         }
     };
 
+    // customizations for one value category only: iter_swap for an rvalue
+    // and an lvalue, as std::ranges::iter_swap(first++, --last) passes them,
+    // iter_move for rvalues
+    struct category_iterator
+    {
+        int* p;
+
+        friend void iter_swap(category_iterator&&, category_iterator&) {}
+        friend int&& iter_move(category_iterator&& it)
+        {
+            return static_cast<int&&>(*it.p);
+        }
+    };
+
+    // a union is a class type for the customization points
+    union union_iterator
+    {
+        int* p;
+
+        friend void iter_swap(union_iterator, union_iterator) {}
+        friend int&& iter_move(union_iterator it)
+        {
+            return static_cast<int&&>(*it.p);
+        }
+    };
+
     // an iterator in the same namespace without either
     struct plain_iterator
     {
@@ -65,6 +91,13 @@ static_assert(
     has_custom_iter_swap_v<custom::friend_iterator, custom::friend_iterator>);
 static_assert(has_custom_iter_move_v<custom::iterator<0>>);
 static_assert(has_custom_iter_move_v<custom::friend_iterator>);
+
+static_assert(has_custom_iter_swap_v<custom::category_iterator,
+    custom::category_iterator>);
+static_assert(has_custom_iter_move_v<custom::category_iterator>);
+static_assert(
+    has_custom_iter_swap_v<custom::union_iterator, custom::union_iterator>);
+static_assert(has_custom_iter_move_v<custom::union_iterator>);
 
 // an iter_swap for one pair doesn't cover another
 static_assert(!has_custom_iter_swap_v<custom::iterator<0>, int*>);
