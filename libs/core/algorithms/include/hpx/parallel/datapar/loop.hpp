@@ -767,7 +767,7 @@ namespace hpx::parallel::util {
                     if constexpr (std::contiguous_iterator<Iter>)
                     {
                         // a pointer, and a pack with a find only leaves the
-                        // loop: the single elements below find its lane (a
+                        // loop: its single elements below find the lane (a
                         // return from inside the loop makes it take two
                         // branches for each pack)
                         auto const* const data = std::to_address(it);
@@ -801,6 +801,23 @@ namespace hpx::parallel::util {
                                 break;
                             }
                         }
+                    }
+
+                    // the loops stopped at a pack with a find: if none of
+                    // its first size - 1 elements has it, the last one does
+                    // (so f isn't called more often than there are elements)
+                    if (count - pos >= size)
+                    {
+                        for (std::size_t i = 1; i != size; ++i, ++pos, ++it)
+                        {
+                            V1 const tmp(traits::vector_pack_load<V1,
+                                value_type>::unaligned(it));
+                            if (found(f, tmp))
+                            {
+                                return pos;
+                            }
+                        }
+                        return pos;
                     }
 
                     for (/* */; pos != count; ++pos, ++it)

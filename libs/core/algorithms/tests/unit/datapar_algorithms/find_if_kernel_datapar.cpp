@@ -254,6 +254,35 @@ void test_calls()
     }
 }
 
+// the predicate isn't called more often than there are elements, wherever
+// the match is: a pack with a find costs a call before its elements are
+// looked at one by one
+template <typename T>
+void test_call_limit()
+{
+    for (std::size_t size = 1; size != 141; ++size)
+    {
+        for (std::size_t match = 0; match != size; ++match)
+        {
+            std::vector<T> c(size, T(3));
+            c[match] = T(1);
+            std::size_t calls = 0;
+            HPX_TEST(hpx::find_if(hpx::execution::seq, c.begin(), c.end(),
+                         counted_less_than<T>{T(2), &calls}) ==
+                std::next(c.begin(), static_cast<std::ptrdiff_t>(match)));
+            HPX_TEST_LTE(calls, size);
+
+            std::fill(c.begin(), c.end(), T(1));
+            c[match] = T(3);
+            calls = 0;
+            HPX_TEST(hpx::find_if_not(hpx::execution::seq, c.begin(), c.end(),
+                         counted_less_than<T>{T(2), &calls}) ==
+                std::next(c.begin(), static_cast<std::ptrdiff_t>(match)));
+            HPX_TEST_LTE(calls, size);
+        }
+    }
+}
+
 template <typename T>
 void test_type()
 {
@@ -263,6 +292,7 @@ void test_type()
     test_algorithms<T>(
         par.with(hpx::execution::experimental::static_chunk_size(17)));
     test_calls<T>();
+    test_call_limit<T>();
 }
 
 int hpx_main()
