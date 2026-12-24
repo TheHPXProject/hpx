@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -531,6 +531,34 @@ namespace hpx::threads::policies {
         virtual bool cleanup_terminated(bool delete_all) = 0;
         virtual bool cleanup_terminated(
             std::size_t num_thread, bool delete_all) = 0;
+
+        // Release up to max_count dirty stacks of pooled thread objects of
+        // this worker's queues (hpx.stacks.unbind_on_reset=3). Returns how
+        // many were released; schedulers without pooled stacks release none.
+        virtual std::size_t release_dirty_stacks(
+            std::size_t /* num_thread */, std::size_t /* max_count */)
+        {
+            return 0;
+        }
+
+        // Called by a worker that has been idle long enough: release the
+        // stacks marked as dirty when their threads ended. A few at a time,
+        // so that new work waits for one batch at most: stop when none are
+        // left, when this worker has work again, or after release_per_round
+        // stacks (the next idle round continues).
+        void release_idle_stacks(std::size_t num_thread)
+        {
+            constexpr std::size_t release_batch = 8;
+            constexpr std::size_t release_per_round = 256;
+            for (std::size_t released = 0; released < release_per_round;)
+            {
+                std::size_t const count =
+                    release_dirty_stacks(num_thread, release_batch);
+                if (count == 0 || get_queue_length(num_thread) != 0)
+                    break;
+                released += count;
+            }
+        }
 
         virtual void create_thread(
             thread_init_data& data, thread_id_ref_type* id, error_code& ec) = 0;

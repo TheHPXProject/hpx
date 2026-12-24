@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c) 2008-2009 Chirag Dekate, Anshul Tandon
 //
@@ -140,6 +140,16 @@ namespace hpx::threads {
         void init() override
         {
             coroutine_.init();
+        }
+
+        bool stack_dirty() const noexcept override
+        {
+            return coroutine_.stack_dirty();
+        }
+
+        bool release_stack() noexcept override
+        {
+            return coroutine_.release_stack();
         }
 
         void rebind(thread_init_data& init_data) override

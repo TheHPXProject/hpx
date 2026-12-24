@@ -398,6 +398,11 @@ namespace hpx::threads::policies {
             auto* thrd_data = get_thread_id_data(thrd);
             HPX_ASSERT_MSG(thrd_data != nullptr, "invalid thread id");
 
+            // a stack waiting to be released (hpx.stacks.unbind_on_reset=3)
+            // makes release_dirty_stacks look at the pools again
+            if (thrd_data->stack_dirty())
+                may_have_dirty_stacks_ = true;
+
             switch (std::ptrdiff_t const size = thrd_data->get_stack_size();
                 get_stacksize_enum_from_size(size))
             {
@@ -456,6 +461,64 @@ namespace hpx::threads::policies {
         }
 
     public:
+        // Release the stacks of up to max_count pooled thread objects whose
+        // last thread went below the resident part of its stack
+        // (hpx.stacks.unbind_on_reset=3). Called by an idle worker for its
+        // own queue. The oldest entries go first: new threads take thread
+        // objects from the back. The objects leave the pools while their
+        // stacks are advised, so that no thread can be started on them, and
+        // the queue's lock is not held during the madvise calls.
+        std::size_t release_dirty_stacks(std::size_t max_count)
+        {
+            std::unique_lock<mutex_type> lk(mtx_, std::try_to_lock);
+            if (!lk.owns_lock())
+                return 0;    // busy: try again in a later idle round
+
+            // nothing pooled since the last scan that found no dirty stack
+            if (!may_have_dirty_stacks_)
+                return 0;
+
+            std::vector<std::pair<thread_heap_type*, thread_id_type>> taken;
+            for (thread_heap_type* heap :
+                {&thread_heap_small_, &thread_heap_medium_, &thread_heap_large_,
+                    &thread_heap_huge_})
+            {
+                for (auto it = heap->begin();
+                    it != heap->end() && taken.size() < max_count;)
+                {
+                    if (get_thread_id_data(*it)->stack_dirty())
+                    {
+                        taken.emplace_back(heap, HPX_MOVE(*it));
+                        it = heap->erase(it);
+                    }
+                    else
+                    {
+                        ++it;
+                    }
+                }
+            }
+            // the scan reached the end of all pools: every dirty stack is
+            // taken now, and release_stack cleans it (even if madvise fails)
+            if (taken.size() < max_count)
+                may_have_dirty_stacks_ = false;
+            if (taken.empty())
+                return 0;
+
+            lk.unlock();
+            std::size_t released = 0;
+            for (auto& [heap, thrd] : taken)
+            {
+                if (get_thread_id_data(thrd)->release_stack())
+                    ++released;
+            }
+
+            // back at the front, where they are reused last
+            lk.lock();
+            for (auto& [heap, thrd] : taken)
+                heap->insert(heap->begin(), HPX_MOVE(thrd));
+            return released;
+        }
+
         // This function makes sure all threads which are marked for deletion
         // (state is terminated) are properly destroyed.
         //
@@ -1616,6 +1679,10 @@ namespace hpx::threads::policies {
         thread_heap_type thread_heap_large_;
         thread_heap_type thread_heap_huge_;
         thread_heap_type thread_heap_nostack_;
+
+        // set when a thread object with a dirty stack is pooled, cleared when
+        // release_dirty_stacks has taken all of them (protected by mtx_)
+        bool may_have_dirty_stacks_ = false;
 
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
         std::uint64_t add_new_time_;

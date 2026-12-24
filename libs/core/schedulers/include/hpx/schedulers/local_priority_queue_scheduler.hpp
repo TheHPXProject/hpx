@@ -791,6 +791,34 @@ namespace hpx::threads::policies {
             return empty;
         }
 
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            std::size_t released =
+                queues_[num_thread].queue_->release_dirty_stacks(max_count);
+            if (released < max_count)
+            {
+                released +=
+                    queues_[num_thread].bound_queue_->release_dirty_stacks(
+                        max_count - released);
+            }
+            if (num_thread < num_high_priority_queues_ && released < max_count)
+            {
+                released += queues_[num_thread]
+                                .high_priority_queue_->release_dirty_stacks(
+                                    max_count - released);
+            }
+
+            // the low priority queue is shared by all workers: worker 0
+            // releases its stacks
+            if (num_thread == 0 && released < max_count)
+            {
+                released += low_priority_queue_.release_dirty_stacks(
+                    max_count - released);
+            }
+            return released;
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // create a new thread and schedule it if the initial state is equal to
         // pending

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -811,6 +811,10 @@ namespace hpx::threads::detail {
                 }
 
                 scheduler.SchedulingPolicy::cleanup_terminated(true);
+
+                // idle long enough: release stacks marked as dirty when
+                // their threads ended (hpx.stacks.unbind_on_reset=3)
+                scheduler.SchedulingPolicy::release_idle_stacks(num_thread);
             }
             else if (may_exit)
             {
