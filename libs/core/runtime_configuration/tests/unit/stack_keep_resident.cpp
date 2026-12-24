@@ -14,6 +14,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
@@ -48,6 +49,11 @@ int main(int argc, char** argv)
     // The ini prefix falls back to this pointer when the loader cannot find
     // libhpx. It stays null until something sets it, which hpx::init does.
     hpx::util::set_hpx_prefix("/");
+
+    // The built-in default reads HPX_STACKS_KEEP_RESIDENT. An exported value
+    // is a valid override but would change the default checked below, so
+    // this process removes it; nothing else runs here afterwards.
+    unsetenv("HPX_STACKS_KEEP_RESIDENT");
 
     // Not set: the default, 0 (one page).
     {
