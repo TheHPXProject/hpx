@@ -8,9 +8,10 @@
 // preprocessing pass. Arguments that need that pass (a managed id_type, a
 // future that is not ready) must stop that encode and take the usual path.
 // This test sends such arguments to another locality and checks the results.
-// With --fast-path it also checks that 20 single parcels skipped the
-// preprocessing pass, without it that none did. With --plain-fast-path (the
-// fast path setting at its default, -1) it checks that parcels of a type that
+// With --fast-path it also checks that some of 20 single parcels skipped the
+// preprocessing pass (a parcel put while the destination is still busy takes
+// the usual path), without it that none did. With --plain-fast-path (the fast
+// path setting at its default, -1) it checks that some parcels of a type that
 // says it needs no preprocessing (hpx::traits::needs_preprocessing) skipped
 // the pass, and the 20 of a type that doesn't say so did not. With
 // --no-fast-path (the setting 0) it checks that no parcel skipped it. A save
@@ -253,17 +254,25 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
         // a save that throws in the one-pass encode: the parcel takes the
         // usual path, the caller sees no exception; the save throws in the
-        // first of the parcels that takes the fast path
+        // first of the parcels that takes the fast path. A parcel put while
+        // the destination is still busy doesn't, so each send waits a little
+        // for the sender to release the destination, and the sends go on
+        // until the save has thrown (or 1000 sends didn't make it throw)
+        bool const expect_throw =
+            vm.count("fast-path") != 0 || vm.count("plain-fast-path") != 0;
         throw_armed = true;
-        for (std::int32_t i = 0; i != 20; ++i)
+        for (std::int32_t i = 0;
+            i < 20 || (expect_throw && thrown.load() == 0 && i < 1000); ++i)
         {
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+
             throws_once c;
             c.value = i;
             HPX_TEST_EQ(
                 hpx::async<add_throws_once_action>(there, c, 1).get(), i + 1);
         }
 
-        if (vm.count("fast-path") != 0 || vm.count("plain-fast-path") != 0)
+        if (expect_throw)
         {
             HPX_TEST_EQ(thrown.load(), 1);
         }
