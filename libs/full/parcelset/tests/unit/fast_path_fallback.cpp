@@ -9,7 +9,10 @@
 // future that is not ready) must stop that encode and take the usual path.
 // This test sends such arguments to another locality and checks the results.
 // With --fast-path it also checks that 20 single parcels all skipped the
-// preprocessing pass, without it that none did.
+// preprocessing pass, without it that none did. With --plain-fast-path (the
+// fast path setting left off) it checks that parcels of a type that says it
+// needs no preprocessing (hpx::traits::needs_preprocessing) skipped the pass,
+// and the 20 of a type that doesn't say so did not.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -27,6 +30,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -74,6 +78,22 @@ std::int32_t add_counted(counted c, std::int32_t b)
 }
 HPX_PLAIN_ACTION(add_counted)
 
+// counted as well, but saving it never needs the preprocessing pass
+struct counted_plain : counted
+{
+};
+
+template <>
+struct hpx::traits::needs_preprocessing<counted_plain> : std::false_type
+{
+};
+
+std::int32_t add_counted_plain(counted_plain c, std::int32_t b)
+{
+    return c.value + b;
+}
+HPX_PLAIN_ACTION(add_counted_plain)
+
 ///////////////////////////////////////////////////////////////////////////////
 struct value_server : hpx::components::component_base<value_server>
 {
@@ -100,8 +120,33 @@ std::int32_t call_through(hpx::id_type const& id)
 HPX_PLAIN_ACTION(call_through)
 
 ///////////////////////////////////////////////////////////////////////////////
+// what the actions report to the parcel
+static_assert(!hpx::traits::needs_preprocessing_v<hpx::naming::gid_type>);
+static_assert(hpx::traits::needs_preprocessing_v<hpx::id_type>);
+
+// asks as the parcel does, through base_action
+template <typename Action>
+bool action_needs_preprocessing()
+{
+    hpx::actions::transfer_action<Action> action;
+    hpx::actions::base_action const& base = action;
+    return base.needs_preprocessing();
+}
+
+void test_action_needs_preprocessing()
+{
+    HPX_TEST(!action_needs_preprocessing<add_action>());
+    HPX_TEST(!action_needs_preprocessing<add_counted_plain_action>());
+    HPX_TEST(action_needs_preprocessing<add_counted_action>());
+    HPX_TEST(action_needs_preprocessing<call_through_action>());
+    HPX_TEST(action_needs_preprocessing<add_future_action>());
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test_action_needs_preprocessing();
+
     hpx::id_type there = hpx::find_here();
     bool const remote = hpx::get_num_localities(hpx::launch::sync) > 1;
     if (remote)
@@ -128,6 +173,27 @@ int hpx_main(hpx::program_options::variables_map& vm)
         else if (hpx::get_config_entry("hpx.parcel.fast_path", "0") == "0")
         {
             HPX_TEST_EQ(preprocessing_saves.load(), saves.load());
+        }
+
+        // a type that needs no preprocessing takes the fast path without
+        // the setting, unless the destination is still busy with the
+        // previous send (its result can arrive first): then the parcel is
+        // queued and takes the usual path, so only some of them must skip
+        // the preprocessing pass
+        saves = 0;
+        preprocessing_saves = 0;
+        for (std::int32_t i = 0; i != 20; ++i)
+        {
+            counted_plain c;
+            c.value = i;
+            HPX_TEST_EQ(
+                hpx::async<add_counted_plain_action>(there, c, 1).get(), i + 1);
+        }
+
+        HPX_TEST_EQ(saves.load(), 20);
+        if (vm.count("fast-path") != 0 || vm.count("plain-fast-path") != 0)
+        {
+            HPX_TEST_LT(preprocessing_saves.load(), 20);
         }
     }
 
@@ -196,6 +262,8 @@ int main(int argc, char* argv[])
     // clang-format off
     desc_commandline.add_options()
         ("fast-path", "expect the fast path to send the single parcels")
+        ("plain-fast-path", "expect the fast path to send the single parcels "
+            "that need no preprocessing")
         ;
     // clang-format on
 

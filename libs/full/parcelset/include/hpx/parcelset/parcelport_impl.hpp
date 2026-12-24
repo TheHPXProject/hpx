@@ -374,7 +374,12 @@ namespace hpx::parcelset {
                 connection_handler_traits<
                     ConnectionHandler>::send_immediate_parcels::value)
             {
-                if (fast_path_ && try_send_fast(dest, p, f))
+                // hpx.parcel.fast_path tries every parcel with one encode
+                // pass, else only those that don't need the preprocessing
+                // pass; the optimistic save gives up if a value needs it
+                // after all
+                if ((fast_path_ || !p.needs_preprocessing()) &&
+                    try_send_fast(dest, p, f))
                 {
                     return;
                 }
