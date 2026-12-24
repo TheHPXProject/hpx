@@ -23,6 +23,7 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/util.hpp>
+#include <hpx/parcelport_mpi/header.hpp>
 #include <hpx/parcelport_mpi/locality.hpp>
 #include <hpx/parcelport_mpi/receiver.hpp>
 #include <hpx/parcelport_mpi/sender.hpp>
@@ -339,6 +340,23 @@ namespace hpx::parcelset {
             constexpr std::size_t get_max_header_receives() const noexcept
             {
                 return max_header_receives_;
+            }
+
+            // How large try_send_fast makes the buffer of the one-pass
+            // encode at first (with hpx.parcel.mpi.sendimm=1): what still
+            // fits into the header message after its fixed part. The header
+            // can be as large as the zero-copy serialization threshold and
+            // carries the data with it if they fit (see
+            // header::get_header_size), so a parcel that goes out in one
+            // message never grows its buffer. The 512 bytes of the other
+            // parcelports if the threshold leaves no room.
+            std::size_t encode_buffer_size() const noexcept
+            {
+                std::size_t const max_header_size =
+                    get_zero_copy_serialization_threshold();
+                constexpr std::size_t fixed = sizeof(header::header_format_t);
+                return max_header_size > fixed + 512 ? max_header_size - fixed :
+                                                       512;
             }
 
             bool send_immediate(parcelset::parcelport* pp,
