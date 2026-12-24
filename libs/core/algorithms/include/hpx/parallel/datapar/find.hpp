@@ -434,10 +434,10 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, Pred pred, Proj proj)
         {
-            return datapar_find_position<ExPolicy>(
-                first, last, [&pred, &proj](auto const& v) {
-                    return !HPX_INVOKE(pred, HPX_INVOKE(proj, v));
-                });
+            return datapar_find_position<ExPolicy>(first, last,
+                util::detail::datapar_find_false{[&pred, &proj](auto const& v) {
+                    return HPX_INVOKE(pred, HPX_INVOKE(proj, v));
+                }});
         }
 
         template <typename FwdIter, typename Token, typename F, typename Proj>
@@ -472,10 +472,12 @@ namespace hpx::parallel::detail {
 
             // stops at the first element not satisfying f
             std::size_t const pos =
-                util::const_loop_find_n<std::decay_t<ExPolicy>>(
-                    part_begin, part_count, [&f, &proj](auto const& v) {
-                        return !(HPX_INVOKE(f, HPX_INVOKE(proj, v)));
-                    });
+                util::const_loop_find_n<std::decay_t<ExPolicy>>(part_begin,
+                    part_count,
+                    util::detail::datapar_find_false{
+                        [&f, &proj](auto const& v) {
+                            return HPX_INVOKE(f, HPX_INVOKE(proj, v));
+                        }});
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
         }
