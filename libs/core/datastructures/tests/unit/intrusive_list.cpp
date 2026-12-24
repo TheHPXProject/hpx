@@ -8,6 +8,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <utility>
 
 struct entry
 {
@@ -427,6 +428,83 @@ void test_three_elements_splice_empty()
     HPX_TEST(list2.back() == &e3);
 }
 
+void test_move_semantics()
+{
+    hpx::detail::intrusive_list<entry> list1;
+    entry e1{1};
+    entry e2{2};
+    entry e3{3};
+
+    list1.push_back(e1);
+    list1.push_back(e2);
+    list1.push_back(e3);
+
+    // Move construction must leave source empty
+    hpx::detail::intrusive_list<entry> list2(std::move(list1));
+    HPX_TEST(list1.empty());
+    HPX_TEST_EQ(list1.size(), std::size_t(0));
+    HPX_TEST(list1.front() == nullptr);
+    HPX_TEST(list1.back() == nullptr);
+
+    HPX_TEST_EQ(list2.size(), std::size_t(3));
+    HPX_TEST(list2.front() == &e1);
+    HPX_TEST(list2.back() == &e3);
+
+    // Move assignment must transfer ownership and reset source
+    hpx::detail::intrusive_list<entry> list3;
+    list3 = std::move(list2);
+    HPX_TEST(list2.empty());
+    HPX_TEST_EQ(list2.size(), std::size_t(0));
+    HPX_TEST(list2.front() == nullptr);
+    HPX_TEST(list2.back() == nullptr);
+
+    HPX_TEST_EQ(list3.size(), std::size_t(3));
+    HPX_TEST(list3.front() == &e1);
+    HPX_TEST(list3.back() == &e3);
+
+    // Self-move assignment must preserve the list
+    auto& self_ref = list3;
+    list3 = std::move(self_ref);
+    HPX_TEST_EQ(list3.size(), std::size_t(3));
+    HPX_TEST(list3.front() == &e1);
+    HPX_TEST(list3.back() == &e3);
+}
+
+void test_self_splice_and_erase_nullptr()
+{
+    // erase(nullptr) on an empty list must be a safe no-op
+    hpx::detail::intrusive_list<entry> list;
+    list.erase(nullptr);
+    HPX_TEST(list.empty());
+    HPX_TEST_EQ(list.size(), std::size_t(0));
+
+    // Self-splice on an empty list
+    list.splice(list);
+    HPX_TEST(list.empty());
+    HPX_TEST_EQ(list.size(), std::size_t(0));
+
+    entry e1{1};
+    entry e2{2};
+    list.push_back(e1);
+    list.push_back(e2);
+
+    // Self-splice on a non-empty list must keep nodes and links intact
+    list.splice(list);
+    HPX_TEST_EQ(list.size(), std::size_t(2));
+    HPX_TEST(list.front() == &e1);
+    HPX_TEST(list.back() == &e2);
+    HPX_TEST(e1.prev == nullptr);
+    HPX_TEST(e1.next == &e2);
+    HPX_TEST(e2.prev == &e1);
+    HPX_TEST(e2.next == nullptr);
+
+    // erase(nullptr) on a non-empty list leaves it unchanged
+    list.erase(nullptr);
+    HPX_TEST_EQ(list.size(), std::size_t(2));
+    HPX_TEST(list.front() == &e1);
+    HPX_TEST(list.back() == &e2);
+}
+
 int main()
 {
     test_default_constructed();
@@ -441,6 +519,8 @@ int main()
     test_three_elements_splice();
     test_three_elements_empty_splice();
     test_three_elements_splice_empty();
+    test_move_semantics();
+    test_self_splice_and_erase_nullptr();
 
     return hpx::util::report_errors();
 }
