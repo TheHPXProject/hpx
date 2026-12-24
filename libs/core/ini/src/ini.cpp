@@ -903,9 +903,12 @@ namespace hpx::util {
             {
                 if (depth >= max_expansion_depth)
                 {
-                    HPX_THROW_EXCEPTION_MODE(hpx::error::bad_parameter,
-                        hpx::throwmode::lightweight, "section::expand",
-                        "Cyclic reference or too deeply nested ini expansion");
+                    // The section is locked here. Don't use
+                    // HPX_THROW_EXCEPTION, it invokes handlers that read the
+                    // runtime configuration, which would lock it again.
+                    throw hpx::exception(hpx::error::bad_parameter,
+                        "section::expand: cyclic reference or too deeply "
+                        "nested ini expansion");
                 }
                 ++depth;
             }
