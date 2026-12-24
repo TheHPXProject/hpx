@@ -2640,6 +2640,49 @@ else()
   endif()
 endif()
 hpx_info("Cacheline size detected: ${__cache_line_size}")
+
+# ##############################################################################
+# Intel's JCC erratum: with the microcode update for it, processors derived from
+# Skylake (Skylake to Cascade Lake, Comet Lake) don't keep a 32-byte block of
+# code in the decoded instruction cache if a jump crosses its end or ends on it.
+# A loop with such a jump then runs from the legacy decoders, which can make it
+# much slower. Most of HPX's code is compiled as part of the applications, so
+# the flag that pads the jumps off these boundaries is passed on to them.
+hpx_option(
+  HPX_WITH_JCC_ERRATUM_MITIGATION
+  BOOL
+  "Pad jumps off 32-byte boundaries to work around the Intel JCC erratum (processors derived from Skylake), for HPX and the applications built with it (default OFF)"
+  OFF
+  ADVANCED
+)
+if(HPX_WITH_JCC_ERRATUM_MITIGATION)
+  if("${__target_arch}" STREQUAL "x86_64"
+     OR "${__target_arch}" STREQUAL "x86"
+     OR "${__target_arch}" STREQUAL "i386"
+     OR "${__target_arch}" STREQUAL "ix86"
+  )
+    if(MSVC)
+      set(__jcc_flag -QIntel-jcc-erratum)
+    elseif(CMAKE_COMPILER_IS_GNUCXX)
+      # (passed to the assembler, needs binutils 2.34 or later)
+      set(__jcc_flag -Wa,-mbranches-within-32B-boundaries)
+    else()
+      set(__jcc_flag -mbranches-within-32B-boundaries)
+    endif()
+    hpx_add_target_compile_option_if_available(
+      ${__jcc_flag} PUBLIC NAME JCC_ERRATUM_MITIGATION
+    )
+    if(NOT HPX_WITH_CXX_FLAG_JCC_ERRATUM_MITIGATION)
+      hpx_warn(
+        "HPX_WITH_JCC_ERRATUM_MITIGATION=ON, but the compiler doesn't take ${__jcc_flag}: building without the JCC erratum mitigation"
+      )
+    endif()
+  else()
+    hpx_warn(
+      "HPX_WITH_JCC_ERRATUM_MITIGATION=ON has no effect for the target architecture ${__target_arch}"
+    )
+  endif()
+endif()
 if(__destructive_interference_size)
   hpx_info(
     "Destructive interference size set to: ${__destructive_interference_size}"
