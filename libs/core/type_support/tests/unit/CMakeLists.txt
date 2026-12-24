@@ -39,7 +39,7 @@ endforeach()
 if(HPX_WITH_COMPILE_ONLY_TESTS)
   # add compile time tests
   set(compile_tests is_contiguous_iterator is_relocatable is_replaceable
-                    is_trivially_relocatable
+                    is_trivially_relocatable iterator_customization
   )
 
   if(HPX_WITH_FAIL_COMPILE_TESTS)
