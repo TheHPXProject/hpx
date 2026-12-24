@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <iterator>
+#include <type_traits>
 
 namespace hpx::parallel::detail {
 
@@ -149,6 +150,18 @@ namespace hpx::parallel::detail {
             base_idx, part_begin, part_size, tok, pred_projected);
     }
 
+    // Whether sequential_is_sorted_t<ExPolicy> called for the whole range
+    // [first, last) of Iter and Sent with PredProj runs the datapar kernel
+    // (datapar/is_sorted.hpp specializes it under the condition of its
+    // overload). is_sorted calls is_sorted_sequential otherwise, which GCC
+    // compiles better for narrow element types than the loop of the
+    // dispatch point.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename PredProj>
+    struct is_sorted_takes_kernel : std::false_type
+    {
+    };
+
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
         typename Compare, typename Proj = hpx::identity>
     constexpr bool is_sorted_sequential(
@@ -166,27 +179,5 @@ namespace hpx::parallel::detail {
             }
         }
         return sorted;
-    }
-
-    HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
-        typename Compare, typename Proj = hpx::identity>
-    constexpr Iter is_sorted_until_sequential(
-        Iter first, Sent last, Compare&& comp, Proj&& proj = Proj())
-    {
-        if (first != last)
-        {
-            Iter it1 = first;
-            Iter it2 = ++first;
-            for (; it2 != last &&
-                !HPX_INVOKE(
-                    comp, HPX_INVOKE(proj, *it2), HPX_INVOKE(proj, *it1));
-                it1 = it2++)
-            {
-                /**/
-            }
-
-            return it2;
-        }
-        return first;
     }
 }    // namespace hpx::parallel::detail
