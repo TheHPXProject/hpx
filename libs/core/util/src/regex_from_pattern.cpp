@@ -28,8 +28,17 @@ namespace hpx::util {
                 if (*it == '!')
                 {
                     result.append(1, '^');    // negated character set
+                    if (++it == end)
+                    {
+                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                            "regex_from_character_set",
+                            "Invalid pattern (missing closing ']') at: {}",
+                            std::string(start, end));
+                        return "";
+                    }
                 }
-                else if (*it == ']')
+
+                if (*it == ']')
                 {
                     HPX_THROWS_IF(ec, hpx::error::bad_parameter,
                         "regex_from_character_set",
@@ -37,30 +46,56 @@ namespace hpx::util {
                         std::string(start, end));
                     return "";
                 }
-                else
-                {
-                    result.append(1, *it);    // append this character
-                }
 
                 // copy while in character set
-                while (++it != end)
+                for (; it != end; ++it)
                 {
-                    result.append(1, *it);
                     if (*it == ']')
-                        break;
+                    {
+                        result.append(1, ']');
+                        return result;
+                    }
+                    if (*it == '\\')
+                    {
+                        if (++it == end)
+                        {
+                            HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                                "regex_from_character_set",
+                                "Invalid escape sequence in character set at: "
+                                "{}",
+                                std::string(start, end));
+                            return "";
+                        }
+                        switch (*it)
+                        {
+                        case '\\':
+                            [[fallthrough]];
+                        case ']':
+                            [[fallthrough]];
+                        case '[':
+                            [[fallthrough]];
+                        case '-':
+                            [[fallthrough]];
+                        case '^':
+                            result.append(1, '\\');
+                            [[fallthrough]];
+                        default:
+                            result.append(1, *it);
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        result.append(1, *it);
+                    }
                 }
             }
 
-            if (it == end || *it != ']')
-            {
-                HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                    "regex_from_character_set",
-                    "Invalid pattern (missing closing ']') at: {}",
-                    std::string(start, end));
-                return "";
-            }
-
-            return result;
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                "regex_from_character_set",
+                "Invalid pattern (missing closing ']') at: {}",
+                std::string(start, end));
+            return "";
         }
 
         // A backslash makes the following character literal in the glob
@@ -158,6 +193,8 @@ namespace hpx::util {
             case '^':
                 [[fallthrough]];
             case '$':
+                [[fallthrough]];
+            case '|':
                 result.append("\\");
                 [[fallthrough]];
 
