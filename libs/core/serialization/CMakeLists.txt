@@ -120,6 +120,7 @@ set(serialization_headers
     hpx/serialization/detail/raw_ptr.hpp
     hpx/serialization/detail/receive_device.hpp
     hpx/serialization/detail/serialize_collection.hpp
+    hpx/serialization/detail/struct_members.hpp
     hpx/serialization/detail/to_size.hpp
     hpx/serialization/detail/refl_serialize_impl.hpp
     hpx/serialization/array.hpp
@@ -166,6 +167,7 @@ set(serialization_headers
     hpx/serialization/traits/is_serializable.hpp
     hpx/serialization/traits/is_serialization_supported.hpp
     hpx/serialization/traits/needs_automatic_registration.hpp
+    hpx/serialization/traits/needs_preprocessing.hpp
     hpx/serialization/traits/polymorphic_traits.hpp
     hpx/serialization/traits/serialization_access_data.hpp
     hpx/serialization/traits/target_device.hpp
