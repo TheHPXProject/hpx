@@ -444,7 +444,8 @@ namespace hpx::threads::policies {
         // when it is idle. The free lists belong to that worker alone, so
         // the stacks are advised in place, without a lock. The oldest entries
         // go first: recycled thread objects are pushed to the front, and new
-        // threads take them from there. Returns how many were released.
+        // threads take them from there. Returns how many dirty stacks it
+        // handled (released, or cleaned without advice where madvise failed).
         std::size_t release_dirty_stacks(
             [[maybe_unused]] std::size_t thread_num,
             [[maybe_unused]] std::size_t max_count)
@@ -457,7 +458,6 @@ namespace hpx::threads::policies {
                 return 0;
 
             std::size_t found = 0;
-            std::size_t released = 0;
             for (thread_heap_type* heap :
                 {&thread_heap_small_, &thread_heap_medium_, &thread_heap_large_,
                     &thread_heap_huge_})
@@ -469,10 +469,9 @@ namespace hpx::threads::policies {
                     if (thrd->stack_dirty())
                     {
                         // release_stack cleans the stack even if madvise
-                        // fails, so it counts as found either way
+                        // fails, so it counts as handled either way
                         ++found;
-                        if (thrd->release_stack())
-                            ++released;
+                        thrd->release_stack();
                     }
                 }
             }
@@ -481,7 +480,7 @@ namespace hpx::threads::policies {
             // left
             if (found < max_count)
                 may_have_dirty_stacks_ = false;
-            return released;
+            return found;
 #else
             // ASAN builds don't reuse thread objects
             return 0;

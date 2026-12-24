@@ -794,29 +794,29 @@ namespace hpx::threads::policies {
         std::size_t release_dirty_stacks(
             std::size_t num_thread, std::size_t max_count) override
         {
-            std::size_t released =
+            std::size_t handled =
                 queues_[num_thread].queue_->release_dirty_stacks(max_count);
-            if (released < max_count)
+            if (handled < max_count)
             {
-                released +=
+                handled +=
                     queues_[num_thread].bound_queue_->release_dirty_stacks(
-                        max_count - released);
+                        max_count - handled);
             }
-            if (num_thread < num_high_priority_queues_ && released < max_count)
+            if (num_thread < num_high_priority_queues_ && handled < max_count)
             {
-                released += queues_[num_thread]
-                                .high_priority_queue_->release_dirty_stacks(
-                                    max_count - released);
+                handled += queues_[num_thread]
+                               .high_priority_queue_->release_dirty_stacks(
+                                   max_count - handled);
             }
 
-            // the low priority queue is shared by all workers: worker 0
-            // releases its stacks
-            if (num_thread == 0 && released < max_count)
+            // the low priority queue is shared by all workers: the last one,
+            // which starts it (on_start_thread), releases its stacks
+            if (num_thread == num_queues_ - 1 && handled < max_count)
             {
-                released += low_priority_queue_.release_dirty_stacks(
-                    max_count - released);
+                handled += low_priority_queue_.release_dirty_stacks(
+                    max_count - handled);
             }
-            return released;
+            return handled;
         }
 
         ///////////////////////////////////////////////////////////////////////

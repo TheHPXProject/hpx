@@ -461,15 +461,24 @@ namespace hpx::threads::policies {
         }
 
     public:
-        // Release the stacks of up to max_count pooled thread objects whose
-        // last thread went below the resident part of its stack
-        // (hpx.stacks.unbind_on_reset=3). Called by an idle worker for its
-        // own queue. The oldest entries go first: new threads take thread
-        // objects from the back. The objects leave the pools while their
-        // stacks are advised, so that no thread can be started on them, and
-        // the queue's lock is not held during the madvise calls.
+        // The most dirty stacks one call to release_dirty_stacks handles: the
+        // thread objects it takes out of the pools are kept in a fixed array,
+        // so that nothing is allocated while they are out.
+        static constexpr std::size_t max_release_batch = 8;
+
+        // Release the stacks of up to max_count (at most max_release_batch)
+        // pooled thread objects whose last thread went below the resident
+        // part of its stack (hpx.stacks.unbind_on_reset=3). Called by an idle
+        // worker for its own queue. The oldest entries go first: new threads
+        // take thread objects from the back. The objects leave the pools while
+        // their stacks are advised, so that no thread can be started on them,
+        // and the queue's lock is not held during the madvise calls. Returns
+        // how many dirty stacks it handled (released, or cleaned without
+        // advice where madvise failed).
         std::size_t release_dirty_stacks(std::size_t max_count)
         {
+            max_count = (std::min) (max_count, max_release_batch);
+
             std::unique_lock<mutex_type> lk(mtx_, std::try_to_lock);
             if (!lk.owns_lock())
                 return 0;    // busy: try again in a later idle round
@@ -478,17 +487,22 @@ namespace hpx::threads::policies {
             if (!may_have_dirty_stacks_)
                 return 0;
 
-            std::vector<std::pair<thread_heap_type*, thread_id_type>> taken;
+            std::array<std::pair<thread_heap_type*, thread_id_type>,
+                max_release_batch>
+                taken;
+            std::size_t count = 0;
             for (thread_heap_type* heap :
                 {&thread_heap_small_, &thread_heap_medium_, &thread_heap_large_,
                     &thread_heap_huge_})
             {
                 for (auto it = heap->begin();
-                    it != heap->end() && taken.size() < max_count;)
+                    it != heap->end() && count < max_count;)
                 {
                     if (get_thread_id_data(*it)->stack_dirty())
                     {
-                        taken.emplace_back(heap, HPX_MOVE(*it));
+                        taken[count].first = heap;
+                        taken[count].second = HPX_MOVE(*it);
+                        ++count;
                         it = heap->erase(it);
                     }
                     else
@@ -497,26 +511,38 @@ namespace hpx::threads::policies {
                     }
                 }
             }
+
             // the scan reached the end of all pools: every dirty stack is
             // taken now, and release_stack cleans it (even if madvise fails)
-            if (taken.size() < max_count)
+            if (count < max_count)
                 may_have_dirty_stacks_ = false;
-            if (taken.empty())
+            if (count == 0)
                 return 0;
 
             lk.unlock();
-            std::size_t released = 0;
-            for (auto& [heap, thrd] : taken)
-            {
-                if (get_thread_id_data(thrd)->release_stack())
-                    ++released;
-            }
+            for (std::size_t i = 0; i != count; ++i)
+                get_thread_id_data(taken[i].second)->release_stack();
 
-            // back at the front, where they are reused last
+            // Back at the front, where they are reused last, but only where
+            // the pool has room without growing: erase kept the capacity, but
+            // threads recycled in the meantime may have used it. An object
+            // that doesn't fit is destroyed, as recycle_thread does when a
+            // pool is full, so that nothing here allocates (or can throw).
             lk.lock();
-            for (auto& [heap, thrd] : taken)
-                heap->insert(heap->begin(), HPX_MOVE(thrd));
-            return released;
+            for (std::size_t i = 0; i != count; ++i)
+            {
+                auto& [heap, thrd] = taken[i];
+                if (heap->size() < heap->capacity() &&
+                    heap->size() < parameters_.cached_threads_count_)
+                {
+                    heap->insert(heap->begin(), HPX_MOVE(thrd));
+                }
+                else
+                {
+                    deallocate(get_thread_id_data(thrd));
+                }
+            }
+            return count;
         }
 
         // This function makes sure all threads which are marked for deletion

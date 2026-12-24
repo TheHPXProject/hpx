@@ -534,7 +534,8 @@ namespace hpx::threads::policies {
 
         // Release up to max_count dirty stacks of pooled thread objects of
         // this worker's queues (hpx.stacks.unbind_on_reset=3). Returns how
-        // many were released; schedulers without pooled stacks release none.
+        // many dirty stacks were handled (released, or cleaned without advice
+        // where madvise failed); schedulers without pooled stacks have none.
         virtual std::size_t release_dirty_stacks(
             std::size_t /* num_thread */, std::size_t /* max_count */)
         {
@@ -544,19 +545,21 @@ namespace hpx::threads::policies {
         // Called by a worker that has been idle long enough: release the
         // stacks marked as dirty when their threads ended. A few at a time,
         // so that new work waits for one batch at most: stop when none are
-        // left, when this worker has work again, or after release_per_round
+        // left, when there is work this worker could take (has_work_for, which
+        // also sees work a scheduler holds outside the queues, such as the
+        // tasks sent to a work-requesting worker), or after release_per_round
         // stacks (the next idle round continues).
         void release_idle_stacks(std::size_t num_thread)
         {
             constexpr std::size_t release_batch = 8;
             constexpr std::size_t release_per_round = 256;
-            for (std::size_t released = 0; released < release_per_round;)
+            for (std::size_t handled = 0; handled < release_per_round;)
             {
-                std::size_t const count =
-                    release_dirty_stacks(num_thread, release_batch);
-                if (count == 0 || get_queue_length(num_thread) != 0)
+                std::size_t const count = release_dirty_stacks(num_thread,
+                    (std::min) (release_batch, release_per_round - handled));
+                if (count == 0 || has_work_for(num_thread, true))
                     break;
-                released += count;
+                handled += count;
             }
         }
 
