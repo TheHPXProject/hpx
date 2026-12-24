@@ -1349,11 +1349,15 @@ namespace hpx::util {
         if (util::section const* sec = get_section("hpx.stacks");
             nullptr != sec)
         {
-            // read signed, so that a negative value is not taken as a huge
-            // byte count; it means the default
-            auto const keep =
-                hpx::util::get_entry_as<std::int64_t>(*sec, "keep_resident", 0);
-            return keep > 0 ? static_cast<std::size_t>(keep) : 0;
+            // A negative value means the default. It is rejected before
+            // parsing: unsigned parsing (std::stoul) would wrap it into a
+            // huge byte count. Parsing unsigned keeps every positive value
+            // a std::size_t can hold, so any request at least as large as
+            // the stack keeps all of it. Invalid text means the default.
+            std::string const keep = sec->get_entry("keep_resident", "0");
+            if (keep.find('-') != std::string::npos)
+                return 0;
+            return hpx::util::from_string<std::size_t>(keep, std::size_t(0));
         }
         return 0;    // default: one page
     }

@@ -199,8 +199,9 @@ namespace hpx::threads::coroutines::detail::posix {
 
     inline void* const* watermark_address(void* stack, std::size_t size)
     {
-        return static_cast<void* const*>(stack) +
-            resident_offset(size) / sizeof(void*);
+        // resident_offset() is a multiple of the word size; step in words
+        std::size_t const words = resident_offset(size) / sizeof(void*);
+        return static_cast<void* const*>(stack) + words;
     }
 
     inline void watermark_stack(void* stack, std::size_t size)
