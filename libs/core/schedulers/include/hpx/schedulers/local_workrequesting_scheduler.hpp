@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -846,6 +846,35 @@ namespace hpx::threads::policies {
                     empty;
             }
             return empty;
+        }
+
+        // Release up to max_count dirty stacks of this worker's pooled thread
+        // objects (hpx.stacks.unbind_on_reset=3), from the same queues that
+        // cleanup_terminated(num_thread, true) cleans.
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            auto& d = data_[num_thread].data_;
+            std::size_t released = d.queue_->release_dirty_stacks(max_count);
+            if (released < max_count)
+            {
+                released +=
+                    d.bound_queue_->release_dirty_stacks(max_count - released);
+            }
+            if (num_thread < num_high_priority_queues_ && released < max_count)
+            {
+                released += d.high_priority_queue_->release_dirty_stacks(
+                    max_count - released);
+            }
+
+            // the low priority queue is shared by all workers: the last one
+            // releases its stacks, as it cleans up its terminated threads
+            if (num_thread == num_queues_ - 1 && released < max_count)
+            {
+                released += low_priority_queue_.release_dirty_stacks(
+                    max_count - released);
+            }
+            return released;
         }
 
         ///////////////////////////////////////////////////////////////////////
