@@ -1634,12 +1634,12 @@ namespace hpx {
 #pragma GCC diagnostic pop
 #endif
 
+        // Register before publishing the name in thread-local storage, so a
+        // failed registration leaves the thread ready for another attempt.
+        thread_support_->register_thread(fullname.c_str(), type);
         detail::thread_name() = HPX_MOVE(fullname);
 
         char const* name = detail::thread_name().c_str();
-
-        // initialize thread mapping for external libraries (i.e. PAPI)
-        thread_support_->register_thread(name, type);
 
         // register this thread with any possibly active Intel tool
         hpx::tracing::set_thread_name(name);
@@ -1802,6 +1802,13 @@ namespace hpx {
     }
 #endif
 
+    std::shared_ptr<plugins::plugin_factory_base>
+    runtime_distributed::get_plugin_factory(
+        std::string const& name, error_code& ec) const
+    {
+        return runtime_support_->get_plugin_factory(name, ec);
+    }
+
     std::uint32_t runtime_distributed::get_locality_id(error_code& ec) const
     {
         return agas::get_locality_id(ec);
@@ -1909,6 +1916,21 @@ namespace hpx {
         return nullptr;
     }
 #endif
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The factory of a plugin loaded on this locality, untyped (see
+    // hpx::get_plugin_factory)
+    std::shared_ptr<plugins::plugin_factory_base> detail::get_plugin_factory(
+        std::string const& name, error_code& ec)
+    {
+        runtime_distributed const* rtd = get_runtime_distributed_ptr();
+        if (nullptr != rtd)
+            return rtd->get_plugin_factory(name, ec);
+
+        HPX_THROWS_IF(ec, hpx::error::invalid_status, "get_plugin_factory",
+            "the runtime system is not available at this time");
+        return {};
+    }
 
     runtime_distributed& get_runtime_distributed()
     {

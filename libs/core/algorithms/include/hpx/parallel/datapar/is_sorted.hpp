@@ -44,8 +44,10 @@ namespace hpx::parallel::detail {
     {
         using value_type = std::iter_value_t<Iter>;
         if constexpr (!std::contiguous_iterator<Iter> ||
-            !util::detail::iterator_datapar_compatible_v<Iter> ||
-            !is_vectorizable_value_type_v<value_type> ||
+            !util::detail::iterator_datapar_compatible_v<Iter,
+                traits::policy_datapar_backend_t<ExPolicy>> ||
+            !is_vectorizable_value_type_v<value_type,
+                traits::policy_datapar_backend_t<ExPolicy>> ||
             is_sorted_datapar_order<std::decay_t<PredProj>,
                 value_type>::value == datapar_order::none)
         {
@@ -53,9 +55,9 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            constexpr std::size_t lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
-            using vector_type = traits::vector_pack_type_t<value_type, lanes>;
+            using vector_type =
+                traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                    value_type>;
             return traits::vector_pack_size_v<vector_type> > 1;
         }
     }
@@ -78,9 +80,9 @@ namespace hpx::parallel::detail {
             Iter first, std::size_t count, Token& tok, PredProj& pred_projected)
         {
             using value_type = std::iter_value_t<Iter>;
-            constexpr std::size_t lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
-            using vector_type = traits::vector_pack_type_t<value_type, lanes>;
+            using vector_type =
+                traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                    value_type>;
             constexpr std::size_t num_lanes =
                 traits::vector_pack_size_v<vector_type>;
             constexpr datapar_order order =

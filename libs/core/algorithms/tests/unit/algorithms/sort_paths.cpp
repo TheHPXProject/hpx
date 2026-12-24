@@ -39,7 +39,8 @@
 #include <vector>
 
 #if defined(HPX_HAVE_DATAPAR_BITONIC_NETWORK) &&                               \
-    !defined(HPX_HAVE_DATAPAR_EMULATION)
+    !defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION) &&                            \
+    !defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
 // the vectorized networks customize the sort of the short ranges, also for
 // the sequential policy, whose result they can't change (the leaves ask with
 // the kind of the policy)

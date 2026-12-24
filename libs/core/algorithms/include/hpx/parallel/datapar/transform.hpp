@@ -38,9 +38,12 @@ namespace hpx::parallel::detail {
     // the output's type, for elements and for packs (see
     // datapar_conversion_applies). Each lane gets what the call with its
     // elements gives, so floating point qualifies as well. x * x on
-    // std::uint8_t (an int for elements) keeps the scalar loop, as do the
-    // operations the backend has no fast instruction for. The unsequenced
-    // policies have loops of their own (see unseq/transform_loop.hpp).
+    // std::uint8_t (an int for elements) runs in the kernel too where the
+    // output is std::uint8_t, as the store wraps it as the lanes do (see
+    // datapar_wrapping_conversion_applies), and keeps the scalar loop for a
+    // wider output, as do the operations the backend has no fast instruction
+    // for. The unsequenced policies have loops of their own (see
+    // unseq/transform_loop.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
         typename OutIter, typename Iter, typename... Iters>
     constexpr bool datapar_transform_applies() noexcept
@@ -50,10 +53,12 @@ namespace hpx::parallel::detail {
             !hpx::is_unsequenced_execution_policy_v<policy> &&
             datapar_policy_takes_kernel_v<ExPolicy>)
         {
-            using pack = datapar_reduce_pack_t<Iter, 0>;
-            using out_pack = datapar_reduce_pack_t<OutIter, 0>;
+            using packs = datapar_native_packs_t<ExPolicy>;
+            using pack = datapar_reduce_pack_t<Iter, packs>;
+            using out_pack = datapar_reduce_pack_t<OutIter, packs>;
             if constexpr (!std::is_void_v<pack> && !std::is_void_v<out_pack> &&
-                (std::is_same_v<pack, datapar_reduce_pack_t<Iters, 0>> && ...))
+                (std::is_same_v<pack, datapar_reduce_pack_t<Iters, packs>> &&
+                    ...))
             {
                 using V = std::iter_value_t<Iter>;
                 using T = std::iter_value_t<OutIter>;
@@ -62,10 +67,13 @@ namespace hpx::parallel::detail {
                 if constexpr (std::is_assignable_v<
                                   std::iter_reference_t<OutIter>, T> &&
                     std::is_copy_constructible_v<function> &&
-                    datapar_has_fast_operation<function, V>())
+                    datapar_has_fast_operation<function, V,
+                        traits::policy_datapar_backend_t<ExPolicy>>())
                 {
                     return datapar_conversion_applies<ExPolicy, function, T,
-                        pack, Iter, Iters...>();
+                               pack, Iter, Iters...>() ||
+                        datapar_wrapping_conversion_applies<ExPolicy, function,
+                            T, pack, Iter, Iters...>();
                 }
             }
         }
@@ -148,14 +156,16 @@ namespace hpx::parallel::detail {
 
     // Runs the kernel for the iterators of a call datapar_transform_applies
     // accepts.
-    template <typename F, typename OutIter, typename Iter, typename... Iters>
+    template <typename ExPolicy, typename F, typename OutIter, typename Iter,
+        typename... Iters>
     HPX_HOST_DEVICE HPX_FORCEINLINE void datapar_transform_n(
         std::size_t const count, F const& f, OutIter dest, Iter first,
         Iters... firsts)
     {
         using V = std::iter_value_t<Iter>;
-        datapar_transform_kernel<datapar_reduce_pack_t<Iter, 0>>(count,
-            datapar_pack_function<V>(f), std::to_address(dest),
+        datapar_transform_kernel<
+            datapar_reduce_pack_t<Iter, datapar_native_packs_t<ExPolicy>>>(
+            count, datapar_pack_function<V>(f), std::to_address(dest),
             std::to_address(first), std::to_address(firsts)...);
     }
 
@@ -196,7 +206,8 @@ namespace hpx::parallel::util {
         IterB first, IterE last, OutIter dest, F&& f)
     {
         auto const count = static_cast<std::size_t>(last - first);
-        hpx::parallel::detail::datapar_transform_n(count, f, dest, first);
+        hpx::parallel::detail::datapar_transform_n<ExPolicy>(
+            count, f, dest, first);
         return {first + count, dest + count};
     }
 
@@ -208,7 +219,8 @@ namespace hpx::parallel::util {
         hpx::parallel::util::transform_loop_n_ind_t<ExPolicy>, Iter first,
         std::size_t const count, OutIter dest, F&& f)
     {
-        hpx::parallel::detail::datapar_transform_n(count, f, dest, first);
+        hpx::parallel::detail::datapar_transform_n<ExPolicy>(
+            count, f, dest, first);
         return {first + count, dest + count};
     }
 
@@ -224,7 +236,7 @@ namespace hpx::parallel::util {
             F&& f)
     {
         auto const count = static_cast<std::size_t>(last1 - first1);
-        hpx::parallel::detail::datapar_transform_n(
+        hpx::parallel::detail::datapar_transform_n<ExPolicy>(
             count, f, dest, first1, first2);
         return {first1 + count, first2 + count, dest + count};
     }
@@ -245,7 +257,7 @@ namespace hpx::parallel::util {
     {
         auto const count = static_cast<std::size_t>(
             (std::min) (last1 - first1, last2 - first2));
-        hpx::parallel::detail::datapar_transform_n(
+        hpx::parallel::detail::datapar_transform_n<ExPolicy>(
             count, f, dest, first1, first2);
         return {first1 + count, first2 + count, dest + count};
     }
@@ -259,7 +271,7 @@ namespace hpx::parallel::util {
         InIter1 first1, std::size_t const count, InIter2 first2, OutIter dest,
         F&& f)
     {
-        hpx::parallel::detail::datapar_transform_n(
+        hpx::parallel::detail::datapar_transform_n<ExPolicy>(
             count, f, dest, first1, first2);
         return hpx::make_tuple(first1 + count, first2 + count, dest + count);
     }

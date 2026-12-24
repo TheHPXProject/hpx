@@ -153,9 +153,9 @@ namespace hpx::parallel::detail {
             operation != binary_operation::modulus;
     }
 
-    // The packs of Lanes lanes (0: native) the kernel below loads from a range
-    // of Iter; void if it can't load any.
-    template <typename Iter, std::size_t Lanes>
+    // The pack (one of Packs) the kernel below loads from a range of Iter; void
+    // if it can't load any.
+    template <typename Iter, typename Packs>
     constexpr auto datapar_reduce_pack_of() noexcept
     {
         // (nested, the value type is named only for contiguous iterators, the
@@ -165,10 +165,11 @@ namespace hpx::parallel::detail {
             using V = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
                               std::iter_reference_t<Iter>>> &&
-                datapar_kernel_value_type_v<V> &&
-                util::detail::iterator_datapar_compatible_v<Iter>)
+                datapar_kernel_value_type_v<V, typename Packs::backend> &&
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    typename Packs::backend>)
             {
-                using pack = traits::vector_pack_type_t<V, Lanes>;
+                using pack = traits::datapar_pack_t<Packs, V>;
                 if constexpr (traits::is_vector_pack_v<pack>)
                 {
                     return std::type_identity<pack>{};
@@ -189,9 +190,9 @@ namespace hpx::parallel::detail {
         }
     }
 
-    template <typename Iter, std::size_t Lanes>
+    template <typename Iter, typename Packs>
     using datapar_reduce_pack_t =
-        typename decltype(datapar_reduce_pack_of<Iter, Lanes>())::type;
+        typename decltype(datapar_reduce_pack_of<Iter, Packs>())::type;
 
     // Pack, for each of a list of types.
     template <typename Pack, typename>
@@ -232,9 +233,10 @@ namespace hpx::parallel::detail {
     // gives what the kernel computes for packs of them: T for elements, and a
     // pack of T with as many lanes for packs (Pack for each of the Iters). This
     // excludes x * x on std::uint8_t, an int for elements but a pack of
-    // std::uint8_t for packs. A function marked with hpx::simd_safe that takes
-    // no packs is an error (see datapar_reduce_kernel), not a reason to take
-    // the scalar loop.
+    // std::uint8_t for packs (datapar_wrapping_conversion_applies admits it
+    // where the scalar loop wraps every step to T as the lanes do). A function
+    // marked with hpx::simd_safe that takes no packs is an error (see
+    // datapar_reduce_kernel), not a reason to take the scalar loop.
     template <typename ExPolicy, typename Convert, typename T, typename Pack,
         typename Iter, typename... Iters>
     constexpr bool datapar_conversion_applies() noexcept
@@ -255,6 +257,91 @@ namespace hpx::parallel::detail {
                 return std::is_same_v<typename result::value_type, T> &&
                     traits::vector_pack_size_v<result> ==
                     traits::vector_pack_size_v<Pack>;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // Whether an operation on integers gives the same value modulo 2^n
+    // whether its operands and its result are wrapped to n bits or not.
+    constexpr bool datapar_wraps_modulo(
+        hpx::traits::binary_operation const operation) noexcept
+    {
+        using hpx::traits::binary_operation;
+        return operation == binary_operation::plus ||
+            operation == binary_operation::minus ||
+            operation == binary_operation::multiplies ||
+            operation == binary_operation::bit_and ||
+            operation == binary_operation::bit_or ||
+            operation == binary_operation::bit_xor;
+    }
+
+    constexpr bool datapar_wraps_modulo(
+        hpx::traits::unary_operation const operation) noexcept
+    {
+        using hpx::traits::unary_operation;
+        return operation == unary_operation::negate ||
+            operation == unary_operation::bit_not ||
+            operation == unary_operation::square;
+    }
+
+    // Whether Convert may give a wider integer than T for elements and still
+    // run in a kernel whose lanes compute in T, where datapar_conversion_applies
+    // says no because of that type only: x * y on std::int8_t gives an int for
+    // elements, a pack of std::int8_t for packs. The scalar loops convert the
+    // result to T (transform stores it into an element of type T, reduce and
+    // transform_reduce convert every step back to T, see
+    // datapar_wrapping_reduction), which is modulo 2^n for an integer T. With
+    // the elements of type T and a conversion known to give the same value
+    // modulo 2^n for wrapped operands (see datapar_wraps_modulo), lanes that
+    // compute in T give the same values. A T wider than the elements (x * x
+    // on std::uint8_t into an int) stays excluded: the pack the conversion
+    // gives doesn't hold values of T.
+    template <typename ExPolicy, typename Convert, typename T, typename Pack,
+        typename Iter, typename... Iters>
+    constexpr bool datapar_wrapping_conversion_applies() noexcept
+    {
+        using V = std::iter_value_t<Iter>;
+        if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+            std::is_same_v<V, T> &&
+            (std::is_same_v<std::iter_value_t<Iters>, T> && ...) &&
+            datapar_may_call_with_packs_v<ExPolicy, Convert, V> &&
+            std::is_invocable_v<Convert const&,
+                datapar_element_t<Iter, Iters...>,
+                std::iter_reference_t<Iters>...>)
+        {
+            using element_result =
+                std::decay_t<std::invoke_result_t<Convert const&,
+                    datapar_element_t<Iter, Iters...>,
+                    std::iter_reference_t<Iters>...>>;
+            constexpr bool known_conversion = sizeof...(Iters) == 0 ?
+                datapar_wraps_modulo(
+                    hpx::traits::unary_operation_of_v<Convert, V>) :
+                datapar_wraps_modulo(
+                    hpx::traits::binary_operation_of_v<Convert, V>);
+            if constexpr (std::is_integral_v<element_result> &&
+                !std::is_same_v<element_result, bool> &&
+                sizeof(element_result) > sizeof(T) && known_conversion)
+            {
+                using result =
+                    datapar_converted_pack_t<Convert, Pack, Iter, Iters...>;
+                if constexpr (traits::is_vector_pack_v<result>)
+                {
+                    return std::is_same_v<typename result::value_type, T> &&
+                        traits::vector_pack_size_v<result> ==
+                        traits::vector_pack_size_v<Pack>;
+                }
+                else
+                {
+                    return false;
+                }
             }
             else
             {
@@ -308,6 +395,72 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // The reductions whose result for a value of T and a wider operand is
+    // known: those of the standard library (std::plus<> and std::plus<U>, and
+    // the like) and of HPX (detail::plus, detail::multiplies) that
+    // datapar_wrapping_reduction accepts, also behind wrappers (see
+    // hpx::traits::underlying_function). binary_operation_of tells what a
+    // reduction does with two values of T only; another reduction could treat
+    // a wider operand differently.
+    template <typename Reduce>
+    inline constexpr bool datapar_reduction_takes_wider_v = false;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::plus<U>> = true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::multiplies<U>> =
+        true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::bit_and<U>> =
+        true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::bit_or<U>> =
+        true;
+
+    template <typename U>
+    inline constexpr bool datapar_reduction_takes_wider_v<std::bit_xor<U>> =
+        true;
+
+    template <>
+    inline constexpr bool datapar_reduction_takes_wider_v<plus> = true;
+
+    template <>
+    inline constexpr bool datapar_reduction_takes_wider_v<multiplies> = true;
+
+    template <typename Reduce>
+    constexpr bool datapar_reduction_takes_wider() noexcept
+    {
+        using function = std::remove_cvref_t<Reduce>;
+        if constexpr (hpx::traits::has_underlying_function<function>)
+        {
+            return datapar_reduction_takes_wider<
+                hpx::traits::underlying_function_t<function>>();
+        }
+        else
+        {
+            return datapar_reduction_takes_wider_v<function>;
+        }
+    }
+
+    // Whether Reduce, combining a value of T with the wider result of a
+    // conversion, gives the same value modulo 2^n as for wrapped operands, so
+    // that a conversion admitted by datapar_wrapping_conversion_applies may
+    // run in the kernel: a reduction known to take wider operands (see
+    // datapar_reduction_takes_wider), not the minimum or the maximum, which
+    // compare the wide values, and not minus, which the kernel can't regroup.
+    template <typename Reduce, typename T>
+    constexpr bool datapar_wrapping_reduction() noexcept
+    {
+        constexpr auto operation =
+            hpx::traits::binary_operation_of_v<Reduce, T>;
+        return datapar_reduction_takes_wider<Reduce>() &&
+            operation != hpx::traits::binary_operation::minus &&
+            datapar_wraps_modulo(operation);
+    }
+
     // Whether reduce and transform_reduce, called with ExPolicy on one or two
     // ranges of Iters, accumulating in a T, run the kernel below. This is the
     // case for contiguous ranges of the same value type if the conversion and
@@ -326,13 +479,13 @@ namespace hpx::parallel::detail {
         if constexpr (!hpx::is_unsequenced_execution_policy_v<
                           std::decay_t<ExPolicy>> &&
             datapar_policy_takes_kernel_v<ExPolicy> &&
-            datapar_kernel_value_type_v<T>)
+            datapar_kernel_value_type_v<T,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
-            constexpr std::size_t lanes = hpx::execution::policy_traits<
-                std::decay_t<ExPolicy>>::num_lanes;
-            using pack = datapar_reduce_pack_t<Iter, lanes>;
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
+            using pack = datapar_reduce_pack_t<Iter, packs>;
             if constexpr (!std::is_void_v<pack> &&
-                (std::is_same_v<pack, datapar_reduce_pack_t<Iters, lanes>> &&
+                (std::is_same_v<pack, datapar_reduce_pack_t<Iters, packs>> &&
                     ...))
             {
                 using V = std::iter_value_t<Iter>;
@@ -345,12 +498,17 @@ namespace hpx::parallel::detail {
                 {
                     if constexpr ((hpx::is_vectorpack_execution_policy_v<
                                        std::decay_t<ExPolicy>> ||
-                                      (datapar_has_fast_operation<convert,
-                                           V>() &&
-                                          datapar_has_fast_operation<reduce,
-                                              T>())) &&
-                        datapar_conversion_applies<ExPolicy, convert, T, pack,
-                            Iter, Iters...>())
+                                      (datapar_has_fast_operation<convert, V,
+                                           traits::policy_datapar_backend_t<
+                                               ExPolicy>>() &&
+                                          datapar_has_fast_operation<reduce, T,
+                                              traits::policy_datapar_backend_t<
+                                                  ExPolicy>>())) &&
+                        (datapar_conversion_applies<ExPolicy, convert, T, pack,
+                             Iter, Iters...>() ||
+                            (datapar_wrapping_conversion_applies<ExPolicy,
+                                 convert, T, pack, Iter, Iters...>() &&
+                                datapar_wrapping_reduction<reduce, T>())))
                     {
                         return datapar_reduction_applies<ExPolicy, reduce, T,
                             datapar_converted_pack_t<convert, pack, Iter,
@@ -505,7 +663,7 @@ namespace hpx::parallel::detail {
         Iters... firsts)
     {
         using pack = datapar_reduce_pack_t<Iter,
-            hpx::execution::policy_traits<std::decay_t<ExPolicy>>::num_lanes>;
+            traits::policy_datapar_packs_t<ExPolicy>>;
         constexpr bool known_operation =
             hpx::traits::binary_operation_of_v<Reduce, T> !=
             hpx::traits::binary_operation::none;
@@ -552,8 +710,10 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(last - first), HPX_MOVE(init), r,
                 hpx::identity{}, first);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter> &&
-            util::detail::iterator_datapar_compatible_v<Sent>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Sent,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(
                 first, last, init, HPX_FORWARD(Reduce, r));
@@ -581,7 +741,8 @@ namespace hpx::parallel::detail {
             return datapar_reduce_n<ExPolicy>(
                 part_size, HPX_MOVE(init), r, hpx::identity{}, part_begin);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(
                 part_begin, part_size, init, r);
@@ -611,8 +772,10 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(last - first), HPX_MOVE(init), r, conv,
                 first);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter> &&
-            util::detail::iterator_datapar_compatible_v<Sent>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Sent,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(first, last, init,
                 HPX_FORWARD(Reduce, r), HPX_FORWARD(Convert, conv));
@@ -641,7 +804,8 @@ namespace hpx::parallel::detail {
             return datapar_reduce_n<ExPolicy>(
                 part_size, HPX_MOVE(init), r, conv, part_begin);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                               traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(
                 part_begin, part_size, init, r, conv);
@@ -673,8 +837,10 @@ namespace hpx::parallel::detail {
                 static_cast<std::size_t>(last1 - first1), HPX_MOVE(init), r,
                 conv, first1, first2);
         }
-        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter1> &&
-            util::detail::iterator_datapar_compatible_v<Iter2>)
+        else if constexpr (util::detail::iterator_datapar_compatible_v<Iter1,
+                               traits::policy_datapar_backend_t<ExPolicy>> &&
+            util::detail::iterator_datapar_compatible_v<Iter2,
+                traits::policy_datapar_backend_t<ExPolicy>>)
         {
             return datapar_reduce<ExPolicy>::call(first1, last1, first2, init,
                 HPX_FORWARD(Reduce, r), HPX_FORWARD(Convert, conv));

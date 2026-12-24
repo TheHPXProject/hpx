@@ -29,6 +29,14 @@ void unique_copy_test()
     test_unique_copy<std::forward_iterator_tag>();
 }
 
+void unique_copy_predicate_calls_test()
+{
+    std::cout << "--- unique_copy_predicate_calls_test ---" << std::endl;
+    test_unique_copy_predicate_calls<std::random_access_iterator_tag>();
+    test_unique_copy_predicate_calls<std::bidirectional_iterator_tag>();
+    test_unique_copy_predicate_calls<std::forward_iterator_tag>();
+}
+
 void unique_copy_exception_test()
 {
     std::cout << "--- unique_copy_exception_test ---" << std::endl;
@@ -114,6 +122,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::srand(seed);
 
     unique_copy_test();
+    unique_copy_predicate_calls_test();
     unique_copy_exception_test();
     unique_copy_bad_alloc_test();
     unique_copy_constraint_test();
