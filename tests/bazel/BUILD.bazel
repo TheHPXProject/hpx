@@ -5,6 +5,18 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("//bazel:codegen.bzl", "hpx_check_generated_templates_test")
+
+hpx_check_generated_templates_test(
+    name = "generated_templates_test",
+    size = "small",
+    deps = [
+        "//:hpx_core_gen",
+        "//:hpx_core_module_gen",
+        "//:hpx_full_gen",
+        "//:hpx_full_module_gen",
+    ],
+)
 
 cc_test(
     name = "header_local_runtime_test",

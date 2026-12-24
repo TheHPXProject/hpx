@@ -13,8 +13,9 @@ Corresponds to CMake's `configure_file(... @ONLY)` configuration steps in
 In normal development this file only needs to be touched when adding or
 modifying configured headers (`.in` templates or `@VAR@` placeholders) or
 updating release date/tag metadata. Adding regular `.cpp`/`.hpp` files is
-picked up automatically via `glob`, and CMake module/std-header metadata in
-`bazel/core_modules.bzl` and `bazel/standard_headers.bzl` can be synced with
+picked up automatically via `glob`, `cmake/standard_headers.inc` is read
+directly via `@hpx_std_headers`, and CMake module/define metadata in
+`bazel/{core_modules,full_modules,default_defines}.bzl` can be synced with
 `python3 tools/sync_bazel.py`.
 """
 
@@ -37,7 +38,7 @@ load(
     "FULL_NO_GLOBAL_HEADER",
 )
 load("//bazel:default_defines.bzl", "MODULE_DEFAULT_DEFINES")
-load("//bazel:standard_headers.bzl", "STANDARD_HEADERS")
+load("@hpx_std_headers//:defs.bzl", "STANDARD_HEADERS")
 
 _COPYRIGHT_YEAR = "2026"
 _VERSION_DATE = "20261031"
@@ -550,5 +551,62 @@ hpx_full_generated_files = rule(
             default = Label("//:cmake/templates/hpx.ixx.in"),
             allow_single_file = True,
         ),
+    },
+)
+
+def _hpx_check_generated_templates_test_impl(ctx):
+    files = []
+    for dep in ctx.attr.deps:
+        if OutputGroupInfo in dep:
+            og = dep[OutputGroupInfo]
+            if hasattr(og, "headers"):
+                files.append(og.headers)
+            if hasattr(og, "cppm"):
+                files.append(og.cppm)
+        else:
+            files.append(dep[DefaultInfo].files)
+
+    all_files = depset(transitive = files)
+    manifest = ctx.actions.declare_file(ctx.label.name + ".files.txt")
+    ctx.actions.write(
+        output = manifest,
+        content = "\n".join([f.short_path for f in all_files.to_list()]) + "\n",
+    )
+
+    script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    ctx.actions.write(
+        output = script,
+        is_executable = True,
+        content = """\
+#!/usr/bin/env sh
+set -eu
+manifest="{manifest}"
+failed=0
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if grep -nE '@[A-Za-z_][A-Za-z0-9_]*@|^[[:space:]]*#cmakedefine' "$f"; then
+        echo "ERROR: Unexpanded template placeholder in $f" >&2
+        failed=1
+    fi
+done < "$manifest"
+exit "$failed"
+""".format(manifest = manifest.short_path),
+    )
+
+    return [
+        DefaultInfo(
+            executable = script,
+            runfiles = ctx.runfiles(
+                files = [manifest],
+                transitive_files = all_files,
+            ),
+        ),
+    ]
+
+hpx_check_generated_templates_test = rule(
+    implementation = _hpx_check_generated_templates_test_impl,
+    test = True,
+    attrs = {
+        "deps": attr.label_list(mandatory = True),
     },
 )

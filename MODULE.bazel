@@ -38,3 +38,7 @@ bazel_dep(name = "stdexec", version = "0.0.0-20260427-35670665")
 # Consumers can override the target using --@hpx//:hwloc=<target>.
 hwloc = use_extension("//bazel/third_party:hwloc.bzl", "hwloc")
 use_repo(hwloc, "hwloc")
+
+# Parse cmake/standard_headers.inc directly into @hpx_std_headers//:defs.bzl.
+hpx_std_headers = use_extension("//bazel:standard_headers.bzl", "hpx_std_headers")
+use_repo(hpx_std_headers, "hpx_std_headers")

@@ -169,10 +169,13 @@ Architecture overview
   via ``ctx.actions.expand_template`` and writing per-module
   ``config/defines.hpp`` files via ``ctx.actions.write``. Mirrors CMake's
   ``configure_file(... @ONLY)`` steps.
-- ``bazel/core_modules.bzl``, ``bazel/full_modules.bzl``,
-  ``bazel/standard_headers.bzl``, and ``bazel/default_defines.bzl``:
-  Declarative metadata generated from ``CMakeLists.txt``,
-  ``libs/{core,full}/*/CMakeLists.txt``, and ``cmake/standard_headers.inc`` by
+- ``bazel/standard_headers.bzl``: Module extension that reads
+  ``cmake/standard_headers.inc`` directly into ``@hpx_std_headers//:defs.bzl``.
+- ``bazel/default_defines.bzl``: Hand-maintained Linux default ``HPX_HAVE_*``
+  defines matching CMake defaults (verified against a real CMake configure via
+  ``tools/sync_bazel.py --check-cmake-defines <cmake-build-dir>``).
+- ``bazel/core_modules.bzl`` and ``bazel/full_modules.bzl``: Declarative
+  module metadata generated from ``libs/{core,full}/*/CMakeLists.txt`` by
   ``tools/sync_bazel.py``.
 
 What does not need manual edits
@@ -185,19 +188,21 @@ What does not need manual edits
   ``libs/core/<mod>/include/``, ``libs/full/<mod>/include/``, or
   ``init/include/`` (``detail/`` headers are automatically skipped and
   ``hpx/<mod>/macros.hpp`` is auto-detected).
-- Editing existing ``.in`` templates without adding new ``@VAR@`` placeholders.
+- Editing ``cmake/standard_headers.inc`` (read directly by
+  ``bazel/standard_headers.bzl``).
+- Editing existing ``.in`` templates without adding new ``@VAR@`` placeholders
+  (``//tests/bazel:generated_templates_test`` fails if an unexpanded
+  placeholder is left behind).
 
 Step-by-step update procedures
 ------------------------------
 
-1. **Sync CMake module, define, and standard-header metadata**:
+1. **Sync CMake module metadata**:
 
    Whenever ``libs/{core,full}/*/CMakeLists.txt`` changes
    (``ADD_TO_GLOBAL_HEADER``, ``EXCLUDE_FROM_GLOBAL_HEADER``,
    ``MACRO_HEADERS``, ``GLOBAL_HEADER_GEN``, ``GLOBAL_HEADER_MODULE_GEN``,
-   new/removed modules, or default-on module options), root ``CMakeLists.txt``
-   flips a tracked ``hpx_option`` default, or ``cmake/standard_headers.inc``
-   changes, run:
+   or new/removed modules), run:
 
    .. code-block:: bash
 
@@ -209,15 +214,18 @@ Step-by-step update procedures
    name to ``OPTIONAL_SDK_MODULES`` or ``OPTIONAL_FULL_SDK_MODULES`` in
    ``tools/sync_bazel.py`` before running the sync.
 
-2. **Update default defines or excluded sources** (``tools/sync_bazel.py`` and
-   ``BUILD.bazel``):
+2. **Update default defines or excluded sources** (``bazel/default_defines.bzl``
+   and ``BUILD.bazel``):
 
-   - *New root CMake ``BOOL`` option / ``HPX_HAVE_*`` macro*: Every root
-     ``BOOL`` ``hpx_option`` in ``CMakeLists.txt`` must be classified in
-     ``tools/sync_bazel.py`` — add it to ``_TRACKED_ROOT_CORE_OPTIONS``,
-     ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS``, or ``_IGNORED_ROOT_BOOL_OPTIONS``
-     (and add non-option baseline defines to ``_STATIC_CORE_DEFINES``), then
-     re-run ``python3 tools/sync_bazel.py``.
+   - *Default ``HPX_HAVE_*`` defines*: Edit ``CORE_DEFAULT_DEFINES``,
+     ``DISTRIBUTED_DEFAULT_DEFINES``, or ``MODULE_DEFAULT_DEFINES`` in
+     ``bazel/default_defines.bzl``. To verify against a configured CMake build
+     directory, run:
+
+     .. code-block:: bash
+
+        python3 tools/sync_bazel.py --check-cmake-defines <cmake-build-dir>
+
    - *New optional ``.cpp`` source* (e.g. requiring zlib/bzip2 or an optional
      SDK): Add its path to ``exclude`` in ``_CORE_SRCS`` or ``_FULL_SRCS`` in
      ``BUILD.bazel``.

@@ -374,8 +374,9 @@ cc_library(
     ],
 )
 
-# Representative upstream unit test sources exercised by //tests/bazel.
+# Files consumed by //bazel:standard_headers.bzl and //tests/bazel.
 exports_files([
+    "cmake/standard_headers.inc",
     "libs/core/lcos_local/tests/unit/channel_local.cpp",
     "libs/core/lcos_local/tests/unit/split_future.cpp",
     "libs/core/serialization/tests/unit/serialization_simple.cpp",
