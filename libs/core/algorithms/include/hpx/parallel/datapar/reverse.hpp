@@ -11,6 +11,7 @@
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/reverse.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
@@ -26,16 +27,18 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether reverse with the policy swaps the elements with packs: a
-    // contiguous range of a type the policy's backend packs. These are
-    // arithmetic types, whose elements no user-provided swap exchanges, so
-    // that loading a pack from each end and storing each, its lanes
-    // reversed, at the other end swaps the elements as std::ranges::iter_swap
-    // does.
+    // contiguous range of a type the policy's backend packs, with an
+    // iterator that doesn't customize iter_swap (the element-wise loop calls
+    // std::ranges::iter_swap, which would call it). These are arithmetic
+    // types, whose elements no user-provided swap exchanges, so that loading
+    // a pack from each end and storing each, its lanes reversed, at the
+    // other end swaps the elements as std::ranges::iter_swap does.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
     constexpr bool datapar_reverse_applies() noexcept
     {
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
-            hpx::traits::is_contiguous_iterator_v<Iter>)
+            hpx::traits::is_contiguous_iterator_v<Iter> &&
+            !hpx::traits::has_custom_iter_swap_v<Iter, Iter>)
         {
             using value_type = std::iter_value_t<Iter>;
             using backend = traits::policy_datapar_backend_t<ExPolicy>;

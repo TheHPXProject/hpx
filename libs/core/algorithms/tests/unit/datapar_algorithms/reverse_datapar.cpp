@@ -15,6 +15,8 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -22,6 +24,7 @@
 #include <numeric>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../algorithms/test_utils.hpp"
@@ -51,6 +54,104 @@ static_assert(!detail::datapar_reverse_applies<simd_policy, element*>());
 ///////////////////////////////////////////////////////////////////////////////
 // contiguous_tag: the iterators of the vector (contiguous, the kernel takes
 // them), test_iterator with the category of the tag otherwise
+// a contiguous iterator over ints with an iter_swap that counts its calls.
+// The kernel exchanges the elements through pointers, which would bypass
+// it, so reverse doesn't take the kernel for it.
+struct counting_swap_iterator
+{
+    using iterator_concept = std::contiguous_iterator_tag;
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = int;
+    using element_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = int&;
+
+    int* p = nullptr;
+
+    int& operator*() const noexcept
+    {
+        return *p;
+    }
+    int* operator->() const noexcept
+    {
+        return p;
+    }
+    int& operator[](difference_type const n) const noexcept
+    {
+        return p[n];
+    }
+
+    counting_swap_iterator& operator++() noexcept
+    {
+        ++p;
+        return *this;
+    }
+    counting_swap_iterator operator++(int) noexcept
+    {
+        return {p++};
+    }
+    counting_swap_iterator& operator--() noexcept
+    {
+        --p;
+        return *this;
+    }
+    counting_swap_iterator operator--(int) noexcept
+    {
+        return {p--};
+    }
+    counting_swap_iterator& operator+=(difference_type const n) noexcept
+    {
+        p += n;
+        return *this;
+    }
+    counting_swap_iterator& operator-=(difference_type const n) noexcept
+    {
+        p -= n;
+        return *this;
+    }
+
+    friend counting_swap_iterator operator+(
+        counting_swap_iterator it, difference_type const n) noexcept
+    {
+        return {it.p + n};
+    }
+    friend counting_swap_iterator operator+(
+        difference_type const n, counting_swap_iterator it) noexcept
+    {
+        return {it.p + n};
+    }
+    friend counting_swap_iterator operator-(
+        counting_swap_iterator it, difference_type const n) noexcept
+    {
+        return {it.p - n};
+    }
+    friend difference_type operator-(
+        counting_swap_iterator lhs, counting_swap_iterator rhs) noexcept
+    {
+        return lhs.p - rhs.p;
+    }
+    friend bool operator==(
+        counting_swap_iterator const&, counting_swap_iterator const&) = default;
+    friend auto operator<=>(
+        counting_swap_iterator const&, counting_swap_iterator const&) = default;
+};
+
+std::atomic<std::size_t> custom_swaps(0);
+
+void iter_swap(counting_swap_iterator lhs, counting_swap_iterator rhs)
+{
+    ++custom_swaps;
+    std::swap(*lhs, *rhs);
+}
+
+static_assert(std::contiguous_iterator<counting_swap_iterator>);
+static_assert(hpx::traits::is_contiguous_iterator_v<counting_swap_iterator>);
+static_assert(hpx::traits::has_custom_iter_swap_v<counting_swap_iterator,
+    counting_swap_iterator>);
+static_assert(
+    !detail::datapar_reverse_applies<simd_policy, counting_swap_iterator>());
+
 struct contiguous_tag
 {
 };
@@ -125,6 +226,24 @@ void test_reverse_async(ExPolicy policy, IteratorTag)
     HPX_TEST(c == expected);
 }
 
+// reverse calls the iterator's iter_swap once per pair of elements, with
+// every policy
+template <typename ExPolicy>
+void test_reverse_custom_iter_swap(ExPolicy policy)
+{
+    std::size_t const size = 1003;
+    std::vector<int> c(size);
+    std::iota(c.begin(), c.end(), 0);
+    std::vector<int> expected(c.rbegin(), c.rend());
+
+    custom_swaps = 0;
+    counting_swap_iterator const first{c.data()};
+    hpx::reverse(policy, first, first + size);
+
+    HPX_TEST_EQ(custom_swaps.load(), size / 2);
+    HPX_TEST(c == expected);
+}
+
 template <typename T, typename IteratorTag>
 void test_reverse()
 {
@@ -163,6 +282,11 @@ void test_reverse()
 
 int hpx_main()
 {
+    test_reverse_custom_iter_swap(hpx::execution::seq);
+    test_reverse_custom_iter_swap(hpx::execution::par);
+    test_reverse_custom_iter_swap(hpx::execution::simd);
+    test_reverse_custom_iter_swap(hpx::execution::par_simd);
+
     test_reverse<std::int8_t>();
     test_reverse<std::uint8_t>();
     test_reverse<std::int16_t>();
