@@ -123,7 +123,9 @@ while true; do
       target=$pid
       if [ "$(awk '/^State:/ { print $2 }' "$proc/status" 2>/dev/null)" = Z ]; then
         for task in "$proc"/task/[0-9]*; do
-          if [ "$(awk '/^State:/ { print $2 }' "$task/status" 2>/dev/null)" != Z ]; then
+          # (a thread that has gone in the meantime has no state)
+          state=$(awk '/^State:/ { print $2 }' "$task/status" 2>/dev/null)
+          if [ -n "$state" ] && [ "$state" != Z ]; then
             target=${task##*/}
             echo "(the main thread has exited, attaching to thread ${target})"
             break
