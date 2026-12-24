@@ -28,7 +28,5 @@ jobs:
       # HPX uses GitHub's auto-generated tag archives, which do not include
       # `.intoto.jsonl` archive attestations.
       attest: false
-    permissions:
-      contents: write
     secrets:
       publish_token: ${{ secrets.BCR_PUBLISH_TOKEN }}
