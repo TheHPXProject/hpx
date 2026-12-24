@@ -315,6 +315,7 @@ void test_replay_published_event(hpx::id_type const& remote)
     HPX_TEST(
         wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
     HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 1; }));
+    HPX_TEST(stuck_observer_last_action()(remote) == event::started);
 
     hpx::future<void> running = hpx::async(
         [&] { hpx::supervision::publish_event(o.target, event::running, 1); });
@@ -322,7 +323,8 @@ void test_replay_published_event(hpx::id_type const& remote)
     HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 2; }));
 
     // several times as long as the supervision manager waits between two
-    // checks of the observer's locality
+    // checks of the observer's locality: a live observer is kept however long
+    // it takes (this doesn't check that probes were answered meanwhile)
     hpx::this_thread::sleep_for(std::chrono::seconds(4));
     HPX_TEST(!running.is_ready());
     HPX_TEST_EQ(

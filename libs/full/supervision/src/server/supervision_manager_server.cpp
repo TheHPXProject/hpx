@@ -1479,28 +1479,37 @@ namespace hpx::supervision::server {
         // One task probes for all events that wait for the notification, on
         // a thread of its own, as it waits. This happens only if an event is
         // published while the notification is on its way.
-        hpx::shared_future<void> probing;
+        if (!notification->probing.exchange(true, std::memory_order_relaxed))
         {
-            std::scoped_lock<hpx::spinlock> l(notification->mtx);
-            if (!notification->probing.valid())
-            {
-                // The task holds the state only while it runs: the state
-                // holds the task's future. A new thread is only scheduled
-                // here, so the spinlock isn't held while suspended.
-                notification->probing = hpx::async(hpx::launch::async,
-                    [this, target, agent, agent_locality,
-                        weak = std::weak_ptr(notification)]() {
-                        if (auto const state = weak.lock())
-                        {
-                            probe_until_delivered(
-                                target, agent, agent_locality, state);
-                        }
-                    }).share();
-            }
-            probing = notification->probing;
+            // The task holds the state only while it runs. Nothing may
+            // escape it: if it fails (no memory), the next event that waits
+            // starts the probing again.
+            hpx::post([this, target, agent, agent_locality,
+                          weak = std::weak_ptr(notification)]() {
+                auto const state = weak.lock();
+                if (!state)
+                {
+                    return;
+                }
+                hpx::detail::try_catch_exception_ptr(
+                    [&]() {
+                        probe_until_delivered(
+                            target, agent, agent_locality, state);
+                    },
+                    [&](std::exception_ptr const& e) {
+                        LRT_(warning).format(
+                            "supervision_manager: probing the locality of "
+                            "observer {} of target {} failed: {}",
+                            agent, target, hpx::get_error_what(e));
+                        state->probing.store(false, std::memory_order_relaxed);
+                    });
+            });
         }
 
-        return probing.then(
+        // The events wait for the notification, not for the task: the task
+        // may still deliver the activity notification of a dropped observer
+        // once it completed the notification (see drop_lost_observer()).
+        return notification->delivered.then(
             hpx::launch::sync, [](hpx::shared_future<void> const&) {});
     }
 

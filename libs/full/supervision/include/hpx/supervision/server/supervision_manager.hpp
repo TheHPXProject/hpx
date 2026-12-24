@@ -514,11 +514,10 @@ namespace hpx::supervision::server {
             // made ready by complete()
             hpx::shared_future<void> delivered = promise.get_future().share();
 
-            // The probing of the observer's locality, started by the first
-            // event that waits for the notification and shared by all of
-            // them (see wait_for_initial_notification()), protected by mtx.
-            hpx::spinlock mtx;
-            hpx::shared_future<void> probing;
+            // Set by the first event that waits for the notification: it
+            // starts the probing of the observer's locality, once for all of
+            // them (see wait_for_initial_notification()).
+            std::atomic<bool> probing{false};
 
             // Makes delivered ready. Called once the observer replied, or
             // once it was dropped because its locality is lost, whichever
