@@ -75,10 +75,12 @@ namespace hpx::parallel::detail {
         void operator()(BidirIter part_begin, std::size_t part_size,
             std::size_t global_index) const
         {
+            // (random access iterators: their legacy category may be weaker,
+            // which std::prev would need)
             sequential_reverse_n<ExPolicy>(part_begin,
-                std::prev(last_,
+                last_ -
                     static_cast<std::iter_difference_t<BidirIter>>(
-                        global_index)),
+                        global_index),
                 part_size);
         }
     };
