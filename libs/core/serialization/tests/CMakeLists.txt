@@ -33,6 +33,8 @@ if(HPX_WITH_TESTS)
   endif()
 
   if(HPX_WITH_FUZZING)
+    add_hpx_pseudo_target(tests.fuzz.modules.serialization)
+    add_hpx_pseudo_dependencies(tests tests.fuzz.modules.serialization)
     add_subdirectory(fuzz)
   endif()
 

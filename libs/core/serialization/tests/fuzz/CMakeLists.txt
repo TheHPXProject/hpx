@@ -24,8 +24,13 @@ foreach(fuzzer ${fuzzers})
   target_compile_options(${fuzzer}_fuzzer PRIVATE -fsanitize=fuzzer)
   target_link_options(${fuzzer}_fuzzer PRIVATE -fsanitize=fuzzer)
 
+  set(test_name tests.fuzz.modules.serialization.${fuzzer})
+  add_hpx_pseudo_target(${test_name})
+  add_hpx_pseudo_dependencies(tests.fuzz.modules.serialization ${test_name})
+  add_hpx_pseudo_dependencies(${test_name} ${fuzzer}_fuzzer)
+
   # runs the seeds once; fuzzing for longer is done by hand
-  add_test(NAME tests.fuzz.modules.serialization.${fuzzer}
+  add_test(NAME ${test_name}
            COMMAND ${fuzzer}_fuzzer -runs=0
                    ${CMAKE_CURRENT_SOURCE_DIR}/corpus/${fuzzer}
   )
