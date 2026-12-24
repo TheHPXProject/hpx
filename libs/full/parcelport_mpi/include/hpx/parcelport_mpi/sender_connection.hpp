@@ -75,12 +75,34 @@ namespace hpx::parcelset::policies::mpi {
           , needs_ack_handshake_(enable_ack_handshakes)
           , ack_(0)
           , pp_(pp)
-          , there_(parcelset::locality(locality(dst_)))
         {
         }
 
-        constexpr parcelset::locality const& destination() const noexcept
+        // Prepare a connection whose last send has completed for a send to
+        // dst (sender::send_immediate reuses its connections). The header
+        // buffer keeps its capacity.
+        void reuse(int dst, bool enable_ack_handshakes) noexcept
         {
+            HPX_ASSERT(state_ == connection_state::initialized);
+            HPX_ASSERT(request_ptr_ == nullptr && !handler_);
+
+            if (dst != dst_)
+            {
+                dst_ = dst;
+                there_ = parcelset::locality();
+            }
+            needs_ack_handshake_ = enable_ack_handshakes;
+            ack_ = 0;
+        }
+
+        // The locality is created when it is asked for first: sends that
+        // need no postprocessing (send_immediate) never ask.
+        parcelset::locality const& destination() const
+        {
+            if (!there_)
+            {
+                there_ = parcelset::locality(locality(dst_));
+            }
             return there_;
         }
 
@@ -98,7 +120,9 @@ namespace hpx::parcelset::policies::mpi {
         using post_handler_type = hpx::move_only_function<void(
             error_code const&, parcelset::locality const&,
             std::shared_ptr<sender_connection>)>;
-        void async_write(
+        // Returns whether the send has completed already; if not, the
+        // connection is added to the sender, which completes it.
+        bool async_write(
             handler_type&& handler, post_handler_type&& parcel_postprocess)
         {
             HPX_ASSERT(!handler_);
@@ -128,14 +152,14 @@ namespace hpx::parcelset::policies::mpi {
             {
                 postprocess_handler_ = HPX_MOVE(parcel_postprocess);
                 add_connection(sender_, shared_from_this());
+                return false;
             }
-            else
-            {
-                HPX_ASSERT(!handler_);
-                error_code ec;
-                if (parcel_postprocess)
-                    parcel_postprocess(ec, there_, shared_from_this());
-            }
+
+            HPX_ASSERT(!handler_);
+            error_code ec;
+            if (parcel_postprocess)
+                parcel_postprocess(ec, destination(), shared_from_this());
+            return true;
         }
 
         bool send()
@@ -405,7 +429,7 @@ namespace hpx::parcelset::policies::mpi {
 
         parcelset::parcelport* pp_;
 
-        parcelset::locality there_;
+        mutable parcelset::locality there_;
     };
 }    // namespace hpx::parcelset::policies::mpi
 

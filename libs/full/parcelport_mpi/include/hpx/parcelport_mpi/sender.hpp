@@ -19,6 +19,7 @@
 #include <hpx/parcelport_mpi/sender_connection.hpp>
 #include <hpx/parcelport_mpi/tag_provider.hpp>
 
+#include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
@@ -69,8 +70,14 @@ namespace hpx::parcelset::policies::mpi {
                 std::swap(
                     postprocess_handler, connection->postprocess_handler_);
                 if (postprocess_handler)
+                {
                     postprocess_handler(
                         ec, connection->destination(), connection);
+                }
+                else
+                {
+                    release_immediate_connection(HPX_MOVE(connection));
+                }
             }
             else
             {
@@ -108,18 +115,66 @@ namespace hpx::parcelset::policies::mpi {
             parcelset::locality const& dest, parcel_buffer_type buffer,
             callback_fn_type&& callbackFn, bool enable_ack_handshakes)
         {
-            int dest_rank = dest.get<locality>().rank();
-            auto connection =
-                create_connection(dest_rank, pp, enable_ack_handshakes);
+            int const dest_rank = dest.get<locality>().rank();
+            connection_ptr connection = acquire_immediate_connection(
+                dest_rank, pp, enable_ack_handshakes);
             connection->buffer_ = HPX_MOVE(buffer);
-            connection->async_write(HPX_MOVE(callbackFn), nullptr);
+            if (connection->async_write(HPX_MOVE(callbackFn), nullptr))
+            {
+                release_immediate_connection(HPX_MOVE(connection));
+            }
             return true;
         }
 
     private:
+        // The connections of completed immediate sends are kept for the next
+        // ones, which saves allocating a connection per message.
+        static constexpr std::size_t max_idle_connections = 64;
+
+        connection_ptr acquire_immediate_connection(
+            int dest, parcelset::parcelport* pp, bool enable_ack_handshakes)
+        {
+            connection_ptr connection;
+            {
+                std::unique_lock l(idle_connections_mtx_);
+                if (!idle_connections_.empty())
+                {
+                    connection = HPX_MOVE(idle_connections_.back());
+                    idle_connections_.pop_back();
+                }
+            }
+
+            if (!connection)
+            {
+                return create_connection(dest, pp, enable_ack_handshakes);
+            }
+
+            connection->reuse(dest, enable_ack_handshakes);
+            return connection;
+        }
+
+        // connection: an immediate send's connection whose send has
+        // completed; kept unless something else still refers to it
+        void release_immediate_connection(connection_ptr&& connection)
+        {
+            if (connection.use_count() != 1)
+            {
+                return;
+            }
+
+            std::unique_lock l(idle_connections_mtx_);
+            if (idle_connections_.size() < max_idle_connections)
+            {
+                idle_connections_.push_back(HPX_MOVE(connection));
+            }
+        }
+
         tag_provider tag_provider_;
         hpx::spinlock connections_mtx_;
         connection_list connections_;
+
+        hpx::spinlock idle_connections_mtx_;
+        std::vector<connection_ptr> idle_connections_;
     };
 }    // namespace hpx::parcelset::policies::mpi
 
