@@ -15,6 +15,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/runtime_components/server/create_migrated_here.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
@@ -173,6 +174,32 @@ namespace hpx::components {
                 traits::component_supports_migration<Component>::call(),
                 "only migratable components can be saved this way");
             return components::detail::save_migratable_component<Component>(id);
+        }
+
+        ///////////////////////////////////////////////////////////////////////
+        // Creates a new instance of the component on this locality from its
+        // serialized state, as save_component or a migration has written it,
+        // with the given id assigned but not bound (see create_migrated_here).
+        // Returns the address of the new instance.
+        //
+        // The caller creates the archive: it may need what the archive
+        // records while it reads, e.g. the managed ids that were loaded (see
+        // serialization::detail::loaded_gid_types). A component storage does,
+        // to give back the credits nobody took over.
+        //
+        // This is registered for the same types as save_component, see
+        // components::loader.
+        HPX_CXX_EXPORT template <typename Component>
+        naming::address load_component(
+            serialization::input_archive& ar, naming::gid_type const& id)
+        {
+            static_assert(
+                traits::component_supports_migration<Component>::call(),
+                "only migratable components can be loaded this way");
+
+            std::shared_ptr<Component> p;
+            ar >> p;
+            return create_migrated_here(p, id);
         }
     }    // namespace server
 }    // namespace hpx::components

@@ -41,7 +41,7 @@ void test_transform_inclusive_scan1(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan(
+    hpx::parallel::detail::scalar_transform_inclusive_scan(
         std::begin(c), std::end(c), std::begin(e), conv, val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -69,7 +69,7 @@ void test_transform_inclusive_scan1(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan(
+    hpx::parallel::detail::scalar_transform_inclusive_scan(
         std::begin(c), std::end(c), std::begin(e), conv, val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -104,7 +104,7 @@ void test_transform_inclusive_scan1_async(ExPolicy p, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan(
+    hpx::parallel::detail::scalar_transform_inclusive_scan(
         std::begin(c), std::end(c), std::begin(e), conv, val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -157,7 +157,7 @@ void test_transform_inclusive_scan2(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan_noinit(
+    hpx::parallel::detail::scalar_transform_inclusive_scan_noinit(
         std::begin(c), std::end(c), std::begin(e), conv, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -184,7 +184,7 @@ void test_transform_inclusive_scan2(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan_noinit(
+    hpx::parallel::detail::scalar_transform_inclusive_scan_noinit(
         std::begin(c), std::end(c), std::begin(e), conv, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -218,7 +218,7 @@ void test_transform_inclusive_scan2_async(ExPolicy p, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan_noinit(
+    hpx::parallel::detail::scalar_transform_inclusive_scan_noinit(
         std::begin(c), std::end(c), std::begin(e), conv, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));

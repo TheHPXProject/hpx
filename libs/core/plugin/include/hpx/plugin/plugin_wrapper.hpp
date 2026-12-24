@@ -26,6 +26,13 @@ namespace hpx::util::plugin {
 
             ~dll_handle_holder() = default;
 
+            // The handle of the library the object was created by, which the
+            // object keeps loaded
+            [[nodiscard]] dll_handle const& get_dll_handle() const noexcept
+            {
+                return m_dll;
+            }
+
         private:
             dll_handle m_dll;
         };

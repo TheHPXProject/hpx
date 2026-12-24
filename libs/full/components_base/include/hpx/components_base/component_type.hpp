@@ -16,6 +16,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
@@ -195,6 +196,20 @@ namespace hpx::components {
     HPX_CXX_EXPORT using component_saver_type =
         serialized_component (*)(hpx::id_type const&);
     HPX_CXX_EXPORT HPX_EXPORT component_saver_type& saver(component_type type);
+
+    // Creates a new instance of the component on this locality from its
+    // serialized state, as the saver or a migration has written it, and
+    // assigns it the given id without binding the id (see
+    // server::create_migrated_here): the locality that manages the id binds
+    // it once the re-creation is committed, an instance that isn't committed
+    // is discarded. Returns the address of the new instance. This lets a
+    // stored component be re-created knowing only its type at run time (see
+    // server::load_component). It is registered for the same types as the
+    // saver, it is nullptr for others.
+    HPX_CXX_EXPORT using component_loader_type = naming::address (*)(
+        serialization::input_archive&, naming::gid_type const&);
+    HPX_CXX_EXPORT HPX_EXPORT component_loader_type& loader(
+        component_type type);
 
     HPX_CXX_EXPORT HPX_EXPORT bool enumerate_instance_counts(
         hpx::move_only_function<bool(component_type)> const& f);

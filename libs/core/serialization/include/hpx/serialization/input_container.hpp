@@ -201,6 +201,15 @@ namespace hpx::serialization {
             count += type_info_count;
             if (chunks_ != nullptr)
             {
+                // the chunk table comes from the sending side: a data stream
+                // longer than the chunks account for must not index past it
+                if (current_chunk_ >= get_num_chunks())
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                        "input_container::load_binary",
+                        "archive data binary stream structure mismatch");
+                }
+
                 // make sure we switch to the next serialization_chunk if
                 // necessary
                 std::size_t const read_from_chunk =
@@ -254,10 +263,23 @@ namespace hpx::serialization {
                     this->input_container::load_binary(expected, nullptr, 0);
             }
 
-            HPX_ASSERT(current_chunk_ != static_cast<std::size_t>(-1));
+            // the chunk table comes from the sending side, so check both the
+            // index and the type of the chunk before using it
+            if (current_chunk_ >= get_num_chunks())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "input_container::load_binary_chunk",
+                    "archive data binary stream structure mismatch");
+            }
+
             auto const current_type = get_chunk_type(current_chunk_);
-            HPX_ASSERT(current_type == chunk_type::chunk_type_pointer ||
-                current_type == chunk_type::chunk_type_const_pointer);
+            if (current_type != chunk_type::chunk_type_pointer &&
+                current_type != chunk_type::chunk_type_const_pointer)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "input_container::load_binary_chunk",
+                    "archive data binary stream data chunk type mismatch");
+            }
 
             if (get_chunk_size(current_chunk_) != count)
             {

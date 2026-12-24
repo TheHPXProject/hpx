@@ -63,7 +63,7 @@ namespace hpx::collectives::detail {
 
             return f.then(
                 hpx::launch::sync, [](hpx::future<unique_any_nonser>&& f) -> T {
-                    return hpx::any_cast<T const&>(f.get());
+                    return hpx::any_cast<T>(f.get());
                 });
         }
 

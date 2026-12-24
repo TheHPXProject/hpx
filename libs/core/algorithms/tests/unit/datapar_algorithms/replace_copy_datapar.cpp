@@ -94,8 +94,21 @@ void test_replace_copy()
     test_replace_copy_async(par_simd(task), IteratorTag());
 }
 
+void test_replace_copy_aliased_replacement()
+{
+    int const input[] = {0, 1};
+    int output[] = {9, 8};
+
+    auto const end = hpx::replace_copy(hpx::execution::seq, std::begin(input),
+        std::end(input), std::begin(output), 1, output[0]);
+    HPX_TEST(end == std::end(output));
+    HPX_TEST_EQ(output[0], 0);
+    HPX_TEST_EQ(output[1], 0);
+}
+
 void replace_copy_test()
 {
+    test_replace_copy_aliased_replacement();
     test_replace_copy<std::random_access_iterator_tag>();
     test_replace_copy<std::forward_iterator_tag>();
 }

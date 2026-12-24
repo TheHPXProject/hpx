@@ -41,8 +41,11 @@ see ``traits::component_supports_checkpoint``). Other references, including
 those to localities other than the console, are listed in the checkpoint;
 ``bind_restored`` needs a translation for each of them.
 ``component_storage::bind_restored`` gives the restored components new ids and
-makes them refer to each other as before. A storage can be migrated itself,
-with the components stored in it.
+makes them refer to each other as before.
+``hpx::components::migrate_from_storage`` without a template argument re-creates
+a stored component without knowing its type: each type that can be saved
+registers a loader next to its saver (see ``hpx::components::loader``). A
+storage can be migrated itself, with the components stored in it.
 
 ``hpx::util::save_checkpoint`` saves the component of a client from any
 locality: its state is taken on the locality where it lives (``get_ptr`` works
@@ -63,6 +66,20 @@ The checkpoint documentation describes all of this, and the example
 ``checkpoint_storage`` saves a storage to a file on another locality and
 restores it.
 
+Plugins of an application's own kinds
+=====================================
+
+The new function ``hpx::get_plugin_factory<Factory>(name)`` returns the factory
+of any plugin loaded on this locality (the plugins named in the sections
+``hpx.plugins.<name>`` of the configuration), cast to ``Factory``. An
+application can define kinds of plugins of its own: their factory base class
+derives from ``hpx::plugins::plugin_factory_base`` and declares the functions
+that create the plugins, with whatever arguments they need. The plugins are
+registered with the same macros as the kinds of plugins |hpx| knows, such as
+binary filters. ``Factory`` defaults to ``hpx::plugins::plugin_factory_base``;
+a plugin that isn't loaded, is disabled, or whose factory isn't a ``Factory``
+is reported as ``hpx::error::bad_plugin_type``.
+
 Breaking changes
 ================
 
@@ -73,6 +90,11 @@ Breaking changes
   Created from the id of a locality, it throws ``hpx::exception`` with
   ``hpx::error::bad_parameter`` and creates nothing: create a storage with
   ``hpx::new_<hpx::components::component_storage>(locality)`` instead.
+
+- ``hpx::util::thread_mapper::get_thread_label`` now returns an owning
+  ``std::string`` so unregistration cannot invalidate the result. Store the
+  string before taking a ``std::string_view`` of it, and update explicitly
+  typed member-function pointers to use the new return type.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
@@ -242,6 +264,14 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
+  ``std::any_cast`` does, instead of a reference into the ``any``, which
+  dangled once a temporary ``any`` was destroyed. Use
+  ``hpx::any_cast<T const&>`` to get a reference to the stored value. A new
+  overload for an rvalue ``any`` moves the value out instead of copying it.
+  Binding the result to a non-``const`` reference or casting to a move-only
+  ``T`` from a ``const`` ``any`` no longer compiles, and
+  ``auto const& x = hpx::any_cast<T>(a)`` now refers to a copy.
 
 Process launch
 ==============

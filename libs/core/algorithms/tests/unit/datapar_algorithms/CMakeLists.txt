@@ -45,6 +45,7 @@ if(HPX_WITH_DATAPAR)
       for_loop_datapar
       generate_datapar
       generaten_datapar
+      iota_datapar
       is_heap_datapar
       is_heap_until_datapar
       is_partitioned_datapar
@@ -77,6 +78,7 @@ if(HPX_WITH_DATAPAR)
       replace_kernel_datapar
       scan_datapar
       scalar_identity_projection_datapar
+      scan_kernel_datapar
       search_datapar
       search_kernel_datapar
       search_n_datapar

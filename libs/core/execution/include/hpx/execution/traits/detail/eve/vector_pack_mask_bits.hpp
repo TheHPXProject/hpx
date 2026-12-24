@@ -24,13 +24,13 @@ namespace hpx::parallel::traits {
 
     namespace detail {
 
-        // Whether eve::top_bits of the mask type holds one bit per lane in
-        // one integer, so that it is the bits of the lanes (one instruction
-        // on most targets, see eve::top_bits::is_cheap).
+        // Whether eve::top_bits of the mask type holds one bit per lane and
+        // fits into 64 bits, so that its as_int() is the bits of the lanes
+        // (one instruction on most targets, see eve::top_bits::is_cheap). Its
+        // storage need not be an integer: with AVX-512 it is the k register.
         template <typename Mask>
         inline constexpr bool eve_top_bits_are_lanes_v =
             eve::top_bits<Mask>::bits_per_element == 1 &&
-            std::is_integral_v<typename eve::top_bits<Mask>::storage_type> &&
             eve::top_bits<Mask>::static_bits_size <= 64;
 
         // the element type and the number of lanes of a mask

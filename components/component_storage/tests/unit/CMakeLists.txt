@@ -6,6 +6,7 @@
 
 set(tests
     migrate_component_to_storage
+    migrate_from_storage_any
     migrate_storage
     restore_storage
     restore_storage_new_process
@@ -16,6 +17,7 @@ set(tests
 )
 
 set(migrate_component_to_storage_FLAGS DEPENDENCIES component_storage_component)
+set(migrate_from_storage_any_FLAGS DEPENDENCIES component_storage_component)
 set(migrate_storage_FLAGS DEPENDENCIES component_storage_component)
 set(restore_storage_FLAGS DEPENDENCIES component_storage_component)
 
@@ -37,6 +39,9 @@ set(stored_policy_PARAMETERS LOCALITIES 2)
 
 # The components it saves are on both localities
 set(save_storage_PARAMETERS LOCALITIES 2)
+
+# Re-creates the objects on both localities
+set(migrate_from_storage_any_PARAMETERS LOCALITIES 2)
 
 # The storage migrates between both localities
 set(migrate_storage_PARAMETERS LOCALITIES 2)

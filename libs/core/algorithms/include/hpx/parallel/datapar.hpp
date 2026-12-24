@@ -22,6 +22,7 @@
 #include <hpx/parallel/datapar/find.hpp>
 #include <hpx/parallel/datapar/generate.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
+#include <hpx/parallel/datapar/iota.hpp>
 #include <hpx/parallel/datapar/is_heap.hpp>
 #include <hpx/parallel/datapar/is_partitioned.hpp>
 #include <hpx/parallel/datapar/is_sorted.hpp>
@@ -34,6 +35,7 @@
 #include <hpx/parallel/datapar/partition_copy.hpp>
 #include <hpx/parallel/datapar/reduce.hpp>
 #include <hpx/parallel/datapar/replace.hpp>
+#include <hpx/parallel/datapar/scan.hpp>
 #include <hpx/parallel/datapar/search.hpp>
 #include <hpx/parallel/datapar/sort.hpp>
 #include <hpx/parallel/datapar/transfer.hpp>
