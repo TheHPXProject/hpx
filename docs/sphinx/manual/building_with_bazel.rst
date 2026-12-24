@@ -34,6 +34,16 @@ Central Registry):
 .. code-block:: python
 
    bazel_dep(name = "hpx", version = "2.1.0")
+   bazel_dep(name = "rules_cc", version = "0.2.31")
+
+|hpx| requires C++20 or newer. Because Bazel does not read ``.bazelrc`` files
+from external modules, configure your own project's ``.bazelrc`` to enable
+C++20 (or newer):
+
+.. code-block:: bash
+
+   build --cxxopt=-std=c++20       # Linux / macOS
+   # build --cxxopt=/std:c++20     # Windows
 
 Available targets
 -----------------
@@ -73,6 +83,7 @@ C++20 modules support in your ``.bazelrc`` (requires Bazel 9+ and Clang 22+):
 
 .. code-block:: bash
 
+   build --cxxopt=-std=c++20
    build --experimental_cpp_modules
    build --features=-layering_check
    build --features=cpp_modules
@@ -160,6 +171,10 @@ For metadata that mirrors CMake, run the sync script after CMake changes:
 
 Manual edits are only needed when:
 
+- Adding a new relevant default-on root CMake option (add it to
+  ``_TRACKED_ROOT_CORE_OPTIONS``, ``_TRACKED_ROOT_PLATFORM_CORE_OPTIONS``, or
+  ``_TRACKED_ROOT_DISTRIBUTED_OPTIONS`` in ``tools/sync_bazel.py`` and re-run
+  it).
 - Adding a new ``.in`` configured header template or a new ``@VAR@``
   placeholder (update ``bazel/codegen.bzl``).
 - Adding a new optional-SDK module or feature-gated header/source (update

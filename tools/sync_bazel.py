@@ -525,6 +525,18 @@ _TRACKED_ROOT_DISTRIBUTED_OPTIONS = [
     ("HPX_WITH_SUPERVISION", "HPX_HAVE_SUPERVISION"),
 ]
 
+# Platform-gated root options: (option_name, define_name, excluded_os)
+_TRACKED_ROOT_PLATFORM_CORE_OPTIONS = [
+    ("HPX_WITH_WORK_REQUESTING_SCHEDULERS", "HPX_HAVE_WORK_REQUESTING_SCHEDULERS", "macos"),
+]
+
+# Module options inside inactive CMake branches (e.g. gated behind C++26
+# contracts, which are OFF by default) that must not be enabled in Bazel's
+# default configuration.
+_INACTIVE_MODULE_OPTIONS = {
+    "HPX_CONTRACTS_WITH_ASSERTS_AS_CONTRACT_ASSERTS",
+}
+
 # Baseline C++20/platform/numeric defines always set by the Bazel build
 # (mirroring CMake feature probes and numeric defaults).
 _STATIC_CORE_DEFINES = [
@@ -577,6 +589,15 @@ def _parse_cmake_tokens(body: str) -> list[str]:
 
 
 def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
+    # Resolve simple top-level `set(VAR ON|OFF)` variables used as defaults
+    # (e.g. `set(HPX_WITH_WORK_REQUESTING_SCHEDULERS_DEFAULT ON)` before any
+    # platform-specific `if(APPLE)` override).
+    var_defaults: dict[str, str] = {}
+    for line in text.splitlines():
+        m_set = re.match(r"^\s*set\(\s*([A-Za-z0-9_]+)\s+(ON|OFF|TRUE|FALSE)\s*\)", line, re.IGNORECASE)
+        if m_set and m_set.group(1) not in var_defaults:
+            var_defaults[m_set.group(1)] = m_set.group(2).upper()
+
     opts: dict[str, bool] = {}
     pos = 0
     while True:
@@ -604,10 +625,14 @@ def _parse_bool_hpx_options(text: str) -> dict[str, bool]:
             i += 1
         toks = _parse_cmake_tokens(text[start : i - 1])
         if len(toks) >= 4 and toks[1] == "BOOL":
-            default = toks[3].strip('"').upper()
-            if default in ("ON", "TRUE"):
+            default = toks[3].strip('"')
+            var_m = re.match(r"^\$\{([A-Za-z0-9_]+)\}$", default)
+            if var_m and var_m.group(1) in var_defaults:
+                default = var_defaults[var_m.group(1)]
+            default_upper = default.upper()
+            if default_upper in ("ON", "TRUE"):
                 opts[toks[0]] = True
-            elif default in ("OFF", "FALSE"):
+            elif default_upper in ("OFF", "FALSE"):
                 opts[toks[0]] = False
         pos = i
     return opts
@@ -622,6 +647,12 @@ def _generate_default_defines_bzl(root: Path) -> str:
         if root_opts.get(opt_name, False):
             core_defines.append(define_name)
     core_defines = sorted(set(core_defines))
+
+    non_macos_core_defines: list[str] = []
+    for opt_name, define_name, excluded_os in _TRACKED_ROOT_PLATFORM_CORE_OPTIONS:
+        if excluded_os == "macos" and root_opts.get(opt_name, False):
+            non_macos_core_defines.append(define_name)
+    non_macos_core_defines = sorted(set(non_macos_core_defines))
 
     distributed_defines: list[str] = []
     for opt_name, define_name in _TRACKED_ROOT_DISTRIBUTED_OPTIONS:
@@ -643,7 +674,7 @@ def _generate_default_defines_bzl(root: Path) -> str:
             mod_opts = _parse_bool_hpx_options(txt)
             defs: list[str] = []
             for opt_name, is_on in sorted(mod_opts.items()):
-                if not is_on:
+                if not is_on or opt_name in _INACTIVE_MODULE_OPTIONS:
                     continue
                 # Map HPX_<MOD>_WITH_<X> -> HPX_<MOD>_HAVE_<X>
                 have_name = opt_name.replace("_WITH_", "_HAVE_", 1)
@@ -679,6 +710,9 @@ def _generate_default_defines_bzl(root: Path) -> str:
         '"""',
         "",
         _fmt_list("CORE_DEFAULT_DEFINES", core_defines),
+        "",
+        "# Core defines enabled by default on all platforms except macOS.",
+        _fmt_list("CORE_NON_MACOS_DEFAULT_DEFINES", non_macos_core_defines),
         "",
         "# Distributed runtime defines (HPX_HAVE_PARCEL_COALESCING is omitted because",
         "# components/ are not part of the Bazel build).",

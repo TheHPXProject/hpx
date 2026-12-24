@@ -292,7 +292,7 @@ def _hpx_generated_files_impl(ctx):
         if not no_cfg:
             mod_headers_block = "#include <hpx/config.hpp>\n\n" + mod_headers_block
 
-        macro_hdrs = []
+        macro_hdrs = ["hpx/" + m + "/config/defines.hpp"]
         default_macro = "hpx/" + m + "/macros.hpp"
         if default_macro in mod_hdr_set:
             macro_hdrs.append(default_macro)
@@ -469,7 +469,7 @@ def _hpx_full_generated_files_impl(ctx):
         if not no_cfg:
             mod_headers_block = "#include <hpx/config.hpp>\n\n" + mod_headers_block
 
-        macro_hdrs = []
+        macro_hdrs = ["hpx/" + m + "/config/defines.hpp"]
         default_macro = "hpx/" + m + "/macros.hpp"
         if default_macro in mod_hdr_set:
             macro_hdrs.append(default_macro)

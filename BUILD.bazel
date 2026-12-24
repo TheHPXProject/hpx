@@ -16,6 +16,7 @@ load(
 load(
     "//bazel:default_defines.bzl",
     "CORE_DEFAULT_DEFINES",
+    "CORE_NON_MACOS_DEFAULT_DEFINES",
     "DISTRIBUTED_DEFAULT_DEFINES",
 )
 load(
@@ -156,6 +157,9 @@ _FULL_SRCS = glob(
 hpx_generated_files(
     name = "hpx_core_gen",
     defines = CORE_DEFAULT_DEFINES + select({
+        "@platforms//os:macos": [],
+        "//conditions:default": CORE_NON_MACOS_DEFAULT_DEFINES,
+    }) + select({
         ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
     }),
@@ -177,6 +181,9 @@ hpx_generated_files(
 hpx_generated_files(
     name = "hpx_core_module_gen",
     defines = CORE_DEFAULT_DEFINES + select({
+        "@platforms//os:macos": [],
+        "//conditions:default": CORE_NON_MACOS_DEFAULT_DEFINES,
+    }) + select({
         ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
     }),
@@ -331,8 +338,17 @@ cc_library(
 
 cc_library(
     name = "hpx_init",
-    srcs = glob(["init/src/*.cpp"]),
-    hdrs = glob(["init/include/**/*.hpp"]),
+    srcs = glob(
+        ["init/src/**/*.cpp"],
+        allow_empty = True,
+    ),
+    hdrs = glob(
+        [
+            "init/include/**/*.hpp",
+            "init/include/**/*.h",
+        ],
+        allow_empty = True,
+    ),
     includes = ["init/include"],
     local_defines = ["HPX_LIBRARY_EXPORTS"],
     deps = [":hpx_full"],

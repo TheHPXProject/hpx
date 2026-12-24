@@ -43,6 +43,11 @@ CORE_DEFAULT_DEFINES = [
     "HPX_ZERO_COPY_SERIALIZATION_THRESHOLD=8192",
 ]
 
+# Core defines enabled by default on all platforms except macOS.
+CORE_NON_MACOS_DEFAULT_DEFINES = [
+    "HPX_HAVE_WORK_REQUESTING_SCHEDULERS",
+]
+
 # Distributed runtime defines (HPX_HAVE_PARCEL_COALESCING is omitted because
 # components/ are not part of the Bazel build).
 DISTRIBUTED_DEFAULT_DEFINES = [
@@ -56,7 +61,6 @@ DISTRIBUTED_DEFAULT_DEFINES = [
 MODULE_DEFAULT_DEFINES = {
     "allocator_support": ["HPX_ALLOCATOR_SUPPORT_HAVE_CACHING"],
     "contracts": [
-        "HPX_CONTRACTS_HAVE_ASSERTS_AS_CONTRACT_ASSERTS",
         "HPX_HAVE_CONTRACTS_MODE=HPX_HAVE_CONTRACTS_MODE_IGNORE",
         "HPX_HAVE_CONTRACTS_MODE_ENFORCE=3",
         "HPX_HAVE_CONTRACTS_MODE_IGNORE=1",
