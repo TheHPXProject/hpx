@@ -18,7 +18,9 @@
 namespace hpx::parallel::detail {
 
     // Swaps the count elements starting at first1 with the count elements
-    // starting at first2 and returns the iterators past them.
+    // starting at first2 and returns the iterators past them. (Both are
+    // counted iterators: their iter_swap calls the one of the iterators
+    // themselves, which they may customize.)
     HPX_CXX_CORE_EXPORT template <typename FwdIter1, typename FwdIter2>
     constexpr util::in_in_result<FwdIter1, FwdIter2>
     sequential_swap_ranges_n_helper(
@@ -27,8 +29,11 @@ namespace hpx::parallel::detail {
         auto [last1, last2] = std::ranges::swap_ranges(
             std::counted_iterator(
                 first1, static_cast<std::iter_difference_t<FwdIter1>>(count)),
-            std::default_sentinel, first2, std::unreachable_sentinel);
-        return {last1.base(), last2};
+            std::default_sentinel,
+            std::counted_iterator(
+                first2, static_cast<std::iter_difference_t<FwdIter2>>(count)),
+            std::default_sentinel);
+        return {last1.base(), last2.base()};
     }
 
     // The dispatch point of the loop over count elements, which the datapar

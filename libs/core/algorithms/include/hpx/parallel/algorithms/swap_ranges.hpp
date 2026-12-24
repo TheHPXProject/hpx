@@ -227,10 +227,11 @@ namespace hpx::parallel {
                     std::forward_iterator<FwdIter2> &&
                     std::sized_sentinel_for<Sent2, FwdIter2>)
                 {
+                    // (both distances are not negative: compared as
+                    // std::size_t, which neither narrows)
                     return sequential_swap_ranges_n<ExPolicy>(first1, first2,
-                        static_cast<std::size_t>((std::min) (last1 - first1,
-                            static_cast<std::iter_difference_t<FwdIter1>>(
-                                last2 - first2))));
+                        (std::min) (static_cast<std::size_t>(last1 - first1),
+                            static_cast<std::size_t>(last2 - first2)));
                 }
                 else
                 {

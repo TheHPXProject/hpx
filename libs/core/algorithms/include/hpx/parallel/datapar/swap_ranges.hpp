@@ -119,22 +119,27 @@ namespace hpx::parallel::detail {
             first1 += head;
             count -= head;
 
-            std::size_t const packs = count / size;
-            constexpr bool stride_keeps_alignment =
-                (size * sizeof(T)) % alignment == 0;
-            if (stride_keeps_alignment &&
-                util::detail::is_pack_aligned<V>(first1))
+            // (no packs: first1 may be the end of the range, or null for an
+            // empty one, which the alignment check mustn't read)
+            if (std::size_t const packs = count / size; packs != 0)
             {
-                swap_packs<true>(first1, first2, packs);
+                constexpr bool stride_keeps_alignment =
+                    (size * sizeof(T)) % alignment == 0;
+                if (stride_keeps_alignment &&
+                    util::detail::is_pack_aligned<V>(first1))
+                {
+                    swap_packs<true>(first1, first2, packs);
+                }
+                else
+                {
+                    swap_packs<false>(first1, first2, packs);
+                }
+                first1 += packs * size;
+                first2 += packs * size;
+                count -= packs * size;
             }
-            else
-            {
-                swap_packs<false>(first1, first2, packs);
-            }
-            first1 += packs * size;
-            first2 += packs * size;
 
-            std::swap_ranges(first1, first1 + (count - packs * size), first2);
+            std::swap_ranges(first1, first1 + count, first2);
         }
     };
 

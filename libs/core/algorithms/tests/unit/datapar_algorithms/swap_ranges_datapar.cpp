@@ -78,12 +78,13 @@ auto make_iterator(Iter it)
 std::vector<std::size_t> const sizes = {0, 1, 3, 37, 1003, 10007};
 
 // the ranges: 0, 1, 2, ... and 100, 101, ... (wrapping in the narrow
-// types), each behind offset elements that stay as they are
+// types), each behind offset elements and before two elements that stay as
+// they are
 template <typename T>
 std::vector<T> make_range(std::size_t offset, std::size_t size, int first)
 {
-    std::vector<T> c(offset + size, T(7));
-    std::iota(c.begin() + static_cast<std::ptrdiff_t>(offset), c.end(),
+    std::vector<T> c(offset + size + 2, T(7));
+    std::iota(c.begin() + static_cast<std::ptrdiff_t>(offset), c.end() - 2,
         static_cast<T>(first));
     return c;
 }
@@ -111,10 +112,10 @@ void test_swap_ranges(ExPolicy policy, IteratorTag)
                     c2.begin() + static_cast<std::ptrdiff_t>(offset2);
                 auto const result =
                     hpx::swap_ranges(policy, make_iterator<IteratorTag>(first1),
-                        make_iterator<IteratorTag>(c1.end()),
+                        make_iterator<IteratorTag>(c1.end() - 2),
                         make_iterator<IteratorTag>(first2));
 
-                HPX_TEST(result == make_iterator<IteratorTag>(c2.end()));
+                HPX_TEST(result == make_iterator<IteratorTag>(c2.end() - 2));
                 HPX_TEST(c1 == expected1);
                 HPX_TEST(c2 == expected2);
             }
@@ -139,19 +140,19 @@ void test_swap_ranges_bounded(ExPolicy policy, IteratorTag)
                 c1.begin() + static_cast<std::ptrdiff_t>(offset);
             auto const result = hpx::ranges::swap_ranges(policy,
                 make_iterator<IteratorTag>(first1),
-                make_iterator<IteratorTag>(c1.end()),
+                make_iterator<IteratorTag>(c1.end() - 2),
                 make_iterator<IteratorTag>(c2.begin() + 1),
-                make_iterator<IteratorTag>(c2.end()));
+                make_iterator<IteratorTag>(c2.end() - 2));
 
             HPX_TEST(result.in1 ==
                 make_iterator<IteratorTag>(
                     first1 + static_cast<std::ptrdiff_t>(shorter)));
-            HPX_TEST(result.in2 == make_iterator<IteratorTag>(c2.end()));
+            HPX_TEST(result.in2 == make_iterator<IteratorTag>(c2.end() - 2));
 
             // the first range: the second's values, then its own
             auto expected1 = make_range<T>(offset, size, 0);
             auto const values2 = make_range<T>(0, shorter, 100);
-            std::copy(values2.begin(), values2.end(),
+            std::copy(values2.begin(), values2.end() - 2,
                 expected1.begin() + static_cast<std::ptrdiff_t>(offset));
             HPX_TEST(c1 == expected1);
             HPX_TEST(c2 == make_range<T>(1, shorter, 0));
@@ -167,9 +168,9 @@ void test_swap_ranges_async(ExPolicy policy, IteratorTag)
     auto c2 = make_range<T>(0, size, 100);
     auto f =
         hpx::swap_ranges(policy, make_iterator<IteratorTag>(c1.begin() + 1),
-            make_iterator<IteratorTag>(c1.end()),
+            make_iterator<IteratorTag>(c1.end() - 2),
             make_iterator<IteratorTag>(c2.begin()));
-    HPX_TEST(f.get() == make_iterator<IteratorTag>(c2.end()));
+    HPX_TEST(f.get() == make_iterator<IteratorTag>(c2.end() - 2));
     HPX_TEST(c1 == make_range<T>(1, size, 100));
     HPX_TEST(c2 == make_range<T>(0, size, 0));
 }
