@@ -21,6 +21,7 @@
 
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <optional>
