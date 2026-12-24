@@ -390,6 +390,15 @@ namespace hpx::threads::coroutines {
                     true, std::memory_order_relaxed);
                 start_signal_handler_watchdog();
             }
+            else
+            {
+                // The reporting thread blocks SIGINT as well: unblock it
+                // here, so that a Ctrl-C reaches this thread while it waits
+                sigset_t unblock;
+                sigemptyset(&unblock);
+                sigaddset(&unblock, SIGINT);
+                ::pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
+            }
 
             for (;;)
             {
