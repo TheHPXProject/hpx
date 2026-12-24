@@ -18,11 +18,11 @@ traditional header-based consumption and C++20 modules (``HPX.Core`` and
 .. note::
 
    The Bazel build is currently tested on Linux and covers ``libs/core``,
-   ``libs/full`` (with the TCP parcelport), and ``init/``. Optional SDK modules
-   (CUDA/HIP/SYCL, MPI, GASNet, LCI, LCW, OpenSHMEM, NCCL, UCX, Likwid, Tracy),
-   ``components/`` (such as ``hpx::cout``, performance counters, and the parcel
-   coalescing plugin), and ``wrap/`` (``hpx/hpx_main.hpp``) are not currently
-   part of the Bazel build.
+   ``libs/full`` (with the TCP parcelport), ``init/``, and ``wrap/``
+   (``hpx/hpx_main.hpp``). Optional SDK modules (CUDA/HIP/SYCL, MPI, GASNet,
+   LCI, LCW, OpenSHMEM, NCCL, UCX, Likwid, Tracy) and ``components/`` (such as
+   ``hpx::cout``, performance counters, and the parcel coalescing plugin) are
+   not currently part of the Bazel build.
 
 Using |hpx| from a Bazel project
 ================================
@@ -54,6 +54,9 @@ Available targets
 - ``@hpx//:hpx_full_headers``: Header-only target for ``libs/full``.
 - ``@hpx//:hpx_init``: Distributed ``hpx::init`` / ``hpx_main`` entry-point
   support (depends on ``@hpx//:hpx_full``).
+- ``@hpx//:hpx_wrap``: "Magic Main" wrapper (``hpx/hpx_main.hpp``, links with
+  ``-Wl,-wrap=main`` on Linux; depends on ``@hpx//:hpx_full`` and
+  ``@hpx//:hpx_init``).
 - ``@hpx//:hpx_core_module`` *(manual)*: C++20 module exporting ``HPX.Core``.
 - ``@hpx//:hpx_full_module`` *(manual)*: C++20 module exporting ``HPX.Full``
   (depends on ``@hpx//:hpx_core_module`` and ``@hpx//:hpx_full``).

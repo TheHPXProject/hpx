@@ -347,6 +347,44 @@ cc_library(
     deps = [":hpx_full"],
 )
 
+cc_library(
+    name = "hpx_wrap",
+    srcs = glob(
+        ["wrap/src/**/*.cpp"],
+        allow_empty = True,
+    ),
+    hdrs = glob(
+        [
+            "wrap/include/**/*.hpp",
+            "wrap/include/**/*.h",
+        ],
+        allow_empty = True,
+    ),
+    alwayslink = True,
+    includes = ["wrap/include"],
+    linkopts = select({
+        "@platforms//os:linux": ["-Wl,-wrap=main"],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+    local_defines = ["HPX_LIBRARY_EXPORTS"],
+    deps = [
+        ":hpx_full",
+        ":hpx_init",
+    ],
+)
+
+# Representative upstream unit test sources exercised by //tests/bazel.
+exports_files([
+    "libs/core/lcos_local/tests/unit/channel_local.cpp",
+    "libs/core/lcos_local/tests/unit/split_future.cpp",
+    "libs/core/serialization/tests/unit/serialization_simple.cpp",
+    "libs/core/synchronization/tests/unit/binary_semaphore_cpp20.cpp",
+    "libs/full/init_runtime/tests/unit/handled_exception.cpp",
+    "libs/full/lcos_distributed/tests/unit/promise_allocator.cpp",
+    "libs/full/lcos_distributed/tests/unit/test_allocator.hpp",
+])
+
 # ==============================================================================
 # C++20 Module Target (HPX.Full)
 # ==============================================================================

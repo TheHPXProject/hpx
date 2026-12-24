@@ -17,7 +17,12 @@ tasks:
     bazel: ${{ bazel }}
     build_flags:
       - "--cxxopt=-std=c++20"
+    test_flags:
+      - "--cxxopt=-std=c++20"
     build_targets:
       - "@hpx//:hpx_core"
       - "@hpx//:hpx_full"
       - "@hpx//:hpx_init"
+      - "@hpx//:hpx_wrap"
+    test_targets:
+      - "@hpx//tests/bazel/..."

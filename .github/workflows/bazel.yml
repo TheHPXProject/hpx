@@ -64,15 +64,13 @@ jobs:
           restore-keys: |
             bazel-header-${{ runner.os }}-
 
-      - name: Build and test hpx_core and hpx_full (headers)
+      - name: Build and test hpx_core, hpx_full, and hpx_wrap (headers)
         run: |
           bazel test \
             --disk_cache=~/.cache/bazel-disk \
             --repository_cache=~/.cache/bazel-repo \
             --test_output=errors \
-            //tests/bazel:header_local_runtime_test \
-            //tests/bazel:header_full_runtime_test \
-            //tests/bazel:static_full_runtime_test
+            //tests/bazel/...
 
       - name: Build and test hpx_core local-only (with_distributed_runtime=false)
         run: |
