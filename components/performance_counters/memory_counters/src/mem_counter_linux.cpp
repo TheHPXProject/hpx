@@ -18,78 +18,37 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/hardware.hpp>
 
-#include <boost/fusion/include/define_struct.hpp>
-#include <boost/fusion/include/io.hpp>
-#include <boost/spirit/home/support/iterators/istream_iterator.hpp>
-#include <boost/spirit/home/x3/char.hpp>
-#include <boost/spirit/home/x3/core.hpp>
-#include <boost/spirit/home/x3/numeric.hpp>
-#include <boost/spirit/home/x3/operator.hpp>
-
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
-// clang-format off
-BOOST_FUSION_DEFINE_STRUCT((hpx)(performance_counters)(memory), proc_statm,
-    (std::uint64_t, size)
-    (std::uint64_t, resident)
-    (std::uint64_t, share)
-    (std::uint64_t, text)
-    (std::uint64_t, lib)
-    (std::uint64_t, data)
-    (std::uint64_t, dt)
-)
-// clang-format on
-
 namespace hpx { namespace performance_counters { namespace memory {
-    namespace x3 = boost::spirit::x3;
-    namespace ascii = boost::spirit::x3::ascii;
 
-    auto const proc_statm_grammar = x3::uint64 >> x3::uint64 >> x3::uint64 >>
-        x3::uint64 >> x3::uint64 >> x3::uint64 >> x3::uint64;
+    namespace {
 
-    struct ifstream_raii
-    {
-        ifstream_raii(char const* file, std::ios_base::openmode mode)
-          : stm(file, mode)
+        // fields of /proc/<pid>/statm, in pages
+        struct proc_statm
         {
-        }
-
-        ~ifstream_raii()
-        {
-            if (stm.is_open())
-                stm.close();
-        }
-
-        std::ifstream& get()
-        {
-            return stm;
-        }
-
-    private:
-        std::ifstream stm;
-    };
+            std::uint64_t size;
+            std::uint64_t resident;
+            std::uint64_t share;
+            std::uint64_t text;
+            std::uint64_t lib;
+            std::uint64_t data;
+            std::uint64_t dt;
+        };
+    }    // namespace
 
     bool read_proc_statm(proc_statm& ps, std::int32_t pid)
     {
         std::string filename = hpx::util::format("/proc/{1}/statm", pid);
 
-        ifstream_raii in(filename.c_str(), std::ios_base::in);
+        std::ifstream in(filename);
 
-        if (!in.get())
-            return false;
-
-        in.get().unsetf(std::ios::skipws);    // No white space skipping!
-
-        typedef boost::spirit::basic_istream_iterator<char> iterator;
-
-        iterator it(in.get()), end;
-
-        return x3::phrase_parse(it, end, proc_statm_grammar, ascii::space, ps);
+        return static_cast<bool>(in >> ps.size >> ps.resident >> ps.share >>
+            ps.text >> ps.lib >> ps.data >> ps.dt);
     }
 
     ///////////////////////////////////////////////////////////////////////////

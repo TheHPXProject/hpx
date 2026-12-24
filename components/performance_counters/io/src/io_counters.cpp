@@ -16,29 +16,14 @@
 
 #include <hpx/components/performance_counters/io/io_counters.hpp>
 
-#include <boost/fusion/include/define_struct.hpp>
-#include <boost/fusion/include/io.hpp>
-#include <boost/phoenix/core.hpp>
-#include <boost/phoenix/object.hpp>
-#include <boost/phoenix/operator.hpp>
-#include <boost/spirit/include/qi.hpp>
-#include <boost/spirit/include/qi_uint.hpp>
-
 #include <unistd.h>
 
 #include <cstdint>
 #include <fstream>
-#include <iterator>
 #include <string>
 #if defined(HPX_HAVE_UNISTD_H)
 #include <unistd.h>
 #endif
-
-// type to store parser output
-BOOST_FUSION_DEFINE_STRUCT((hpx) (performance_counters) (io), proc_io,
-    (std::uint64_t, riss)(std::uint64_t, wiss)(std::uint64_t, rsysc)(
-        std::uint64_t, wsysc)(std::uint64_t, rstor)(std::uint64_t, wstor)(
-        std::uint64_t, wcanc))
 
 ///////////////////////////////////////////////////////////////////////////////
 // Add factory registration functionality, We register the module dynamically
@@ -47,27 +32,28 @@ HPX_REGISTER_COMPONENT_MODULE_DYNAMIC()
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx { namespace performance_counters { namespace io {
-    namespace qi = boost::spirit::qi;
-    namespace ascii = boost::spirit::ascii;
+    namespace {
 
-    // grammar
-    template <typename I>
-    struct proc_io_parser : qi::grammar<I, proc_io(), ascii::space_type>
-    {
-        proc_io_parser()
-          : proc_io_parser::base_type(start)
+        // parser output
+        struct proc_io
         {
-            using qi::lit;
+            std::uint64_t riss;
+            std::uint64_t wiss;
+            std::uint64_t rsysc;
+            std::uint64_t wsysc;
+            std::uint64_t rstor;
+            std::uint64_t wstor;
+            std::uint64_t wcanc;
+        };
 
-            start %= lit("rchar:") >> uint64_t_ >> lit("wchar:") >> uint64_t_ >>
-                lit("syscr:") >> uint64_t_ >> lit("syscw:") >> uint64_t_ >>
-                lit("read_bytes:") >> uint64_t_ >> lit("write_bytes:") >>
-                uint64_t_ >> lit("cancelled_write_bytes:") >> uint64_t_;
+        // read one "label: value" line
+        bool read_field(
+            std::istream& ins, char const* label, std::uint64_t& value)
+        {
+            std::string token;
+            return ins >> token && token == label && ins >> value;
         }
-
-        qi::rule<I, proc_io(), ascii::space_type> start;
-        qi::uint_parser<std::uint64_t> uint64_t_;
-    };
+    }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
     void parse_proc_io(proc_io& pio)
@@ -85,14 +71,18 @@ namespace hpx { namespace performance_counters { namespace io {
                 "hpx::performance_counters::io::parse_proc_io",
                 hpx::util::format("failed to open /proc/{1}/io", pid));
 
-        typedef boost::spirit::basic_istream_iterator<char> iterator;
-        iterator it(ins), end;
-        proc_io_parser<iterator> p;
-
-        if (!qi::phrase_parse(it, end, p, ascii::space, pio))
+        if (!read_field(ins, "rchar:", pio.riss) ||
+            !read_field(ins, "wchar:", pio.wiss) ||
+            !read_field(ins, "syscr:", pio.rsysc) ||
+            !read_field(ins, "syscw:", pio.wsysc) ||
+            !read_field(ins, "read_bytes:", pio.rstor) ||
+            !read_field(ins, "write_bytes:", pio.wstor) ||
+            !read_field(ins, "cancelled_write_bytes:", pio.wcanc))
+        {
             HPX_THROW_EXCEPTION(hpx::error::no_success,
                 "hpx::performance_counters::io::parse_proc_io",
                 hpx::util::format("failed to parse /proc/{1}/io", pid));
+        }
     }
 
     std::uint64_t get_pio_riss(bool)
