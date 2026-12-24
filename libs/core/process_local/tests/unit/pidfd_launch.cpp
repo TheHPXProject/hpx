@@ -184,7 +184,8 @@ void test_execute_failure()
               << ", successes=" << successes << ".\n";
 }
 
-// With no_pidfd_wait, waitid doesn't know P_PIDFD either (Linux 5.3)
+// With no_pidfd_wait, waitid(P_PIDFD) fails as well: Linux 5.3 doesn't know it
+// (EINVAL), and a seccomp filter may deny it.
 void test_group_probe_failure(int expected_error, bool no_pidfd_wait = false)
 {
 #if defined(SYS_pidfd_send_signal)
@@ -411,6 +412,7 @@ int main()
     test_group_probe_failure(ENOSYS);
     test_group_probe_failure(EINVAL);
     test_group_probe_failure(EINVAL, true);
+    test_group_probe_failure(EPERM, true);
     test_signal_denied(EPERM);
     test_signal_denied(ENOSYS);
 #endif

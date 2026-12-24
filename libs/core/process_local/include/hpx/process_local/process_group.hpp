@@ -59,7 +59,9 @@ namespace hpx::process {
         /// that has exited but hasn't been collected still counts; on
         /// Windows a process of the terminated job counts until it has
         /// ended, its handles closed, as it leaves the job's count of active
-        /// processes before that).
+        /// processes before that). Returns false if the group can't be
+        /// signaled anymore because its child was collected (see above), even
+        /// if other processes of the group still run.
         bool running() const noexcept;
     };
 

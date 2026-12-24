@@ -66,8 +66,8 @@ namespace hpx::process::posix {
         // group). It isn't used if the child was collected already (ESRCH),
         // as it may belong to another process then. This is only a check:
         // another thread may still collect the child between waitid and kill.
-        // Linux 5.3 can't check it at all, waitid doesn't know P_PIDFD there
-        // (EINVAL).
+        // The id is also used if waitid can't check it: Linux 5.3 doesn't know
+        // P_PIDFD (EINVAL), and a seccomp filter may deny the call.
         // Only async-signal-safe calls.
         int send_signal(int fd, pid_t id, int sig, unsigned flags) noexcept
         {
@@ -76,16 +76,15 @@ namespace hpx::process::posix {
 
             if (errno == ESRCH)
                 return -1;
-            int const error = errno;
 
             // P_PIDFD, older C libraries don't define it
             constexpr auto id_type = static_cast<idtype_t>(3);
             siginfo_t info = {};
             if (::waitid(id_type, static_cast<id_t>(fd), &info,
                     WEXITED | WNOHANG | WNOWAIT) != 0 &&
-                errno != EINVAL)
+                errno == ECHILD)
             {
-                errno = errno == ECHILD ? ESRCH : error;
+                errno = ESRCH;
                 return -1;
             }
             return ::kill(id, sig);
