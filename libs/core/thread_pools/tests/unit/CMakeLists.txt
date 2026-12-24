@@ -51,13 +51,21 @@ set_tests_properties(
 )
 
 # hpx.stacks.unbind_on_reset=3 with the schedulers that release dirty stacks
-# when idle; the default run above uses local-priority-fifo
-foreach(scheduler local local-workrequesting-fifo shared-priority)
+# when idle; the default run above uses local-priority-fifo (or the scheduler of
+# HPX_WITH_TESTS_COMMAND_LINE)
+set(stack_release_when_idle_schedulers local shared-priority)
+if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
+  list(APPEND stack_release_when_idle_schedulers local-workrequesting-fifo)
+endif()
+
+# the leading '!' makes the variant's scheduler win over a --hpx:queuing given
+# with HPX_WITH_TESTS_COMMAND_LINE
+foreach(scheduler ${stack_release_when_idle_schedulers})
   add_hpx_unit_test(
     "modules.thread_pools" stack_release_when_idle_${scheduler}
     EXECUTABLE stack_release_when_idle
     PSEUDO_DEPS_NAME stack_release_when_idle
     THREADS_PER_LOCALITY 2
-    ARGS --hpx:queuing=${scheduler}
+    ARGS --hpx:queuing=!${scheduler}
   )
 endforeach()
