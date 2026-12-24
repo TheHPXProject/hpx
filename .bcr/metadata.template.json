@@ -1,0 +1,16 @@
+{
+  "homepage": "https://hpx.dev",
+  "maintainers": [
+    {
+      "name": "Hartmut Kaiser",
+      "email": "hartmut.kaiser@gmail.com",
+      "github": "hkaiser",
+      "github_user_id": 568063
+    }
+  ],
+  "repository": [
+    "github:TheHPXProject/hpx"
+  ],
+  "versions": [],
+  "yanked_versions": {}
+}

@@ -8,9 +8,10 @@ name: Bazel
 
 on:
   pull_request:
+    branches:
+      - 'release**'
   push:
     branches:
-      - master
       - 'release**'
   workflow_dispatch:
 
@@ -72,6 +73,15 @@ jobs:
             //tests/bazel:header_local_runtime_test \
             //tests/bazel:header_full_runtime_test
 
+      - name: Build and test hpx_core local-only (with_distributed_runtime=false)
+        run: |
+          bazel test \
+            --disk_cache=~/.cache/bazel-disk \
+            --repository_cache=~/.cache/bazel-repo \
+            --//:with_distributed_runtime=false \
+            --test_output=errors \
+            //tests/bazel:header_local_runtime_test
+
   module-test:
     name: Bazel C++20 Module Build & Test (Clang)
     runs-on: ubuntu-latest
@@ -102,3 +112,13 @@ jobs:
             --test_output=errors \
             //tests/bazel:module_local_runtime_test \
             //tests/bazel:module_full_runtime_test
+
+      - name: Build and test hpx_core_module local-only (with_distributed_runtime=false)
+        env:
+          CC: clang
+        run: |
+          bazel test \
+            --config=cxx_modules \
+            --//:with_distributed_runtime=false \
+            --test_output=errors \
+            //tests/bazel:module_local_runtime_test

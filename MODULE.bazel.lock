@@ -375,7 +375,7 @@
   "moduleExtensions": {
     "//bazel/third_party:hwloc.bzl%hwloc": {
       "general": {
-        "bzlTransitiveDigest": "/J3yzmxJyYIuFfHBrM/V1utJWGk7tB5VelUZSLrz4I0=",
+        "bzlTransitiveDigest": "PsUJ4jrEOmnhRF+UT7xGLr8RDCsbDyOTVxGT9nhZ0Os=",
         "usagesDigest": "vBoTpK9QoQZ+2/DhpeyGX+EiroTFDSrsGlgPssFMook=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
