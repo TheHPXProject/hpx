@@ -754,13 +754,15 @@ namespace hpx::tracing {
     }
 
     /// \brief Parcel-created signal: a parcel has been initialized for
-    ///        sending (its id assigned), before its destination is resolved
-    ///        and before it is serialized.
+    ///        sending (its id assigned), before it is serialized. Emitted
+    ///        once for each parcel, by the locality that created it.
     ///
     /// \param tag_msb              High 64 bits of the parcel id.
     /// \param tag_lsb              Low 64 bits of the parcel id.
     /// \param action_name          Name of the action the parcel carries.
-    /// \param target_locality_id   Destination locality id (see send_parcel).
+    /// \param target_locality_id   Destination locality id (see send_parcel),
+    ///                             not known if the parcel is routed through
+    ///                             AGAS.
     /// \param parent_thread_id     HPX thread that created the parcel; may
     ///                             be 0 when unavailable.
     HPX_CXX_CORE_EXPORT inline void parcel_created(std::uint64_t tag_msb,
@@ -774,10 +776,10 @@ namespace hpx::tracing {
             target_locality_id, parent_thread_id);
     }
 
-    /// \brief Parcel-action-done signal: the direct action carried by a
-    ///        received parcel has run. Direct actions run inline on the
-    ///        receiving thread, unless its stack is too small. Not emitted
-    ///        for other actions, which run as tasks of their own.
+    /// \brief Parcel-action-done signal: the action carried by a received
+    ///        parcel has run inline, on the thread that handled the parcel.
+    ///        This is how direct actions run if that thread has enough stack
+    ///        space. Not emitted for actions that run as tasks of their own.
     ///
     /// \param tag_msb              High 64 bits of the parcel id.
     /// \param tag_lsb              Low 64 bits of the parcel id.
