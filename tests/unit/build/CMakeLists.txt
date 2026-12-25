@@ -7,7 +7,22 @@
 
 # These tests depend on targets from the HPX build tree. An installed HPX
 # provides imported targets instead, so they cannot run in that configuration.
-if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD OR HPX_WITH_INSTALLED_VERSION)
+if(HPX_WITH_INSTALLED_VERSION)
+  return()
+endif()
+
+# Compile with the same public flags as the modules, without linking hpx_core.
+if(HPX_WITH_COMPILE_ONLY_TESTS AND CMAKE_CXX_COMPILER_ID MATCHES
+                                   "^(GNU|Clang)$"
+)
+  add_hpx_unit_compile_test(
+    build tbb_backend NOLIBS OBJECT
+    SOURCES tbb_backend.cpp
+    DEPENDENCIES hpx_public_flags
+  )
+endif()
+
+if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD)
   return()
 endif()
 
