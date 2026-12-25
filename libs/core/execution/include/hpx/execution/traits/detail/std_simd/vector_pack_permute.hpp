@@ -60,13 +60,26 @@ namespace hpx::parallel::traits {
     // uninitialized packs there. The blend uses vector_pack_generate, which
     // is faster in the networks than std::simd's select. The packs are taken
     // by value, as for std::experimental::simd
+    // (packs of a number of lanes that isn't a power of two are reversed
+    // lane by lane: libstdc++'s permute (GCC 16) gives __builtin_shufflevector
+    // the second register of a pack that spans two, which for three lanes of
+    // 8 bytes holds a single lane and isn't a vector)
     HPX_CXX_CORE_EXPORT template <typename Vector>
         requires(detail::is_std_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
         Vector v) noexcept
     {
-        return std::simd::permute(
-            v, [](int i, int size) { return size - 1 - i; });
+        constexpr std::size_t size = vector_pack_size_v<Vector>;
+        if constexpr ((size & (size - 1)) == 0)
+        {
+            return std::simd::permute(
+                v, [](int i, int n) { return n - 1 - i; });
+        }
+        else
+        {
+            return vector_pack_generate<Vector>(
+                [&v](auto i) { return v[size - 1 - decltype(i)::value]; });
+        }
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
