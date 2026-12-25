@@ -265,21 +265,23 @@ namespace hpx::agas {
             });
     }    // }}}
 
+    // The response to a locality that registers after the startup goes to
+    // its bootstrap endpoint through the bootstrap parcelport: the locality
+    // receives through no other parcelport before it is hosted (its other
+    // parcelports run only once wait_hosted() has returned). The parcel
+    // handler would choose any parcelport that can reach it, e.g. one that
+    // shares memory with it and has accepted it already, and the response
+    // would never be read. A failure to send it is handled by the policy of
+    // the parcel handler (default_write_handler), as for any parcel, not
+    // taken for a fatal error of the startup (see apply()).
     template <typename Action, typename... Args>
-    void big_boot_barrier::apply_late(std::uint32_t /* source_locality_id */
-        ,
+    void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
         std::uint32_t const target_locality_id,
-        parcelset::locality const& /* dest */
-        ,
-        Action act, Args&&... args)
+        parcelset::locality const& dest, Action act, Args&&... args)
     {    // {{{
-        naming::address addr(
-            naming::get_gid_from_locality_id(target_locality_id));
-
-        parcelset::put_parcel(
-            hpx::id_type(naming::get_gid_from_locality_id(target_locality_id),
-                hpx::id_type::management_type::unmanaged),
-            HPX_MOVE(addr), act, HPX_FORWARD(Args, args)...);
+        apply_cb(source_locality_id, target_locality_id, dest,
+            &parcelset::default_write_handler, act,
+            HPX_FORWARD(Args, args)...);
     }    // }}}
 
     //typedef components::detail::heap_factory<
@@ -654,10 +656,10 @@ namespace hpx::agas {
             // startup synchronization: its response carries the endpoints of
             // all localities registered by the time it is sent (see
             // apply_notification). One registering after that is answered
-            // through the parcelhandler like any later one (see below), so
-            // that a failure to send the response is handled by its policy
-            // (e.g. a connection reset with node fault tolerance), not taken
-            // for a fatal error of the startup.
+            // like any later one (apply_late, see below), so that a failure
+            // to send the response is handled by the policy of the parcel
+            // handler (e.g. a connection reset with node fault tolerance),
+            // not taken for a fatal error of the startup.
             bool const startup_synchronization =
                 agas_client.get_status() == hpx::state::starting;
             std::uint32_t const target_locality_id =
