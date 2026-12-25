@@ -188,14 +188,13 @@ function(hpx_setup_target target)
 
       # A component registers its factory, actions and startup and shutdown
       # functions while its library is loaded, so a target often uses none of
-      # its symbols. Linkers that drop unused shared libraries (--as-needed,
-      # the default of some distributions' compilers, e.g. Ubuntu's gcc) would
-      # then leave the component out, and the same program would have
-      # different components on different platforms. In a distributed run
-      # that hangs: e.g. a locality that has the iostreams component waits in
-      # its shutdown for the console's stream objects, which a console
-      # without it never creates. Keep the component libraries on every
-      # platform.
+      # its symbols. Linkers that drop unused shared libraries (--as-needed, the
+      # default of some distributions' compilers, e.g. Ubuntu's gcc) would then
+      # leave the component out, and the same program would have different
+      # components on different platforms. In a distributed run that hangs: e.g.
+      # a locality that has the iostreams component waits in its shutdown for
+      # the console's stream objects, which a console without it never creates.
+      # Keep the component libraries on every platform.
       if(target_COMPONENT_DEPENDENCIES AND ((UNIX AND NOT APPLE) OR MINGW))
         set(target_COMPONENT_DEPENDENCIES
             "-Wl,--push-state,--no-as-needed" ${target_COMPONENT_DEPENDENCIES}
