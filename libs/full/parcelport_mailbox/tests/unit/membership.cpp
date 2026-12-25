@@ -163,6 +163,39 @@ void test_reachable_and_version()
     HPX_TEST_EQ(m.version(), version);
 }
 
+void test_make_gone()
+{
+    mailbox::membership<true> m(4, 0);
+    std::uint64_t const version = m.version();
+
+    // from joining, member and leaving, whoever tells first
+    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
+    HPX_TEST(m.make_gone(1));
+    HPX_TEST(m.state(1) == member_state::gone);
+    HPX_TEST(!m.make_gone(1));
+
+    HPX_TEST(m.change(2, member_state::absent, member_state::joining));
+    HPX_TEST(m.change(2, member_state::joining, member_state::member));
+    HPX_TEST(m.make_gone(2));
+    HPX_TEST(m.state(2) == member_state::gone);
+
+    HPX_TEST(m.change(3, member_state::absent, member_state::joining));
+    HPX_TEST(m.change(3, member_state::joining, member_state::member));
+    HPX_TEST(m.change(3, member_state::member, member_state::leaving));
+    HPX_TEST(m.make_gone(3));
+    HPX_TEST(m.state(3) == member_state::gone);
+
+    // the 1 + 2 + 3 changes and the three times make_gone made a peer gone
+    HPX_TEST_EQ(m.version(), version + 1 + 2 + 3 + 3);
+
+    // a peer that is absent has no run to end, and one reset after it was
+    // gone (absent again) neither; a pe out of range is ignored
+    HPX_TEST(m.change(1, member_state::gone, member_state::absent));
+    HPX_TEST(!m.make_gone(1));
+    HPX_TEST(m.state(1) == member_state::absent);
+    HPX_TEST(!m.make_gone(4));
+}
+
 void test_names()
 {
     HPX_TEST_EQ(std::string(mailbox::name(member_state::absent)), "absent");
@@ -179,6 +212,7 @@ int main()
     test_join_and_leave();
     test_first_news_wins();
     test_reachable_and_version();
+    test_make_gone();
     test_names();
     return hpx::util::report_errors();
 }

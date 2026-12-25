@@ -188,6 +188,34 @@ namespace hpx::parcelset::policies::mailbox {
             return true;
         }
 
+        // Makes a peer gone that is joining, a member or leaving: someone
+        // has learned that its run is over (HPX has disconnected it, its
+        // heartbeat has stopped, a new run of it has greeted this one).
+        // Returns whether this call made it gone: false if it was gone or
+        // absent already, or another source told the same news first. A pe
+        // out of range is ignored, it was never a peer.
+        bool make_gone(std::size_t const pe) noexcept
+        {
+            if (pe >= num_pes_)
+            {
+                return false;
+            }
+            member_state s = states_[pe].load(std::memory_order_acquire);
+            while (s == member_state::joining || s == member_state::member ||
+                s == member_state::leaving)
+            {
+                // on failure s is the state that came in between, and the
+                // loop looks at that one
+                if (states_[pe].compare_exchange_weak(s, member_state::gone,
+                        std::memory_order_acq_rel, std::memory_order_acquire))
+                {
+                    version_.fetch_add(1, std::memory_order_release);
+                    return true;
+                }
+            }
+            return false;
+        }
+
     private:
         std::size_t num_pes_ = 0;
 

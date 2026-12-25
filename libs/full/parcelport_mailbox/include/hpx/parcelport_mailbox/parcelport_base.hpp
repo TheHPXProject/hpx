@@ -322,6 +322,32 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
+        // HPX calls this on every other locality once a locality has been
+        // disconnected (hpx::disconnect, hpx::force_disconnect, or failure
+        // detection): its run is over, it never comes back under its
+        // locality id. For a transport whose peers come and go the peer
+        // becomes gone, unless something else (its heartbeat, a new run of
+        // it) told so first: messages to and from it stop, the parcels
+        // waiting for it fail, and once none is in progress the pair is
+        // reset (see peer_reset.hpp). A transport whose peers are all there
+        // from start to end only drops its connections, as before.
+        void remove_from_connection_cache(
+            parcelset::locality const& loc) override
+        {
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                std::int32_t const rank =
+                    loc.template get<locality_type>().rank();
+                if (rank >= 0 &&
+                    static_cast<std::size_t>(rank) != mailboxes_.my_pe())
+                {
+                    mailboxes_.get_membership().make_gone(
+                        static_cast<std::size_t>(rank));
+                }
+            }
+            base_type::remove_from_connection_cache(loc);
+        }
+
         parcelset::locality agas_locality(
             util::runtime_configuration const&) const override
         {
