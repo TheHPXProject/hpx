@@ -250,6 +250,12 @@ namespace hpx::supervision::server {
                     ++it->second.mirrors_in_flight;
                 }
 
+                // Whether the mirrored state latched a terminal event of the
+                // notification's epoch, see below. Only then may a terminal
+                // notification evict the entry: the state left behind as a
+                // tombstone has to tell that the peer is gone.
+                bool terminal_recorded = false;
+
                 // Record that the mirroring is done, only once its result is
                 // visible to query_state(), see evict_fenced().
                 //
@@ -292,7 +298,8 @@ namespace hpx::supervision::server {
                     }
 
                     if (hpx::supervision::is_terminal(notification.event) &&
-                        notification.epoch == entry.join_epoch)
+                        notification.epoch == entry.join_epoch &&
+                        terminal_recorded)
                     {
                         evict_epoch = entry.join_epoch;
                     }
@@ -413,10 +420,46 @@ namespace hpx::supervision::server {
                     previous_event = hpx::supervision::event::started;
                 }
 
+                // A terminal event may arrive before an earlier event of the
+                // peer that the mirrored state still lacks: the peer's events
+                // published in the background aren't ordered against those it
+                // publishes synchronously, e.g. a running it published
+                // without waiting, followed by completed, which a mirror still
+                // at started would refuse (started -> completed is invalid).
+                // Fill in running first then, so the terminal event can be
+                // recorded: the peer did run before it completed. The running
+                // that arrives later is refused, the state is terminal then.
+                if (hpx::supervision::is_terminal(notification.event) &&
+                    !hpx::supervision::is_valid_transition(
+                        previous_event, notification.event) &&
+                    hpx::supervision::is_valid_transition(
+                        previous_event, hpx::supervision::event::running) &&
+                    hpx::supervision::is_valid_transition(
+                        hpx::supervision::event::running, notification.event))
+                {
+                    publish_mirrored(hpx::supervision::event::running,
+                        notification.epoch, true);
+                    previous_event = hpx::supervision::event::running;
+                }
+
                 // Mirror the peer's event onto peer_locality's local state at
                 // the same epoch it actually occurred in.
                 publish_mirrored(notification.event, notification.epoch,
                     notification.event != previous_event);
+
+                // A terminal notification evicts the entry only if the
+                // mirrored state is terminal in its epoch now (it may have been
+                // already, e.g. fenced): a publication that was refused must
+                // not leave a non-terminal tombstone behind.
+                if (hpx::supervision::is_terminal(notification.event))
+                {
+                    hpx::error_code ec_check(hpx::throwmode::lightweight);
+                    auto const mirrored =
+                        hpx::supervision::query_state(peer_locality, ec_check);
+                    terminal_recorded = !ec_check && !mirrored.ec &&
+                        mirrored.epoch == notification.epoch &&
+                        hpx::supervision::is_terminal(mirrored.last_event);
+                }
 
                 // The mirroring is done, record it, and decide whether it
                 // evicts the entry.

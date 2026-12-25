@@ -35,6 +35,7 @@ if(HPX_WITH_NETWORKING)
     finalize_notifies_observers
     migrate_component_fenced_rejoin
     register_fenced_action
+    registry_mirror_overtaken_terminal
     registry_name_repair
   )
 
@@ -244,6 +245,12 @@ set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
 set(migrate_component_fenced_rejoin_PARAMETERS LOCALITIES 2)
 
 set(register_fenced_action_PARAMETERS LOCALITIES 2)
+
+# long: the peer's heartbeat is stopped, it must not be fenced during the test
+set(registry_mirror_overtaken_terminal_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=60000
+)
 
 set(registry_mirroring_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)

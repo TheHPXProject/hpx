@@ -766,6 +766,18 @@ gets no other event of that epoch. The shadow of a registry that joined its
 own locality is the locality's own state: its observers were told already,
 nothing is passed on then.
 
+The peer's own events don't all reach the registry in the order the peer
+published them either: those it publishes with the asynchronous
+:hpx:func:`publish_event() <hpx::supervision::publish_event>` are delivered
+in the background, those it publishes synchronously are not ordered against
+them. A terminal event that arrives while the shadow still lacks the
+``running`` the peer published before it (the shadow is still ``started``,
+which can't go to ``completed`` directly) is preceded by that ``running`` in
+the shadow, which the callback fills in: the peer evidently ran. The
+``running`` that arrives later is refused, the shadow is terminal by then. A
+terminal event evicts the peer only once the shadow holds a terminal state of
+that epoch, which is the tombstone the eviction leaves behind.
+
 If the mirrored event is terminal (``completed`` or ``failed``), the
 callback additionally schedules - via :hpx:func:`hpx::post() <hpx::post>`, deferred rather than
 inline, since the callback itself does not hold the registry's lock - the
