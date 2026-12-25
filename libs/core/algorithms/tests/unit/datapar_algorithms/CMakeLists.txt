@@ -34,6 +34,7 @@ if(HPX_WITH_DATAPAR)
       policy_datapar_backend_datapar
       filln_datapar
       find_datapar
+      find_if_kernel_datapar
       find_kernel_datapar
       findend_datapar
       findfirstof_datapar
