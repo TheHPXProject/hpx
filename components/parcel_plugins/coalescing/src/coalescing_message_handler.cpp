@@ -18,6 +18,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -33,6 +34,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -232,7 +234,31 @@ namespace hpx::plugins::parcel {
             // start deadline timer to flush buffer
             {
                 l.unlock();
-                [[maybe_unused]] bool started = timer_.start(interval);
+
+                // The parcel is in the buffer and will be sent: no exception
+                // may leave here, the caller would report an error for a
+                // parcel that is delivered (a continuation would set its LCO
+                // with the value and with the error, and the second one
+                // would reach an LCO that is gone). If the timer doesn't
+                // start (it is too late during shutdown to register its
+                // termination), the buffer is sent right away.
+                bool const started = hpx::detail::try_catch_exception_ptr(
+                    [&]() { return timer_.start(interval); },
+                    [&](std::exception_ptr const& e) {
+                        LPT_(warning).format(
+                            "coalescing_message_handler::put_parcel: the "
+                            "flush timer couldn't be started, flushing "
+                            "now: {}",
+                            hpx::get_error_what(e));
+                        return false;
+                    });
+
+                if (!started && !timer_.is_started())
+                {
+                    flush(
+                        parcelset::policies::message_handler::flush_mode_timer,
+                        false);
+                }
             }
             break;
 
