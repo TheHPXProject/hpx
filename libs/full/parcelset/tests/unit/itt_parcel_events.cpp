@@ -13,6 +13,8 @@
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
+#include <hpx/include/components.hpp>
+#include <hpx/include/runtime.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/plugin.hpp>
@@ -147,6 +149,33 @@ std::size_t bulk(std::vector<char> const& data)
 }
 HPX_PLAIN_ACTION(bulk)
 
+// An object that can move to another locality. Calls through its id are routed
+// through AGAS until the caller knows the new address.
+struct movable
+  : hpx::components::migration_support<hpx::components::component_base<movable>>
+{
+    [[nodiscard]] hpx::id_type where() const
+    {
+        return hpx::find_here();
+    }
+
+    HPX_DEFINE_COMPONENT_ACTION(movable, where, where_action)
+
+    template <typename Archive>
+    void serialize(Archive&, unsigned)
+    {
+    }
+};
+
+using movable_type = hpx::components::component<movable>;
+HPX_REGISTER_COMPONENT(movable_type, movable)
+
+using where_action = movable::where_action;
+HPX_REGISTER_ACTION_DECLARATION(where_action)
+HPX_REGISTER_ACTION(where_action)
+
+constexpr std::uint32_t any_peer = static_cast<std::uint32_t>(-1);
+
 // Parcel ids, as msb/lsb pairs, of this locality's markers named 'name' whose
 // peer locality (target of a send or creation, source otherwise) is 'peer'.
 std::vector<std::uint64_t> parcel_ids(
@@ -163,8 +192,10 @@ std::vector<std::uint64_t> parcel_ids(
         auto const it = m.metadata.find(key);
         auto const msb = m.metadata.find("parcel_id_msb");
         auto const lsb = m.metadata.find("parcel_id_lsb");
-        if (m.name == name && it != m.metadata.end() && it->second == peer &&
-            msb != m.metadata.end() && lsb != m.metadata.end())
+        bool const matches =
+            peer == any_peer || (it != m.metadata.end() && it->second == peer);
+        if (m.name == name && matches && msb != m.metadata.end() &&
+            lsb != m.metadata.end())
         {
             ids.push_back(msb->second);
             ids.push_back(lsb->second);
@@ -173,6 +204,42 @@ std::vector<std::uint64_t> parcel_ids(
     return ids;
 }
 HPX_PLAIN_ACTION(parcel_ids)
+
+std::int64_t num_routed()
+{
+    return hpx::get_runtime_distributed()
+        .get_parcel_handler()
+        .get_parcel_routed_count(false);
+}
+
+// Returns whether every parcel was reported only once as created, and with its
+// target unless it was routed through AGAS (the locality that creates such a
+// parcel doesn't know where it goes).
+bool check_created()
+{
+    // A parcel is counted as routed shortly after its creation was reported,
+    // so wait for the stragglers.
+    for (auto const end = deadline();;)
+    {
+        std::int64_t no_target = 0;
+        for (auto const& m : parcel_markers())
+        {
+            if (m.name == "parcel_created" && m.destroyed &&
+                m.metadata.count("target_locality") == 0)
+                ++no_target;
+        }
+        if (no_target <= num_routed())
+            break;
+        if (std::chrono::steady_clock::now() > end)
+            return false;
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    std::vector<std::uint64_t> const ids =
+        parcel_ids("parcel_created", any_peer);
+    return to_set(ids).size() * 2 == ids.size();
+}
+HPX_PLAIN_ACTION(check_created)
 
 // Returns what is wrong with this locality's markers, or an empty string.
 // Markers whose id is not destroyed yet may still be in flight, so wait for
@@ -290,19 +357,33 @@ int hpx_main()
     for (auto const& id : received_set)
         HPX_TEST_EQ(created.count(id), std::size_t(1));
 
-    // This holds for everything a locality sends, also for the parcels of the
-    // startup, which do not go through the parcelhandler.
-    id_set const sent_here = to_set(parcel_ids("parcel_send", peer_id));
-    id_set const created_here = to_set(parcel_ids("parcel_created", peer_id));
-    for (auto const& id : sent_here)
-        HPX_TEST_EQ(created_here.count(id), std::size_t(1));
+    // Parcels to objects that have moved away are routed: this locality
+    // creates them, and then forwards them to the peer.
+    std::int64_t const routed_before = num_routed();
+    for (std::size_t i = 0; i != 10; ++i)
+    {
+        hpx::id_type const id = hpx::new_<movable>(hpx::find_here()).get();
+        hpx::components::migrate<movable>(id, peer).get();
+        HPX_TEST_EQ(where_action()(id), peer);
+    }
+    HPX_TEST_LT(routed_before, num_routed());
 
-    std::vector<std::uint64_t> const sent_peer =
-        parcel_ids_action()(peer, "parcel_send", here_id);
-    id_set const created_peer =
-        to_set(parcel_ids_action()(peer, "parcel_created", here_id));
-    for (auto const& id : to_set(sent_peer))
-        HPX_TEST_EQ(created_peer.count(id), std::size_t(1));
+    HPX_TEST(check_created());
+    HPX_TEST(check_created_action()(peer));
+
+    // Everything that is sent was created before, by exactly one locality. This
+    // includes the parcels of the startup, which do not go through the
+    // parcelhandler.
+    id_set sent = to_set(parcel_ids("parcel_send", peer_id));
+    sent.merge(to_set(parcel_ids_action()(peer, "parcel_send", here_id)));
+
+    id_set all_created = to_set(parcel_ids("parcel_created", any_peer));
+    id_set created_peer =
+        to_set(parcel_ids_action()(peer, "parcel_created", any_peer));
+    all_created.merge(created_peer);
+    HPX_TEST(created_peer.empty());    // what is left was created twice
+    for (auto const& id : sent)
+        HPX_TEST_EQ(all_created.count(id), std::size_t(1));
 
     std::string const local_errors = check_markers();
     HPX_TEST_MSG(local_errors.empty(), local_errors.c_str());
