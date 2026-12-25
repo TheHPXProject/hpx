@@ -133,13 +133,21 @@ void test_leave_with_stuck_mirror_observer(hpx::id_type const& peer)
     // doesn't join it.
     init_here_action()(peer);
 
-    // This locality supervises the peer: its discovery pass joins it, the
-    // explicit join makes sure (it returns the existing entry otherwise).
+    // This locality supervises the peer: its discovery pass joins it. No
+    // further join() here: it would add a reference to that join, and
+    // finalize() would release only its own one then, instead of the last
+    // one, whose release removes the peer after waiting for the mirrorings
+    // in flight (what this test is about).
     hpx::supervision::registry const local_registry =
         hpx::supervision::init(hpx::launch::sync, discovery_timeout);
-    hpx::supervision::joined_peer const joined =
-        local_registry.join(hpx::launch::sync, peer);
-    HPX_TEST_EQ(joined.target, peer);
+    auto const lists_peer = [&] {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const peers = local_registry.snapshot_peers(hpx::launch::sync, ec);
+        return !ec && std::ranges::any_of(peers, [&](auto const& p) {
+            return p.peer_locality == peer;
+        });
+    };
+    HPX_TEST(wait_until(lists_peer));
 
     // The peer's state has been mirrored here (its heartbeat runs).
     HPX_TEST(wait_until([&] {
@@ -194,16 +202,19 @@ void test_leave_with_stuck_mirror_observer(hpx::id_type const& peer)
         static_cast<std::int64_t>(finalize_limit.count()));
     HPX_TEST(!hub_released.load(std::memory_order_relaxed));
 
-    // The peer was removed from the registry of this locality.
-    {
-        auto const peers = hpx::supervision::testing::local_snapshot_peers();
-        HPX_TEST(std::ranges::none_of(
-            peers, [&](auto const& p) { return p.peer_locality == peer; }));
-    }
+    // The peer was removed from the registry of this locality. (The registry
+    // retained here is asked: testing::local_snapshot_peers() returns
+    // nothing once this locality left, whether the peer was removed or not.)
+    HPX_TEST(!lists_peer());
 
     hub_released.store(true, std::memory_order_relaxed);
     releaser.get();
-    hpx::supervision::unregister_observer(hub_handle);
+
+    // The removal of the peer dropped the state mirrored for it (it wasn't
+    // terminal), and the hub's registration with it: the handle may not be
+    // known anymore.
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::supervision::unregister_observer(hub_handle, ec);
 
     finalize_here_action()(peer);
 }
