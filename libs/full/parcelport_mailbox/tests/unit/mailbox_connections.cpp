@@ -308,6 +308,21 @@ public:
     };
 };
 
+// A transport that writes pages from their pieces, but whose memory starts 4
+// bytes after an aligned address, so that its landing pages aren't aligned.
+// The mailbox array refuses it before anything is written to that memory, so
+// the 4 bytes it reaches past the end are never touched.
+class misaligned_transport : public direct_tx_transport
+{
+public:
+    using direct_tx_transport::direct_tx_transport;
+
+    unsigned char* allocate(mailbox::mailbox_layout const& layout)
+    {
+        return direct_tx_transport::allocate(layout) + 4;
+    }
+};
+
 class test_locality
 {
 public:
@@ -754,6 +769,45 @@ void test_mtu_words()
         caught = e.get_error() == hpx::error::bad_parameter;
     }
     HPX_TEST_EQ(caught, mailbox_type::direct_tx);
+
+    // An mtu that isn't even a multiple of 4 gets the same exception, and not
+    // the assertion the other transports have for it. It is checked only with
+    // a transport that writes pages from their pieces: the others assert.
+    if constexpr (mailbox_type::direct_tx)
+    {
+        constexpr std::size_t odd_byte_mtu = mtu + 1;
+
+        network odd_net(2, 1, odd_byte_mtu, Policy::shared_tx);
+        bool odd_caught = false;
+        try
+        {
+            mailbox_type mailboxes(2, 0, odd_byte_mtu, 1, true, 0, odd_net, 0);
+        }
+        catch (hpx::exception const& e)
+        {
+            odd_caught = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(odd_caught);
+    }
+}
+
+// The landing pages of a transport that writes pages from their pieces have to
+// be aligned, wherever its memory is: a misaligned one is refused at once.
+void test_misaligned_pages()
+{
+    // no staging pages in the mailbox, as for every direct_tx transport
+    network net(2, 1, mtu, false);
+    bool caught = false;
+    try
+    {
+        mailbox::mailbox_array<misaligned_transport> mailboxes(
+            2, 0, mtu, 1, true, 0, net, 0);
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::internal_server_error;
+    }
+    HPX_TEST(caught);
 }
 
 // The calling thread sends what fits into the mailbox, if nothing else is being
@@ -900,6 +954,7 @@ int main()
     test_all<test_policy<true, private_tx_transport>>();
     test_all<test_policy<false, direct_tx_transport>>();
     test_all<test_policy<true, direct_tx_transport>>();
+    test_misaligned_pages();
     return hpx::util::report_errors();
 }
 #else

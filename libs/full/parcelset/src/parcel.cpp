@@ -429,6 +429,13 @@ namespace hpx::parcelset::detail {
         }
         return p->get_message_handler(loc);
     }
+
+    // the action's arguments decide (an embedded parcel is one of them); a
+    // parcel after reset() keeps its data but has no action
+    bool parcel::needs_preprocessing() const
+    {
+        return action_ && action_->needs_preprocessing();
+    }
 #endif
 
     bool parcel::does_termination_detection() const

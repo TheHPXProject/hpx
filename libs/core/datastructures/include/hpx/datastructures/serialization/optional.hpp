@@ -12,6 +12,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -48,3 +49,12 @@ namespace hpx::serialization {
     HPX_SERIALIZATION_SPLIT_FREE_TEMPLATE(
         (template <typename T>), (hpx::optional<T>) )
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename T>
+    struct needs_preprocessing<hpx::optional<T>>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits

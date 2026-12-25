@@ -197,11 +197,13 @@ void test_put_page_words(std::vector<mailbox::page_piece> const& pieces,
 // cut into pieces of any size, each at any alignment.
 void test_pieces()
 {
-    // the same numbers on every run
+    // the same numbers on every run. They are sizes and offsets, so they are
+    // std::size_t: std::min takes them with the other sizes also where
+    // std::uint64_t is another type (unsigned long long on macOS)
     std::uint64_t state = 0x853c49e6748fea9bull;
-    auto const next = [&](std::uint64_t n) {
+    auto const next = [&](std::size_t n) -> std::size_t {
         state = state * 6364136223846793005ull + 1442695040888963407ull;
-        return (state >> 33) % n;
+        return static_cast<std::size_t>((state >> 33) % n);
     };
 
     // the buffer of a destination, see for_each_word

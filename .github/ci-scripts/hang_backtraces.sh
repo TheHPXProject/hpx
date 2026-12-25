@@ -100,9 +100,11 @@ while true; do
     # age in fractions of a second, not rounded either way)
     start=$(awk '{ print $22 }' "$proc/stat" 2>/dev/null) || continue
     # (compared unrounded; the age shown is cut to tenths, never rounded up)
+    # (the comparison in parentheses: in a printf argument list, mawk takes a
+    # bare > for an output redirection)
     read -r age reached < <(awk -v start="$start" -v hz="$clk_tck" \
       -v limit="$process_limit" \
-      '{ a = $1 - start / hz; printf "%.1f %d\n", int(a * 10) / 10, a >= limit }' \
+      '{ a = $1 - start / hz; printf "%.1f %d\n", int(a * 10) / 10, (a >= limit) }' \
       /proc/uptime)
     [ "$reached" = 1 ] || continue
 

@@ -835,6 +835,15 @@ namespace hpx::naming {
     }
 }    // namespace hpx::naming
 
+namespace hpx::traits {
+
+    // the two words of the id, without the credit splitting of id_type
+    template <>
+    struct needs_preprocessing<hpx::naming::gid_type> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
 ///////////////////////////////////////////////////////////////////////////////
 namespace std {
 

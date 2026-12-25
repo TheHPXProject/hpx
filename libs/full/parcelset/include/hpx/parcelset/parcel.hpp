@@ -120,6 +120,7 @@ namespace hpx::parcelset::detail {
         serialization::binary_filter* get_serialization_filter() const override;
         policies::message_handler* get_message_handler(
             locality const& loc) const override;
+        bool needs_preprocessing() const override;
 #endif
 
         bool does_termination_detection() const override;
