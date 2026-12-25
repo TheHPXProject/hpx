@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+#
+# Copyright (c) 2026 Pratyush Kumar
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+"""Tests for hpx_stat_viewer.py, on output as HPX prints it."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+VIEWER = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "hpx_stat_viewer.py")
+
+TOTAL = "/threads{locality#0/total/total}/count/cumulative"
+UPTIME = "/runtime{locality#0/total}/uptime"
+
+
+def run_viewer(text, *args):
+    """Replays text, returns the last dashboard drawn and stderr."""
+    with tempfile.TemporaryDirectory() as directory:
+        log = os.path.join(directory, "counters.csv")
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(text)
+        result = subprocess.run(
+            [sys.executable, VIEWER, "--replay", log, "--speed", "0", *args],
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True, encoding="utf-8", check=True, timeout=30)
+    return result.stdout.split("\033[2J\033[H")[-1], result.stderr
+
+
+class TestStatViewer(unittest.TestCase):
+    def assert_shows(self, screen, name, value):
+        for line in screen.splitlines():
+            if line.startswith(name[-42:]) or line.startswith("..." + name[-42:]):
+                self.assertIn(f"{value:.3f}", line)
+                return
+        self.fail(f"{name} is not shown in:\n{screen}")
+
+    def test_text(self):
+        screen, _ = run_viewer(
+            f"{TOTAL},1,0.009581,[s],39\n"
+            f"{UPTIME},1,0.009612,[s],0.009612,[s]\n"
+            "sum check 1.5\n"
+            f"{TOTAL},2,0.209581,[s],52\n"
+            f"{UPTIME},2,0.209612,[s],0.209612,[s]\n")
+        self.assert_shows(screen, TOTAL, 52)
+        self.assert_shows(screen, UPTIME, 0.209612)
+
+    def test_csv(self):
+        screen, _ = run_viewer(
+            f"{TOTAL},{UPTIME}\n42,0.0118077\nsum check 1.5\n70,0.213116\n")
+        self.assert_shows(screen, TOTAL, 70)
+        self.assert_shows(screen, UPTIME, 0.213116)
+
+    def test_csv_short(self):
+        screen, _ = run_viewer("sum check 1.5\ntasks,up\n14,0.5\n36,0.856626\n")
+        self.assert_shows(screen, "tasks", 36)
+        self.assert_shows(screen, "up", 0.856626)
+
+    def test_csv_after_other_numbers(self):
+        screen, _ = run_viewer("starting\n17\ntasks,up\n14,0.5\n")
+        self.assert_shows(screen, "tasks", 14)
+        self.assert_shows(screen, "up", 0.5)
+
+    def test_quoted_name(self):
+        name = "/arithmetics/add@/a{locality#0/total}/x,/b{locality#0/total}/x"
+        screen, _ = run_viewer(f'"{name}",1,0.1,[s],7\n')
+        self.assert_shows(screen, name, 7)
+
+    def test_values_that_are_no_number(self):
+        screen, _ = run_viewer("bad,histogram,tasks\ninvalid,1:2:3,5\n")
+        self.assert_shows(screen, "tasks", 5)
+        self.assertNotIn("bad", screen)
+        self.assertNotIn("histogram", screen)
+
+    def test_header_does_not_match(self):
+        screen, stderr = run_viewer("tasks,up\n23,5,5,6,0.008\n32,5,5,8,0.2\n")
+        self.assertNotIn("tasks", screen)
+        self.assertEqual(stderr.count("2 names"), 1)
+        self.assertIn("5 values", stderr)
+
+    def test_no_counters(self):
+        screen, _ = run_viewer("sum check 1.5\n")
+        self.assertIn("No counter values found", screen)
+
+    def test_filter(self):
+        screen, _ = run_viewer("tasks,up\n14,0.5\n", "--filter", "tasks")
+        self.assert_shows(screen, "tasks", 14)
+        self.assertNotIn("up  ", screen)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,6 +8,8 @@
 
 import sys
 import collections
+import csv
+import math
 import time
 import argparse
 import re
@@ -121,6 +123,68 @@ def render_dashboard(history_dict, ema_dict, sequence_num):
 
     print("\n\033[90m(Press Ctrl+C to exit)\033[0m")
 
+def is_value(field):
+    """ A field of a csv row: a number, "invalid", or an array as 1:2:3 """
+    try:
+        for part in field.split(':'):
+            float(part)
+    except ValueError:
+        return field == "invalid"
+    return True
+
+def read_counters(stream):
+    """
+    Yields (sequence number, counter name, value) from the output of an HPX
+    application run with --hpx:print-counter. Reads all of its formats:
+
+      (default)       <name>,<count>,<time>,[s],<value>[,[<unit>]] per counter
+      csv, csv-short  a header with the names, then a row of values each time
+
+    Other lines are the application's own output and are skipped, as are
+    values that aren't a (finite) number.
+    """
+    header = []     # the names of the csv columns
+    last_text = []  # the last line that isn't a row, the header may be next
+    row_num = 0
+    warned = False
+
+    for line in stream:
+        # names with a comma are quoted
+        fields = next(csv.reader([line.strip()]), [])
+        if not fields:
+            continue
+
+        if len(fields) >= 5 and fields[0].startswith('/') and fields[3] == '[s]':
+            counters = [(fields[0], fields[4])]
+            try:
+                seq_num = int(fields[1])
+            except ValueError:
+                continue
+        elif all(is_value(field) for field in fields):
+            if len(fields) != len(header):
+                if len(fields) != len(last_text):
+                    if len(fields) > 1 and not warned:
+                        print(f"hpx_stat_viewer: skipping rows of {len(fields)} "
+                              f"values, the header has {len(header or last_text)} "
+                              "names", file=sys.stderr)
+                        warned = True
+                    continue
+                header = last_text
+            row_num += 1
+            seq_num = row_num
+            counters = zip(header, fields)
+        else:
+            last_text = fields
+            continue
+
+        for name, text in counters:
+            try:
+                value = float(text)
+            except ValueError:
+                continue
+            if math.isfinite(value):
+                yield seq_num, name, value
+
 def main():
     parser = argparse.ArgumentParser(description="HPX Advanced Dashboard CLI")
     parser.add_argument('--filter', type=str, default=".*", help="Regex to filter counter names (e.g. 'idle-rate|utilization')")
@@ -146,42 +210,30 @@ def main():
     time.sleep(1)
 
     try:
-        for line in stream:
-            line = line.strip()
-            if not line or not line.startswith('/'):
+        for seq_num, counter_name, value in read_counters(stream):
+            if not filter_regex.search(counter_name):
                 continue
 
-            parts = line.split(',')
-            if len(parts) >= 4:
-                counter_name = parts[0]
-                if not filter_regex.search(counter_name):
-                    continue
+            if seq_num > current_sequence and current_sequence != -1:
+                render_dashboard(history_dict, ema_dict, current_sequence)
+                if args.replay:
+                    time.sleep(args.speed)
 
-                try:
-                    seq_num = int(parts[1])
-                    value = float(parts[3])
+            current_sequence = seq_num
+            history_dict[counter_name].append(value)
 
-                    if seq_num > current_sequence and current_sequence != -1:
-                        render_dashboard(history_dict, ema_dict, current_sequence)
-                        if args.replay:
-                            time.sleep(args.speed)
-
-                    current_sequence = seq_num
-                    history_dict[counter_name].append(value)
-
-                    # Update the Exponential Moving Average (EMA)
-                    if counter_name not in ema_dict:
-                        ema_dict[counter_name] = value
-                    else:
-                        ema_dict[counter_name] = (value * ALPHA) + (ema_dict[counter_name] * (1 - ALPHA))
-
-                except ValueError:
-                    continue
+            # Update the Exponential Moving Average (EMA)
+            if counter_name not in ema_dict:
+                ema_dict[counter_name] = value
+            else:
+                ema_dict[counter_name] = (value * ALPHA) + (ema_dict[counter_name] * (1 - ALPHA))
 
         # Final render when stream closes
         if current_sequence != -1:
             render_dashboard(history_dict, ema_dict, current_sequence)
             print("\n\033[92m[DONE] Replay or Live Stream completed.\033[0m")
+        else:
+            print("No counter values found that match the filter.")
 
     except KeyboardInterrupt:
         print("\n\033[93m[EXIT] Closed by user.\033[0m")
