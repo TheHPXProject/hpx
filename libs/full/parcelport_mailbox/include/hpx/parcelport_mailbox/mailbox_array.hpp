@@ -131,7 +131,9 @@ namespace hpx::parcelset::policies::mailbox {
     // A transport whose PEs may join a running application, leave it or die
     // says so with 'static constexpr bool dynamic_membership = true;'. The
     // mailbox then keeps the state of each peer (see membership.hpp), and
-    // only members are reached through it. A transport without it has all
+    // only members are reached through it. Its allocate() gets the
+    // membership as well, allocate(layout, membership), and changes the
+    // states as it learns about its peers. A transport without it has all
     // PEs from start to end, and nothing is kept or checked.
     namespace detail {
 
@@ -267,8 +269,18 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             // zeroed memory is the correct start state (nothing was produced
-            // or consumed)
-            base_ = transport_.allocate(layout_);
+            // or consumed). A transport whose peers come and go learns about
+            // them while it allocates (e.g. by greeting the peers that are
+            // running), and later: it gets the membership to keep. It is
+            // destroyed before the membership, see the order of the members.
+            if constexpr (dynamic_membership)
+            {
+                base_ = transport_.allocate(layout_, membership_);
+            }
+            else
+            {
+                base_ = transport_.allocate(layout_);
+            }
             if (layout_.shared_tx)
             {
                 tx_beg_ = base_ + layout_.tx_offset();

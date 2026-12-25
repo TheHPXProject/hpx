@@ -47,8 +47,9 @@ what differs between the communication libraries, it has
 * ``dynamic_membership`` (optional, ``false`` if missing): ``true`` if
   localities may join a running application, leave it or die. The mailbox then
   keeps the state of each other locality (``membership.hpp``: absent, joining,
-  member, leaving, gone), which the transport changes as it learns about them,
-  and a locality is reached through the parcelport only while it is a member.
+  member, leaving, gone), which the transport changes as it learns about them
+  (its ``allocate`` gets it: ``allocate(layout, membership)``), and a locality
+  is reached through the parcelport only while it is a member.
   Without it every locality is a member from start to end, and nothing is kept
   or checked,
 * ``batch``: sends up to ``max_pages`` pages (``put_page``), then the new value
