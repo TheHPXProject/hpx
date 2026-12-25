@@ -123,8 +123,9 @@ namespace hpx::supervision::server {
         /// \brief Records an event like publish_event(), but returns as
         ///        soon as it is recorded, without waiting for the observers.
         ///
-        /// The state of \p target is written and the await_terminal()
-        /// waiters are resolved before this returns. The observers are
+        /// The state of \p target is written before this returns, and the
+        /// completion of the await_terminal() waiters the event resolves is
+        /// scheduled (they may not have woken up yet). The observers are
         /// notified in the background: those on one locality one after the
         /// other, different localities independently of each other. On each
         /// locality, the event is delivered after the events of \p target
