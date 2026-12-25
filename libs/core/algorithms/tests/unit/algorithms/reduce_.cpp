@@ -9,6 +9,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <random>
 #include <string>
@@ -288,6 +289,12 @@ void test_reduce_final_fold_calls()
             std::string(), reduce_append{});
         HPX_TEST_EQ(x.size(), std::size_t(1000));
         HPX_TEST_EQ(x[617], 'z');
+
+        std::vector<int> bits(1000, 0);
+        bits[617] = 1;
+        bool const y = hpx::reduce(hpx::execution::par, bits.begin(),
+            bits.end(), false, std::logical_or<>{});
+        HPX_TEST(y);
     }
 }
 
