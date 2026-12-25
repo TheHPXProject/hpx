@@ -375,7 +375,6 @@ namespace hpx {
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
-#include <numeric>
 #include <ratio>
 #include <type_traits>
 #include <utility>
@@ -478,27 +477,45 @@ namespace hpx::parallel {
                                             r = HPX_FORWARD(Reduce, r)](
                                             auto&& results) mutable -> T {
                             // The results are this call's own: the fold
-                            // moves the accumulated value (std::accumulate
-                            // hands it over as an rvalue since C++20) and
-                            // each result into the reduction, unless the
-                            // reduction can't take them as rvalues (a
-                            // non-const lvalue reference parameter).
-                            return std::accumulate(hpx::util::begin(results),
-                                hpx::util::end(results), HPX_MOVE(init),
-                                [&r](auto&& acc, auto& result) -> T {
+                            // moves the accumulated value and each result
+                            // into the reduction, unless the reduction can't
+                            // take them as rvalues (a non-const lvalue
+                            // reference parameter); then it passes them as
+                            // the chunks do. std::for_each, as the results
+                            // are modified.
+                            T acc = HPX_MOVE(init);
+                            std::for_each(hpx::util::begin(results),
+                                hpx::util::end(results),
+                                [&acc, &r](auto& result) {
+                                    using result_type = std::remove_reference_t<
+                                        decltype(result)>;
                                     if constexpr (std::is_invocable_v<Reduce&,
-                                                      T&&,
-                                                      decltype(HPX_MOVE(
-                                                          result))>)
+                                                      T&&, result_type&&>)
                                     {
-                                        return HPX_INVOKE(
-                                            r, HPX_MOVE(acc), HPX_MOVE(result));
+                                        // an rvalue reference may refer to
+                                        // acc: materialize it before the
+                                        // assignment
+                                        if constexpr (
+                                            std::is_rvalue_reference_v<
+                                                std::invoke_result_t<Reduce&,
+                                                    T&&, result_type&&>>)
+                                        {
+                                            acc = T(HPX_INVOKE(r, HPX_MOVE(acc),
+                                                HPX_MOVE(result)));
+                                        }
+                                        else
+                                        {
+                                            acc = HPX_INVOKE(r, HPX_MOVE(acc),
+                                                HPX_MOVE(result));
+                                        }
                                     }
                                     else
                                     {
-                                        return HPX_INVOKE(r, acc, result);
+                                        acc = HPX_INVOKE(
+                                            r, acc, std::as_const(result));
                                     }
                                 });
+                            return acc;
                         }));
                 }
                 else

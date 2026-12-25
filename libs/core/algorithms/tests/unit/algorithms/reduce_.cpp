@@ -205,8 +205,10 @@ void test_reduce_non_const_op()
 }
 
 // The fold of the chunk results calls the reduction the way the chunks do:
-// through a member function pointer, and with lvalues for a reduction that
-// takes its first argument by non-const lvalue reference.
+// through a member function pointer, with the accumulated value as an lvalue
+// and the result as a const lvalue for a reduction that takes its first
+// argument by non-const lvalue reference, and with a reduction that returns
+// a reference to one of its arguments.
 struct reduce_member_sum
 {
     int value = 0;
@@ -215,6 +217,16 @@ struct reduce_member_sum
     {
         return reduce_member_sum{value + rhs.value};
     }
+};
+
+// takes the result it adds as const, as the chunks pass it
+struct reduce_const_rhs
+{
+    int operator()(int& lhs, int const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    int operator()(int&, int&) const = delete;
 };
 
 void test_reduce_final_fold_calls()
@@ -230,6 +242,18 @@ void test_reduce_final_fold_calls()
         auto const s = hpx::reduce(hpx::execution::par, c.begin(), c.end(), 0,
             [](int& lhs, int const& rhs) { return lhs + rhs; });
         HPX_TEST_EQ(s, 1000);
+
+        auto const t = hpx::reduce(
+            hpx::execution::par, c.begin(), c.end(), 0, reduce_const_rhs{});
+        HPX_TEST_EQ(t, 1000);
+
+        std::vector<std::string> w(1000, "a");
+        w[617] = "z";
+        auto const u =
+            hpx::reduce(hpx::execution::par, w.begin(), w.end(), std::string(),
+                [](std::string const& lhs, std::string const& rhs)
+                    -> std::string const& { return lhs < rhs ? rhs : lhs; });
+        HPX_TEST_EQ(u, std::string("z"));
     }
 }
 
