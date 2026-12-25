@@ -43,7 +43,9 @@ namespace {
 
         std::atomic<std::int64_t> reported{0};
         std::atomic<bool> stop{false};
+        std::atomic<int> readers{0};
         auto const read = [&] {
+            ++readers;
             while (!stop.load(std::memory_order_relaxed))
             {
                 for (std::size_t w = 0; w != (per_worker ? workers : 1); ++w)
@@ -59,6 +61,8 @@ namespace {
         pool.get_executed_threads(all, true);
         std::thread reader1(read);
         std::thread reader2(read);
+        while (readers != 2)
+            std::this_thread::yield();
 
         for (std::size_t b = 0; b != bursts; ++b)
         {
