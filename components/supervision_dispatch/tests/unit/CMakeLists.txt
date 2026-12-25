@@ -29,6 +29,7 @@ if(HPX_WITH_NETWORKING)
     tests
     discovery_init_liveness
     discovery_policy
+    failure_detection_hidden_heartbeat
     failure_detection_suspicion
     finalize_notifies_observers
     migrate_component_fenced_rejoin
@@ -220,6 +221,12 @@ set(finalize_notifies_observers_PARAMETERS
 # a peer is suspected after two heartbeat intervals (2 s with this timeout), and
 # fenced after about two timeouts (8 s), see failure_detection_suspicion.cpp
 set(failure_detection_suspicion_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4000
+)
+
+# see failure_detection_hidden_heartbeat.cpp for the times this timeout gives
+set(failure_detection_hidden_heartbeat_PARAMETERS
     LOCALITIES 2 THREADS_PER_LOCALITY 4
     --hpx:ini=hpx.supervision.failure_detection_timeout=4000
 )

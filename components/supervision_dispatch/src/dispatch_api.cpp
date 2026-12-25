@@ -143,6 +143,22 @@ namespace {
         // Testing infrastructure: track ongoing await_terminal calls.
         std::atomic<bool> sweep_in_flight_{false};
 
+        // The suspicions failure detection published on this locality (see
+        // suspect_silent_peers()), counted per peer locality id. A suspicion
+        // advances the sequence number of the state mirrored for the peer just
+        // like a sign of life of the peer does, so the probes subtract these
+        // from the advance to tell whether the peer itself made progress (see
+        // probe_peer_silence()). Only ever incremented: the probes use
+        // differences, which stay valid when a peer leaves and joins again.
+        //
+        // suspicions_mtx_ guards the map. It is held while a suspicion is
+        // published and counted, and while a probe reads the mirrored state
+        // and the count (see observe_peer()), so that a probe never sees a
+        // suspicion in the one without the other. An hpx::mutex: publishing
+        // may suspend the calling thread.
+        hpx::mutex suspicions_mtx_;
+        std::unordered_map<std::uint32_t, std::uint64_t> suspicions_;
+
         // Whether this locality joins the peers announcing themselves (see
         // init_params::auto_join and announce_to_peers()). Set by an init()
         // asked to when it starts, cleared if that init() fails, and by
@@ -711,6 +727,23 @@ namespace {
         }
     }
 
+    // See hpx::supervision::testing::set_silence_probe_hook_for_testing().
+    hpx::spinlock silence_probe_hook_mtx;
+    hpx::function<void(hpx::id_type const&)> silence_probe_hook;
+
+    void run_silence_probe_hook(hpx::id_type const& peer_locality)
+    {
+        hpx::function<void(hpx::id_type const&)> hook;
+        {
+            std::scoped_lock<hpx::spinlock> l(silence_probe_hook_mtx);
+            hook = silence_probe_hook;
+        }
+        if (hook)
+        {
+            hook(peer_locality);
+        }
+    }
+
     bool needs_stopping(std::atomic<bool> const& flag,
         std::memory_order const mo = std::memory_order_relaxed) noexcept
     {
@@ -878,59 +911,107 @@ namespace {
 
     struct silence_probe
     {
-        std::uint64_t seq;    // valid when status == still_silent
+        std::uint64_t seq;           // valid when status == still_silent
+        std::uint64_t suspicions;    // valid when status == still_silent
         silence_status status;
     };
+
+    // The state this locality mirrors for a peer, together with the number of
+    // suspicions this locality has published for it so far (see
+    // dispatch_state::suspicions_), read together: no suspicion is published
+    // in between.
+    struct observed_peer
+    {
+        hpx::supervision::lifecycle_state state;
+        std::uint64_t suspicions = 0;
+    };
+
+    observed_peer observe_peer(
+        hpx::id_type const& peer_locality, hpx::error_code& ec)
+    {
+        dispatch_state& ds = get_dispatch_state();
+
+        std::scoped_lock<hpx::mutex> l(ds.suspicions_mtx_);
+        observed_peer result{
+            .state = hpx::supervision::query_state(peer_locality, ec),
+            .suspicions = 0};
+        if (auto const it = ds.suspicions_.find(
+                hpx::naming::get_locality_id_from_id(peer_locality));
+            it != ds.suspicions_.end())
+        {
+            result.suspicions = it->second;
+        }
+        return result;
+    }
 
     // await_terminal only unblocks on a terminal event, so a timeout alone
     // does not distinguish "dead" from "alive but only publishing
     // non-terminal events" (e.g. the periodic event::running heartbeat).
     // Re-query and compare event_sequence_number before concluding genuine
-    // silence. Callers reuse the returned seq instead of re-querying.
-    silence_probe probe_peer_silence(
-        std::uint64_t const last_seq, hpx::id_type const& locality)
+    // silence. Callers reuse the returned seq (and suspicions) instead of
+    // re-querying.
+    //
+    // last_seq and last_suspicions were read together (see observe_peer()),
+    // in the lifecycle epoch given.
+    silence_probe probe_peer_silence(std::uint64_t const last_seq,
+        std::uint64_t const last_suspicions, std::uint64_t const epoch,
+        hpx::id_type const& locality)
     {
+        run_silence_probe_hook(locality);
+
         // await_terminal only unblocks on a terminal event, so a timeout alone
         // does not distinguish "dead" from "alive but only publishing
         // non-terminal events" (e.g. the periodic event::running heartbeat).
         // Re-query and compare event_sequence_number before concluding genuine
         // failure.
         hpx::error_code ec(hpx::throwmode::lightweight);
-        auto const recheck = hpx::supervision::query_state(locality, ec);
+        auto const [recheck, suspicions] = observe_peer(locality, ec);
         if (ec || recheck.ec)
         {
             // Can't confirm liveness or death right now; don't fence on an
             // untrustworthy read - try again next sweep.
-            return {
-                .seq = last_seq, .status = silence_status::alive_or_unknown};
+            return {.seq = last_seq,
+                .suspicions = last_suspicions,
+                .status = silence_status::alive_or_unknown};
         }
 
-        if (recheck.event_sequence_number != last_seq)
+        // The peer started a new epoch (which starts its sequence numbers
+        // over): it is alive, and there is nothing to fence in the old one.
+        if (recheck.epoch != epoch || recheck.event_sequence_number < last_seq)
         {
-            // The sequence number advanced, but the state says that this
-            // locality suspects the peer: the advance is the suspicion this
-            // locality published itself (see suspect_silent_peers()), not a
-            // sign of life of the peer, which would have cleared it (or
-            // the peer announced itself that it is going away). Go on
-            // waiting from the new number: the suspicion must not delay the
-            // fence.
-            if (recheck.last_event == hpx::supervision::event::losing_locality)
-            {
-                return {.seq = recheck.event_sequence_number,
-                    .status = silence_status::still_silent};
-            }
-
-            // Sequence number advanced since we started waiting (e.g. a
-            // heartbeat pulse) - the peer is alive, just quiet.
-            return {
-                .seq = last_seq, .status = silence_status::alive_or_unknown};
+            return {.seq = last_seq,
+                .suspicions = last_suspicions,
+                .status = silence_status::alive_or_unknown};
         }
 
+        // Each publication applied to the mirrored state advances its sequence
+        // number by one: the peer's events mirrored by the registry, and the
+        // suspicions this locality published itself (see
+        // suspect_silent_peers()). Only the former are signs of life. Counting
+        // the suspicions apart, rather than looking at which event came last,
+        // keeps a heartbeat that is followed by a suspicion before this probe
+        // looks from being taken for silence: the advance is larger than the
+        // number of suspicions then.
+        std::uint64_t const advance = recheck.event_sequence_number - last_seq;
+        std::uint64_t const suspected = suspicions - last_suspicions;
+        if (advance > suspected)
+        {
+            // The peer itself advanced the sequence number since we started
+            // waiting (e.g. a heartbeat pulse) - the peer is alive, just quiet.
+            return {.seq = last_seq,
+                .suspicions = last_suspicions,
+                .status = silence_status::alive_or_unknown};
+        }
+
+        // Nothing but suspicions (if anything): go on waiting from the new
+        // number, the suspicions must not delay the fence.
         return {.seq = recheck.event_sequence_number,
+            .suspicions = suspicions,
             .status = silence_status::still_silent};
     }
 
     bool stalled_after_grace(std::uint64_t last_seq,
+        std::uint64_t last_suspicions,
         hpx::supervision::server::peer_snapshot const& peer,
         std::uint64_t const epoch,
         std::chrono::milliseconds const& poll_timeout)
@@ -957,12 +1038,13 @@ namespace {
             if (needs_stopping(ds.stop_failure_detection_))
                 return false;
 
-            auto const [seq, status] =
-                probe_peer_silence(last_seq, peer.peer_locality);
+            auto const [seq, suspicions, status] = probe_peer_silence(
+                last_seq, last_suspicions, epoch, peer.peer_locality);
             if (status == silence_status::alive_or_unknown)
                 return false;
 
             last_seq = seq;
+            last_suspicions = suspicions;
 
             hpx::error_code ec2(hpx::throwmode::lightweight);
             hpx::supervision::await_terminal(hpx::launch::sync,
@@ -989,8 +1071,9 @@ namespace {
             return false;
 
         // Close the observation gap left by the loop above.
-        auto const [final_seq, final_status] =
-            probe_peer_silence(last_seq, peer.peer_locality);
+        auto const [final_seq, final_suspicions, final_status] =
+            probe_peer_silence(
+                last_seq, last_suspicions, epoch, peer.peer_locality);
         return final_status == silence_status::still_silent;
     }
 
@@ -1083,14 +1166,28 @@ namespace {
     // Called by failure_detection_loop() at the start of each sweep and
     // every poll_interval while it waits for its probes. It only reads and
     // writes the local mirrors and doesn't wait for the observers, so it
-    // never holds up the detection. A heartbeat mirrored between the read and
-    // the publication below is overwritten by the suspicion, which the next
-    // heartbeat clears again.
+    // never holds up the detection.
+    //
+    // Each suspicion that is applied is counted (see
+    // dispatch_state::suspicions_), so that the probes can tell it apart from
+    // the peer's own events, which advance the sequence number of the
+    // mirrored state as well. The count is updated together with the
+    // publication, under suspicions_mtx_, which the probes take to read the
+    // state and the count.
+    //
+    // The suspicion is published only if the state it was decided on is
+    // still current (same epoch and sequence number) right before the
+    // publication. The supervision manager has no conditional publication,
+    // so a heartbeat mirrored between that check and the publication is still
+    // overwritten by the suspicion: the observers see the peer suspected
+    // until its next heartbeat clears it. The probes are not misled by it,
+    // they count the heartbeat all the same.
     void suspect_silent_peers(
         std::vector<hpx::supervision::server::peer_snapshot> const& peers)
     {
         auto const silence = 2 * current_heartbeat_interval();
         std::uint32_t const here = hpx::get_locality_id();
+        dispatch_state& ds = get_dispatch_state();
 
         for (auto const& peer : peers)
         {
@@ -1099,6 +1196,9 @@ namespace {
             {
                 continue;
             }
+
+            // see above
+            std::scoped_lock<hpx::mutex> l(ds.suspicions_mtx_);
 
             hpx::error_code ec(hpx::throwmode::lightweight);
             auto const state =
@@ -1115,10 +1215,19 @@ namespace {
                 continue;
             }
 
-            LRT_(info).format(
-                "supervision failure detection: locality {} has missed two "
-                "heartbeat intervals, it is suspected (losing_locality)",
-                hpx::naming::get_locality_id_from_id(peer.peer_locality));
+            // Still the state checked above? A heartbeat may have been
+            // mirrored meanwhile (see above for the window that remains).
+            {
+                hpx::error_code ec_current(hpx::throwmode::lightweight);
+                auto const current = hpx::supervision::query_state(
+                    peer.peer_locality, ec_current);
+                if (ec_current || current.ec || current.epoch != state.epoch ||
+                    current.event_sequence_number !=
+                        state.event_sequence_number)
+                {
+                    continue;
+                }
+            }
 
             // Published as a heartbeat: the state is written right here, and
             // the observers are notified without being waited for, so a
@@ -1142,9 +1251,25 @@ namespace {
             // or left meanwhile, which makes the transition invalid) is no
             // suspicion.
             hpx::error_code ec_publish(hpx::throwmode::lightweight);
-            hpx::supervision::get_supervision_manager().publish_heartbeat(
-                peer.peer_locality, hpx::supervision::event::losing_locality,
-                state.epoch, ec_publish);
+            auto const result =
+                hpx::supervision::get_supervision_manager().publish_heartbeat(
+                    peer.peer_locality,
+                    hpx::supervision::event::losing_locality, state.epoch,
+                    ec_publish);
+            if (ec_publish ||
+                result != hpx::supervision::publish_result::applied)
+            {
+                continue;
+            }
+
+            // counted for the probes, see above
+            ++ds.suspicions_[hpx::naming::get_locality_id_from_id(
+                peer.peer_locality)];
+
+            LRT_(info).format(
+                "supervision failure detection: locality {} has missed two "
+                "heartbeat intervals, it is suspected (losing_locality)",
+                hpx::naming::get_locality_id_from_id(peer.peer_locality));
         }
     }
 
@@ -1362,9 +1487,13 @@ namespace {
                 // peer_snapshot carries no epoch of its own. This reads this
                 // locality's mirror of the peer's state (kept up to date by
                 // the registry's observer), it does not contact the peer.
+                // Read together with the suspicions published for the peer
+                // so far, the starting point of the probe below (see
+                // probe_peer_silence()).
                 hpx::error_code ec(hpx::throwmode::lightweight);
-                auto const state =
-                    hpx::supervision::query_state(peer.peer_locality, ec);
+                observed_peer const observed =
+                    observe_peer(peer.peer_locality, ec);
+                auto const& state = observed.state;
 
                 auto [it, _] = query_failures.try_emplace(peer.peer_locality,
                     peer_tracking{.join_epoch = peer.join_epoch,
@@ -1468,6 +1597,7 @@ namespace {
 
                 auto cont = [publish_failed_event, peer, epoch = state.epoch,
                                 seq = state.event_sequence_number,
+                                suspicions = observed.suspicions,
                                 poll_timeout](auto&& f) {
                     hpx::detail::try_catch_exception_ptr<hpx::exception>(
                         [&]() {
@@ -1482,7 +1612,7 @@ namespace {
                             }
 
                             if (!stalled_after_grace(
-                                    seq, peer, epoch, poll_timeout))
+                                    seq, suspicions, peer, epoch, poll_timeout))
                             {
                                 return;    // not stalled (yet)
                             }
@@ -1499,7 +1629,7 @@ namespace {
                             hpx::report_error(ep);
 
                             if (!stalled_after_grace(
-                                    seq, peer, epoch, poll_timeout))
+                                    seq, suspicions, peer, epoch, poll_timeout))
                             {
                                 return;    // not stalled (yet)
                             }
@@ -1995,6 +2125,13 @@ namespace hpx::supervision {
         {
             std::scoped_lock<hpx::spinlock> l(finalize_hook_mtx);
             finalize_hook = HPX_MOVE(hook);
+        }
+
+        void set_silence_probe_hook_for_testing(
+            hpx::function<void(hpx::id_type const&)> hook)
+        {
+            std::scoped_lock<hpx::spinlock> l(silence_probe_hook_mtx);
+            silence_probe_hook = HPX_MOVE(hook);
         }
 
         void set_init_hook_for_testing(hpx::function<void()> hook)
