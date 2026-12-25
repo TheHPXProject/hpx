@@ -755,7 +755,9 @@ change in the shadow and lets the observers be notified in the background
 so an observer that doesn't answer holds up neither the mirroring of the
 peer's later events nor the removal of the peer. A repeated event (a
 heartbeat) is passed on as a heartbeat; an observer that is still busy
-skips it. The shadow of a registry that joined its own locality is the
+skips it. A heartbeat that changes the shadow (the ``running`` that clears a
+suspicion) isn't skipped, it is passed on in order with the other changes.
+The shadow of a registry that joined its own locality is the
 locality's own state: its observers were told already, nothing is passed on
 then.
 

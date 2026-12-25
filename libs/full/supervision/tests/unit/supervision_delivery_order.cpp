@@ -1,0 +1,197 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The order in which observers get the events of a target while an observer
+// before them (on the same locality, so they are notified after it) is stuck
+// with an event published in the background:
+//   - a heartbeat that changes the state of the target is delivered after the
+//     stuck event, not skipped (only a heartbeat that repeats the current
+//     state may be skipped).
+//
+// All observers live on this locality. The stuck observer is registered
+// first, so it is notified before the recording one.
+
+#include <hpx/hpx.hpp>
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+
+#include <hpx/hpx_init.hpp>
+#include <hpx/modules/testing.hpp>
+#include <hpx/supervision.hpp>
+
+#include "supervision_test_helpers.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+using hpx::supervision::event;
+using hpx::supervision::lifecycle_event_notification;
+
+namespace {
+
+    // How long to wait for an event that must arrive: generous, for loaded
+    // CI machines.
+    constexpr std::chrono::seconds arrival_timeout{10};
+
+    // The events an observer got, with their epochs, in the order it got
+    // them.
+    struct event_recorder
+    {
+        mutable hpx::spinlock mtx;
+        std::vector<std::pair<event, std::uint64_t>> events;
+
+        void record(lifecycle_event_notification const& n)
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            events.emplace_back(n.event, n.epoch);
+        }
+
+        // The position of the first (ev, epoch), or events.size().
+        std::size_t find(event const ev, std::uint64_t const epoch) const
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            return static_cast<std::size_t>(
+                std::ranges::find(events, std::make_pair(ev, epoch)) -
+                events.begin());
+        }
+
+        bool got(event const ev, std::uint64_t const epoch) const
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            return std::ranges::find(events, std::make_pair(ev, epoch)) !=
+                events.end();
+        }
+
+        std::size_t size() const
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            return events.size();
+        }
+
+        std::pair<event, std::uint64_t> last() const
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            return events.empty() ?
+                std::make_pair(event::unknown, static_cast<std::uint64_t>(0)) :
+                events.back();
+        }
+    };
+
+    // An observer whose callback doesn't return for one event (stuck_on, of
+    // the given epoch) before it is released. entered is set once it got that
+    // event. The flags publish no other data, relaxed accesses suffice.
+    struct stuck_observer
+    {
+        event stuck_on;
+        std::uint64_t epoch;
+        std::atomic<bool> entered{false};
+        std::atomic<bool> released{false};
+
+        bool operator()(lifecycle_event_notification const& n)
+        {
+            if (n.event == stuck_on && n.epoch == epoch)
+            {
+                entered.store(true, std::memory_order_relaxed);
+                wait_until(
+                    [&] { return released.load(std::memory_order_relaxed); },
+                    std::chrono::seconds(120));
+            }
+            return true;
+        }
+    };
+
+    // Registers the stuck observer and then the recording one for target.
+    std::pair<hpx::id_type, hpx::id_type> register_observers(
+        hpx::id_type const& target,
+        std::shared_ptr<stuck_observer> const& stuck,
+        std::shared_ptr<event_recorder> const& recorder)
+    {
+        hpx::id_type const stuck_handle = hpx::supervision::register_observer(
+            target, [stuck](lifecycle_event_notification const& n) {
+                return (*stuck)(n);
+            });
+        hpx::id_type const recorder_handle =
+            hpx::supervision::register_observer(
+                target, [recorder](lifecycle_event_notification const& n) {
+                    recorder->record(n);
+                    return true;
+                });
+        return {stuck_handle, recorder_handle};
+    }
+}    // namespace
+
+///////////////////////////////////////////////////////////////////////////////
+// A heartbeat that changes the state is delivered in order, not skipped.
+void test_changing_heartbeat_is_delivered()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::id_type const target = make_test_target();
+    reach_running(here, target);
+
+    auto const stuck = std::make_shared<stuck_observer>();
+    stuck->stuck_on = event::losing_locality;
+    stuck->epoch = 0;
+    auto const recorder = std::make_shared<event_recorder>();
+    auto const [stuck_handle, recorder_handle] =
+        register_observers(target, stuck, recorder);
+    HPX_TEST(wait_until([&] { return recorder->got(event::running, 0); }));
+
+    // a suspicion, published in the background: the stuck observer gets
+    // stuck with it, the recording one waits behind it
+    HPX_TEST(
+        hpx::supervision::publish_event(here, target, event::losing_locality)
+            .get() == hpx::supervision::publish_result::applied);
+    HPX_TEST(wait_until(
+        [&] { return stuck->entered.load(std::memory_order_relaxed); }));
+
+    // a heartbeat that clears it, while this locality is busy
+    HPX_TEST(
+        hpx::supervision::get_supervision_manager().publish_heartbeat(target,
+            event::running, 0) == hpx::supervision::publish_result::applied);
+
+    stuck->released.store(true, std::memory_order_relaxed);
+
+    // the recording observer gets the suspicion and then the heartbeat that
+    // cleared it
+    HPX_TEST(wait_until(
+        [&] {
+            return recorder->last() ==
+                std::make_pair(event::running, static_cast<std::uint64_t>(0)) &&
+                recorder->got(event::losing_locality, 0);
+        },
+        arrival_timeout));
+
+    hpx::supervision::unregister_observer(stuck_handle);
+    hpx::supervision::unregister_observer(recorder_handle);
+}
+
+int hpx_main()
+{
+    test_changing_heartbeat_is_delivered();
+    return hpx::local::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    HPX_TEST_EQ(hpx::init(argc, argv), 0);
+    return hpx::util::report_errors();
+}
+
+#else
+
+int main(int, char*[])
+{
+    return 0;
+}
+
+#endif

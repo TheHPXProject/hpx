@@ -811,6 +811,10 @@ namespace hpx::supervision::server {
         // reserve_activity_notification_locked()
         std::optional<activity_slot> slot;
 
+        // see apply_event_outcome
+        event previous_event = event::unknown;
+        std::uint64_t previous_epoch = 0;
+
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
@@ -822,6 +826,11 @@ namespace hpx::supervision::server {
                 had_state_before || observers_.contains(target);
             std::uint64_t const current_ep =
                 had_state_before ? it->second.epoch : 0;
+
+            // the state this event replaces, see apply_event_outcome
+            previous_event =
+                had_state_before ? it->second.last_event : event::unknown;
+            previous_epoch = current_ep;
 
             if (!(had_state_before || had_target_before) || epoch > current_ep)
             {
@@ -952,6 +961,8 @@ namespace hpx::supervision::server {
             .had_state_before = had_state_before,
             .activity_observers_snapshot =
                 HPX_MOVE(activity_observers_snapshot),
+            .previous_event = previous_event,
+            .previous_epoch = previous_epoch,
             .slot = HPX_MOVE(slot)};
     }
 
@@ -988,7 +999,7 @@ namespace hpx::supervision::server {
 
     supervision_manager::tracked_publication
     supervision_manager::publish_and_notify(hpx::id_type const& target,
-        event const ev, std::uint64_t const epoch, delivery_mode const mode)
+        event const ev, std::uint64_t const epoch, delivery_mode mode)
     {
         // Recording an event and registering its deliveries happen in one go
         // for the events that are delivered in order without being waited
@@ -1004,11 +1015,25 @@ namespace hpx::supervision::server {
         }
 
         auto [result, notification, had_state_before,
-            activity_observers_snapshot, slot] =
+            activity_observers_snapshot, previous_event, previous_epoch, slot] =
             apply_event_and_resolve(target, ev, epoch, mode);
         if (result != publish_result::applied)
         {
             return {.result = result, .delivered = {}};
+        }
+
+        // A heartbeat that changes the state of target (e.g. running after a
+        // suspicion, losing_locality) is a change all observers have to get:
+        // it is delivered in order with the other events published in the
+        // background, not skipped for a locality that is still busy. Only a
+        // heartbeat that repeats the current state may be skipped, the next
+        // one tells the same. (The first event of target stays a heartbeat:
+        // no delivery of target is outstanding then, it isn't skipped.)
+        if (mode == delivery_mode::heartbeat && had_state_before &&
+            (previous_event != notification.event ||
+                previous_epoch != notification.epoch))
+        {
+            mode = delivery_mode::background;
         }
 
         // now fire event for all observers of this target

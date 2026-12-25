@@ -187,7 +187,11 @@ namespace hpx::supervision::server {
         /// not reply until failure detection has fenced it, and must delay
         /// neither the heartbeats for the other localities nor the next
         /// heartbeat. They get a later one, so \p ev must be published again
-        /// and again. Events published later are still delivered after this
+        /// and again. Not a heartbeat that changes the state of \p target
+        /// (e.g. running after a suspicion), though: it is delivered to
+        /// every observer, in order, like an event published with
+        /// publish_event_in_background(). Events published later are still
+        /// delivered after this
         /// one, and publish_event() waits for that: as for the notification
         /// of the current state (see register_observer()), a callback
         /// handling a heartbeat must not publish an event for \p target with
@@ -756,6 +760,13 @@ namespace hpx::supervision::server {
             lifecycle_event_notification notification;
             bool had_state_before = false;
             std::vector<observer_entry> activity_observers_snapshot;
+
+            // The state the event replaced (unknown and 0 if had_state_before
+            // is false), read in the same critical section as the event was
+            // recorded in: tells publish_and_notify() whether the event
+            // changed the state, and whether it opened a new epoch.
+            event previous_event = event::unknown;
+            std::uint64_t previous_epoch = 0;
 
             // reserved for the activity_transition::first_event notification,
             // if it has to be delivered (see activity_slot)
