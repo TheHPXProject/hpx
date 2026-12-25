@@ -29,6 +29,8 @@ if(HPX_WITH_NETWORKING)
     tests
     discovery_init_liveness
     discovery_policy
+    failure_detection_suspicion
+    finalize_notifies_observers
     migrate_component_fenced_rejoin
     register_fenced_action
     registry_name_repair
@@ -207,6 +209,20 @@ set(fan_out_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 
 set(finalize_refuses_observers_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long finalize() waits for the observers of the leaving locality
+set(finalize_notifies_observers_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
+
+# a peer is suspected after two heartbeat intervals (2 s with this timeout),
+# and fenced after about two timeouts (8 s), see failure_detection_suspicion.cpp
+set(failure_detection_suspicion_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4000
+)
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
 

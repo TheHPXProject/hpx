@@ -94,8 +94,12 @@ namespace hpx::supervision {
                 to == event::losing_locality;
 
         case event::losing_locality:
-            // a locality that is going away can only end in failure
-            return to == event::failed;
+            // A locality suspected of going away (see the failure detection
+            // of the supervision dispatcher) is fenced (failed), clears the
+            // suspicion with its next sign of life (running), or leaves
+            // normally after all (completed).
+            return to == event::failed || to == event::running ||
+                to == event::completed;
 
         case event::completed:
         case event::failed:

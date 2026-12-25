@@ -47,7 +47,13 @@ namespace hpx::supervision {
         /// The actor/component has terminated abnormally.
         failed,
         /// The locality hosting the actor/component is becoming unavailable
-        /// (e.g. due to node failure or planned decommissioning).
+        /// (e.g. due to node failure or planned decommissioning). The
+        /// failure detection of the supervision dispatcher publishes it for a
+        /// peer locality that has missed two heartbeat intervals, as a
+        /// suspicion before it fences the peer: the peer's next heartbeat
+        /// clears it again (\c running), a peer that leaves normally ends
+        /// with \c completed, a peer that stays silent is fenced
+        /// (\c failed).
         losing_locality,
     };
 
@@ -316,8 +322,9 @@ namespace hpx::supervision {
     /// \a event::completed and \a event::failed are terminal states and have no
     /// outgoing transitions. \a event::losing_locality is only reachable from
     /// \a event::started, \a event::running, or \a event::suspending, and may
-    /// only transition to \a failed. A missing prior event is represented as \a
-    /// event::unknown, from which the only valid transition is to \a
+    /// transition to \a failed, back to \a running (the suspicion was
+    /// cleared), or to \a completed. A missing prior event is represented as
+    /// \a event::unknown, from which the only valid transition is to \a
     /// event::started.
     HPX_CXX_EXPORT HPX_EXPORT bool is_valid_transition(
         event from, event to) noexcept;

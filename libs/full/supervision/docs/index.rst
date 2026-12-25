@@ -123,6 +123,16 @@ Registering observers
     can use ``publish_event_no_notify``, which notifies nobody and is available
     on the target's locality only.
 
+    The supervision dispatcher passes the changes of the state it mirrors for
+    a peer it supervises on to the observers registered for that state, and
+    a locality that leaves (``hpx::supervision::finalize``) waits for its
+    observers to get ``event::completed`` at most one heartbeat interval, the
+    delivery goes on in the background. The dispatcher also publishes
+    ``event::losing_locality`` into the mirrored state of a peer that has
+    missed two heartbeat intervals, as a suspicion before it fences the peer;
+    the peer's next heartbeat clears it (``event::running``), and a suspected
+    peer may still leave normally (``event::completed``).
+
     A new observer is told the current state of the target right away, without
     waiting for the other observers on its locality: one that doesn't return
     must not keep it from learning that state. Its callback may therefore run

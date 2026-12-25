@@ -183,12 +183,14 @@ namespace hpx::supervision::server {
     registry::registry() = default;
 
     // Register for lifecycle-event notifications published for the peer's
-    // locality. Once the peer reaches a terminal event (completed or failed),
-    // mirror it onto peer_locality's local supervision state at the same epoch
-    // (reusing the epoch reported by the notification rather than inventing
-    // one), so that any local consumer consulting that state
-    // (check_admission(), await_terminal(), ...) observes the peer's terminal
-    // state without having to talk to the peer's locality itself.
+    // locality. Every event of the peer, its terminal event (completed or
+    // failed) included, is mirrored onto peer_locality's local supervision
+    // state at the same epoch (reusing the epoch reported by the notification
+    // rather than inventing one), so that any local consumer consulting that
+    // state (check_admission(), await_terminal(), ...) observes the peer's
+    // state without having to talk to the peer's locality itself. The
+    // observers registered for that local state are told about each change
+    // as well (see the callback).
     // `peer_locality` and `generation` are captured by value rather than
     // looked up from `peers_` on every callback invocation: join() is
     // idempotent and never reassigns a peer's peer_locality once created (see
@@ -328,45 +330,92 @@ namespace hpx::supervision::server {
                 auto const local_state =
                     hpx::supervision::query_state(peer_locality, ec);
 
-                // Both mirroring publishes below go through
-                // publish_event_no_notify() rather than publish_event(): this
-                // callback is itself registered as an observer for
-                // peer_locality, so a notifying re-publish into that same local
-                // manager entry would synchronously re-invoke this very
-                // observer, regardless of whether peer_locality names a
-                // different locality than L or not (the register_observer()/
-                // publish_event() pair operate on a single local per-target
-                // observer list, not one scoped per remote manager instance).
-                // publish_event_no_notify() performs the same state mutation
-                // without delivering to observers_, so it cannot re-trigger
-                // this callback.
+                // This callback always runs on L, the locality that owns this
+                // registry, wherever the peer lives, and it writes into L's
+                // own supervision manager, into the state L keeps for
+                // peer_locality. Other code on L (or on other localities) may
+                // observe that state instead of the peer itself, e.g. a hub
+                // that watches all localities L supervises: they have to be
+                // told about every change mirrored into it, just as the
+                // peer's own observers are told about the peer's events.
+                //
+                // Not if the peer is L itself, though: the state written here
+                // is then the very state the notification came from, its
+                // observers were told already, and this callback is one of
+                // them, so a notifying publication would invoke it again,
+                // without end. That state is only written without notifying
+                // anybody (publish_event_no_notify()), as it always was.
+                bool const mirrors_itself =
+                    hpx::naming::get_locality_id_from_id(peer_locality) ==
+                    hpx::get_locality_id();
+
+                // Publishes one mirrored event. A change of the state (or a
+                // terminal event) goes to every observer with
+                // publish_event(), in this thread: the state has to be
+                // written before record_mirrored() below runs (evict_fenced()
+                // relies on it), and publish_event() writes it first and then
+                // waits for the observers. The changes thus keep their order
+                // for every observer, the next one is published only once all
+                // observers got this one. An event that repeats the current
+                // one (the peer's heartbeat, or its pulse while it
+                // initializes) is passed on as a heartbeat: written right
+                // away, delivered without waiting, skipped for an observer
+                // that is still busy, the next one tells it the same. A
+                // change published later is delivered after it (see
+                // supervision_manager::publish_heartbeat()).
+                //
+                // An observer of the mirrored state that doesn't answer
+                // holds up this callback, and with it the deliveries of the
+                // peer's later events to this locality: the peer's
+                // heartbeats skip it meanwhile, as for any observer on this
+                // locality that doesn't answer (the peer's manager notifies
+                // the observers on one locality one after the other).
+                // Failure detection may fence the peer then. For the same
+                // reason, an observer of the mirrored state must not wait in
+                // its callback for this registry to evict the peer: the
+                // eviction waits for this callback (see evict_peer()).
+                auto const publish_mirrored =
+                    [&](hpx::supervision::event const ev,
+                        std::uint64_t const epoch, bool const change) {
+                        hpx::error_code ec_publish(hpx::throwmode::lightweight);
+                        if (mirrors_itself)
+                        {
+                            hpx::supervision::publish_event_no_notify(
+                                peer_locality, ev, epoch, ec_publish);
+                        }
+                        else if (change || hpx::supervision::is_terminal(ev))
+                        {
+                            hpx::supervision::publish_event(
+                                peer_locality, ev, epoch, ec_publish);
+                        }
+                        else
+                        {
+                            hpx::supervision::get_supervision_manager()
+                                .publish_heartbeat(
+                                    peer_locality, ev, epoch, ec_publish);
+                        }
+                    };
+
+                // The event the mirrored state holds before the peer's event
+                // is mirrored below, to tell a change from a repetition.
+                hpx::supervision::event previous_event = !ec ?
+                    local_state.last_event :
+                    hpx::supervision::event::unknown;
+
                 if (ec ||
                     local_state.last_event ==
                         hpx::supervision::event::unknown ||
                     local_state.epoch < notification.epoch)
                 {
-                    hpx::error_code ec1(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, notification.epoch,
-                        ec1);
+                    publish_mirrored(hpx::supervision::event::started,
+                        notification.epoch, true);
+                    previous_event = hpx::supervision::event::started;
                 }
 
                 // Mirror the peer's event onto peer_locality's local state at
-                // the same epoch it actually occurred in. This callback itself
-                // always runs on L (the dispatching locality that owns this
-                // registry/agent, regardless of where the peer lives - see the
-                // comment on register_observers() above), and the
-                // publish_event_no_notify() call below is the local-only,
-                // non-notifying overload, i.e. it writes into L's own local
-                // supervision_manager keyed by peer_locality without delivering
-                // to that entry's registered observers (see the comment above
-                // explaining why a notifying publish would self-recurse into
-                // this very callback).
-                {
-                    hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        notification.event, notification.epoch, ec2);
-                }
+                // the same epoch it actually occurred in.
+                publish_mirrored(notification.event, notification.epoch,
+                    notification.event != previous_event);
 
                 // The mirroring is done, record it, and decide whether it
                 // evicts the entry.
