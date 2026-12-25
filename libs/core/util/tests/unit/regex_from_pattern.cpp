@@ -70,6 +70,22 @@ int main()
     test_valid_pattern("[!abc]", "[^abc]");
     test_valid_pattern("foo*", "foo.*");
 
+    // literal '^' inside character sets must be escaped, while '!' negates
+    test_valid_pattern("[^a]", "[\\^a]");
+    test_valid_pattern("[^]", "[\\^]");
+    test_valid_pattern("[a^b]", "[a\\^b]");
+    test_valid_pattern("[!^a]", "[^\\^a]");
+    test_valid_pattern("[\\^a]", "[\\^a]");
+
+    test_matches("[^a]", "^", true);
+    test_matches("[^a]", "a", true);
+    test_matches("[^a]", "b", false);
+    test_matches("[^]", "^", true);
+    test_matches("[^]", "a", false);
+    test_matches("[!^a]", "^", false);
+    test_matches("[!^a]", "a", false);
+    test_matches("[!^a]", "b", true);
+
     // unescaped '|' must be escaped so it matches literally
     test_valid_pattern("foo|bar", "foo\\|bar");
     test_matches("foo|bar", "foo|bar", true);

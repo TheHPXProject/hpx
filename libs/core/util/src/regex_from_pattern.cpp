@@ -84,6 +84,10 @@ namespace hpx::util {
                             break;
                         }
                     }
+                    else if (*it == '^')
+                    {
+                        result.append("\\^");
+                    }
                     else
                     {
                         result.append(1, *it);
