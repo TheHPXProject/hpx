@@ -375,6 +375,7 @@ namespace hpx {
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <numeric>
 #include <ratio>
 #include <type_traits>
 #include <utility>
@@ -476,9 +477,16 @@ namespace hpx::parallel {
                         hpx::unwrapping([init = HPX_FORWARD(T_, init),
                                             r = HPX_FORWARD(Reduce, r)](
                                             auto&& results) mutable -> T {
-                            return detail::sequential_reduce<ExPolicy>(
-                                hpx::util::begin(results),
-                                hpx::util::size(results), init, r);
+                            // the results are this call's own: the fold
+                            // moves the accumulated value and each result
+                            // into the reduction (std::accumulate moves the
+                            // accumulated value since C++20)
+                            return std::accumulate(
+                                std::make_move_iterator(
+                                    hpx::util::begin(results)),
+                                std::make_move_iterator(
+                                    hpx::util::end(results)),
+                                HPX_MOVE(init), r);
                         }));
                 }
                 else
