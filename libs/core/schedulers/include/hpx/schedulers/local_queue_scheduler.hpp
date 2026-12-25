@@ -340,7 +340,7 @@ namespace hpx::threads::policies {
         // Return the next thread to be executed, return false if none is
         // available
         bool get_next_thread(std::size_t num_thread, bool running,
-            threads::thread_id_ref_type& thrd, bool /*enable_stealing*/)
+            threads::thread_id_ref_type& thrd, bool enable_stealing)
         {
             std::size_t const queues_size = queues_.size();
 
@@ -362,7 +362,7 @@ namespace hpx::threads::policies {
                 }
             }
 
-            if (!running)
+            if (!running || !enable_stealing)
             {
                 return false;
             }
@@ -751,7 +751,7 @@ namespace hpx::threads::policies {
         // scheduler. Returns true if the OS thread calling this function has to
         // be terminated (i.e. no more work has to be done).
         bool wait_or_add_new(std::size_t num_thread, bool running,
-            std::int64_t& idle_loop_count, bool /* enable_stealing */,
+            std::int64_t& idle_loop_count, bool enable_stealing,
             std::size_t& added, thread_id_ref_type* = nullptr)
         {
             std::size_t const queues_size = queues_.size();
@@ -773,17 +773,20 @@ namespace hpx::threads::policies {
             }
 
             // limited or no stealing across domains
-            bool const numa_stealing = has_scheduler_mode(
-                policies::scheduler_mode::enable_stealing_numa, num_thread);
+            bool const numa_stealing = enable_stealing &&
+                has_scheduler_mode(
+                    policies::scheduler_mode::enable_stealing_numa, num_thread);
             // steal work items: first try to steal from other cores in the
             // same NUMA node
             std::size_t const pu_number = affinity_data_.get_pu_num(
                 local_to_global_thread_index(num_thread));
 
             // we know that the MIC has one NUMA domain only
+            if (enable_stealing
 #if !defined(HPX_NATIVE_MIC)
-            if (test(steals_in_numa_domain_, pu_number))    //-V600 //-V111
+                && test(steals_in_numa_domain_, pu_number)    //-V600 //-V111
 #endif
+            )
             {
                 mask_cref_type numa_domain_mask =
                     numa_domain_masks_[num_thread];

@@ -14,6 +14,7 @@
 #include "components/launch_process_test_server.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,17 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::string set_message("accessed");
     if (vm.count("set_message") != 0)
         set_message = vm["set_message"].as<std::string>();
+
+    // This locality must use the parcelport address it was given, even if it
+    // is a loopback address. Report a different one through the message, which
+    // the launching locality checks.
+    std::string const address = hpx::get_config_entry("hpx.parcel.address", "");
+    if (char const* expected = std::getenv("HPX_PARCEL_SERVER_ADDRESS");
+        expected != nullptr && address != expected)
+    {
+        set_message =
+            "parcelport address " + address + " instead of " + expected;
+    }
 
     std::string component;
     if (vm.count("component") != 0)

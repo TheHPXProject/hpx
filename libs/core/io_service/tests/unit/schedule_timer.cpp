@@ -9,6 +9,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <asio/io_context.hpp>
+#include <asio/post.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -435,6 +436,20 @@ namespace {
         pool.stop();
         pool.join();
     }
+
+    void test_wait_before_run_preserves_work_guard()
+    {
+        hpx::util::io_service_pool pool(1);
+        pool.wait();
+
+        std::binary_semaphore work_completed(0);
+        HPX_TEST(pool.run(false));
+        ::asio::post(pool.get_io_service(), [&] { work_completed.release(); });
+        work_completed.acquire();
+
+        pool.stop();
+        pool.join();
+    }
 }    // namespace
 
 int main()
@@ -449,6 +464,7 @@ int main()
     test_stop_during_start();
     test_stop_after_start();
     test_concurrent_stop();
+    test_wait_before_run_preserves_work_guard();
 
     return hpx::util::report_errors();
 }
