@@ -581,7 +581,8 @@ namespace hpx::parcelset {
 
     public:
         // Cache specific functionality
-        void remove_from_connection_cache_delayed(locality const& loc)
+        void remove_from_connection_cache_delayed(
+            locality const& loc, bool const forced)
         {
             fail_pending_parcels(loc);
 
@@ -594,26 +595,29 @@ namespace hpx::parcelset {
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
                         &parcelport_impl::remove_from_connection_cache, this,
-                        loc),
+                        loc, forced),
                     threads::thread_schedule_state::pending,
                     "remove_from_connection_cache_delayed");
             }
         }
 
-        void remove_from_connection_cache(locality const& loc) override
+        // A connection tells when the other side is done, so whether the
+        // locality left or was forced out makes no difference here.
+        void remove_from_connection_cache(
+            locality const& loc, bool const forced) override
         {
             if (hpx::threads::get_self_ptr() == nullptr)
             {
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
                         &parcelport_impl::remove_from_connection_cache_delayed,
-                        this, loc),
+                        this, loc, forced),
                     threads::thread_schedule_state::pending,
                     "remove_from_connection_cache");
             }
             else
             {
-                remove_from_connection_cache_delayed(loc);
+                remove_from_connection_cache_delayed(loc, forced);
             }
         }
 

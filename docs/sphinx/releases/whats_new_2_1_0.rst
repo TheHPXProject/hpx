@@ -292,6 +292,11 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- ``hpx::parcelset::parcelport::remove_from_connection_cache`` has a second
+  parameter, ``forced``: true if the locality was disconnected with
+  ``hpx::force_disconnect``, false if it left with ``hpx::disconnect``.
+  Parcelports in other repositories that override it have to add the parameter;
+  those whose connections tell when the other side is done can ignore it.
 - ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
   ``std::any_cast`` does, instead of a reference into the ``any``, which
   dangled once a temporary ``any`` was destroyed. Use
