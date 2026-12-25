@@ -749,17 +749,22 @@ Every change mirrored into the shadow is passed on to the observers
 registered for it, on the joining locality, e.g. a hub that watches all peers
 of a locality through their shadows: they learn about a peer's events (its
 ``completed`` when it leaves, its suspicion and its fence, see above) just as
-the peer's own observers do, and in the same order. The callback records each
-change in the shadow and lets the observers be notified in the background
-(the asynchronous :hpx:func:`publish_event() <hpx::supervision::publish_event>`),
-so an observer that doesn't answer holds up neither the mirroring of the
-peer's later events nor the removal of the peer. A repeated event (a
-heartbeat) is passed on as a heartbeat; an observer that is still busy
-skips it. A heartbeat that changes the shadow (the ``running`` that clears a
-suspicion) isn't skipped, it is passed on in order with the other changes.
-The shadow of a registry that joined its own locality is the
-locality's own state: its observers were told already, nothing is passed on
-then.
+the peer's own observers do. The callback records each change in the shadow
+and lets the observers be notified in the background (the asynchronous
+:hpx:func:`publish_event() <hpx::supervision::publish_event>`), in the order
+the changes were recorded, so an observer that doesn't answer holds up
+neither the mirroring of the peer's later events nor the removal of the peer.
+A repeated event (a heartbeat) is passed on as a heartbeat; an observer that
+is still busy skips it. A heartbeat that changes the shadow (the ``running``
+that clears a suspicion) isn't skipped, it is passed on in order with the
+other changes. The fence is not part of that ordered stream: failure detection
+publishes it synchronously, so it may reach an observer before a suspicion (or
+the heartbeat that cleared it) of the same epoch that was recorded earlier.
+An observer never gets such an event after the fence, though, it is dropped
+for that observer: once an observer got the terminal event of an epoch, it
+gets no other event of that epoch. The shadow of a registry that joined its
+own locality is the locality's own state: its observers were told already,
+nothing is passed on then.
 
 If the mirrored event is terminal (``completed`` or ``failed``), the
 callback additionally schedules - via :hpx:func:`hpx::post() <hpx::post>`, deferred rather than

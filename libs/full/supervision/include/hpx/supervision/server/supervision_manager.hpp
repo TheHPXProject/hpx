@@ -134,7 +134,12 @@ namespace hpx::supervision::server {
         /// the current state register_observer() sent. It is not ordered
         /// against events published with publish_event(), whose delivery
         /// waits for a heartbeat only (a callback handling one of those may
-        /// publish this one). A failed delivery is logged, for each observer.
+        /// publish this one): a terminal event published with
+        /// publish_event() may overtake it. An observer never gets a
+        /// non-terminal event of an epoch after the terminal event of that
+        /// epoch, though, such an event is dropped for it (see
+        /// agent::invoke_if_active()). A failed delivery is logged, for each
+        /// observer.
         ///
         /// Backs the asynchronous hpx::supervision::publish_event(), whose
         /// future becomes ready once the event was recorded.

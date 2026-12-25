@@ -9,7 +9,10 @@
 // with an event published in the background:
 //   - a heartbeat that changes the state of the target is delivered after the
 //     stuck event, not skipped (only a heartbeat that repeats the current
-//     state may be skipped).
+//     state may be skipped);
+//   - a terminal event published synchronously may overtake the stuck event
+//     (it isn't ordered against events published in the background), but the
+//     observers never get a non-terminal event of that epoch after it.
 //
 // All observers live on this locality. The stuck observer is registered
 // first, so it is notified before the recording one.
@@ -175,9 +178,57 @@ void test_changing_heartbeat_is_delivered()
     hpx::supervision::unregister_observer(recorder_handle);
 }
 
+// A terminal event that overtakes a non-terminal one of its epoch: the
+// non-terminal one is not delivered after it.
+void test_no_event_after_terminal()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::id_type const target = make_test_target();
+    reach_running(here, target);
+
+    auto const stuck = std::make_shared<stuck_observer>();
+    stuck->stuck_on = event::losing_locality;
+    stuck->epoch = 0;
+    auto const recorder = std::make_shared<event_recorder>();
+    auto const [stuck_handle, recorder_handle] =
+        register_observers(target, stuck, recorder);
+    HPX_TEST(wait_until([&] { return recorder->got(event::running, 0); }));
+
+    // a suspicion, published in the background (tracked, to know when its
+    // delivery is done)
+    auto const suspicion =
+        hpx::supervision::get_supervision_manager().publish_event_tracked(
+            target, event::losing_locality, 0);
+    HPX_TEST(suspicion.result == hpx::supervision::publish_result::applied);
+    HPX_TEST(wait_until(
+        [&] { return stuck->entered.load(std::memory_order_relaxed); }));
+
+    // the fence, published synchronously, overtakes it
+    HPX_TEST(hpx::supervision::publish_event(hpx::launch::sync, here, target,
+                 event::failed) == hpx::supervision::publish_result::applied);
+    HPX_TEST(recorder->got(event::failed, 0));
+
+    // the suspicion's delivery finishes, the recording observer doesn't see
+    // it after the fence
+    stuck->released.store(true, std::memory_order_relaxed);
+    HPX_TEST(suspicion.delivered.valid());
+    if (suspicion.delivered.valid())
+    {
+        HPX_TEST(suspicion.delivered.wait_for(arrival_timeout) ==
+            hpx::future_status::ready);
+    }
+    HPX_TEST(recorder->last() ==
+        std::make_pair(event::failed, static_cast<std::uint64_t>(0)));
+    HPX_TEST(!recorder->got(event::losing_locality, 0));
+
+    hpx::supervision::unregister_observer(stuck_handle);
+    hpx::supervision::unregister_observer(recorder_handle);
+}
+
 int hpx_main()
 {
     test_changing_heartbeat_is_delivered();
+    test_no_event_after_terminal();
     return hpx::local::finalize();
 }
 

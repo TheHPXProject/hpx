@@ -16,6 +16,7 @@
 #include <hpx/supervision/supervision_api.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #endif
@@ -33,6 +34,15 @@ namespace hpx::supervision::server {
         {
         }
 
+        // Invokes the callback with notify, unless the agent was deactivated
+        // or notify is outdated: a non-terminal event of an epoch whose
+        // terminal event (or that of a later epoch) the callback got already.
+        // The events published with the synchronous publish_event() aren't
+        // ordered against those published in the background (see
+        // supervision_manager::publish_event_in_background()), so a fence
+        // (failed) may overtake a suspicion or a heartbeat of the same epoch
+        // that was recorded before it. The callback never sees such an event
+        // after the terminal one. Returns whether the agent stays registered.
         bool invoke_if_active(lifecycle_event_notification const& notify);
 
         struct invoke_if_active_action
@@ -61,6 +71,12 @@ namespace hpx::supervision::server {
         hpx::lcos::local::detail::condition_variable cv_;
         bool active_ = true;
         std::size_t in_flight_ = 0;
+
+        // The latest epoch the callback got a terminal event for, if any
+        // (terminal_seen_), see invoke_if_active(). An agent observes a
+        // single target. Guarded by mtx_.
+        bool terminal_seen_ = false;
+        std::uint64_t terminal_epoch_ = 0;
     };
 
     // Create a local agent wrapping the given function

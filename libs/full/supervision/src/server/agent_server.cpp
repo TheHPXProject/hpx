@@ -61,6 +61,22 @@ namespace hpx::supervision::server {
             {
                 return false;
             }
+
+            // An outdated non-terminal event, see the header: dropped, the
+            // agent stays registered.
+            if (is_terminal(notify.event))
+            {
+                if (!terminal_seen_ || notify.epoch > terminal_epoch_)
+                {
+                    terminal_seen_ = true;
+                    terminal_epoch_ = notify.epoch;
+                }
+            }
+            else if (terminal_seen_ && notify.epoch <= terminal_epoch_)
+            {
+                return true;
+            }
+
             ++in_flight_;
         }
 
