@@ -4,10 +4,12 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# Fills the vcpkg binary cache of the Windows workflows on the default branch.
+# Fills the caches of the Windows workflows with the packages vcpkg builds and
+# with vcpkg.exe on the default branch.
 # A cache saved by a pull request is visible to that pull request only, while
-# a cache saved on the default branch is visible to all of them. The weekly
-# run rebuilds the packages after a compiler update of the runner images.
+# a cache saved on the default branch is visible to all of them. The daily run
+# builds the packages for a new version of a runner image, which has a cache of
+# its own. Without a new version it finds all packages in the cache.
 #
 # vcpkg's package hashes include the version of CMake, so this workflow has to
 # install the same one as the workflows that use the cache. It also runs when
@@ -23,7 +25,7 @@ on:
       - '.github/actions/setup-vcpkg/**'
       - '.github/workflows/windows_vcpkg_cache.yml'
   schedule:
-    - cron: '0 4 * * 1'
+    - cron: '0 4 * * *'
   workflow_dispatch:
 
 jobs:
@@ -40,6 +42,6 @@ jobs:
     - uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - uses: lukka/get-cmake@v4.5.1
+    - uses: lukka/get-cmake@v4.5.2
     - name: Install dependencies
       uses: ./.github/actions/setup-vcpkg

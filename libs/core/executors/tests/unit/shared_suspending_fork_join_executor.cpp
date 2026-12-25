@@ -297,6 +297,14 @@ void test_free_slots()
         hpx::future<std::pair<bool, std::size_t>> held =
             hold_slots(exec, 3, release);
         HPX_TEST_EQ(shares_on_workers(others, n), std::size_t(0));
+        if (num_threads > 64)
+        {
+            // A failed multiword claim must return its provisional slots.
+            auto const fits =
+                hpx::execution::experimental::with_processing_units_count(
+                    exec, n - 1);
+            HPX_TEST_LTE(n - 2, shares_on_workers(fits, n - 1));
+        }
         release = true;
 
         // the holder ran on the worker threads (the calling thread runs at

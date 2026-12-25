@@ -1,0 +1,70 @@
+# Copyright (c) 2022 Srinivas Yadav
+# Copyright (c) 2026 TheHPXProject
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: Linux CROSSCOMPILE RISC-V CI (Release)
+
+on: [pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: stellargroup/crosscompile_riscv_build_env:1
+    env:
+      # the vector length has to match HPX_WITH_DATAPAR_ARCH (QEMU's default is
+      # 128 bits)
+      QEMU_CPU: rv64,v=true,vext_spec=v1.0,vlen=512
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Configure
+      shell: bash
+      run: |
+          cmake \
+              . \
+              -Bbuild \
+              -GNinja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_SYSTEM_NAME=Linux \
+              -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
+              -DCMAKE_LIBRARY_ARCHITECTURE=riscv64-linux-gnu \
+              -DCMAKE_CROSSCOMPILING_EMULATOR=/usr/bin/qemu-riscv64 \
+              -DCMAKE_EXE_LINKER_FLAGS=-Wl,--no-relax \
+              -DHPX_WITH_MALLOC=system \
+              -DHPX_WITH_FETCH_ASIO=ON \
+              -DHPX_WITH_EXAMPLES=ON \
+              -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF \
+              -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF \
+              -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
+              -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
+              -DHPX_WITH_CXX_STANDARD=20 \
+              -DHPX_WITH_GENERIC_CONTEXT_COROUTINES=On \
+              -DHPX_WITH_FETCH_RVV=ON \
+              -DHPX_WITH_DATAPAR_ARCH=RVV512
+          # the default on RISC-V, so the backend isn't given above
+          grep -q "^HPX_WITH_DATAPAR_BACKEND:STRING=RVV$" build/CMakeCache.txt
+    - name: Build
+      shell: bash
+      run: |
+          cmake --build build --target core
+          # the datapar tests need much memory to compile: two at a time
+          cmake --build build --parallel 2 --target \
+              tests.unit.modules.algorithms.datapar_algorithms
+          cmake --build build --target tests.regressions.modules.algorithms.for_each_datapar
+          cmake --build build --target tests.regressions.modules.algorithms.counting_iterator_datapar
+          cmake --build build --target tests.performance.modules.algorithms.benchmark_datapar_algorithms
+    - name: Test
+      shell: bash
+      run: |
+          cd build
+          ctest \
+            --output-on-failure \
+            --tests-regex datapar

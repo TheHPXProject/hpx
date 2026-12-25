@@ -19,12 +19,14 @@
 #include <hpx/resource_partitioner/detail/partitioner.hpp>
 #include <hpx/resource_partitioner/partitioner.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -527,6 +529,18 @@ namespace hpx::resource::detail {
                 "yet)");
         }
         //! FIXME add allow-empty-pools policy. Wait, does this even make sense??
+
+        // Without over-subscription each PU runs one thread, even if the
+        // affinity settings bind several threads to it (as for --hpx:threads=4
+        // --hpx:cores=3 without hyper-threading). The configuration has to
+        // give the number of threads that will be created.
+        if (!as_bool(mode_ & partitioner_mode::allow_oversubscription) &&
+            detail::init_pool_data::num_threads_overall <
+                util::get_entry_as<std::size_t>(rtcfg_, "hpx.os_threads", 0))
+        {
+            rtcfg_.add_entry("hpx.os_threads",
+                std::to_string(detail::init_pool_data::num_threads_overall));
+        }
     }
 
     // This function is called in hpx_init, before the instantiation of the
@@ -947,6 +961,22 @@ namespace hpx::resource::detail {
             return affinity_data_.get_pu_num(global_thread_num);
         }
         return global_thread_num;
+    }
+
+    std::size_t partitioner::get_num_worker_cores() const
+    {
+        std::size_t const num_threads = affinity_data_.get_num_threads();
+        if (is_initialized_ && !affinity_data_.affinities_disabled())
+        {
+            std::set<std::size_t> cores;
+            for (std::size_t i = 0; i != num_threads; ++i)
+            {
+                cores.insert(
+                    topo_.get_core_number(affinity_data_.get_pu_num(i)));
+            }
+            return cores.size();
+        }
+        return (std::min) (num_threads, topo_.get_number_of_cores());
     }
 
     std::size_t partitioner::get_thread_occupancy(std::size_t pu_num) const

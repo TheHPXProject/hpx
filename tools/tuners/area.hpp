@@ -15,7 +15,9 @@
 // one file, and their reports into one JSON file if asked to (--report);
 // with --check=<file> it runs their checks of that file instead. Adding an
 // area touches only the area's own files (and the list of sources in
-// CMakeLists.txt).
+// CMakeLists.txt). An area from outside the tool, for instance of a module of
+// another repository, adds its files with hpx_add_tuner_area
+// (cmake/HPX_AddTunerArea.cmake) instead.
 
 #pragma once
 
@@ -66,6 +68,12 @@ namespace hpx_tune {
         // for a check (--check), whose children read the whole file
         std::vector<earlier_area> const& earlier;
     };
+
+    // The settings of the given sections as options of an HPX application
+    // ("--hpx:ini=<key>!=<value>"), for a child that has to run with them
+    // (see print_earlier_settings and missing_earlier_settings).
+    std::vector<std::string> settings_options(
+        std::vector<hpx::tuning::ini_section> const& sections);
 
     // The settings the given areas wrote, if they ran before the area of
     // the context, as options of an HPX application

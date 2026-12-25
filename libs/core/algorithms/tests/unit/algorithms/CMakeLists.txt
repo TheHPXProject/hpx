@@ -22,6 +22,7 @@ set(tests
     adjacentfind_binary
     all_of
     any_of
+    contiguous_iterators
     copy
     copyif_random
     copyif_forward
@@ -319,6 +320,7 @@ if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
       move_sender
       partial_sort_sender
       partition_copy_sender
+      reduce_by_key_sender
       replace_if_sender
       search_sender
       set_difference_sender

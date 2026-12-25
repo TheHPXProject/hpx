@@ -222,7 +222,8 @@ function(hpx_add_compile_flag_if_available FLAG)
     endif()
     if(HPX_WITH_${_lang}_FLAG_${_name})
       hpx_add_compile_flag(
-        ${FLAG} CONFIGURATIONS ${HPX_ADD_COMPILE_FLAG_IA_CONFIGURATIONS}
+        ${FLAG}
+        CONFIGURATIONS ${HPX_ADD_COMPILE_FLAG_IA_CONFIGURATIONS}
         LANGUAGES ${_lang} ${_public}
       )
       if(HPX_ADD_COMPILE_FLAG_IA_RESULT)

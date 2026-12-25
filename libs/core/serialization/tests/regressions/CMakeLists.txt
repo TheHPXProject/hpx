@@ -13,6 +13,7 @@ set(tests
     address_leak_vulnerability
     memory_read_vulnerability
     vtable_hijack_vulnerability
+    wrong_bool_value
 )
 
 foreach(test ${tests})

@@ -13,9 +13,11 @@
 #include <hpx/serialization/map.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/serialize.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #endif
@@ -72,3 +74,22 @@ namespace hpx::serialization {
         detail::save_collection(ar, t);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename Key, typename T, typename Hash, typename KeyEqual,
+        typename Allocator>
+    struct needs_preprocessing<
+        std::unordered_map<Key, T, Hash, KeyEqual, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
+    {
+    };
+
+    template <typename Key, typename T, typename Hash, typename KeyEqual,
+        typename Allocator>
+    struct needs_preprocessing<
+        std::unordered_multimap<Key, T, Hash, KeyEqual, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
+    {
+    };
+}    // namespace hpx::traits

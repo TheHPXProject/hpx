@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
@@ -166,7 +167,8 @@ namespace hpx::agas {
     {
         component_ns_.reset(new detail::bootstrap_component_namespace);
         locality_ns_.reset(new detail::bootstrap_locality_namespace(
-            static_cast<server::primary_namespace*>(primary_ns_.ptr())));
+            static_cast<server::primary_namespace*>(primary_ns_.ptr()),
+            &symbol_ns_.get_service()));
 
         constexpr naming::gid_type here =
             naming::get_gid_from_locality_id(agas::booststrap_prefix);
@@ -184,6 +186,18 @@ namespace hpx::agas {
         if (is_console())
         {
             register_name("/0/locality#console", here);
+        }
+
+        // The explicit name of this locality, if it was given one: the other
+        // localities get theirs when they register (see register_worker)
+        if (std::string const name = rtcfg.get_entry("hpx.locality_name", "");
+            !name.empty() && !assign_locality_name(here, name))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::launch_bootstrap",
+                "the name '{}' (hpx.locality_name) can't be given to the root "
+                "locality, it is taken already",
+                name);
         }
     }
 
@@ -208,16 +222,29 @@ namespace hpx::agas {
     {
         locality_ = g;
         primary_ns_.set_local_locality(g);
+
+#if !defined(HPX_WINDOWS)
+        // the handlers of fatal signals print it, but can't ask for it
+        threads::coroutines::set_locality_id_on_terminate(
+            naming::get_locality_id_from_gid(g));
+#endif
     }
 
     bool addressing_service::register_locality(
-        parcelset::endpoints_type const& endpoints, naming::gid_type& prefix,
+        parcelset::endpoints_type endpoints, naming::gid_type& prefix,
         std::uint32_t const num_threads, bool is_connecting, error_code& ec)
     {
         try
         {
-            prefix = naming::get_gid_from_locality_id(
-                locality_ns_->allocate(endpoints, 0, num_threads, prefix));
+            // The cache entry shares the (immutable) endpoints with the
+            // callers of resolve_locality(): move them into their shared
+            // instance right away instead of copying them into the entry.
+            auto shared_endpoints =
+                std::make_shared<parcelset::endpoints_type const>(
+                    HPX_MOVE(endpoints));
+
+            prefix = naming::get_gid_from_locality_id(locality_ns_->allocate(
+                *shared_endpoints, 0, num_threads, prefix));
 
             {
                 std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
@@ -225,15 +252,33 @@ namespace hpx::agas {
                     resolved_locality_state::connecting :
                     resolved_locality_state::connected;
                 auto const [it, inserted] = resolved_localities_.emplace(
-                    prefix, resolved_locality{endpoints, state});
+                    prefix, resolved_locality{shared_endpoints, state});
 
                 if (!inserted)
                 {
-                    l.unlock();
-                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                        "addressing_service::register_locality",
-                        "locality insertion failed because of a duplicate");
-                    return false;
+                    // The locality is found in the locality namespace as
+                    // soon as allocate() has returned (for instance by
+                    // find_remote_localities()). A parcel sent to it from
+                    // here in between resolves it, which caches its
+                    // endpoints before they are inserted here. Its id was
+                    // never given out before (see
+                    // locality_namespace::allocate), so such an entry
+                    // describes this locality and takes the state it is
+                    // registered with. An entry with other endpoints is a
+                    // duplicate.
+                    resolved_locality& entry = it->second;
+                    if (entry.endpoints && !entry.endpoints->empty() &&
+                        *entry.endpoints != *shared_endpoints)
+                    {
+                        l.unlock();
+                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                            "addressing_service::register_locality",
+                            "locality insertion failed because of a "
+                            "duplicate");
+                        return false;
+                    }
+                    entry.endpoints = HPX_MOVE(shared_endpoints);
+                    entry.state = state;
                 }
             }
 
@@ -243,6 +288,64 @@ namespace hpx::agas {
         {
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_locality");
             return false;
+        }
+    }
+
+    bool addressing_service::assign_locality_name(
+        naming::gid_type const& locality, std::string const& name)
+    {
+        server::locality_namespace* const service = locality_ns_->get_service();
+        if (service == nullptr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "addressing_service::assign_locality_name",
+                "a locality can be given a name on the root locality only");
+        }
+        return service->assign_name(locality, name);
+    }
+
+    void addressing_service::release_locality_name(
+        std::uint32_t const locality_id) noexcept
+    {
+        naming::gid_type const locality =
+            naming::get_gid_from_locality_id(locality_id);
+        try
+        {
+            if (server::locality_namespace* const service =
+                    locality_ns_->get_service())
+            {
+                service->release_name(locality);
+                return;
+            }
+
+            // This runs where the loss is noticed, which may not be an HPX
+            // thread: the root locality is told, without waiting for it.
+            hpx::post(server::locality_namespace::release_name_action(),
+                locality_ns_->gid(), locality);
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+            // The root locality may be gone itself, the name goes with it.
+        }
+    }
+
+    std::string addressing_service::get_locality_name(
+        naming::gid_type const& locality, error_code& ec)
+    {
+        try
+        {
+            std::string name = locality_ns_->get_name(locality);
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return name;
+        }
+        catch (hpx::exception const& e)
+        {
+            HPX_RETHROWS_IF(ec, e, "addressing_service::get_locality_name");
+            return {};
         }
     }
 
@@ -311,13 +414,18 @@ namespace hpx::agas {
             resolved_locality_state::connecting);
     }
 
-    void addressing_service::register_console(
-        parcelset::endpoints_type const& eps)
+    void addressing_service::register_console(parcelset::endpoints_type eps)
     {
+        // create the shared instance outside of the lock, it is never
+        // modified afterwards
+        auto shared_eps =
+            std::make_shared<parcelset::endpoints_type const>(HPX_MOVE(eps));
+
         std::lock_guard<hpx::shared_mutex> l(resolved_localities_mtx_);
         [[maybe_unused]] auto const [it, inserted] =
             resolved_localities_.emplace(naming::get_gid_from_locality_id(0),
-                resolved_locality{eps, resolved_locality_state::connected});
+                resolved_locality{
+                    HPX_MOVE(shared_eps), resolved_locality_state::connected});
         HPX_ASSERT(inserted);
     }
 
@@ -329,29 +437,41 @@ namespace hpx::agas {
     }
 
     void addressing_service::pre_cache_endpoints(
-        std::vector<parcelset::endpoints_type> const& endpoints)
+        std::vector<parcelset::endpoints_type> endpoints)
     {
         std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
         std::uint32_t locality_id = 0;
-        for (parcelset::endpoints_type const& endpoint : endpoints)
+        for (parcelset::endpoints_type& endpoint : endpoints)
         {
+            // An existing entry is kept (emplace doesn't overwrite it), the
+            // endpoints of this one are dropped then.
             resolved_localities_.emplace(
                 naming::get_gid_from_locality_id(locality_id),
                 resolved_locality{
-                    endpoint, resolved_locality_state::connected});
+                    std::make_shared<parcelset::endpoints_type const>(
+                        HPX_MOVE(endpoint)),
+                    resolved_locality_state::connected});
             ++locality_id;
         }
     }
 
-    parcelset::endpoints_type const& addressing_service::resolve_locality(
+    // The endpoints are returned as a shared pointer (copied while the lock
+    // is held: a reference count increment, the map isn't copied). A
+    // reference into the cache entry, as was returned before, could dangle:
+    // remove_resolved_locality() and unregister_locality() erase the entry
+    // when the locality is disconnected, which may happen concurrently with
+    // the caller's use of the endpoints (for instance, while two localities
+    // disconnect at the same time and each sends parcels to the other).
+    std::shared_ptr<parcelset::endpoints_type const>
+    addressing_service::resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         resolved_localities_type::iterator it;
         {
             std::shared_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
             it = resolved_localities_.find(gid);
-            if (it != resolved_localities_.end() &&
-                !it->second.endpoints.empty())
+            if (it != resolved_localities_.end() && it->second.endpoints &&
+                !it->second.endpoints->empty())
             {
                 return it->second.endpoints;
             }
@@ -362,7 +482,22 @@ namespace hpx::agas {
         parcelset::endpoints_type endpoints;
         {
             hpx::unlock_guard<std::unique_lock<hpx::shared_mutex>> ul(l);
-            endpoints = locality_ns_->resolve_locality(gid);
+
+            // The request to the locality namespace may fail (e.g. its reply
+            // timed out). Report that through ec, as every other error of
+            // this function, instead of letting it escape a caller that
+            // asked not to throw.
+            try
+            {
+                endpoints = locality_ns_->resolve_locality(gid);
+            }
+            catch (hpx::exception const& e)
+            {
+                HPX_RETHROWS_IF(ec, e, "addressing_service::resolve_locality");
+
+                return nullptr;
+            }
+
             if (endpoints.empty())
             {
                 // A locality removed from AGAS is already recorded as
@@ -398,8 +533,7 @@ namespace hpx::agas {
                         "couldn't resolve the given target locality ({})", gid);
                 }
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
         }
 
@@ -409,7 +543,9 @@ namespace hpx::agas {
         {
             if (HPX_UNLIKELY(!util::insert_checked(
                     resolved_localities_.emplace(gid,
-                        resolved_locality{HPX_MOVE(endpoints),
+                        resolved_locality{
+                            std::make_shared<parcelset::endpoints_type const>(
+                                HPX_MOVE(endpoints)),
                             resolved_locality_state::connected}),
                     it)))
             {
@@ -420,13 +556,18 @@ namespace hpx::agas {
                     "resolved locality insertion failed "
                     "due to a locking error or memory corruption");
 
-                static parcelset::endpoints_type const empty_endpoints;
-                return empty_endpoints;
+                return nullptr;
             }
         }
-        else if (it->second.endpoints.empty() && !endpoints.empty())
+        else if ((!it->second.endpoints || it->second.endpoints->empty()) &&
+            !endpoints.empty())
         {
-            it->second.endpoints = HPX_MOVE(endpoints);
+            // An entry that is known without its endpoints gets them now. The
+            // (empty) map it had may still be in use by others, replace it by
+            // a new one instead of modifying it.
+            it->second.endpoints =
+                std::make_shared<parcelset::endpoints_type const>(
+                    HPX_MOVE(endpoints));
         }
         return it->second.endpoints;
     }
@@ -1672,14 +1813,30 @@ namespace hpx::agas {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    static bool correct_credit_on_failure(future<bool> f, hpx::id_type id,
-        std::int64_t const mutable_gid_credit,
-        std::int64_t const new_gid_credit)
+    // Releases credits that were split off an id for a bind that didn't take
+    // them over. They aren't added back to the id: another split of the same
+    // id may have changed its credits meanwhile, and the sum of the two need
+    // not be a power of two, which is all a gid can hold. The id keeps the
+    // credits it has now, the next split that needs more asks for them.
+    static void release_split_credits(
+        hpx::id_type const& id, std::int64_t const credits)
     {
-        // Return the credit to the GID if the operation failed
-        if ((f.has_exception() && mutable_gid_credit != 0) || !f.get())
+        agas::decref(naming::detail::get_stripped_gid(id.get_gid()), credits);
+    }
+
+    static bool correct_credit_on_failure(
+        future<bool> f, hpx::id_type id, std::int64_t const new_gid_credit)
+    {
+        // Release the credit handed over only if the name wasn't bound. An
+        // error doesn't tell whether the symbol namespace has taken the
+        // credits over (see bind_name_splitting_credits): they are kept then.
+        if (f.has_exception())
         {
-            naming::detail::add_credit_to_gid(id.get_gid(), new_gid_credit);
+            return false;
+        }
+        if (!f.get())
+        {
+            release_split_credits(id, new_gid_credit);
             return false;
         }
         return true;
@@ -1699,27 +1856,154 @@ namespace hpx::agas {
         return false;
     }
 
+    namespace {
+
+        // Binds name to id in the symbol namespace, handing over a part of the
+        // id's credits (if it is managed). Splitting the credits may have to
+        // ask the id's owner for new ones (an incref round trip): the split is
+        // asynchronous, so that the caller can bound its wait for all of it,
+        // see addressing_service::register_name. The split updates the id's
+        // gid in place once new credits have arrived, the continuation holds
+        // the id to keep that gid alive. The symbol namespace is a member of
+        // the addressing service, which outlives every AGAS request.
+        //
+        // The credits handed over are released once the bind has completed
+        // without binding the name, never earlier: a caller that stops
+        // waiting doesn't know whether the bind has taken them over (see
+        // release_split_credits). They are released only if the bind
+        // returned false. An error doesn't tell whether the symbol namespace
+        // has taken them over: it inserts the name before it notifies the
+        // subscribers to it, which may fail, and the reply of a remote bind
+        // may be lost after the bind. Releasing credits the namespace owns
+        // could destroy the object while it is still bound; keeping credits
+        // nobody owns only keeps it alive longer. With report_errors, an
+        // error of the bind is passed on, otherwise it is reported as the
+        // name not having been bound, also for an id without credits.
+        hpx::future<bool> bind_name_splitting_credits(
+            symbol_namespace const& symbol_ns, std::string const& name,
+            hpx::id_type const& id, bool const report_errors)
+        {
+            auto bind = [&symbol_ns, name, id, report_errors](
+                            naming::gid_type const& new_gid) {
+                std::int64_t const new_credit =
+                    naming::detail::get_credit_from_gid(new_gid);
+
+                // A name handled locally is bound right here, which may throw
+                // (the credits are kept then, see above).
+                hpx::future<bool> f;
+                try
+                {
+                    f = symbol_ns.bind_async(name, new_gid);
+                }
+                catch (...)
+                {
+                    if (report_errors)
+                    {
+                        throw;
+                    }
+                    return hpx::make_ready_future(false);
+                }
+
+                if (new_credit == 0)
+                {
+                    if (report_errors)
+                    {
+                        return f;
+                    }
+
+                    // no credits to release, only the error to hide
+                    return f.then(hpx::launch::sync,
+                        [](hpx::future<bool>&& result) -> bool {
+                            return !result.has_exception() && result.get();
+                        });
+                }
+
+                if (!report_errors)
+                {
+                    return f.then(hpx::launch::sync,
+                        util::one_shot(hpx::bind_back(
+                            &correct_credit_on_failure, id, new_credit)));
+                }
+
+                return f.then(hpx::launch::sync,
+                    [id, new_credit](hpx::future<bool>&& result) -> bool {
+                        if (result.has_exception())
+                        {
+                            // (the credits are kept, see above)
+                            return result.get();    // rethrows
+                        }
+
+                        bool const bound = result.get();
+                        if (!bound)
+                        {
+                            release_split_credits(id, new_credit);
+                        }
+                        return bound;
+                    });
+            };
+
+            // We need to modify the reference count.
+            naming::gid_type& mutable_gid =
+                const_cast<hpx::id_type&>(id).get_gid();
+            hpx::future_or_value<naming::gid_type> split =
+                naming::detail::split_gid_if_needed(mutable_gid);
+
+            if (split.has_value())
+            {
+                return bind(split.get_value());
+            }
+
+            // The credits are not handed over if the split fails, its error
+            // is passed on (or reported as the name not having been bound).
+            return hpx::future<bool>(HPX_MOVE(split).get_future().then(
+                hpx::launch::sync,
+                [bind = HPX_MOVE(bind), report_errors](
+                    hpx::future<naming::gid_type>&& f) -> hpx::future<bool> {
+                    if (!report_errors && f.has_exception())
+                    {
+                        return hpx::make_ready_future(false);
+                    }
+                    return bind(f.get());
+                }));
+        }
+    }    // namespace
+
     bool addressing_service::register_name(
         std::string const& name, hpx::id_type const& id, error_code& ec) const
     {
-        // We need to modify the reference count.
-        naming::gid_type& mutable_gid = const_cast<hpx::id_type&>(id).get_gid();
-        naming::gid_type const new_gid =
-            naming::detail::split_gid_if_needed(hpx::launch::sync, mutable_gid);
-
-        std::int64_t const new_credit =
-            naming::detail::get_credit_from_gid(new_gid);
-
+        // Don't wait for the credit split and the (possibly remote) symbol
+        // namespace together for longer than the AGAS RPC timeout. Both are
+        // done right away if the id has credits to hand over and the name is
+        // handled locally.
         try
         {
-            return symbol_ns_.bind(name, new_gid);
+            // (a name handled locally is bound right here, which may throw)
+            hpx::future<bool> f =
+                bind_name_splitting_credits(symbol_ns_, name, id, true);
+
+            if (f.wait_for(get_rpc_timeout()) == hpx::future_status::timeout)
+            {
+                // The bind may still complete, it then takes over the credits
+                // or returns them to the id (see bind_name_splitting_credits).
+                HPX_THROWS_IF(ec, hpx::error::future_wait_timed_out,
+                    "addressing_service::register_name",
+                    "timed out waiting for the symbol namespace to bind name: "
+                    "{}",
+                    name);
+                return false;
+            }
+
+            // also false for a name that is bound already, which isn't an
+            // error: clear one a reused ec may still hold
+            bool const bound = f.get();
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return bound;
         }
         catch (hpx::exception const& e)
         {
-            if (new_credit != 0)
-            {
-                naming::detail::add_credit_to_gid(mutable_gid, new_credit);
-            }
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_name");
         }
         return false;
@@ -1728,23 +2012,7 @@ namespace hpx::agas {
     hpx::future<bool> addressing_service::register_name_async(
         std::string const& name, hpx::id_type const& id) const
     {
-        // We need to modify the reference count.
-        naming::gid_type& mutable_gid = const_cast<hpx::id_type&>(id).get_gid();
-        naming::gid_type const new_gid =
-            naming::detail::split_gid_if_needed(hpx::launch::sync, mutable_gid);
-
-        std::int64_t new_credit = naming::detail::get_credit_from_gid(new_gid);
-
-        future<bool> f = symbol_ns_.bind_async(name, new_gid);
-
-        if (new_credit != 0)
-        {
-            return f.then(hpx::launch::sync,
-                util::one_shot(hpx::bind_back(&correct_credit_on_failure, id,
-                    HPX_GLOBALCREDIT_INITIAL, new_credit)));
-        }
-
-        return f;
+        return bind_name_splitting_credits(symbol_ns_, name, id, false);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1766,6 +2034,17 @@ namespace hpx::agas {
         std::string const& name) const
     {
         return symbol_ns_.unbind_async(name);
+    }
+
+    hpx::future<bool> addressing_service::unregister_name_async(
+        std::string const& name, hpx::id_type const& expected) const
+    {
+        if (!expected.impl())
+        {
+            return hpx::make_ready_future(false);
+        }
+        return symbol_ns_.unbind_if_equals_async(
+            name, naming::detail::get_stripped_gid(expected.get_gid()));
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -2243,12 +2522,60 @@ namespace hpx::agas {
             return;
         }
 
-        if (!enable_refcnt_caching_ ||
-            max_refcnt_requests_ == ++refcnt_requests_count_)
-            send_refcnt_requests_non_blocking(l, ec);
+        if (enable_refcnt_caching_ &&
+            max_refcnt_requests_ != ++refcnt_requests_count_)
+        {
+            if (&ec != &throws)
+                ec = make_success_code();
+            return;
+        }
 
+        std::shared_ptr<refcnt_requests_type> requests =
+            take_refcnt_requests(l);
+        if (!requests)
+        {
+            if (&ec != &throws)
+                ec = make_success_code();
+            return;
+        }
+
+        // This runs when an id_type is destroyed, possibly while its owner
+        // holds a lock. Sending a parcel may suspend the thread (e.g. while
+        // reporting that the destination is gone), which must not happen
+        // while a lock is held. Send the requests from a new thread instead.
+        // The requests are sent asynchronously anyway: nobody waits for
+        // them, and parcels sent from different threads aren't ordered.
+        threads::thread_init_data data(
+            threads::make_thread_function_nullary([requests]() -> void {
+                // Fire-and-forget, as for the caller (see decrement_refcnt):
+                // log what went wrong, there's nobody to report it to.
+                error_code ec(throwmode::lightweight);
+                post_refcnt_requests(*requests, ec);
+                if (ec)
+                {
+                    LAGAS_(error).format(
+                        "addressing_service::send_refcnt_requests: sending "
+                        "{1} decref requests failed: {2}",
+                        requests->size(), ec.get_message());
+                }
+            }),
+            "addressing_service::send_refcnt_requests",
+            threads::thread_priority::normal, threads::thread_schedule_hint(),
+            threads::thread_stacksize::default_,
+            threads::thread_schedule_state::pending, true);
+
+        error_code thread_ec(throwmode::lightweight);
+        threads::register_thread(data, thread_ec);
+        if (thread_ec)
+        {
+            // No thread can be created (anymore), e.g. late during shutdown:
+            // send the requests on this thread, as before.
+            post_refcnt_requests(*requests, ec);
+        }
         else if (&ec != &throws)
+        {
             ec = make_success_code();
+        }
     }
 
 #if defined(HPX_HAVE_AGAS_DUMP_REFCNT_ENTRIES)
@@ -2299,9 +2626,8 @@ namespace hpx::agas {
         // future_wait_timed_out is dropped as well.
         bool ignore_decrement_credit_error(hpx::exception const& e) noexcept
         {
-            auto const err = hpx::get_error(e);
-            return err == hpx::error::locality_was_disconnected ||
-                (err == hpx::error::future_wait_timed_out &&
+            return parcelset::is_locality_lost_error(e) ||
+                (hpx::get_error(e) == hpx::error::future_wait_timed_out &&
                     shutdown_has_started());
         }
     }    // namespace
@@ -2312,45 +2638,52 @@ namespace hpx::agas {
 #pragma warning(push)
 #pragma warning(disable : 26110)
 #endif
-    void addressing_service::send_refcnt_requests_non_blocking(
-        [[maybe_unused]] std::unique_lock<addressing_service::mutex_type>& l,
+    std::shared_ptr<addressing_service::refcnt_requests_type>
+    addressing_service::take_refcnt_requests(
+        [[maybe_unused]] std::unique_lock<addressing_service::mutex_type>& l)
+    {
+        HPX_ASSERT_OWNS_LOCK(l);
+
+        if (refcnt_requests_->empty())
+        {
+            l.unlock();
+            return nullptr;
+        }
+
+        auto p = std::make_shared<refcnt_requests_type>();
+
+        p.swap(refcnt_requests_);
+        refcnt_requests_count_ = 0;
+
+        l.unlock();
+
+        LAGAS_(info).format(
+            "addressing_service::take_refcnt_requests, requests({1})",
+            p->size());
+
+#if defined(HPX_HAVE_AGAS_DUMP_REFCNT_ENTRIES)
+        if (LAGAS_ENABLED(debug))
+            dump_refcnt_requests(
+                l, *p, "addressing_service::take_refcnt_requests");
+#endif
+
+        return p;
+    }
+
+    void addressing_service::post_refcnt_requests(
+        [[maybe_unused]] refcnt_requests_type const& requests,
         [[maybe_unused]] error_code& ec)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
-        HPX_ASSERT_OWNS_LOCK(l);
-
         try
         {
-            if (refcnt_requests_->empty())
-            {
-                l.unlock();
-                return;
-            }
-
-            auto p = std::make_shared<refcnt_requests_type>();
-
-            p.swap(refcnt_requests_);
-            refcnt_requests_count_ = 0;
-
-            l.unlock();
-
-            LAGAS_(info).format("addressing_service::send_refcnt_requests_non_"
-                                "blocking, requests({1})",
-                p->size());
-
-#if defined(HPX_HAVE_AGAS_DUMP_REFCNT_ENTRIES)
-            if (LAGAS_ENABLED(debug))
-                dump_refcnt_requests(l, *p,
-                    "addressing_service::send_refcnt_requests_non_blocking");
-#endif
-
             // collect all requests for each locality
             using requests_type = std::map<hpx::id_type,
                 std::vector<hpx::tuple<std::int64_t, naming::gid_type,
                     naming::gid_type>>>;
-            requests_type requests;
+            requests_type requests_by_locality;
 
-            for (refcnt_requests_type::const_reference e : *p)
+            for (refcnt_requests_type::const_reference e : requests)
             {
                 HPX_ASSERT(e.second < 0);
 
@@ -2360,12 +2693,15 @@ namespace hpx::agas {
                     primary_namespace::get_service_instance(raw),
                     hpx::id_type::management_type::unmanaged);
 
-                requests[target].emplace_back(e.second, raw, raw);
+                requests_by_locality[target].emplace_back(e.second, raw, raw);
             }
 
-            // send requests to all locality
-            auto const end = requests.end();
-            for (auto it = requests.begin(); it != end; ++it)
+            // Send requests to all localities. If that fails for one of them,
+            // the others still get theirs, the first error is reported once
+            // all were sent.
+            std::exception_ptr first_error;
+            auto const end = requests_by_locality.end();
+            for (auto it = requests_by_locality.begin(); it != end; ++it)
             {
                 // ignore errors caused by disconnected localities
                 hpx::detail::try_catch_exception_ptr<hpx::exception>(
@@ -2375,23 +2711,51 @@ namespace hpx::agas {
                         hpx::post(action, it->first, HPX_MOVE(it->second));
                     },
                     [&](hpx::exception const& e) {
-                        if (!ignore_decrement_credit_error(e))
+                        if (!first_error && !ignore_decrement_credit_error(e))
                         {
-                            throw e;
+                            first_error = std::make_exception_ptr(e);
                         }
                     },
                     [&](std::exception_ptr const& ep) {
-                        std::rethrow_exception(ep);
+                        if (!first_error)
+                        {
+                            first_error = ep;
+                        }
                     });
-
-                if (&ec != &throws)
-                    ec = make_success_code();
             }
+
+            if (first_error)
+            {
+                std::rethrow_exception(first_error);
+            }
+
+            if (&ec != &throws)
+                ec = make_success_code();
         }
         catch (hpx::exception const& e)
         {
-            HPX_RETHROWS_IF(
-                ec, e, "addressing_service::send_refcnt_requests_non_blocking");
+            HPX_RETHROWS_IF(ec, e, "addressing_service::post_refcnt_requests");
+        }
+#else
+        HPX_ASSERT(false);
+#endif
+    }
+
+    void addressing_service::send_refcnt_requests_non_blocking(
+        [[maybe_unused]] std::unique_lock<addressing_service::mutex_type>& l,
+        [[maybe_unused]] error_code& ec)
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        HPX_ASSERT_OWNS_LOCK(l);
+
+        if (std::shared_ptr<refcnt_requests_type> const requests =
+                take_refcnt_requests(l))
+        {
+            post_refcnt_requests(*requests, ec);
+        }
+        else if (&ec != &throws)
+        {
+            ec = make_success_code();
         }
 #else
         HPX_ASSERT(false);
@@ -2598,6 +2962,44 @@ namespace hpx::agas {
         return HPX_MOVE(result.second);
     }
 
+    bool addressing_service::mark_as_migrated(naming::gid_type const& gid_,
+        naming::address_type const lva, hpx::move_only_function<bool()>&& f)
+    {
+        if (!gid_)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::mark_as_migrated",
+                "invalid reference gid");
+        }
+
+        HPX_ASSERT(naming::detail::is_migratable(gid_));
+
+        naming::gid_type const gid(naming::detail::get_stripped_gid(gid_));
+
+        // As above, the AGAS lock is acquired before the lock of the object
+        // (by the function). Checking the address and marking the object has to
+        // be done without releasing the lock in between: another instance of
+        // the object may be recorded here at any time.
+        std::unique_lock<mutex_type> lock(migrated_objects_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&lock);
+
+        auto const it = migrated_objects_table_.find(gid);
+        if (it == migrated_objects_table_.end() || it->second != lva || !f())
+        {
+            return false;
+        }
+
+        // A null LVA marks the object as no longer resident on this locality.
+        it->second = nullptr;
+
+        // avoid interactions with the locking in the cache
+        lock.unlock();
+
+        // remove entry from cache
+        remove_cache_entry(gid_);
+        return true;
+    }
+
     void addressing_service::unmark_as_migrated(
         naming::gid_type const& gid, hpx::move_only_function<void()>&& f)
     {
@@ -2647,7 +3049,12 @@ namespace hpx::agas {
             migrated_objects_table_.emplace(gid, lva);
         }
 
-        f();    // call the user code for the component instance to be migrated
+        // call the user code for the component instance to be migrated, if
+        // any (it runs with the lock held)
+        if (f)
+        {
+            f();
+        }
 
         if (remove_from_cache)
         {
@@ -2690,6 +3097,32 @@ namespace hpx::agas {
             naming::detail::get_stripped_gid(id.get_gid()));
 
         return primary_ns_.end_migration(gid);
+    }
+
+    bool addressing_service::end_migration(
+        hpx::id_type const& id, naming::address const& addr)
+    {
+        if (!id || !addr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::end_migration",
+                "invalid reference id or address");
+        }
+
+        HPX_ASSERT(naming::detail::is_migratable(id.get_gid()));
+
+        naming::gid_type const gid(
+            naming::detail::get_stripped_gid(id.get_gid()));
+
+        // the object lives on the locality given by the address
+        gva const g(addr.locality_, addr.type_, 1, addr.address_, 0);
+        return primary_ns_.end_migration(gid, g, addr.locality_);
+    }
+
+    void addressing_service::end_migrations_of_locality(
+        std::uint32_t const locality_id)
+    {
+        primary_ns_.end_migrations_of_locality(locality_id);
     }
 
     bool addressing_service::was_object_migrated_locked(

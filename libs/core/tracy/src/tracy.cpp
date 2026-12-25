@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -60,6 +61,7 @@ namespace hpx::tracy {
     }
 
     char const* fiber_name(char const* description, void const* id) noexcept
+    try
     {
         // Tracy reads the name later from its own thread, without this lock.
         // That is safe: a stored string is never changed, moved or freed, even
@@ -107,6 +109,11 @@ namespace hpx::tracy {
             it = names->long_names.emplace(HPX_MOVE(name), HPX_MOVE(cut)).first;
         }
         return it->second.c_str();
+    }
+    catch (...)
+    {
+        // Fiber naming runs in the scheduler and cannot propagate errors.
+        std::terminate();
     }
 
     namespace detail {

@@ -341,7 +341,6 @@ namespace hpx {
 #include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
-#include <hpx/parallel/util/invoke_projected.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
@@ -359,6 +358,30 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::none_of: looks for an element of a part
+        // that satisfies the predicate, cancelling the token on a match. A
+        // named type, so that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename F, typename Proj>
+        struct none_of_iteration
+        {
+            using execution_policy_type = ExPolicy;
+            using intermediate_result_t = std::uint8_t;
+
+            F op_;
+            util::cancellation_token<> tok_;
+            Proj proj_;
+
+            intermediate_result_t operator()(
+                FwdIter part_begin, std::size_t part_count)
+            {
+                detail::sequential_find_if<ExPolicy>(
+                    part_begin, part_count, tok_, op_, proj_);
+
+                return !tok_.was_cancelled();
+            }
+        };
+
         HPX_CXX_CORE_EXPORT struct none_of : public algorithm<none_of, bool>
         {
             constexpr none_of() noexcept
@@ -372,8 +395,7 @@ namespace hpx::parallel {
                 ExPolicy, Iter first, Sent last, F&& f, Proj&& proj)
             {
                 return detail::sequential_find_if<ExPolicy>(first, last,
-                           util::invoke_projected<F, Proj>(HPX_FORWARD(F, f),
-                               HPX_FORWARD(Proj, proj))) == last;
+                           HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj)) == last;
             }
 
             template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -403,17 +425,9 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj>>(
                         op, first);
-                auto f1 = [op = HPX_FORWARD(F, op), tok,
-                              proj = HPX_FORWARD(Proj, proj)](
-                              FwdIter part_begin,
-                              std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    detail::sequential_find_if<policy_type>(part_begin,
-                        part_count, tok, HPX_FORWARD(F, op),
-                        HPX_FORWARD(Proj, proj));
-
-                    return !tok.was_cancelled();
-                };
+                auto f1 = none_of_iteration<policy_type, FwdIter,
+                    std::decay_t<F>, std::decay_t<Proj>>{
+                    HPX_FORWARD(F, op), tok, HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [](auto&& results) {
                     return detail::sequential_find_if_not<
@@ -440,6 +454,29 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::any_of: looks for an element of a part
+        // that satisfies the predicate, cancelling the token on a match.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename F, typename Proj>
+        struct any_of_iteration
+        {
+            using execution_policy_type = ExPolicy;
+            using intermediate_result_t = std::uint8_t;
+
+            F op_;
+            util::cancellation_token<> tok_;
+            Proj proj_;
+
+            intermediate_result_t operator()(
+                FwdIter part_begin, std::size_t part_count)
+            {
+                detail::sequential_find_if<ExPolicy>(
+                    part_begin, part_count, tok_, op_, proj_);
+
+                return tok_.was_cancelled();
+            }
+        };
+
         HPX_CXX_CORE_EXPORT struct any_of : public algorithm<any_of, bool>
         {
             constexpr any_of() noexcept
@@ -453,8 +490,7 @@ namespace hpx::parallel {
                 ExPolicy, Iter first, Sent last, F&& f, Proj&& proj)
             {
                 return detail::sequential_find_if<ExPolicy>(first, last,
-                           util::invoke_projected<F, Proj>(HPX_FORWARD(F, f),
-                               HPX_FORWARD(Proj, proj))) != last;
+                           HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj)) != last;
             }
 
             template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -485,17 +521,9 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj>>(
                         op, first);
-                auto f1 = [op = HPX_FORWARD(F, op), tok,
-                              proj = HPX_FORWARD(Proj, proj)](
-                              FwdIter part_begin,
-                              std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    detail::sequential_find_if<policy_type>(part_begin,
-                        part_count, tok, HPX_FORWARD(F, op),
-                        HPX_FORWARD(Proj, proj));
-
-                    return tok.was_cancelled();
-                };
+                auto f1 = any_of_iteration<policy_type, FwdIter,
+                    std::decay_t<F>, std::decay_t<Proj>>{
+                    HPX_FORWARD(F, op), tok, HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [](auto&& results) {
                     return detail::sequential_find_if<
@@ -522,6 +550,30 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::all_of: looks for an element of a part
+        // that does not satisfy the predicate, cancelling the token on a
+        // match.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename F, typename Proj>
+        struct all_of_iteration
+        {
+            using execution_policy_type = ExPolicy;
+            using intermediate_result_t = std::uint8_t;
+
+            F op_;
+            util::cancellation_token<> tok_;
+            Proj proj_;
+
+            intermediate_result_t operator()(
+                FwdIter part_begin, std::size_t part_count)
+            {
+                detail::sequential_find_if_not<ExPolicy>(
+                    part_begin, part_count, tok_, op_, proj_);
+
+                return !tok_.was_cancelled();
+            }
+        };
+
         HPX_CXX_CORE_EXPORT struct all_of : public algorithm<all_of, bool>
         {
             constexpr all_of() noexcept
@@ -565,17 +617,9 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj>>(
                         op, first);
-                auto f1 = [op = HPX_FORWARD(F, op), tok,
-                              proj = HPX_FORWARD(Proj, proj)](
-                              FwdIter part_begin,
-                              std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    detail::sequential_find_if_not<policy_type>(part_begin,
-                        part_count, tok, HPX_FORWARD(F, op),
-                        HPX_FORWARD(Proj, proj));
-
-                    return !tok.was_cancelled();
-                };
+                auto f1 = all_of_iteration<policy_type, FwdIter,
+                    std::decay_t<F>, std::decay_t<Proj>>{
+                    HPX_FORWARD(F, op), tok, HPX_FORWARD(Proj, proj)};
 
                 auto f2 = [](auto&& results) {
                     return detail::sequential_find_if_not<

@@ -50,11 +50,11 @@ namespace hpx::parallel::detail {
                     !std::is_volatile_v<std::remove_reference_t<
                         std::iter_reference_t<OutIter>>> &&
                     std::is_same_v<value_type, std::iter_value_t<OutIter>> &&
-                    is_vectorizable_value_type_v<value_type>)
+                    is_vectorizable_value_type_v<value_type,
+                        traits::policy_datapar_backend_t<ExPolicy>>)
                 {
-                    using vector_type = traits::vector_pack_type_t<value_type,
-                        hpx::execution::policy_traits<
-                            std::decay_t<ExPolicy>>::num_lanes>;
+                    using vector_type = traits::datapar_pack_t<
+                        traits::policy_datapar_packs_t<ExPolicy>, value_type>;
                     if constexpr (traits::is_vector_pack_v<vector_type> &&
                         traits::vector_pack_size_v<vector_type> > 1)
                     {
@@ -73,9 +73,9 @@ namespace hpx::parallel::detail {
         static void subtract_after(
             T const* prev, std::size_t count, T* dest, Op& op)
         {
-            using vector_type = traits::vector_pack_type_t<T,
-                hpx::execution::policy_traits<
-                    std::decay_t<ExPolicy>>::num_lanes>;
+            using vector_type =
+                traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                    T>;
             constexpr std::size_t num_lanes =
                 traits::vector_pack_size_v<vector_type>;
 
@@ -170,16 +170,19 @@ namespace hpx::parallel::detail {
                 !std::is_volatile_v<
                     std::remove_reference_t<std::iter_reference_t<OutIter>>> &&
                 std::is_same_v<value_type, std::iter_value_t<OutIter>> &&
-                datapar_kernel_value_type_v<value_type> &&
+                datapar_kernel_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 datapar_minus_v<Op, value_type>)
             {
                 // (nested, the packs are named only for value types the
                 // backend puts into packs)
-                if constexpr (traits::is_vector_pack_v<
-                                  traits::vector_pack_type_t<value_type, 0>>)
+                if constexpr (traits::is_vector_pack_v<traits::datapar_pack_t<
+                                  datapar_native_packs_t<ExPolicy>,
+                                  value_type>>)
                 {
                     return util::detail::iterator_datapar_compatible_v<
-                        hpx::util::zip_iterator<InIter, InIter, OutIter>>;
+                        hpx::util::zip_iterator<InIter, InIter, OutIter>,
+                        traits::policy_datapar_backend_t<ExPolicy>>;
                 }
             }
         }
@@ -201,22 +204,21 @@ namespace hpx::parallel::detail {
         sizeof(std::iter_value_t<InIter>) < sizeof(int) &&
         !std::is_same_v<std::iter_value_t<InIter>, std::iter_value_t<OutIter>>;
 
-    // Whether the destination of adjacent_difference overlaps the source
-    // [first, last), which adjacent_difference allows for dest == first. The
-    // kernel would then read elements it has already overwritten, the
-    // element-wise loop keeps the element it reads instead.
+    // Whether the destination overlaps [first, last) or overlap cannot be
+    // determined. The SIMD kernel could read an element it already overwrote
+    // when dest == first; the scalar loop saves it before writing.
     template <typename InIter, typename OutIter>
     bool datapar_adjacent_difference_overlaps(
         InIter first, InIter last, OutIter dest)
     {
+        if (first == last)
+        {
+            return false;
+        }
+
         if constexpr (hpx::traits::is_contiguous_iterator_v<InIter> &&
             hpx::traits::is_contiguous_iterator_v<OutIter>)
         {
-            if (first == last)
-            {
-                return false;
-            }
-
             auto const count = static_cast<std::size_t>(last - first);
             auto const* src_begin =
                 reinterpret_cast<unsigned char const volatile*>(
@@ -234,7 +236,8 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return false;
+            // Noncontiguous zipped ranges run element by element anyway.
+            return true;
         }
     }
 
@@ -267,7 +270,7 @@ namespace hpx::parallel::detail {
         typename Sent, typename OutIter, typename Op>
         requires((hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
                      hpx::parallel::util::detail::iterator_datapar_compatible_v<
-                         InIter>) ||
+                         InIter, traits::policy_datapar_backend_t<ExPolicy>>) ||
             datapar_adjacent_difference_applies<ExPolicy, InIter, OutIter,
                 Op>())
     constexpr OutIter hpx_invoke(sequential_adjacent_difference_t<ExPolicy>,

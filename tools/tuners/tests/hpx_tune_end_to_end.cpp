@@ -4,21 +4,19 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// An end-to-end test of hpx_tune's chunk and memory areas: one run of the
-// tool writes a file with both kinds of values (the minimal chunk time per
-// executor and pool size and its costs of a core and of starting the cores,
-// the copy and in-place rates of the shared last cache level and of memory),
-// the runtime is started with it, and library loops on doubles (hpx::copy,
-// hpx::transform with std::plus, hpx::transform with std::negate into its
-// input) whose whole footprint fits the shared level or doesn't are
-// observed through a parameters object that forwards to
-// task_size_chunk_size and records its decisions: the bytes of an element
-// and the ones it touches, the time of an iteration, the cores and the chunk
-// size. They have to be
-// the ones the file's values give. A second process of this test, started without the
-// file, checks that the same loops decide with HPX's compiled-in defaults.
-// The test checks that HPX applies the values, not whether they are good for
-// the machine.
+// An end-to-end test of hpx_tune's chunk and memory areas: one run of the tool
+// writes a file with both kinds of values (the minimal chunk time per executor
+// and pool size and its costs of a core and of starting the cores, the copy and
+// in-place rates of the shared last cache level and of memory), the runtime is
+// started with it, and library loops on doubles (hpx::copy, hpx::transform with
+// std::plus, hpx::transform with std::negate into its input) whose whole
+// footprint fits the shared level or doesn't are observed through a parameters
+// object that forwards to task_size_chunk_size and records its decisions: the
+// bytes of an element and the ones it touches, the time of an iteration, the
+// cores and the chunk size. They have to be the ones the file's values give. A
+// second process of this test, started without the file, checks that the same
+// loops decide with HPX's compiled-in defaults. The test checks that HPX
+// applies the values, not whether they are good for the machine.
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
@@ -26,6 +24,8 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/topology.hpp>
@@ -65,14 +65,19 @@ namespace {
     // the option that makes this test the process started without the file
     char const* const defaults_option = "--end-to-end-defaults";
 
+    std::string quote_text(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     int run_command(std::string command)
     {
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = quote_text(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -146,9 +151,10 @@ namespace {
     // the fork-join executor.
     struct values
     {
-        // the size of the shared last level (0 if there is none) and its
-        // rates, the memory rates (copies and changes in place); without
-        // rates copy_bytes_per_ns for every footprint
+        // the largest footprint that takes the rates of the shared last level
+        // (0 if there is none) and those rates, the memory rates (copies and
+        // changes in place); without rates copy_bytes_per_ns for every
+        // footprint
         bool rates = false;
         std::size_t shared_size = 0;
         std::size_t shared_rate = default_copy_bytes_per_ns;
@@ -172,8 +178,8 @@ namespace {
             return in_place ? memory_in_place : memory_rate;
         }
 
-        // 1 for a footprint that fits the shared level, 2 for memory, 0
-        // without rates
+        // 1 for a footprint that takes the shared level's rates, 2 for
+        // memory, 0 without rates
         int level(std::size_t const footprint) const
         {
             if (!rates)
@@ -197,22 +203,17 @@ namespace {
         return rate > 4096 ? 0 : rate;
     }
 
-    // The shared last level as the runtime finds it: the last level up to
-    // L3 above the first processing unit, if more than one core shares it;
-    // its level and size, {0, 0} if there is none.
+    // The shared last level as the runtime finds it, up to L3 above the first
+    // processing unit, and the largest footprint that takes its rates; {0, 0}
+    // if there is none.
     std::pair<int, std::size_t> shared_cache()
     {
         auto const& topo = hpx::threads::get_topology();
-        for (int level = 3; level >= 1; --level)
-        {
-            hpx::threads::cache_info const info = topo.get_cache_info(0, level);
-            if (info.size != 0 && info.cores != 0)
-            {
-                return info.cores > 1 ? std::make_pair(level, info.size) :
-                                        std::make_pair(0, std::size_t(0));
-            }
-        }
-        return {0, 0};
+        auto const result = ex::detail::get_cache_rate_level(
+            {{topo.get_cache_info(0, 1), topo.get_cache_info(0, 2),
+                topo.get_cache_info(0, 3)}},
+            hpx::resource::get_partitioner().get_num_worker_cores());
+        return {result.level, result.max_footprint};
     }
 
     // the largest cache up to L3 above the first processing unit, 0 if none
@@ -235,8 +236,8 @@ namespace {
     {
         std::string const prefix = "hpx.task_size_chunk_size.";
         for (std::string const& entry :
-            {prefix + executor + "." + std::to_string(pool_size) + "." + key,
-                prefix + executor + "." + key})
+            {hpx::util::format("{}{}.{}.{}", prefix, executor, pool_size, key),
+                hpx::util::format("{}{}.{}", prefix, executor, key)})
         {
             std::string const value = hpx::get_config_entry(entry, "");
             if (!value.empty())
@@ -271,13 +272,14 @@ namespace {
         auto const [level, size] = shared_cache();
         std::size_t const shared_rate = level == 0 ?
             0 :
-            config_rate(prefix + "copy_bytes_per_ns_l" + std::to_string(level));
+            config_rate(
+                hpx::util::format("{}copy_bytes_per_ns_l{}", prefix, level));
         std::size_t const memory_rate =
             config_rate(prefix + "copy_bytes_per_ns_memory");
         std::size_t const shared_in_place = level == 0 ?
             0 :
-            config_rate(
-                prefix + "in_place_bytes_per_ns_l" + std::to_string(level));
+            config_rate(hpx::util::format(
+                "{}in_place_bytes_per_ns_l{}", prefix, level));
         std::size_t const memory_in_place =
             config_rate(prefix + "in_place_bytes_per_ns_memory");
         if (shared_rate != 0 || memory_rate != 0 || shared_in_place != 0 ||
@@ -298,8 +300,9 @@ namespace {
 
         // the fork-join executor's value for this pool size, else the one
         // for the sizes not measured
-        std::string value = hpx::get_config_entry(prefix + "fork_join." +
-                std::to_string(pool_size) + ".min_chunk_time_us",
+        std::string value = hpx::get_config_entry(
+            hpx::util::format(
+                "{}fork_join.{}.min_chunk_time_us", prefix, pool_size),
             "");
         if (value.empty())
         {
@@ -407,10 +410,10 @@ namespace {
             lhs.chunk_size == rhs.chunk_size;
     }
 
-    // An element count whose footprint is in the shared level (1, half its
-    // size) or in memory (2, twice the shared level's size, or of the
-    // largest cache), away from a boundary of the rule: the counts next to
-    // it decide the same cores and level. 0 if there is none.
+    // An element count whose footprint takes the rates of the shared level (1,
+    // half the largest such footprint) or of memory (2, twice that footprint,
+    // or the size of the largest cache), away from a boundary of the rule: the
+    // counts next to it decide the same cores and level. 0 if there is none.
     std::size_t count_for_level(values const& v, std::size_t const bytes,
         std::size_t const touched, int const level)
     {
@@ -512,9 +515,9 @@ namespace {
 
     void print(char const* what, decision const& d)
     {
-        std::cout << "  " << what << ": " << d.bytes << " bytes, "
-                  << d.iteration_ps << " ps, " << d.cores << " cores, chunk "
-                  << d.chunk_size << "\n";
+        hpx::util::format_to(std::cout,
+            "  {}: {} bytes, {} ps, {} cores, chunk {}\n", what, d.bytes,
+            d.iteration_ps, d.cores, d.chunk_size);
     }
 
     struct loop
@@ -541,19 +544,18 @@ namespace {
             {
                 std::size_t const count =
                     count_for_level(v, l.bytes, l.touched, level);
-                std::string const what = std::string(l.name) + " at level " +
-                    std::to_string(level) + ", " + std::to_string(count) +
-                    " elements";
+                std::string const what = hpx::util::format(
+                    "{} at level {}, {} elements", l.name, level, count);
                 if (count == 0)
                 {
-                    std::cout << what
-                              << ": no count away from a boundary, skipped\n";
+                    hpx::util::format_to(std::cout,
+                        "{}: no count away from a boundary, skipped\n", what);
                     continue;
                 }
                 expected_decision const e =
                     expect(v, l.bytes, l.touched, count);
                 decision const d = l.run(exec, count);
-                std::cout << what << "\n";
+                hpx::util::format_to(std::cout, "{}\n", what);
                 print("expected", e.d);
                 print("recorded", d);
                 HPX_TEST_MSG(same(d, e.d), what.c_str());
@@ -675,13 +677,12 @@ int main(int argc, char* argv[])
     }
 
     // one run of both areas, small enough for a test
-    HPX_TEST_EQ(run_command("\"" + std::string(HPX_TUNE_EXECUTABLE) +
-                    "\" --memory --memory-runs 1 --chunk --chunk-pool-size " +
-                    std::to_string(pool_size) +
-                    " --chunk-runs 1 --chunk-regions 50 --chunk-chains 5"
-                    " --repeats 3"
-                    " --output \"" +
-                    areas_file + "\""),
+    HPX_TEST_EQ(run_command(hpx::util::format(
+                    "{} --memory --memory-runs 1 --chunk --chunk-pool-size {} "
+                    "--chunk-runs 1 --chunk-regions 50 --chunk-chains 5 "
+                    "--repeats 3 --output {}",
+                    quote_text(HPX_TUNE_EXECUTABLE), pool_size,
+                    quote_text(areas_file))),
         0);
 
     // the chunk area ran after the memory area, its children with the
@@ -698,7 +699,8 @@ int main(int argc, char* argv[])
     // command line (CTest's) already says how many: HPX refuses the option
     // twice
     std::string const config = "--hpx:config=" + areas_file;
-    std::string const threads = "--hpx:threads=" + std::to_string(pool_size);
+    std::string const threads =
+        hpx::util::format("--hpx:threads={}", pool_size);
     {
         std::vector<char*> args(argv, argv + argc);
         args.push_back(const_cast<char*>(config.c_str()));
@@ -715,8 +717,8 @@ int main(int argc, char* argv[])
     }
 
     // this test once more, without the file
-    HPX_TEST_EQ(run_command("\"" + std::string(argv[0]) + "\" " +
-                    defaults_option + " " + threads),
+    HPX_TEST_EQ(run_command(hpx::util::format(
+                    "{} {} {}", quote_text(argv[0]), defaults_option, threads)),
         0);
 
     return hpx::util::report_errors();

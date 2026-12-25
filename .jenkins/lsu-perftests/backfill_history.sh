@@ -267,9 +267,12 @@ if [[ "${ahead}" != 0 || "${status}" != 0 ]]; then
 fi
 
 # The reports of runs that are in the history now aren't needed anymore (a
-# run's directory is runs/<position>-<commit>, see backfill.sh)
+# run's directory is runs/<position>-<commit>, that of a failed run
+# runs/<position>-<commit>.failed-<time>, see backfill.sh)
 for dir in "${base}"/runs/*-*/; do
     run_commit=${dir%/}
+    run_commit=${run_commit##*/}
+    run_commit=${run_commit%.failed-*}
     run_commit=${run_commit##*-}
     if [[ -n "${run_commit}" ]] &&
         grep -q "	${run_commit}	" "${data}/runs.tsv"; then

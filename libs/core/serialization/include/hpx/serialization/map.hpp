@@ -15,6 +15,7 @@
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -159,3 +160,24 @@ namespace hpx::serialization {
         detail::save_collection(ar, t);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename Key, typename T, typename Compare, typename Allocator>
+    struct needs_preprocessing<std::map<Key, T, Compare, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
+    {
+    };
+
+    template <typename Key, typename T, typename Compare, typename Allocator>
+    struct needs_preprocessing<std::multimap<Key, T, Compare, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
+    {
+    };
+
+    template <typename T1, typename T2>
+    struct needs_preprocessing<std::pair<T1, T2>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<T1, T2>>
+    {
+    };
+}    // namespace hpx::traits

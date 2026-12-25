@@ -13,6 +13,7 @@
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <hpx/config.hpp>
 #include <cstddef>
@@ -78,3 +79,12 @@ namespace hpx::serialization {
     {
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename... Ts>
+    struct needs_preprocessing<std::tuple<Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
+    {
+    };
+}    // namespace hpx::traits

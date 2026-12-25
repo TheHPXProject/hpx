@@ -442,6 +442,9 @@ namespace hpx::parcelset::policies::tcp {
                     // handle the received zero-copy parcels.
                     HPX_ASSERT(buffer_.num_chunks_.first != 0 &&
                         parcelport_.allow_zero_copy_receive_optimizations());
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                    parcelport_.add_received_data(buffer_.data_point_);
+#endif
                     handle_received_parcels(HPX_MOVE(parcels_));
                 }
 
@@ -508,7 +511,7 @@ namespace hpx::parcelset::policies::tcp {
         hpx::util::atomic_count operation_in_flight_;
 
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
     };
 }    // namespace hpx::parcelset::policies::tcp
 

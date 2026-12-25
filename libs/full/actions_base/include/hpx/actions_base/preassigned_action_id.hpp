@@ -64,6 +64,8 @@ namespace hpx::actions {
         locality_namespace_get_num_threads_action_id,
         locality_namespace_get_num_overall_threads_action_id,
         locality_namespace_statistics_counter_action_id,
+        locality_namespace_release_name_action_id,
+        locality_namespace_get_name_action_id,
         output_stream_write_async_action_id,
         output_stream_write_sync_action_id,
         performance_counter_get_counter_info_action_id,
@@ -77,6 +79,7 @@ namespace hpx::actions {
         primary_namespace_begin_migration_action_id,
         primary_namespace_bind_gid_action_id,
         primary_namespace_colocate_action_id,
+        primary_namespace_commit_migration_action_id,
         primary_namespace_decrement_credit_action_id,
         primary_namespace_end_migration_action_id,
         primary_namespace_increment_credit_action_id,
@@ -201,6 +204,8 @@ namespace hpx::actions {
         process_write_std_stream_action_id,
         process_read_std_input_action_id,
         process_unread_std_input_action_id,
+
+        symbol_namespace_unbind_if_equals_action_id,
 
         last_action_id
     };

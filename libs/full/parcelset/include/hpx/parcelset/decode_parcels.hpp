@@ -18,8 +18,13 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 
+#if defined(HPX_DEBUG)
+#include <hpx/parcelset/detail/startup_failure_injection.hpp>
+#endif
+
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/parcelset/detail/held_parcels.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 
 #if ASIO_HAS_BOOST_THROW_EXCEPTION != 0
@@ -85,6 +90,16 @@ namespace hpx::parcelset {
                     static_cast<std::uint64_t>(c.second));
 
                 HPX_ASSERT(buffer.chunks_[i].size() == second);
+
+                // first comes from the sending side
+                if (first >= chunks.size())
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                        "hpx::parcelset::decode_chunks",
+                        "zero-copy chunk index {} is out of range for {} "
+                        "chunks",
+                        first, chunks.size());
+                }
 
                 chunks[first] = serialization::create_pointer_chunk(
                     buffer.chunks_[i].data(), second);
@@ -173,6 +188,16 @@ namespace hpx::parcelset {
 
                 HPX_ASSERT(buffer.chunks_[i].size_ == second);
 
+                // first comes from the sending side
+                if (first >= chunks.size())
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                        "hpx::parcelset::decode_chunks_zero_copy",
+                        "zero-copy chunk index {} is out of range for {} "
+                        "chunks",
+                        first, chunks.size());
+                }
+
                 chunks[first] = buffer.chunks_[i];
             }
 
@@ -228,6 +253,13 @@ namespace hpx::parcelset {
         HPX_CXX_EXPORT inline void schedule_received_parcel(
             parcelset::parcel&& p, std::size_t num_thread)
         {
+            // the action may need a thread of its own, which can't be
+            // created before the thread manager runs (see held_parcels.hpp)
+            if (hold_received_parcel(p, num_thread))
+            {
+                return;
+            }
+
             if (p.schedule_action(num_thread))
             {
                 // route this parcel as the object was migrated
@@ -269,6 +301,24 @@ namespace hpx::parcelset {
 
         try
         {
+            // Before the thread manager runs, no threads can be created to
+            // schedule the parcels on: they are scheduled on this thread
+            // instead, which runs direct actions right away and holds the
+            // others until the thread manager runs (see held_parcels.hpp).
+            if (detail::holds_received_parcels())
+            {
+                for (parcelset::parcel& p : deferred_parcels)
+                {
+                    LPT_(debug).format(
+                        "handle_received_parcels: received early: {}",
+                        p.parcel_id());
+
+                    detail::schedule_received_parcel_when_complete(
+                        HPX_MOVE(p), num_thread);
+                }
+                return;
+            }
+
             for (std::size_t i = 1; i != deferred_parcels.size(); ++i)
             {
                 LPT_(debug).format("handle_received_parcels: received: {}",
@@ -326,6 +376,15 @@ namespace hpx::parcelset {
         {
             try
             {
+#if defined(HPX_DEBUG)
+                if (detail::inject_decode_error_should_fire(parcel_count))
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "decode_message_with_chunks",
+                        "injected startup decode error "
+                        "(hpx.startup.inject_decode_error)");
+                }
+#endif
                 // the conduit receiving the device memory the sender moves
                 // through its counterpart
                 detail::attach_device_conduit_receiver(archive);
@@ -343,10 +402,6 @@ namespace hpx::parcelset {
                 {
                     archive >> parcel_count;    //-V128
                 }
-                if (parcel_count > 1 || deferred_data)
-                {
-                    deferred_parcels.reserve(parcel_count);
-                }
 
                 for (std::size_t i = 0; i != parcel_count; ++i)
                 {
@@ -357,16 +412,22 @@ namespace hpx::parcelset {
                     std::size_t const archive_pos = archive.current_pos();
                     std::int64_t const serialize_time =
                         timer.elapsed_nanoseconds();
+                    char const* action_name = nullptr;
+                    char const** const want_action_name = &action_name;
+#else
+                    char const** const want_action_name = nullptr;
 #endif
-                    // de-serialize parcel and add it to incoming parcel queue
+                    // de-serialize parcel and add it to incoming parcel
+                    // queue; p holds the parcel only if its action wasn't
+                    // scheduled
                     parcelset::parcel p;
 
                     // deferred_schedule will be set to false if the action to
                     // be loaded is a non direct action. If we only got one
                     // parcel to decode, deferred_schedule will be preset to
                     // false and the direct action will be called directly
-                    bool const migrated =
-                        p.load_schedule(archive, num_thread, deferred_schedule);
+                    bool const migrated = p.load_schedule(archive, num_thread,
+                        deferred_schedule, want_action_name);
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
                     std::int64_t const add_parcel_time =
@@ -380,22 +441,8 @@ namespace hpx::parcelset {
                     action_data.serialization_time_ =
                         add_parcel_time - serialize_time;
                     action_data.num_parcels_ = 1;
-                    pp.add_received_data(p.get_action_name(), action_data);
+                    pp.add_received_data(action_name, action_data);
 #endif
-                    // make sure this parcel ended up on the right locality
-                    std::uint32_t const here = agas::get_locality_id();
-                    if (hpx::get_runtime_ptr() &&
-                        here != naming::invalid_locality_id &&
-                        (naming::get_locality_id_from_gid(
-                             p.destination_locality()) != here))
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "hpx::parcelset::decode_message",
-                            "parcel destination does not match locality "
-                            "which received the parcel ({}), {}",
-                            here, p);
-                    }
-
                     if (migrated && !deferred_data)
                     {
                         // route parcels to migrated targets, but only if their
@@ -406,7 +453,12 @@ namespace hpx::parcelset {
                     }
                     else if (deferred_schedule || deferred_data)
                     {
-                        // store parcel if needed
+                        // store parcel if needed; the vector is allocated
+                        // only once a parcel is kept, for the parcels left
+                        if (deferred_parcels.empty())
+                        {
+                            deferred_parcels.reserve(parcel_count - i);
+                        }
                         deferred_parcels.emplace_back(HPX_MOVE(p));
                     }
 
@@ -425,7 +477,11 @@ namespace hpx::parcelset {
                 // store the time required for serialization
                 data.serialization_time_ =
                     timer.elapsed_nanoseconds() - overall_add_parcel_time;
-                pp.add_received_data(data);
+                // Zero-copy receives are counted after their chunks arrive.
+                if (!allow_zero_copy_receive)
+                {
+                    pp.add_received_data(data);
+                }
 #endif
                 return deferred_parcels;
             }
@@ -450,6 +506,9 @@ namespace hpx::parcelset {
                 LPT_(error).format(
                     "decode_message: caught hpx::exception: {}", e.what());
                 hpx::report_error(std::current_exception());
+#if defined(HPX_DEBUG)
+                detail::injection_report_returned();
+#endif
             }
             catch (std::system_error const& e)
             {

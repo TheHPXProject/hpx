@@ -16,11 +16,14 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#include <vector>
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -69,6 +72,10 @@ namespace hpx::components {
 
         // Supervision manager
         supervision_manager = 12,
+
+        // Base component for components that other components live in, like a
+        // locality (see hpx::components::component_host)
+        component_host = 13,
 
         last,
         first_dynamic = last,
@@ -165,6 +172,43 @@ namespace hpx::components {
     using component_deleter_type = void (*)(
         hpx::naming::gid_type const&, hpx::naming::address const&);
     HPX_CXX_EXPORT HPX_EXPORT component_deleter_type& deleter(
+        component_type type);
+
+    // The serialized state of a component
+    HPX_CXX_EXPORT struct serialized_component
+    {
+        std::vector<char> data;
+
+        // The global references (credits) the data owns, one for each managed
+        // id the component refers to. They are given back if the data is
+        // discarded instead of being de-serialized.
+        std::vector<naming::gid_type> credits;
+
+        // where the data holds global ids (managed or unmanaged), see
+        // serialization::detail::saved_gid_types
+        std::vector<std::uint64_t> id_positions;
+    };
+
+    // Serializes the component with the given id, which lives on this locality.
+    // The component goes on living (see server::save_component). This is
+    // registered for all types that can be saved to a checkpoint (see
+    // traits::component_supports_checkpoint), it is nullptr for others.
+    HPX_CXX_EXPORT using component_saver_type =
+        serialized_component (*)(hpx::id_type const&);
+    HPX_CXX_EXPORT HPX_EXPORT component_saver_type& saver(component_type type);
+
+    // Creates a new instance of the component on this locality from its
+    // serialized state, as the saver or a migration has written it, and
+    // assigns it the given id without binding the id (see
+    // server::create_migrated_here): the locality that manages the id binds
+    // it once the re-creation is committed, an instance that isn't committed
+    // is discarded. Returns the address of the new instance. This lets a
+    // stored component be re-created knowing only its type at run time (see
+    // server::load_component). It is registered for the same types as the
+    // saver, it is nullptr for others.
+    HPX_CXX_EXPORT using component_loader_type = naming::address (*)(
+        serialization::input_archive&, naming::gid_type const&);
+    HPX_CXX_EXPORT HPX_EXPORT component_loader_type& loader(
         component_type type);
 
     HPX_CXX_EXPORT HPX_EXPORT bool enumerate_instance_counts(
@@ -338,9 +382,8 @@ namespace hpx::components {
         {
             static char const* get() noexcept
             {
-                using qualified = hpx::serialization::detail::qualified_name_of<
-                    typename Component::type_holder>;
-                return qualified::value.data;
+                return hpx::util::qualified_name_of<
+                    typename Component::type_holder>::get();
             }
         };
 

@@ -245,6 +245,12 @@ namespace hpx::actions {
             return traits::action_serialization_filter<derived_type>::call();
         }
 
+        /// Whether saving the arguments may need the preprocessing pass
+        bool needs_preprocessing() const override
+        {
+            return traits::needs_preprocessing_v<arguments_base_type>;
+        }
+
         /// Return an embedded parcel if available (e.g. routing action).
         hpx::optional<parcelset::parcel> get_embedded_parcel() const override
         {

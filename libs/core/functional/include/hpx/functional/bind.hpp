@@ -18,6 +18,7 @@
 #include <hpx/functional/traits/is_bind_expression.hpp>
 #include <hpx/functional/traits/is_placeholder.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -449,3 +450,20 @@ namespace hpx::serialization {
     {
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the callable and the bound arguments
+    template <typename F, std::size_t... Is, typename... Ts>
+    struct needs_preprocessing<
+        hpx::detail::bound<F, hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<F, Ts...>>
+    {
+    };
+
+    // placeholders save nothing
+    template <std::size_t I>
+    struct needs_preprocessing<hpx::detail::placeholder<I>> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

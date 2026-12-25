@@ -38,7 +38,7 @@ jobs:
         ucx_version=1.23.0
         ucx_package=ucx-${ucx_version}-ubuntu20.04-mofed5-cuda12-x86_64.tar.bz2
         mkdir -p /tmp/ucx && cd /tmp/ucx
-        curl -fsSL -o ucx.tar.bz2 \
+        curl -fsSL --retry 5 --retry-connrefused -o ucx.tar.bz2 \
           "https://github.com/openucx/ucx/releases/download/v${ucx_version}/${ucx_package}"
         echo "deaee327d804b2c846f503b3457a33c66e105d31a49a199e2d53009a7ebbcc93  ucx.tar.bz2" | \
           sha256sum --check --status

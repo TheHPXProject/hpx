@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //  Copyright (c) 2011 Bryce Lelbach
 //  Copyright (c) 2011 Katelyn Kufahl
@@ -107,12 +107,11 @@ namespace hpx::parcelset::policies::tcp {
 
             // We just ignore failures here. Those are the reason for
             // remote endpoint not connected errors which occur
-            // when the runtime is in hpx::state::shutdown
+            // when the runtime is in hpx::state::shutdown. The address
+            // connected to is one of the addresses of the destination.
             if (!ec)
             {
-                HPX_ASSERT(hpx::util::cleanup_ip_address(impl.address()) ==
-                    hpx::util::cleanup_ip_address(
-                        endpoint.address().to_string()));
+                HPX_ASSERT(impl.has_address(endpoint.address().to_string()));
                 HPX_ASSERT(impl.port() == endpoint.port());
             }
 #endif
@@ -199,12 +198,40 @@ namespace hpx::parcelset::policies::tcp {
             handler.reset();
         }
 
-        /// handle completed write operation
-        void handle_write(std::error_code const& e, std::size_t /* bytes */)
+        // The errors a write (or the read of the acknowledgment) fails with
+        // if the peer went away: it reset or aborted the connection, closed
+        // it, or the connection broke.
+        static bool is_lost_peer(std::error_code const& e)
         {
-#if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
-            state_ = state_handle_write;
-#endif
+            using ::asio::error::make_error_code;
+            return e == make_error_code(::asio::error::connection_aborted) ||
+                e == make_error_code(::asio::error::connection_reset) ||
+                e == make_error_code(::asio::error::broken_pipe) ||
+                e == make_error_code(::asio::error::not_connected) ||
+                e == make_error_code(::asio::error::eof);
+        }
+
+        // The errors of a lost peer (see is_lost_peer) are reported to the
+        // parcel layer as hpx::error::locality_was_disconnected, the error all
+        // of HPX uses for a lost locality (see
+        // hpx::parcelset::is_locality_lost_error()), so that the code above
+        // the parcelport doesn't have to know the errors of TCP. Any other
+        // error is passed on as it is.
+        static std::error_code report_lost_peer(std::error_code const& e)
+        {
+            if (is_lost_peer(e))
+            {
+                return make_system_error_code(
+                    hpx::error::locality_was_disconnected,
+                    throwmode::lightweight);
+            }
+            return e;
+        }
+
+        // Call the write handlers of the parcels of the message with the
+        // given error.
+        void call_write_handlers(std::error_code const& e)
+        {
             // just call initial handler
             handler_(e);
 
@@ -239,6 +266,30 @@ namespace hpx::parcelset::policies::tcp {
             {
                 reset_handler(HPX_MOVE(handler));
             }
+        }
+
+        /// handle completed write operation
+        void handle_write(
+            std::error_code const& write_error, std::size_t /* bytes */)
+        {
+#if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
+            state_ = state_handle_write;
+#endif
+            std::error_code const e = report_lost_peer(write_error);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // A successful write means only that the kernel has accepted the
+            // data: if the peer was killed, the kernel finds out only later,
+            // and the message is lost. Call the write handlers once the
+            // acknowledgment is read (see handle_read_ack), so that they can
+            // report the loss.
+            if (e)
+            {
+                call_write_handlers(e);
+            }
+#else
+            call_write_handlers(e);
+#endif
 
             if (e)
             {
@@ -272,10 +323,25 @@ namespace hpx::parcelset::policies::tcp {
                 hpx::bind(f, shared_from_this(), placeholders::_1));
         }
 
-        void handle_read_ack(std::error_code const& e)
+        void handle_read_ack(std::error_code const& read_error)
         {
+            std::error_code const e = report_lost_peer(read_error);
+
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_handle_read_ack;
+#endif
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // The message was written (see handle_write). If the
+            // acknowledgment can't be read because the peer is gone, the
+            // message may be lost: report that to the write handlers, so that
+            // the calls whose parcels were part of it don't wait for a reply
+            // forever. Only the calls that have no result yet are completed
+            // (see outstanding_call::claim_completion()): a reply may have
+            // arrived over another connection already. Any other error leaves
+            // the message written, as before.
+            call_write_handlers(
+                is_lost_peer(read_error) ? e : std::error_code());
 #endif
             buffer_.clear();
 

@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2012-2025 Hartmut Kaiser
+//  Copyright (c) 2012-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -20,6 +20,7 @@
 
 #include <hpx/agas_base/server/locality_namespace.hpp>
 #include <hpx/agas_base/server/primary_namespace.hpp>
+#include <hpx/agas_base/server/symbol_namespace.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -27,6 +28,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -106,40 +108,38 @@ namespace hpx::agas::server {
                 "primary namespace has been exhausted");
         }
 
-        // Compute the locality's prefix.
-        std::uint32_t prefix = naming::invalid_locality_id;
+        // A locality id can be given out if no locality has it, and if no
+        // locality had it before (see freed_)
+        auto const available = [this](std::uint32_t const id) {
+            return !partitions_.contains(id) && !freed_.contains(id);
+        };
 
-        // check if the suggested prefix can be used instead of the next
-        // free one
-        std::uint32_t const suggested_locality_id =
+        // Compute the locality's prefix: the suggested one (hpx.locality, e.g.
+        // from --hpx:node), if it can be given out, the next one that can be
+        // otherwise.
+        std::uint32_t const suggested =
             naming::get_locality_id_from_gid(suggested_prefix);
-
-        partition_table_type::iterator it = partitions_.end();
-        if (suggested_locality_id != naming::invalid_locality_id)
-        {
-            it = partitions_.find(suggested_locality_id);
-
-            if (it == partitions_.end())
-            {
-                prefix = suggested_locality_id;
-            }
-            else
-            {
-                do
-                {
-                    prefix = prefix_counter_++;
-                    it = partitions_.find(prefix);
-                } while (it != partitions_.end());
-            }
-        }
-        else
+        std::uint32_t prefix = suggested;
+        if (prefix == naming::invalid_locality_id || !available(prefix))
         {
             do
             {
                 prefix = prefix_counter_++;
-                it = partitions_.find(prefix);
-            } while (it != partitions_.end());
+            } while (!available(prefix));
+
+            if (suggested != naming::invalid_locality_id)
+            {
+                LAGAS_(info).format(
+                    "locality_namespace::allocate, the suggested locality id "
+                    "{} is {}, given out {} instead",
+                    suggested,
+                    freed_.contains(suggested) ? "of a locality that left" :
+                                                 "in use",
+                    prefix);
+            }
         }
+
+        partition_table_type::iterator it = partitions_.end();
 
         // We need to create an entry in the partition table for this
         // locality.
@@ -212,6 +212,10 @@ namespace hpx::agas::server {
             counter_data_.free_.time_, counter_data_.free_.enabled_);
         counter_data_.increment_free_count();
 
+        // A locality that disconnects (or is disconnected) gives back its
+        // name, a replacement may take it
+        release_name(locality);
+
         using hpx::get;
 
         // parameters
@@ -219,11 +223,18 @@ namespace hpx::agas::server {
 
         std::unique_lock<mutex_type> l(mutex_);
 
+        // The id isn't given out again, so its entry isn't needed anymore
+        // (see release_name above)
+        released_.erase(prefix);
+
         auto const pit = partitions_.find(prefix), pend = partitions_.end();
         if (pit != pend)
         {
             // now remove it from the main partition table
             partitions_.erase(pit);
+
+            // the id isn't given out again (see allocate)
+            freed_.insert(prefix);
 
             if (primary_)
             {
@@ -252,6 +263,104 @@ namespace hpx::agas::server {
         }
         return false;
     }    // }}}
+
+    bool locality_namespace::assign_name(
+        naming::gid_type const& locality, std::string const& name)
+    {
+        HPX_ASSERT(symbol_ != nullptr);
+
+        // The symbol namespace decides who gets the name: it binds a name
+        // only if it isn't bound to another id yet. The id is bound without
+        // credits, as the console's (see addressing_service::launch_bootstrap):
+        // the name doesn't keep the locality alive.
+        std::uint32_t const locality_id =
+            naming::get_locality_id_from_gid(locality);
+        naming::gid_type const id =
+            naming::get_gid_from_locality_id(locality_id);
+
+        // The name is recorded before it is bound: a locality that is
+        // released meanwhile (freed, or found lost) takes the entry out, which
+        // is checked below. The lock can't be held while binding, the symbol
+        // namespace may suspend.
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+
+            // released before this (e.g. fenced while it registers), or
+            // freed already
+            if (released_.contains(locality_id) ||
+                !partitions_.contains(locality_id))
+            {
+                return false;
+            }
+            names_.insert_or_assign(locality_id, name);
+        }
+
+        std::string const key = locality_name_key(name);
+        bool const bound = symbol_->bind(key, id);
+
+        bool released = false;
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+            auto const it = names_.find(locality_id);
+            released = it == names_.end() || !partitions_.contains(locality_id);
+
+            // the entry stays only if the locality keeps its name
+            if ((!bound || released) && it != names_.end())
+            {
+                names_.erase(it);
+            }
+        }
+
+        if (bound && released)
+        {
+            // The locality was released before its name was bound: the
+            // release found nothing to unbind yet, so it is done here
+            symbol_->unbind_if_equals(key, id);
+            return false;
+        }
+        return bound;
+    }
+
+    void locality_namespace::release_name(naming::gid_type const& locality)
+    {
+        std::string name;
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+            std::uint32_t const locality_id =
+                naming::get_locality_id_from_gid(locality);
+            auto const it = names_.find(locality_id);
+            if (it == names_.end())
+            {
+                // A registered locality whose name isn't recorded yet must
+                // not get it afterwards (see assign_name)
+                if (partitions_.contains(locality_id))
+                {
+                    released_.insert(locality_id);
+                }
+                return;
+            }
+            name = HPX_MOVE(it->second);
+            names_.erase(it);
+        }
+
+        // Only if the name is still bound to this locality: never remove the
+        // binding of another locality that took the name since. (No other
+        // locality gets this id, see allocate, so a release that arrives late
+        // can't remove the name of a later locality.)
+        if (symbol_ != nullptr)
+        {
+            symbol_->unbind_if_equals(locality_name_key(name),
+                naming::get_gid_from_locality_id(
+                    naming::get_locality_id_from_gid(locality)));
+        }
+    }
+
+    std::string locality_namespace::get_name(naming::gid_type const& locality)
+    {
+        std::lock_guard<mutex_type> l(mutex_);
+        auto const it = names_.find(naming::get_locality_id_from_gid(locality));
+        return it != names_.end() ? it->second : std::string();
+    }
 
     std::vector<std::uint32_t> locality_namespace::localities()
     {    // {{{ localities implementation

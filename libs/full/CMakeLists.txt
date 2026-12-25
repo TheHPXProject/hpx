@@ -37,7 +37,9 @@ set(_hpx_full_modules
     parcelport_gasnet
     parcelport_lci
     parcelport_lcw
+    parcelport_mailbox
     parcelport_mpi
+    parcelport_openshmem
     parcelport_tcp
     parcelports
     parcelset
@@ -63,6 +65,9 @@ foreach(module ${_hpx_full_modules})
     add_subdirectory(${module})
   endif()
 endforeach()
+
+# modules from outside of HPX's source tree (see HPX_WITH_EXTERNAL_MODULES)
+hpx_add_external_module_directories(full _hpx_full_modules)
 
 set(_hpx_full_modules
     ${_hpx_full_modules}

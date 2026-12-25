@@ -18,7 +18,8 @@
 # commit, it looks again at the history on GitHub, which another build may
 # have added the commit's run to meanwhile. A commit whose reports an earlier start
 # kept in runs/ (for example a run committed but not pushed before the clone
-# was replaced) is added again from them, without running the benchmarks.
+# was replaced) is added again from them, without running the benchmarks, if
+# that run succeeded.
 #
 # The benchmarks and the lane scripts are those of each commit. The reports
 # and the history are drawn by perftests_plot.py, perftests_timeline.py and
@@ -110,6 +111,13 @@ recorded() {
     done
 }
 
+# The CTest status the reports in $1 recorded for their run
+run_status() {
+    python3 -c 'import json, sys
+print(json.load(open(sys.argv[1]))["run"]["status"])' \
+        "$1/history/metadata.json" 2> /dev/null
+}
+
 # Adds the run of the reports in $1 to upload/data, the log in $2
 add_reports() {
     local reports=$1 upload_log=$2
@@ -158,8 +166,23 @@ while read -r commit; do
         log "[${n}/${total}] ${short}: already in runs.tsv, skipped"
         continue
     fi
-    kept=$(ls -d "${base}"/runs/*-"${commit}"/perftests-reports 2> /dev/null | tail -1)
-    if [[ -n "${kept}" ]] && recorded "${kept}"; then
+    # the reports of an earlier run of the commit that weren't pushed, if that
+    # run succeeded: a failed one (a build broken by the setup, say) is moved
+    # out of the way of the commit's next run, kept for a look, and the commit
+    # runs again
+    kept=
+    for reports in "${base}"/runs/*-"${commit}"/perftests-reports; do
+        recorded "${reports}" || continue
+        if [[ "$(run_status "${reports}")" == 0 ]]; then
+            kept=${reports}
+        else
+            failed=${reports%/perftests-reports}.failed-$(date +%Y%m%dT%H%M%S)
+            mv "${reports%/perftests-reports}" "${failed}"
+            log "[${n}/${total}] ${short}: the run in ${failed}" \
+                "failed, not added"
+        fi
+    done
+    if [[ -n "${kept}" ]]; then
         log "[${n}/${total}] ${short}: reports kept in ${kept%/perftests-reports}"
         add_reports "${kept}" "${kept%/perftests-reports}/upload.log"
         continue
@@ -184,6 +207,34 @@ while read -r commit; do
     fi
     cp "${hpx}/tools/perftests_ci/perftests_plot.py" \
         "${hpx}/tools/perftests_ci/perftests_timeline.py" "${src}/tools/perftests_ci/"
+
+    # the JCC erratum mitigation, as env-perftests.sh turns it on, also for the
+    # commits before that: the option if the commit has it, else the compiler
+    # flag the option adds (the lane builds with clang), added to CXXFLAGS: a
+    # CMAKE_CXX_FLAGS on the command line would replace the -stdlib=libc++ the
+    # llvm module puts there; the checkout of the next commit drops the line
+    # again
+    env_file="${lane}/env-perftests.sh"
+    if ! grep -qE "HPX_WITH_JCC_ERRATUM_MITIGATION|branches-within-32B" \
+        "${env_file}"; then
+        if grep -q HPX_WITH_JCC_ERRATUM_MITIGATION "${src}/CMakeLists.txt"; then
+            echo 'configure_extra_options+=" -DHPX_WITH_JCC_ERRATUM_MITIGATION=ON"' \
+                >> "${env_file}"
+        else
+            echo 'export CXXFLAGS="${CXXFLAGS:-} -mbranches-within-32B-boundaries"' \
+                >> "${env_file}"
+            # CMake reads CXXFLAGS only when it creates the cache: a cache
+            # without the flag goes, and the patched stdexec checkout with it
+            # (its update fails without the cache)
+            build="${src}/build/perftests"
+            if [[ -f "${build}/CMakeCache.txt" ]] &&
+                ! grep -q '^CMAKE_CXX_FLAGS:.*-mbranches-within-32B-boundaries' \
+                    "${build}/CMakeCache.txt"; then
+                log "[${n}/${total}] ${short}: CMake cache without the JCC flag, removed"
+                rm -rf "${build}/CMakeCache.txt" "${build}"/_deps/stdexec-*
+            fi
+        fi
+    fi
 
     # ctest.cmake without its ctest_submit(...) calls, and batch.sh running it
     awk '/^ctest_submit\(/ { skip = 1 } !skip { print } skip && /^\)/ { skip = 0 }' \

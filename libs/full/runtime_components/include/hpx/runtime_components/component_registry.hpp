@@ -15,6 +15,7 @@
 #include <hpx/modules/runtime_configuration.hpp>
 
 #include <hpx/runtime_components/macros.hpp>
+#include <hpx/runtime_components/server/save_component.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
@@ -116,6 +117,18 @@ namespace hpx::components {
             }
             components::enabled(type) = enabled;
             components::deleter(type) = &server::template destroy<Component>;
+
+            // Components are serialized as the type the user has written. A
+            // type that can be saved can be re-created from what was saved,
+            // knowing only its type at run time.
+            if constexpr (traits::component_supports_checkpoint<
+                              type_holder>::call())
+            {
+                components::saver(type) =
+                    &server::template save_component<type_holder>;
+                components::loader(type) =
+                    &server::template load_component<type_holder>;
+            }
         }
     };
 }    // namespace hpx::components

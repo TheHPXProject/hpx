@@ -7,6 +7,7 @@
 set(tests
     concurrent_exit_callbacks
     deadlock_detection_event_waits
+    interval_timer_restart
     numa_sensitive
     pool_timer
     report_error_stop
@@ -20,6 +21,7 @@ set(pool_timer_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60 ARGS
                           --hpx:ini=hpx.threadpools.timer_pool_size=1
 )
 set(concurrent_exit_callbacks_PARAMETERS THREADS_PER_LOCALITY 4 TIMEOUT 60)
+set(interval_timer_restart_PARAMETERS THREADS_PER_LOCALITY 2 TIMEOUT 30)
 set(thread_mapper_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_PARAMETERS THREADS_PER_LOCALITY 4)
 set(termination_detection_priority_PARAMETERS THREADS_PER_LOCALITY 1)

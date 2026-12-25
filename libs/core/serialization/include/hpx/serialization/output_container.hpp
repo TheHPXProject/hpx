@@ -176,7 +176,6 @@ namespace hpx::serialization {
             std::vector<serialization_chunk>* chunks = nullptr,
             std::size_t const zero_copy_serialization_threshold = 0) noexcept
           : cont_(cont)
-          , current_(0)
           , chunker_(chunks)
           , zero_copy_serialization_threshold_(
                 zero_copy_serialization_threshold)
@@ -187,6 +186,7 @@ namespace hpx::serialization {
                     HPX_ZERO_COPY_SERIALIZATION_THRESHOLD;
             }
             chunker_.reset();
+            update_window();
         }
 
         void flush() override
@@ -201,8 +201,20 @@ namespace hpx::serialization {
                 HPX_ASSERT(chunker_.get_chunk_size() == 0);
 
                 chunker_.set_chunk_size(
-                    current_ - chunker_.get_chunk_data_index());
+                    window_.current_ - chunker_.get_chunk_data_index());
             }
+
+            // The container may have been sized beforehand for what is
+            // written (see encode_parcels): it keeps only the bytes written
+            // if that was too much
+            if constexpr (requires { cont_.resize(window_.current_); })
+            {
+                if (access_traits::size(cont_) > window_.current_)
+                {
+                    cont_.resize(window_.current_);
+                }
+            }
+            update_window();
         }
 
         [[nodiscard]] std::size_t get_num_chunks() const noexcept override
@@ -220,6 +232,7 @@ namespace hpx::serialization {
         {
             chunker_.reset();
             access_traits::reset(cont_);
+            update_window();
         }
 
         void set_filter(binary_filter* /* filter */) override
@@ -227,6 +240,7 @@ namespace hpx::serialization {
             HPX_ASSERT(chunker_.get_num_chunks() == 1 &&
                 chunker_.get_chunk_size() == 0);
             chunker_.reset();
+            update_window();
         }
 
         std::size_t save_binary(detail::fundamental_types t,
@@ -250,10 +264,10 @@ namespace hpx::serialization {
             {
                 // add a new serialization_chunk, the chunk size will be set at
                 // the end
-                chunker_.push_back(create_index_chunk(current_, 0));
+                chunker_.push_back(create_index_chunk(window_.current_, 0));
             }
 
-            std::size_t new_current = current_ + count + type_info_size;
+            std::size_t new_current = window_.current_ + count + type_info_size;
             if (access_traits::size(cont_) < new_current)
             {
                 access_traits::resize(cont_, count + type_info_size);
@@ -261,16 +275,17 @@ namespace hpx::serialization {
 
             if (t != detail::fundamental_types::none)
             {
-                access_traits::write(cont_, sizeof(t), current_, &t);
+                access_traits::write(cont_, sizeof(t), window_.current_, &t);
             }
 
             if (address)
             {
                 access_traits::write(
-                    cont_, count, current_ + type_info_size, address);
+                    cont_, count, window_.current_ + type_info_size, address);
             }
 
-            current_ = new_current;
+            window_.current_ = new_current;
+            update_window();
 
             return count + type_info_size;
         }
@@ -306,13 +321,14 @@ namespace hpx::serialization {
                 HPX_ASSERT(chunker_.get_chunk_size() == 0);
 
                 chunker_.set_chunk_size(
-                    current_ - chunker_.get_chunk_data_index());
+                    window_.current_ - chunker_.get_chunk_data_index());
             }
 
             // add a new serialization_chunk referring to the external buffer
             // (immutable on the save path; see #812)
             chunker_.push_back(
                 create_const_pointer_chunk(address, count, memory));
+            update_window();
 
             // the container did grow only if the type information needed to
             // be stored
@@ -325,8 +341,66 @@ namespace hpx::serialization {
         }
 
     protected:
+        // Whether the current chunk is an index chunk that is still open
+        // (save_binary would add a new one otherwise)
+        [[nodiscard]] bool is_chunk_open() const noexcept
+        {
+            return chunker_.get_chunk_type() == chunk_type::chunk_type_index &&
+                chunker_.get_chunk_size() == 0;
+        }
+
+        // The window caches where the memory of the container is and how
+        // large it is, so the container must not be changed other than
+        // through the archive while values are written into the archive (see
+        // the constructor of output_archive).
+        [[nodiscard]] bool window_fits_container() const noexcept override
+        {
+            if constexpr (requires { access_traits::direct_write_data(cont_); })
+            {
+                return window_.fits(access_traits::direct_write_data(cont_),
+                    access_traits::size(cont_));
+            }
+            else
+            {
+                return true;
+            }
+        }
+
+        // The archive writes directly into the memory of the container (if
+        // its access traits give it), or adds the bytes to the count of a
+        // container of the preprocessing step, while the current chunk is
+        // open.
+        void update_window() noexcept
+        {
+            if constexpr (requires { access_traits::direct_write_data(cont_); })
+            {
+                if (is_chunk_open())
+                {
+                    window_.write_to(access_traits::direct_write_data(cont_),
+                        access_traits::size(cont_));
+                }
+                else
+                {
+                    window_.close();
+                }
+            }
+            else if constexpr (requires { access_traits::count_data(cont_); })
+            {
+                // save_binary grows the container by the size of each value
+                // as long as it isn't larger than the write position
+                if (is_chunk_open() &&
+                    access_traits::size(cont_) <= window_.current_)
+                {
+                    window_.count_into(access_traits::count_data(cont_));
+                }
+                else
+                {
+                    window_.close();
+                }
+            }
+        }
+
         Container& cont_;
-        std::size_t current_;
         Chunker chunker_;
         std::size_t zero_copy_serialization_threshold_;
     };
@@ -361,20 +435,22 @@ namespace hpx::serialization {
 
             // access_traits::resize grows the container by the given amount
             if (std::size_t const size = access_traits::size(this->cont_);
-                size < this->current_)
+                size < this->window_.current_)
             {
-                access_traits::resize(this->cont_, this->current_ - size);
+                access_traits::resize(
+                    this->cont_, this->window_.current_ - size);
             }
 
-            this->current_ = start_compressing_at_;
+            this->window_.current_ = start_compressing_at_;
 
             do
             {
                 bool const flushed = access_traits::flush(filter_, this->cont_,
-                    this->current_,
-                    access_traits::size(this->cont_) - this->current_, written);
+                    this->window_.current_,
+                    access_traits::size(this->cont_) - this->window_.current_,
+                    written);
 
-                this->current_ += written;
+                this->window_.current_ += written;
                 if (flushed)
                     break;
 
@@ -385,9 +461,11 @@ namespace hpx::serialization {
             } while (true);
 
             // truncate the container to the filtered data
-            if constexpr (requires { this->cont_.resize(this->current_); })
+            if constexpr (requires {
+                              this->cont_.resize(this->window_.current_);
+                          })
             {
-                this->cont_.resize(this->current_);
+                this->cont_.resize(this->window_.current_);
             }
         }
 
@@ -395,9 +473,24 @@ namespace hpx::serialization {
         {
             HPX_ASSERT(nullptr == filter_ && filter != nullptr);
             filter_ = filter;
-            start_compressing_at_ = this->current_;
+            start_compressing_at_ = this->window_.current_;
 
             this->base_type::set_filter(nullptr);
+
+            // from here on all data goes through the filter
+            this->window_.close();
+        }
+
+        void reset() override
+        {
+            // the base class opens the window on the emptied container again;
+            // with a filter set, all data has to go through the filter, as
+            // after set_filter
+            this->base_type::reset();
+            if (filter_ != nullptr)
+            {
+                this->window_.close();
+            }
         }
 
         std::size_t save_binary(detail::fundamental_types t,
@@ -423,7 +516,7 @@ namespace hpx::serialization {
             filter_->save(address, count);
 
             count += type_info_size;
-            this->current_ += count;
+            this->window_.current_ += count;
 
             return count;
         }

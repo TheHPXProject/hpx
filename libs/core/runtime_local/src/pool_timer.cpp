@@ -7,9 +7,11 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/io_service.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -22,6 +24,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -32,6 +35,17 @@
 namespace hpx::util::detail {
 
     namespace {
+
+        // Whether it is too late during shutdown to register the termination
+        // of a timer (see register_pre_shutdown_function() and
+        // register_shutdown_function()).
+        bool too_late_to_register_termination(bool const pre_shutdown)
+        {
+            runtime const* rt = get_runtime_ptr();
+            return rt != nullptr &&
+                rt->get_state() > (pre_shutdown ? hpx::state::pre_shutdown :
+                                                  hpx::state::shutdown);
+        }
 
         // Identifies the thread that runs a callback of a timer: the HPX
         // thread if there is one (it may move to another OS thread while it
@@ -225,6 +239,13 @@ namespace hpx::util::detail {
 
         if (!is_started_)
         {
+            // A timer whose termination can't be registered anymore isn't
+            // started: nothing would stop it during shutdown.
+            if (first_start_ && too_late_to_register_termination(pre_shutdown_))
+            {
+                return false;
+            }
+
             std::uint64_t const generation = ++generation_;
             is_stopped_ = false;
             is_started_ = true;
@@ -233,16 +254,58 @@ namespace hpx::util::detail {
             {
                 first_start_ = false;
 
-                hpx::unlock_guard<std::unique_lock<mutex_type>> ul(l);
-                if (pre_shutdown_)
+                std::exception_ptr registration_failed;
                 {
-                    register_pre_shutdown_function(util::deferred_call(
-                        &pool_timer::terminate, this->shared_from_this()));
+                    hpx::unlock_guard<std::unique_lock<mutex_type>> ul(l);
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() {
+                            if (pre_shutdown_)
+                            {
+                                register_pre_shutdown_function(
+                                    util::deferred_call(&pool_timer::terminate,
+                                        this->shared_from_this()));
+                            }
+                            else
+                            {
+                                register_shutdown_function(
+                                    util::deferred_call(&pool_timer::terminate,
+                                        this->shared_from_this()));
+                            }
+                        },
+                        [&](std::exception_ptr e) {
+                            registration_failed = HPX_MOVE(e);
+                        });
                 }
-                else
+
+                if (registration_failed)
                 {
-                    register_shutdown_function(util::deferred_call(
-                        &pool_timer::terminate, this->shared_from_this()));
+                    // Nothing registered the termination: a start that came
+                    // in while the lock was released skipped it, and so
+                    // would every later one, so the next start tries again.
+                    // The start is undone unless a newer one owns the timer
+                    // now (a timer left marked as started would never start
+                    // again).
+                    first_start_ = true;
+                    if (generation == generation_)
+                    {
+                        is_started_ = false;
+                    }
+
+                    // shutdown went past the point of registering the
+                    // termination since the check above (the registration
+                    // reports that as invalid_status, anything else, like
+                    // running out of memory, goes to the caller)
+                    if (hpx::get_error(registration_failed) ==
+                            hpx::error::invalid_status &&
+                        too_late_to_register_termination(pre_shutdown_))
+                    {
+                        LRT_(debug).format("pool_timer::start: {}",
+                            hpx::get_error_what(registration_failed));
+                        return false;
+                    }
+
+                    l.unlock();
+                    std::rethrow_exception(registration_failed);
                 }
             }
 
@@ -251,10 +314,20 @@ namespace hpx::util::detail {
                 return false;
 
             HPX_ASSERT(timer_ != nullptr);
-            timer_->expires_at(time_duration.from_now());
-            timer_->async_wait(hpx::bind_front(    //-V779
-                &pool_timer::timer_handler, this->shared_from_this(),
-                generation));
+
+            // Posting the wait allocates and may throw: the timer isn't
+            // started then (the lock is held, no other start came in).
+            hpx::detail::try_catch_exception_ptr(
+                [&]() {
+                    timer_->expires_at(time_duration.from_now());
+                    timer_->async_wait(hpx::bind_front(    //-V779
+                        &pool_timer::timer_handler, this->shared_from_this(),
+                        generation));
+                },
+                [&](std::exception_ptr const& e) {
+                    is_started_ = false;
+                    std::rethrow_exception(e);
+                });
 
             return true;
         }

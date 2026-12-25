@@ -35,6 +35,18 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
 
+    // Hands the shape to the chunks as it is.
+    HPX_CXX_CORE_EXPORT struct default_reshape
+    {
+        using is_transparent = std::true_type;
+
+        template <typename T, typename... Ts>
+        HPX_HOST_DEVICE constexpr T&& operator()(T&& t, Ts&&...) const noexcept
+        {
+            return HPX_FORWARD(T, t);
+        }
+    };
+
     // Takes the policy by value: its executor is rebound to the cores the
     // shape gets.
     HPX_CXX_CORE_EXPORT template <typename ChunkResult, typename ExPolicy,
@@ -56,9 +68,13 @@ namespace hpx::parallel::util::detail {
         constexpr bool has_variable_chunk_size =
             hpx::execution::experimental::extract_has_variable_chunk_size_v<
                 parameters_type>;
+        // A loop body that runs on reshaped chunks (see merge) can't be run
+        // on the chunk used for measuring, so its chunk size is calculated
+        // without measuring.
         constexpr bool invokes_testing_function =
             hpx::execution::experimental::extract_invokes_testing_function_v<
-                parameters_type>;
+                parameters_type> &&
+            std::is_same_v<std::decay_t<ReShape>, default_reshape>;
 
         std::size_t cores = 1;
         if constexpr (has_variable_chunk_size)
@@ -194,17 +210,6 @@ namespace hpx::parallel::util::detail {
     ///////////////////////////////////////////////////////////////////////
     // The static partitioner simply spawns one chunk of iterations for
     // each available core.
-    HPX_CXX_CORE_EXPORT struct default_reshape
-    {
-        using is_transparent = std::true_type;
-
-        template <typename T, typename... Ts>
-        HPX_HOST_DEVICE constexpr T&& operator()(T&& t, Ts&&...) const noexcept
-        {
-            return HPX_FORWARD(T, t);
-        }
-    };
-
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Result>
     struct foreach_static_partitioner
     {

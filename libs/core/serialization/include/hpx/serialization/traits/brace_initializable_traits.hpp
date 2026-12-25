@@ -1,5 +1,5 @@
 //  Copyright (c) 2019 Jan Melech
-//  Copyright (c) 2022-2025 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -52,6 +52,29 @@ namespace hpx::traits {
         HPX_CXX_CORE_EXPORT template <std::size_t N = 0>
         inline constexpr wildcard _wildcard{};
 
+        // Same as wildcard, but doesn't convert to S itself or to one of its
+        // base classes. S(wildcard) is ambiguous, as the wildcard could be the
+        // only member of S as well as another S to copy or to move from.
+        // Without the base classes, a struct that has no members except those
+        // of its base isn't mistaken for one with a single member.
+        HPX_CXX_CORE_EXPORT template <typename S>
+        struct member_wildcard
+        {
+            template <typename T,
+                typename Enable = std::enable_if_t<
+                    !std::is_lvalue_reference_v<T> &&
+                    !std::is_base_of_v<std::decay_t<T>, S> &&
+                    !std::is_same_v<std::decay_t<T>, hpx::util::unused_type>>>
+            operator T&&() const;
+
+            template <typename T,
+                typename Enable = std::enable_if_t<
+                    std::is_copy_constructible_v<T> &&
+                    !std::is_base_of_v<std::decay_t<T>, S> &&
+                    !std::is_same_v<std::decay_t<T>, hpx::util::unused_type>>>
+            operator T&() const;
+        };
+
         ///////////////////////////////////////////////////////////////////////
         // clang-format off
         HPX_CXX_CORE_EXPORT template <typename T, std::size_t... I>
@@ -90,6 +113,14 @@ namespace hpx::traits {
         // assume the struct is paren-constructible if it is brace-initializable
         return is_brace_constructible<T, N>();
     }
+
+    HPX_CXX_CORE_EXPORT template <typename T>
+    constexpr auto has_single_member() noexcept
+    {
+        return std::bool_constant<std::is_aggregate_v<T> &&
+            !std::is_empty_v<T> && is_brace_constructible<T, 1>() &&
+            !is_brace_constructible<T, 2>()>();
+    }
 #else
     namespace detail {
 
@@ -109,6 +140,19 @@ namespace hpx::traits {
     {
         return {};
     }
+
+    // Whether T is a struct with exactly one member. Other classes that can be
+    // created from one argument (e.g. smart pointers) are not aggregates.
+    // An empty struct may have a member as well (if that is empty and marked with
+    // [[no_unique_address]]), but there is nothing to serialize: its arity is 0.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    constexpr auto has_single_member() noexcept
+    {
+        return std::bool_constant<std::is_aggregate_v<T> &&
+            !std::is_empty_v<T> && is_brace_constructible<T, 1>() &&
+            !is_brace_constructible<T, 2>() &&
+            std::is_constructible_v<T, detail::member_wildcard<T>>>();
+    }
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
@@ -124,6 +168,15 @@ namespace hpx::traits {
             return {};
         }
 
+        // is_paren_constructible<T, 1> is false for all structs, see
+        // member_wildcard
+        HPX_CXX_CORE_EXPORT template <typename T,
+            typename Enable = std::enable_if_t<traits::has_single_member<T>()>>
+        constexpr size<1> arity() noexcept
+        {
+            return {};
+        }
+
 #define MAKE_ARITY_FUNC(count)                                                 \
     HPX_CXX_CORE_EXPORT template <typename T,                                  \
         typename Enable =                                                      \
@@ -135,7 +188,6 @@ namespace hpx::traits {
         return {};                                                             \
     }
 
-        MAKE_ARITY_FUNC(1)
         MAKE_ARITY_FUNC(2)
         MAKE_ARITY_FUNC(3)
         MAKE_ARITY_FUNC(4)

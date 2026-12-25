@@ -1,4 +1,4 @@
-# Copyright (c) 2020-2023 The STE||AR-Group
+# Copyright (c) 2020-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -54,13 +54,14 @@ set(_hpx_core_modules
     iterator_support
     itt_notify
     lci_base
-    lcw_base
     lcos_local
+    lcw_base
     likwid
     lock_registration
     logging
     memory
     mpi_base
+    openshmem_base
     pack_traversal
     plugin
     prefix
@@ -89,8 +90,8 @@ set(_hpx_core_modules
     timed_execution
     timing
     topology
-    tracy
     tracing
+    tracy
     tuning
     type_support
     util
@@ -104,3 +105,11 @@ hpx_info("  Configuring libhpx_core modules:")
 foreach(module ${_hpx_core_modules})
   add_subdirectory(${module})
 endforeach()
+
+# modules from outside of HPX's source tree (see HPX_WITH_EXTERNAL_MODULES)
+hpx_add_external_module_directories(core _hpx_core_modules)
+
+set(_hpx_core_modules
+    ${_hpx_core_modules}
+    PARENT_SCOPE
+)

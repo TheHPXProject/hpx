@@ -32,7 +32,7 @@ the HPX source directory (gdb doesn't expand environment variables in
 | `hpx thread info <id>` | the data of one HPX thread |
 | `hpx bt <id> [n]` | the backtrace of a suspended HPX thread |
 | `hpx bt all [state] [n]` | the backtraces of all HPX threads that have a stack to show, or only of those in state (e.g. `suspended`) |
-| `hpx thread <id>` | show HPX thread `<id>` in the selected OS thread: from frame #1 on, `bt`, `frame`, `up`, `info locals` work on its stack (frame #0 stays the OS thread's own) |
+| `hpx thread <id>` | show HPX thread `<id>` in the selected OS thread: from the frame it reports on (#1, or later if frames are inlined into the OS thread's newest one), `bt`, `frame`, `up`, `info locals` work on its stack (the frames before it stay the OS thread's own) |
 | `hpx thread restore` | show the OS thread's own stack again (continuing the program does that too) |
 
 A thread id is the address of the thread's `thread_data`

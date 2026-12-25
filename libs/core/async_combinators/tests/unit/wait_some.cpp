@@ -197,10 +197,48 @@ void test_wait_some_n()
     }
 }
 
+// waiting for more futures than given must throw instead of hanging
+template <typename F>
+void test_out_of_bounds(F&& f)
+{
+    bool caught_exception = false;
+    try
+    {
+        f();
+        HPX_TEST(false);
+    }
+    catch (hpx::exception const& e)
+    {
+        HPX_TEST_EQ(e.get_error(), hpx::error::bad_parameter);
+        caught_exception = true;
+    }
+    HPX_TEST(caught_exception);
+}
+
+void test_wait_some_out_of_bounds()
+{
+    std::vector<hpx::future<int>> futures;
+    futures.push_back(make_future());
+    futures.push_back(make_future());
+    auto b = futures.begin();
+    auto e = futures.end();
+
+    test_out_of_bounds([&] { hpx::wait_some_nothrow(3, b, e); });
+    test_out_of_bounds([&] { hpx::wait_some(3, b, e); });
+    test_out_of_bounds([&] { hpx::wait_some_n_nothrow(3, b, 2); });
+    test_out_of_bounds([&] { hpx::wait_some_n(3, b, 2); });
+
+    std::vector<hpx::future<int>> empty;
+    test_out_of_bounds([&] { hpx::wait_some(1, empty.begin(), empty.end()); });
+    test_out_of_bounds([&] { hpx::wait_some_n(1, empty.begin(), 0); });
+    test_out_of_bounds([&] { hpx::wait_some(1, empty, empty); });
+}
+
 int hpx_main()
 {
     test_wait_some();
     test_wait_some_n();
+    test_wait_some_out_of_bounds();
     return hpx::local::finalize();
 }
 

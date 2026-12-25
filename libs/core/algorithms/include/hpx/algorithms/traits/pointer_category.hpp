@@ -104,16 +104,26 @@ namespace hpx::traits {
         inline constexpr bool iterators_are_contiguous_v =
             is_contiguous_iterator_v<Iter1> && is_contiguous_iterator_v<Iter2>;
 
+        // Whether the elements Iter refers to are volatile (iter_value_t
+        // drops the volatile, the reference keeps it): memmove may not read
+        // or write them, each access has to happen as the element-wise
+        // assignment does it.
+        HPX_CXX_CORE_EXPORT template <typename Iter>
+        inline constexpr bool iter_reference_is_volatile_v =
+            std::is_volatile_v<std::remove_reference_t<iter_reference_t<Iter>>>;
+
         HPX_CXX_CORE_EXPORT template <typename Source, typename Dest,
             bool Contiguous = iterators_are_contiguous_v<Source, Dest>>
         struct pointer_move_category
         {
-            using type = std::conditional_t<
-                std::is_trivially_assignable_v<iter_reference_t<Dest>,
-                    std::remove_reference_t<iter_reference_t<Source>>>,
-                pointer_category_helper_t<iter_value_t<Source>,
-                    iter_value_t<Dest>>,
-                general_pointer_tag>;
+            using type =
+                std::conditional_t<!iter_reference_is_volatile_v<Source> &&
+                        !iter_reference_is_volatile_v<Dest> &&
+                        std::is_trivially_assignable_v<iter_reference_t<Dest>,
+                            std::remove_reference_t<iter_reference_t<Source>>>,
+                    pointer_category_helper_t<iter_value_t<Source>,
+                        iter_value_t<Dest>>,
+                    general_pointer_tag>;
         };
 
         template <typename Source, typename Dest>
@@ -126,12 +136,14 @@ namespace hpx::traits {
             bool Contiguous = iterators_are_contiguous_v<Source, Dest>>
         struct pointer_copy_category
         {
-            using type = std::conditional_t<
-                std::is_trivially_assignable_v<iter_reference_t<Dest>,
-                    iter_reference_t<Source>>,
-                pointer_category_helper_t<iter_value_t<Source>,
-                    iter_value_t<Dest>>,
-                general_pointer_tag>;
+            using type =
+                std::conditional_t<!iter_reference_is_volatile_v<Source> &&
+                        !iter_reference_is_volatile_v<Dest> &&
+                        std::is_trivially_assignable_v<iter_reference_t<Dest>,
+                            iter_reference_t<Source>>,
+                    pointer_category_helper_t<iter_value_t<Source>,
+                        iter_value_t<Dest>>,
+                    general_pointer_tag>;
         };
 
         template <typename Source, typename Dest>

@@ -86,6 +86,12 @@ namespace {
 // Test Infrastructure
 // ============================================================================
 
+// How long to wait for an activity notification that has to arrive. Some are
+// delivered asynchronously (e.g. the first_observer one, which waits for the
+// new observer's initial notification); generous for loaded CI machines, the
+// waits end as soon as the notification arrived.
+constexpr std::chrono::seconds activity_delivery_timeout{10};
+
 // Records every activity_notification delivered to a single registered activity
 // observer, and allows querying/waiting for notifications pertaining to a
 // specific target. Since an activity observer sees transitions for *every*
@@ -192,9 +198,9 @@ void test_activity_replay_on_registration(hpx::id_type const& locality)
         hpx::launch::sync, locality, make_recording_callback(ctx));
 
     HPX_TEST(ctx.wait_for_target_count(
-        target_via_event, 1, std::chrono::milliseconds(50)));
+        target_via_event, 1, activity_delivery_timeout));
     HPX_TEST(ctx.wait_for_target_count(
-        target_via_observer, 1, std::chrono::milliseconds(50)));
+        target_via_observer, 1, activity_delivery_timeout));
 
     auto const events_replay = ctx.for_target(target_via_event);
     HPX_TEST_EQ(events_replay.size(), static_cast<std::size_t>(1));
@@ -238,8 +244,7 @@ void test_activity_live_first_event(hpx::id_type const& locality)
     hpx::supervision::publish_event(
         hpx::launch::sync, locality, target, hpx::supervision::event::started);
 
-    HPX_TEST(
-        ctx.wait_for_target_count(target, 1, std::chrono::milliseconds(50)));
+    HPX_TEST(ctx.wait_for_target_count(target, 1, activity_delivery_timeout));
 
     auto const notifications = ctx.for_target(target);
     HPX_TEST_EQ(notifications.size(), static_cast<std::size_t>(1));
@@ -267,8 +272,7 @@ void test_activity_live_first_observer(hpx::id_type const& locality)
     auto const lifecycle_handle = hpx::supervision::register_observer(
         hpx::launch::sync, locality, target, no_op_lifecycle_observer);
 
-    HPX_TEST(
-        ctx.wait_for_target_count(target, 1, std::chrono::milliseconds(50)));
+    HPX_TEST(ctx.wait_for_target_count(target, 1, activity_delivery_timeout));
 
     auto const notifications = ctx.for_target(target);
     HPX_TEST_EQ(notifications.size(), static_cast<std::size_t>(1));
@@ -300,15 +304,13 @@ void test_activity_live_last_observer_unregistered(hpx::id_type const& locality)
 
     // The registration above replays target's current (already active) state;
     // that replay is not what this test is exercising.
-    HPX_TEST(
-        ctx.wait_for_target_count(target, 1, std::chrono::milliseconds(50)));
+    HPX_TEST(ctx.wait_for_target_count(target, 1, activity_delivery_timeout));
     ctx.reset();
 
     hpx::supervision::unregister_observer(
         hpx::launch::sync, locality, lifecycle_handle);
 
-    HPX_TEST(
-        ctx.wait_for_target_count(target, 1, std::chrono::milliseconds(50)));
+    HPX_TEST(ctx.wait_for_target_count(target, 1, activity_delivery_timeout));
 
     auto const notifications = ctx.for_target(target);
     HPX_TEST_EQ(notifications.size(), static_cast<std::size_t>(1));
@@ -338,8 +340,7 @@ void test_activity_no_deactivation_on_publish_path(hpx::id_type const& locality)
     hpx::supervision::publish_event(
         hpx::launch::sync, locality, target, hpx::supervision::event::started);
 
-    HPX_TEST(
-        ctx.wait_for_target_count(target, 1, std::chrono::milliseconds(50)));
+    HPX_TEST(ctx.wait_for_target_count(target, 1, activity_delivery_timeout));
 
     hpx::supervision::publish_event(
         hpx::launch::sync, locality, target, hpx::supervision::event::running);
@@ -390,11 +391,11 @@ void test_activity_multiple_targets_single_registration(
         hpx::supervision::event::started);
 
     HPX_TEST(ctx.wait_for_target_count(
-        target_event_1, 1, std::chrono::milliseconds(50)));
+        target_event_1, 1, activity_delivery_timeout));
     HPX_TEST(ctx.wait_for_target_count(
-        target_observer, 1, std::chrono::milliseconds(50)));
+        target_observer, 1, activity_delivery_timeout));
     HPX_TEST(ctx.wait_for_target_count(
-        target_event_2, 1, std::chrono::milliseconds(50)));
+        target_event_2, 1, activity_delivery_timeout));
 
     auto notifications = ctx.for_target(target_event_1);
     HPX_TEST_EQ(notifications.size(), static_cast<std::size_t>(1));
@@ -450,8 +451,8 @@ void test_activity_epoch_filter_replay(hpx::id_type const& locality)
         hpx::supervision::register_activity_observer(hpx::launch::sync,
             locality, make_recording_callback(ctx), filter_epoch);
 
-    HPX_TEST(ctx.wait_for_target_count(
-        target_match, 1, std::chrono::milliseconds(50)));
+    HPX_TEST(
+        ctx.wait_for_target_count(target_match, 1, activity_delivery_timeout));
 
     // Give a would-be (incorrect) replay for the mismatched target a chance
     // to arrive before asserting its absence.
@@ -563,8 +564,8 @@ void test_activity_registration_race(hpx::id_type const& locality)
 
     for (hpx::id_type const& target : targets)
     {
-        HPX_TEST(ctx.wait_for_target_count(
-            target, 1, std::chrono::milliseconds(50)));
+        HPX_TEST(
+            ctx.wait_for_target_count(target, 1, activity_delivery_timeout));
         HPX_TEST_EQ(ctx.count_for_target(target), static_cast<std::size_t>(1));
     }
 

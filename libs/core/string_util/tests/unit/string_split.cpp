@@ -14,8 +14,50 @@
 #include <string>
 #include <vector>
 
+namespace {
+
+    struct is_dash
+    {
+        bool operator()(char c) const noexcept
+        {
+            return c == '-';
+        }
+
+        bool operator()(wchar_t c) const noexcept
+        {
+            return c == L'-';
+        }
+    };
+
+    template <typename Char>
+    void test_character_predicate()
+    {
+        using string_type = std::basic_string<Char>;
+        string_type const input{'a', '-', '-', 'b'};
+        std::vector<string_type> tokens;
+
+        hpx::string_util::split(tokens, input, is_dash{},
+            hpx::string_util::token_compress_mode::on);
+
+        HPX_TEST_EQ(tokens.size(), std::size_t(2));
+        HPX_TEST(tokens[0] == string_type{'a'});
+        HPX_TEST(tokens[1] == string_type{'b'});
+
+        hpx::string_util::split(tokens, input, is_dash{},
+            hpx::string_util::token_compress_mode::off);
+
+        HPX_TEST_EQ(tokens.size(), std::size_t(3));
+        HPX_TEST(tokens[0] == string_type{'a'});
+        HPX_TEST(tokens[1].empty());
+        HPX_TEST(tokens[2] == string_type{'b'});
+    }
+}    // namespace
+
 int main()
 {
+    test_character_predicate<char>();
+    test_character_predicate<wchar_t>();
+
     std::string str2("Xx-abc--xX-abb-xx");
     std::string str3("xx");
     std::string strempty("");

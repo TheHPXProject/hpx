@@ -199,6 +199,16 @@ With ``--report`` the results are also written to a JSON file.
 The areas
 =========
 
+The areas below are those of |hpx| itself. A module of another repository
+built with |hpx| can add an area of its own with the CMake function
+``hpx_add_tuner_area``: its sources register the area with
+``HPX_TUNE_REGISTER_AREA`` (see ``tools/tuners/area.hpp``) and are compiled
+into ``hpx_tune``, which offers it as any other area:
+
+.. code-block:: cmake
+
+   hpx_add_tuner_area(tensix SOURCES tensix_area.cpp HEADERS tensix_area.hpp)
+
 .. _hpx_tune_idle:
 
 The idle area (``--idle``)
@@ -265,7 +275,8 @@ processes on Windows).
        ``local-priority-tuned-fifo`` has a tuner; without one it gets the
        tuner the runtime gives it (``HPX_SCHEDULER_TUNER``, else
        ``static``), so that its section is the one its pools read. A tuner
-       for another scheduler is an error.
+       for another scheduler, or ``none`` for ``local-priority-tuned-fifo``,
+       is an error.
    * * ``--pool-size``, ``-p``
      * A pool size in worker threads to measure the cap for; may be given
        more than once. The default is the number of cores of the machine, and
@@ -283,7 +294,9 @@ processes on Windows).
 The check of the idle area starts, for each scheduler and tuner of the file, a
 child process with two pools, one of a pool size that has a section of its own
 in the file (if there is one) and one of a size that has none. Each pool's
-settings have to be those of the section the runtime takes for it.
+settings have to be those of the section the runtime takes for it. Rows no
+built-in tuner reads, such as ``none`` under ``local-priority-tuned-fifo`` or a
+tuner under another scheduler, are reported as not checked.
 
 .. _hpx_tune_chunk:
 
@@ -407,14 +420,15 @@ processing unit, whose caches |hpx| takes. It writes:
     The rate of the shared last level: the last cache level up to L3 above
     the first processing unit, if more than one core shares it.
     ``task_size_chunk_size`` takes it for a loop whose whole footprint fits
-    that level. The rates of the levels a core has to itself are timed too,
-    but only written as comments and into the report, since
-    ``task_size_chunk_size`` doesn't use them. Without a shared level, no
-    level's rate is written.
+    that level or, if less than half of the cores the worker threads run on
+    share it, the largest cache a core has to itself. The rates of the levels
+    a core has to itself are timed too, but only written as comments and into
+    the report, since ``task_size_chunk_size`` doesn't use them. Without a
+    shared level, no level's rate is written.
 
 ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
-    The rate of memory, for a loop whose whole footprint doesn't fit the
-    shared level.
+    The rate of memory, for a loop that doesn't take the rate of the shared
+    level.
 
 ``hpx.task_size_chunk_size.copy_bytes_per_ns``
     The rate of memory as well, the rate of all data where the two entries

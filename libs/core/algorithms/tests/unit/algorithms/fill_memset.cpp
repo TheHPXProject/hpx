@@ -20,6 +20,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -94,11 +95,23 @@ std::unique_ptr<T[]> make_array(std::size_t const size, T const init)
 }
 
 // The same bytes as the element-wise assignment (-0.0 and 0.0 compare equal).
+// The padding bytes of long double are unspecified, its values and signs are
+// compared instead.
 template <typename T>
 bool same_bytes(std::unique_ptr<T[]> const& a, std::unique_ptr<T[]> const& b,
     std::size_t const size)
 {
-    return std::memcmp(a.get(), b.get(), size * sizeof(T)) == 0;
+    if constexpr (std::is_same_v<T, long double>)
+    {
+        return std::equal(
+            a.get(), a.get() + size, b.get(), [](T const x, T const y) {
+                return x == y && std::signbit(x) == std::signbit(y);
+            });
+    }
+    else
+    {
+        return std::memcmp(a.get(), b.get(), size * sizeof(T)) == 0;
+    }
 }
 
 // Fills the elements but the first and the last one of an array of size + 2

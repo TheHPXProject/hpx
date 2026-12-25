@@ -99,11 +99,23 @@ used CMake options.
    this experimental parcelport may provide better performance than the MPI parcelport. Please refer to
    :ref:`using_the_lci_parcelport` for more information about the LCI parcelport.
 
+.. option:: HPX_WITH_PARCELPORT_OPENSHMEM
+
+   Enable the OpenSHMEM parcelport. This enables the use of OpenSHMEM for the networking operations in the HPX
+   runtime. The default value is ``OFF`` because it requires Open MPI built with OpenSHMEM. Please refer to
+   :ref:`using_the_openshmem_parcelport` for how to build and run |hpx| with the OpenSHMEM parcelport.
+
 .. option:: HPX_WITH_PARCELPORT_GASNET
 
    Enable the GASNet parcelport. This enables the use of GASNet-EX for the networking operations in the HPX
    runtime. The default value is ``OFF`` because it requires a GASNet-EX installation. Please refer to
    :ref:`using_the_gasnet_parcelport` for how to build and run |hpx| with the GASNet parcelport.
+
+.. option:: HPX_WITH_EXTERNAL_MODULES
+
+   A list of repositories with additional modules, which are built as a part of |hpx|. Each entry is a directory,
+   or the URL of a git repository, optionally followed by ``#`` and a tag or a commit. The default is an empty
+   list. See :ref:`external_modules` for how such a repository is structured.
 
 .. option:: HPX_WITH_APEX
 
@@ -115,6 +127,11 @@ used CMake options.
    Enable |tracy|_ integration. Tracy shows task lifecycle, work stealing, suspension, and (with
    :option:`HPX_WITH_PARCEL_PROFILING`) distributed parcel events. See :ref:`optimizing_with_tracy` for
    build and attach instructions.
+
+.. option:: HPX_WITH_TRACY_VERBOSE
+
+   Enable extra Tracy client diagnostic messages in Debug builds. Off by
+   default so those messages do not change application output.
 
 .. option:: HPX_WITH_ITTNOTIFY
 
@@ -217,27 +234,69 @@ used CMake options.
    with ``EMULATE``, see below).
    Possible values are ``STD_SIMD`` (the C++26 ``std::simd`` of ``<simd>``, so far only in
    libstdc++ 16 and later, on x86), ``STD_EXPERIMENTAL_SIMD`` (``<experimental/simd>`` from
-   libstdc++), ``EVE``, ``SVE``, ``EMULATE`` and ``NONE`` (no data-parallel support). The default
-   is ``STD_SIMD`` if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
-   ``<simd>``. Otherwise it is ``EVE`` if neither a backend nor ``HPX_WITH_DATAPAR=OFF`` was given,
-   EVE is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths) or fetched
-   (``HPX_WITH_FETCH_EVE=ON``), and EVE supports the target: it knows the instruction set the
-   compiler targets and, unless cross-compiling, the configuring machine has it. Where EVE isn't
-   found or doesn't support the target, the default is ``NONE``, and the configuration says why;
-   it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set (``NONE`` included).
+   libstdc++), ``EVE``, ``SVE``, ``RVV``, ``EMULATE`` and ``NONE`` (no data-parallel support).
+
+   The default is the first of these that is supported:
+
+   #. ``STD_SIMD``, if :option:`HPX_WITH_CXX_STANDARD` is 26 or later and the standard library has
+      ``<simd>``.
+   #. ``RVV``, on RISC-V only, if the library is found or fetched (``HPX_WITH_FETCH_RVV=ON``) and the
+      vector length is known: given, for instance with ``HPX_WITH_DATAPAR_ARCH=RVV256``, or, unless
+      cross-compiling, detected on the configuring machine. Otherwise the configuration prints a
+      warning. The length has to be the one of the hardware |hpx| will run on.
+   #. ``STD_EXPERIMENTAL_SIMD``, if the standard library has a complete ``<experimental/simd>`` whose
+      native packs have more than one lane (with libstdc++ they have a single one on RISC-V). With
+      Clang, only some versions of libstdc++ support AVX-512, which the configuration checks.
+   #. ``EVE``, if it is found (``Eve_ROOT`` as a CMake or environment variable, or the prefix paths)
+      or fetched (``HPX_WITH_FETCH_EVE=ON``), and supports the target: it knows the instruction set
+      the compiler targets and, unless cross-compiling, the configuring machine has it.
+   #. ``NONE``. The configuration says why; it doesn't when ``HPX_WITH_DATAPAR_BACKEND`` is set
+      (``NONE`` included).
+
+   ``HPX_WITH_DATAPAR=OFF`` turns the data-parallel support off whatever the default is. To use
+   ``EVE`` where ``std::experimental::simd`` is supported, set ``HPX_WITH_DATAPAR_BACKEND=EVE``.
+
+   ``RVV`` uses the library `rvv <https://github.com/TheHPXProject/rvv>`_, an implementation of
+   ``std::experimental::simd`` for the RISC-V vector extension (RVV 1.0). It is fetched with
+   ``HPX_WITH_FETCH_RVV=ON`` (``HPX_WITH_RVV_TAG`` selects the tag or branch, default:
+   ``v0.1.0``), otherwise
+   ``Rvv_ROOT`` has to point to an installed one. It needs GCC 14 or later (or another compiler that supports
+   ``-mrvv-vector-bits=zvl``) and a vector length fixed at compile time, see
+   :option:`HPX_WITH_DATAPAR_ARCH`. Use it instead of ``STD_EXPERIMENTAL_SIMD`` on RISC-V, where
+   the native packs of libstdc++ have a single lane.
 
    ``EMULATE`` uses |hpx|'s own emulation of ``std::experimental::simd`` and is meant for platforms
    without a vectorization library, for instance MSVC, mainly to build and test the data-parallel
    algorithms. It runs each operation on a pack as a loop over the lanes, so the data-parallel
    algorithms are usually slower with it than with the ``seq`` and ``par`` policies.
 
+.. option:: HPX_WITH_DATAPAR_BACKENDS
+
+   A list of vectorization libraries to build the data-parallel algorithms for in addition to
+   :option:`HPX_WITH_DATAPAR_BACKEND`, for instance
+   ``-DHPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD "-DHPX_WITH_DATAPAR_BACKENDS=EVE"``. The default
+   is empty. The policies use ``HPX_WITH_DATAPAR_BACKEND`` unless they name another backend:
+
+   .. code-block:: c++
+
+      namespace ex = hpx::execution;
+      hpx::transform(ex::par_simd.with(ex::datapar_backend::eve), ...);
+
+   The names are ``eve``, ``std_simd``, ``std_experimental_simd``, ``sve``, ``rvv`` and ``emulate``.
+   Naming a backend |hpx| wasn't built with is a compile error. Only one of
+   ``STD_EXPERIMENTAL_SIMD``, ``SVE``, ``RVV`` and ``EMULATE`` can be used in a build,
+   ``HPX_WITH_DATAPAR_BACKEND`` included; ``EVE`` and ``STD_SIMD`` can be combined with each of them and
+   with each other. ``HPX_WITH_DATAPAR_BACKEND`` can't be ``NONE`` when this option is set.
+
 .. option:: HPX_WITH_DATAPAR_ARCH
 
    Select the instruction set |hpx| and the code using it are compiled for, and with it the width
    of the native vector packs (``simd`` and ``par_simd``) of the data-parallel backends ``EVE``,
-   ``STD_EXPERIMENTAL_SIMD`` and ``SVE``. It isn't offered with ``EMULATE``, whose native packs
+   ``STD_EXPERIMENTAL_SIMD``, ``SVE`` and ``RVV``. It isn't offered with ``EMULATE``, whose native packs
    are always 32 bytes wide, nor without a backend (``NONE``); a value given there is ignored.
-   Empty (the default) leaves the compiler's default. The values depend on the target:
+   Empty (the default) leaves the compiler's default. With ``RVV`` the default is the vector length
+   of the configuring machine, unless cross-compiling or building a binary package. The values
+   depend on the target:
 
    * x86 (64 and 32 bit): ``SSE2``, ``SSE4.2``, ``AVX``, ``AVX2``, ``AVX512`` and ``AUTO``. On
      32-bit x86, GCC and Clang also get ``-mfpmath=sse``, so that the scalar floating-point math
@@ -247,12 +306,19 @@ used CMake options.
      vector length of SVE is chosen by the hardware, but the data-parallel backends need it at
      compile time, so the ``SVE`` values name it in bits (``-msve-vector-bits``); binaries compiled
      for one length don't run correctly on a machine with another.
+   * RISC-V (64 bit): ``RVV128``, ``RVV256``, ``RVV512``, ``RVV1024`` and ``AUTO``. They compile
+     for ``rv64gcv`` with the named vector length in bits (``-mrvv-vector-bits=zvl``); binaries
+     compiled for one length don't run correctly on a machine with another. To use more extensions
+     of a CPU, leave the option empty and set the flags, for instance
+     ``CMAKE_CXX_FLAGS="-mcpu=sifive-x280 -mrvv-vector-bits=zvl"``; code using |hpx| then needs the
+     same flags.
    * Every target, GCC and Clang only: ``native`` (``-march=native``).
 
    ``AUTO`` runs a test program while configuring and picks the widest of the values for the
    target that the CPU and the operating system of the configuring machine support (on AArch64,
-   SVE with the vector length of the machine on Linux, ``NEON`` otherwise); the binaries then need
-   a machine with at least that instruction set (with SVE: the same vector length). It can't be
+   SVE with the vector length of the machine on Linux, ``NEON`` otherwise; on RISC-V, the vector
+   length of the machine); the binaries then need
+   a machine with at least that instruction set (with SVE and RVV: the same vector length). It can't be
    used when cross-compiling or with ``HPX_WITH_BUILD_BINARY_PACKAGE``. Unlike ``native``, it sets
    only the vector instruction set, not the tuning for the CPU.
 
@@ -260,6 +326,20 @@ used CMake options.
    |hpx| are compiled with them as well, since the pack widths have to agree between |hpx| and its
    users. ``fixed_size_simd<N>`` isn't limited by the instruction set: its packs may be wider than
    a register.
+
+.. option:: HPX_WITH_JCC_ERRATUM_MITIGATION
+
+   Work around the Intel JCC erratum (default ``OFF``, x86 only). With the microcode update for
+   it, processors derived from Skylake (Skylake to Cascade Lake, Comet Lake) don't keep a 32-byte
+   block of code in the decoded instruction cache if a jump crosses its end or ends on it. A loop
+   with such a jump runs from the legacy decoders, which can make it much slower, so the speed of
+   tight loops then depends on where the compiler happens to place their jumps. The option pads
+   the jumps off these boundaries: ``-Wa,-mbranches-within-32B-boundaries`` with GCC (binutils
+   2.34 or later), ``-mbranches-within-32B-boundaries`` with Clang, ``/QIntel-jcc-erratum`` with
+   MSVC. If the compiler doesn't take the flag, configuring warns and builds without it. The
+   flag is public: most of |hpx|'s code (its algorithms, for instance) is compiled as part of the
+   applications, so targets linking to |hpx| are compiled with it as well. The padding makes the
+   code a little larger; other processors don't gain from it.
 
 .. option:: HPX_WITH_EXAMPLES
 

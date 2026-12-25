@@ -339,6 +339,30 @@ namespace hpx::parallel {
     namespace detail {
         /// \cond NOINTERNAL
 
+        // The chunk function of hpx::unique: runs the sequential unique on a
+        // part and returns the first element of the part and the end of the
+        // elements it keeps. A named type, so that executors can recognize
+        // the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Pred, typename Proj>
+        struct unique_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Pred pred_;
+            Proj proj_;
+
+            std::pair<FwdIter, FwdIter> operator()(
+                FwdIter part_begin, std::size_t part_size)
+            {
+                FwdIter part_end = std::next(part_begin,
+                    static_cast<std::iter_difference_t<FwdIter>>(part_size));
+                return {part_begin,
+                    sequential_unique<ExPolicy>(
+                        part_begin, part_end, pred_, proj_)};
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct unique : public algorithm<unique<Iter>, Iter>
         {
@@ -426,13 +450,8 @@ namespace hpx::parallel {
                         FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
                     task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(pred, first);
-                auto f1 = [pred, proj](FwdIter part_begin,
-                              std::size_t part_size) mutable -> part_result {
-                    FwdIter part_end = std::next(part_begin, part_size);
-                    return {part_begin,
-                        sequential_unique<std::decay_t<ExPolicy>>(
-                            part_begin, part_end, pred, proj)};
-                };
+                auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
+                    std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
                 auto f2 = [first, pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(Proj, proj)](
@@ -545,14 +564,8 @@ namespace hpx::parallel {
                         FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
                     task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(pred, first);
-                auto f1 = [pred, proj](FwdIter part_begin,
-                              std::size_t part_size) mutable -> part_result {
-                    FwdIter part_end = std::next(
-                        part_begin, static_cast<difference_type>(part_size));
-                    return {part_begin,
-                        sequential_unique<std::decay_t<ExPolicy>>(
-                            part_begin, part_end, pred, proj)};
-                };
+                auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
+                    std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
                 auto f2 = [params = policy.parameters(),
                               exec = policy.executor(), first, count,

@@ -69,18 +69,18 @@ namespace {
     {
         using namespace hpx::threads;
 
-        std::int64_t executed_threads = 0;
-        std::int64_t executed_thread_phases = 0;
-        std::int64_t tfunc_time = 0;
-        std::int64_t exec_time = 0;
-        std::int64_t idle_loop_count = 0;
-        std::int64_t busy_loop_count = 0;
-        bool is_active = false;
+        detail::single_writer_counter executed_threads;
+        detail::single_writer_counter executed_thread_phases;
+        detail::single_writer_counter tfunc_time;
+        detail::single_writer_counter exec_time;
+        detail::single_writer_counter idle_loop_count;
+        detail::single_writer_counter busy_loop_count;
+        std::atomic<bool> is_active{false};
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
-        std::int64_t background_work_duration = 0;
-        std::int64_t background_send_duration = 0;
-        std::int64_t background_receive_duration = 0;
+        detail::single_writer_counter background_work_duration;
+        detail::single_writer_counter background_send_duration;
+        detail::single_writer_counter background_receive_duration;
         detail::scheduling_counters counters(executed_threads,
             executed_thread_phases, tfunc_time, exec_time, idle_loop_count,
             busy_loop_count, is_active, background_work_duration,

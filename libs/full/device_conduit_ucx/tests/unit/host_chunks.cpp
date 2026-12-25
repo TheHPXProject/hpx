@@ -146,8 +146,12 @@ void check_counters(hpx::id_type const& peer)
     HPX_TEST_EQ(conduit_counter("count", "received"), s.chunks_received);
     HPX_TEST_EQ(conduit_counter("data", "sent"), s.bytes_sent);
     HPX_TEST_EQ(conduit_counter("data", "received"), s.bytes_received);
+    HPX_TEST_EQ(conduit_counter("time", "sent"), s.send_time);
+    HPX_TEST_EQ(conduit_counter("time", "received"), s.receive_time);
     HPX_TEST(s.chunks_sent != 0);
     HPX_TEST(s.chunks_received != 0);
+    HPX_TEST(s.send_time != 0);
+    HPX_TEST(s.receive_time != 0);
 }
 HPX_PLAIN_ACTION(check_counters)
 
