@@ -668,14 +668,14 @@ namespace hpx::parcelset::detail {
         }
 
         // continuation support, this is handled in the transfer action
-        action_->load_schedule(ar, HPX_MOVE(data_.dest_), p.first, p.second,
-            num_thread, deferred_schedule);
+        [[maybe_unused]] bool const executed =
+            action_->load_schedule(ar, HPX_MOVE(data_.dest_), p.first, p.second,
+                num_thread, deferred_schedule);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
-        // a direct action has run inline, unless it was deferred
-        if (!deferred_schedule &&
-            action_->get_action_type() ==
-                hpx::actions::action_flavor::direct_action)
+        // report only an action that has run inline, a direct action may also
+        // be deferred or run by a new thread
+        if (executed)
         {
             hpx::tracing::parcel_action_done(
                 data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());
@@ -722,13 +722,13 @@ namespace hpx::parcelset::detail {
 
         // dispatch action, register work item either with or without
         // continuation support, this is handled in the transfer action
-        action_->schedule_thread(
+        [[maybe_unused]] bool const executed = action_->schedule_thread(
             HPX_MOVE(data_.dest_), p.first, p.second, num_thread);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
-        // a direct action has run inline
-        if (action_->get_action_type() ==
-            hpx::actions::action_flavor::direct_action)
+        // report only an action that has run inline, a direct action may also
+        // be run by a new thread
+        if (executed)
         {
             hpx::tracing::parcel_action_done(
                 data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());

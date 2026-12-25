@@ -418,9 +418,11 @@ id that travels with it, and sends these messages:
        not record it.
    * * ``Parcel Action Done: id=<msb>:<lsb>``
      * teal
-     * The direct action of a received parcel has run. Direct actions run on
-       the thread that received the parcel, unless its stack is too small.
-       Other actions run as tasks of their own and have no such message.
+     * The action of a received parcel has run on the thread that handled the
+       parcel. This is how direct actions run if that thread is an |hpx| thread
+       with enough stack space. Otherwise, for example if the TCP parcelport
+       received the parcel, and for all other actions, the action runs as a
+       task of its own and there is no such message.
 
 To follow a parcel, search for its id in the *Messages* window of the sending
 and of the receiving trace. Always use both halves of the id: the lower half
@@ -620,10 +622,11 @@ Tasks and markers use the ITT domain ``hpx``.
   for each parcel: ``parcel_created`` when it was created for sending,
   ``parcel_send`` when its write completed, ``parcel_recv`` when it arrived,
   ``parcel_scheduled`` when its action was put on the scheduler later than the
-  receive, and ``parcel_action_done`` when its direct action has run. Each
-  marker has the parcel id as the metadata ``parcel_id_msb`` and
-  ``parcel_id_lsb``. ``parcel_created`` also has ``target_locality``,
-  ``parent_thread`` and the name of the action as the string ``action``,
+  receive, and ``parcel_action_done`` when its action has run on the thread
+  that handled the parcel. Each marker has the parcel id as the metadata
+  ``parcel_id_msb`` and ``parcel_id_lsb``. ``parcel_created`` also has
+  ``target_locality``, ``parent_thread`` and the name of the action as the
+  string ``action``,
   ``parcel_send`` has ``size`` and ``target_locality``,
   ``parcel_recv`` has ``source_locality``, and ``parcel_scheduled`` has
   ``source_locality`` and ``source_thread``. A
