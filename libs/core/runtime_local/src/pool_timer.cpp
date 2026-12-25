@@ -279,14 +279,16 @@ namespace hpx::util::detail {
 
                 if (registration_failed)
                 {
-                    // Undo the start, unless another one came in while the
-                    // lock was released: that one didn't register the
-                    // termination, which the next start tries again then. A
-                    // timer left marked as started would never start again.
+                    // Nothing registered the termination: a start that came
+                    // in while the lock was released skipped it, and so
+                    // would every later one, so the next start tries again.
+                    // The start is undone unless a newer one owns the timer
+                    // now (a timer left marked as started would never start
+                    // again).
+                    first_start_ = true;
                     if (generation == generation_)
                     {
                         is_started_ = false;
-                        first_start_ = true;
                     }
 
                     // shutdown went past the point of registering the
@@ -308,10 +310,20 @@ namespace hpx::util::detail {
                 return false;
 
             HPX_ASSERT(timer_ != nullptr);
-            timer_->expires_at(time_duration.from_now());
-            timer_->async_wait(hpx::bind_front(    //-V779
-                &pool_timer::timer_handler, this->shared_from_this(),
-                generation));
+
+            // Posting the wait allocates and may throw: the timer isn't
+            // started then (the lock is held, no other start came in).
+            hpx::detail::try_catch_exception_ptr(
+                [&]() {
+                    timer_->expires_at(time_duration.from_now());
+                    timer_->async_wait(hpx::bind_front(    //-V779
+                        &pool_timer::timer_handler, this->shared_from_this(),
+                        generation));
+                },
+                [&](std::exception_ptr const& e) {
+                    is_started_ = false;
+                    std::rethrow_exception(e);
+                });
 
             return true;
         }
