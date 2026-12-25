@@ -187,17 +187,20 @@ while read -r commit; do
 
     # the JCC erratum mitigation, as env-perftests.sh turns it on, also for the
     # commits before that: the option if the commit has it, else the compiler
-    # flag the option adds (the lane builds with clang); the checkout of the
-    # next commit drops the line again
+    # flag the option adds (the lane builds with clang), added to CXXFLAGS: a
+    # CMAKE_CXX_FLAGS on the command line would replace the -stdlib=libc++ the
+    # llvm module puts there; the checkout of the next commit drops the line
+    # again
     env_file="${lane}/env-perftests.sh"
     if ! grep -qE "HPX_WITH_JCC_ERRATUM_MITIGATION|branches-within-32B" \
         "${env_file}"; then
         if grep -q HPX_WITH_JCC_ERRATUM_MITIGATION "${src}/CMakeLists.txt"; then
-            jcc_option="-DHPX_WITH_JCC_ERRATUM_MITIGATION=ON"
+            echo 'configure_extra_options+=" -DHPX_WITH_JCC_ERRATUM_MITIGATION=ON"' \
+                >> "${env_file}"
         else
-            jcc_option="-DCMAKE_CXX_FLAGS=-mbranches-within-32B-boundaries"
+            echo 'export CXXFLAGS="${CXXFLAGS:-} -mbranches-within-32B-boundaries"' \
+                >> "${env_file}"
         fi
-        echo "configure_extra_options+=\" ${jcc_option}\"" >> "${env_file}"
     fi
 
     # ctest.cmake without its ctest_submit(...) calls, and batch.sh running it
