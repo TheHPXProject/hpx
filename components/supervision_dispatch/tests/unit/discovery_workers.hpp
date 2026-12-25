@@ -116,12 +116,18 @@ inline void release(worker& w) noexcept
                 hpx::util::format("exit code {}", exit_code);
         }
 
+        // force_disconnect() reports a removal that didn't happen by its
+        // result alone
         hpx::error_code disconnected(hpx::throwmode::lightweight);
-        hpx::force_disconnect(locality, disconnected);
+        std::string const disconnect_state =
+            hpx::force_disconnect(locality, disconnected) == 0 ?
+            std::string("done") :
+            disconnected ? disconnected.get_message() :
+                           std::string("the locality was not removed");
 
         hpx::util::format_to(std::cerr,
             "locality {}: terminate: {}, exit: {}, force_disconnect: {}", id,
-            outcome(terminated), exited_state, outcome(disconnected))
+            outcome(terminated), exited_state, disconnect_state)
             << std::endl;
     }
     catch (std::exception const& e)
