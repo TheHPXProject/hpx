@@ -1376,6 +1376,11 @@ namespace hpx::supervision::server {
         // see reserve_activity_notification_locked()
         std::optional<activity_slot> slot;
 
+        // the epoch of target when agent was removed: completing the
+        // notification below lets the events waiting for it go on, which may
+        // advance the epoch before the activity notification is delivered
+        std::uint64_t epoch = 0;
+
         {
             // remove observer from the given target
             using unique_lock = std::unique_lock<hpx::spinlock>;
@@ -1401,6 +1406,10 @@ namespace hpx::supervision::server {
             {
                 activity_observers_snapshot = activity_observers_;
                 slot = reserve_activity_notification_locked(l, target);
+                if (auto const it = states_.find(target); it != states_.end())
+                {
+                    epoch = it->second.epoch;
+                }
             }
         }
 
@@ -1425,7 +1434,7 @@ namespace hpx::supervision::server {
                 .state = activity_state::inactive,
                 .transition = activity_transition::last_observer_unregistered,
                 .event_time = std::chrono::steady_clock::now(),
-                .epoch = current_epoch_for(target)};
+                .epoch = epoch};
 
             deliver_activity_notification_in_order(HPX_MOVE(*slot),
                 activity_notification, HPX_MOVE(activity_observers_snapshot));
@@ -1479,11 +1488,15 @@ namespace hpx::supervision::server {
         // One task probes for all events that wait for the notification, on
         // a thread of its own, as it waits. This happens only if an event is
         // published while the notification is on its way.
-        if (!notification->probing.exchange(true, std::memory_order_relaxed))
+        if (!notification->probing.exchange(true, std::memory_order_acquire))
         {
             // The task holds the state only while it runs. Nothing may
             // escape it: if it fails (no memory), the next event that waits
-            // starts the probing again.
+            // starts the probing again, as it does if the task can't be
+            // created.
+            auto reset_probing = hpx::experimental::scope_fail([&]() noexcept {
+                notification->probing.store(false, std::memory_order_release);
+            });
             hpx::post([this, target, agent, agent_locality,
                           weak = std::weak_ptr(notification)]() {
                 auto const state = weak.lock();
@@ -1501,7 +1514,7 @@ namespace hpx::supervision::server {
                             "supervision_manager: probing the locality of "
                             "observer {} of target {} failed: {}",
                             agent, target, hpx::get_error_what(e));
-                        state->probing.store(false, std::memory_order_relaxed);
+                        state->probing.store(false, std::memory_order_release);
                     });
             });
         }
@@ -1517,11 +1530,14 @@ namespace hpx::supervision::server {
         hpx::id_type const& agent, std::uint32_t const agent_locality,
         std::shared_ptr<initial_delivery_state> const& notification)
     {
-        // The probes not answered yet. A new one is sent every round, as one
-        // that was sent before the locality died may never be answered, but
-        // only while fewer than max_unanswered_probes are outstanding:
-        // dropping a probe's future wouldn't end the call.
-        std::vector<hpx::future<lifecycle_state>> probes;
+        // The probes not answered yet, also those of a task before that
+        // failed. A new one is sent every round, as one that was sent before
+        // the locality died may never be answered, but only while fewer than
+        // max_unanswered_probes are outstanding: dropping a probe's future
+        // wouldn't end the call. The room is reserved before any is sent, so
+        // that no probe is sent and then lost because it can't be stored.
+        auto& probes = notification->probes;
+        probes.reserve(max_unanswered_probes);
         while (notification->delivered.wait_for(
                    initial_notification_probe_interval) !=
             hpx::future_status::ready)

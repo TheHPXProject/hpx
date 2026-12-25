@@ -519,6 +519,12 @@ namespace hpx::supervision::server {
             // them (see wait_for_initial_notification()).
             std::atomic<bool> probing{false};
 
+            // The probes not answered yet, used only by the task that probes
+            // (see probe_until_delivered()). They are kept here, not in the
+            // task: a task that fails leaves them outstanding, and the next
+            // one must count them.
+            std::vector<hpx::future<lifecycle_state>> probes;
+
             // Makes delivered ready. Called once the observer replied, or
             // once it was dropped because its locality is lost, whichever
             // comes first.
