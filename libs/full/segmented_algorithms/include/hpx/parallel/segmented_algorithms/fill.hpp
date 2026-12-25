@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/serialization.hpp>
 
 #include <hpx/parallel/segmented_algorithms/for_each.hpp>
 
@@ -43,13 +44,21 @@ namespace hpx::parallel::detail {
         template <typename Archive>
         void serialize(Archive& ar, unsigned /* version */)
         {
-            // clang-format off
-                ar & value_;
-            // clang-format on
+            ar & value_;
         }
     };
     /// \endcond
 }    // namespace hpx::parallel::detail
+
+namespace hpx::traits {
+
+    // the value it fills in
+    template <typename T>
+    struct needs_preprocessing<hpx::parallel::detail::fill_function<T>>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits
 
 namespace hpx::segmented {
 

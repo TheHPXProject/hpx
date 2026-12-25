@@ -1334,6 +1334,18 @@ namespace hpx::execution {
         parallel_policy_executor<hpx::launch, true>;
 }    // namespace hpx::execution
 
+namespace hpx::traits {
+
+    // the launch policy, the cores and (spawning hierarchically) the
+    // threshold: as the policy answers
+    template <typename Policy, bool HierarchicalSpawning>
+    struct needs_preprocessing<
+        hpx::execution::parallel_policy_executor<Policy, HierarchicalSpawning>>
+      : std::bool_constant<needs_preprocessing_v<Policy>>
+    {
+    };
+}    // namespace hpx::traits
+
 namespace hpx::execution::experimental {
 
     /// \cond NOINTERNAL
