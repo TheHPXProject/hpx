@@ -20,10 +20,13 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 struct A
@@ -181,6 +184,288 @@ static_assert(!hpx::traits::has_single_member<array_member>());
 static_assert(!hpx::traits::has_single_member<with_constructor>());
 static_assert(!hpx::traits::has_single_member<std::shared_ptr<int>>());
 
+// Regression tests for #8867: structs with std::optional members must
+// be counted correctly. Only results (arity, has_struct_serialization,
+// and round trips) are tested, not the internal probes.
+struct with_optional
+{
+    std::int32_t type;
+    std::optional<std::vector<std::uint64_t>> id_positions;
+    std::uint64_t generation;
+};
+
+static_assert(hpx::traits::detail::arity<with_optional>().value == 3);
+static_assert(hpx::traits::has_struct_serialization<with_optional>::value);
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(with_optional)
+
+struct with_optional_scalar
+{
+    std::int32_t first;
+    std::optional<int> value;
+    std::uint64_t last;
+};
+
+static_assert(hpx::traits::detail::arity<with_optional_scalar>().value == 3);
+static_assert(
+    hpx::traits::has_struct_serialization<with_optional_scalar>::value);
+
+struct with_optional_first
+{
+    std::optional<int> value;
+    int last;
+};
+
+static_assert(hpx::traits::detail::arity<with_optional_first>().value == 2);
+static_assert(
+    hpx::traits::has_struct_serialization<with_optional_first>::value);
+
+struct with_many_optionals
+{
+    std::optional<int> first;
+    std::optional<int> second;
+    std::optional<int> third;
+    int last;
+};
+
+static_assert(hpx::traits::detail::arity<with_many_optionals>().value == 4);
+static_assert(
+    hpx::traits::has_struct_serialization<with_many_optionals>::value);
+
+struct with_single_optional
+{
+    std::optional<int> value;
+};
+
+static_assert(hpx::traits::detail::arity<with_single_optional>().value == 1);
+static_assert(
+    hpx::traits::has_struct_serialization<with_single_optional>::value);
+
+struct with_variant
+{
+    std::variant<int, std::string> value;
+    int last;
+};
+
+static_assert(hpx::traits::detail::arity<with_variant>().value == 2);
+static_assert(hpx::traits::has_struct_serialization<with_variant>::value);
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(with_variant)
+
+struct with_optional_and_variant
+{
+    std::optional<int> first;
+    std::variant<int, std::string> second;
+};
+
+static_assert(
+    hpx::traits::detail::arity<with_optional_and_variant>().value == 2);
+static_assert(
+    hpx::traits::has_struct_serialization<with_optional_and_variant>::value);
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(with_optional_and_variant)
+
+struct with_variant_and_optional
+{
+    std::variant<int, std::string> first;
+    std::optional<int> second;
+};
+
+static_assert(
+    hpx::traits::detail::arity<with_variant_and_optional>().value == 2);
+static_assert(
+    hpx::traits::has_struct_serialization<with_variant_and_optional>::value);
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(with_variant_and_optional)
+
+struct array_and_tail
+{
+    int values[3];
+    int tail;
+};
+
+// A trailing or middle empty member must not be lost: the
+// braced-initializer probe stops at the empty member, but the brace/paren
+// condition counts it, so that result is kept.
+struct trailing_empty
+{
+    int first;
+    int second;
+    empty marker;
+};
+
+static_assert(hpx::traits::detail::arity<trailing_empty>().value == 3);
+static_assert(hpx::traits::has_struct_serialization<trailing_empty>::value);
+
+struct middle_empty
+{
+    int first;
+    int second;
+    empty marker;
+    int last;
+};
+
+static_assert(hpx::traits::detail::arity<middle_empty>().value == 4);
+static_assert(hpx::traits::has_struct_serialization<middle_empty>::value);
+
+// On MSVC with C++ modules, is_paren_constructible is approximated by
+// brace-constructibility, which counts array elements separately, so the
+// member count cannot be checked there.
+#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
+static_assert(hpx::traits::detail::arity<array_and_tail>().value == 2);
+static_assert(hpx::traits::has_struct_serialization<array_and_tail>::value);
+#endif
+
+// The braced probe also stops at a member it cannot initialize from a single
+// braced wildcard, a reference to a non-copyable type for instance. Such a
+// member must not be mistaken for the end of the members, which would report
+// an arity that is too small.
+inline std::unique_ptr<int> reference_backing;
+
+struct with_reference_member
+{
+    std::optional<int> first;
+    int& required;
+    std::unique_ptr<int>& later = reference_backing;
+    int tail;
+};
+
+static_assert(
+    !hpx::traits::has_struct_serialization<with_reference_member>::value);
+
+// A member that can neither be copied nor moved is initialized by the value
+// the continuation probe passes, not by a reference to it.
+struct immovable
+{
+    immovable() = default;
+    immovable(immovable const&) = delete;
+    immovable(immovable&&) = delete;
+    immovable& operator=(immovable const&) = delete;
+};
+
+struct with_immovable_member
+{
+    std::optional<int> first;
+    int second;
+    immovable third;
+};
+
+static_assert(
+    !hpx::traits::has_struct_serialization<with_immovable_member>::value);
+
+struct with_sixteen_members
+{
+    int value0;
+    int value1;
+    int value2;
+    int value3;
+    int value4;
+    int value5;
+    int value6;
+    int value7;
+    int value8;
+    int value9;
+    int value10;
+    int value11;
+    int value12;
+    int value13;
+    int value14;
+    int value15;
+};
+
+// Arity is capped at 15, so a 16-member struct must not be reported
+// as serializable with a smaller arity.
+static_assert(
+    !hpx::traits::has_struct_serialization<with_sixteen_members>::value);
+
+struct with_mixed_sixteen_members
+{
+    int value0;
+    int value1;
+    int value2;
+    int value3;
+    int value4;
+    int value5;
+    int value6;
+    int value7;
+    int value8;
+    int value9;
+    int value10;
+    int value11;
+    int value12;
+    int value13;
+    std::optional<int> optional_value;
+    std::string last;
+};
+
+static_assert(
+    !hpx::traits::has_struct_serialization<with_mixed_sixteen_members>::value);
+
+struct with_public_members_and_constructor
+{
+    int first = 0;
+    int second = 0;
+
+    with_public_members_and_constructor() = default;
+    with_public_members_and_constructor(int first, int second)
+      : first(first)
+      , second(second)
+    {
+    }
+};
+
+static_assert(!std::is_aggregate_v<with_public_members_and_constructor>);
+static_assert(
+    hpx::traits::detail::arity<with_public_members_and_constructor>().value ==
+    2);
+static_assert(hpx::traits::has_struct_serialization<
+    with_public_members_and_constructor>::value);
+
+struct with_optional_constructor
+{
+    int first;
+    int second;
+
+    with_optional_constructor() = default;
+    with_optional_constructor(int first, int second)
+      : first(first)
+      , second(second)
+    {
+    }
+    with_optional_constructor(std::optional<int> first, int second, int)
+      : first(first.value_or(0))
+      , second(second)
+    {
+    }
+};
+
+static_assert(!std::is_aggregate_v<with_optional_constructor>);
+static_assert(
+    hpx::traits::detail::arity<with_optional_constructor>().value == 2);
+static_assert(
+    hpx::traits::has_struct_serialization<with_optional_constructor>::value);
+
+struct with_defaulted_third_constructor
+{
+    int first;
+    int second;
+    int third;
+
+    with_defaulted_third_constructor() = default;
+    with_defaulted_third_constructor(int first, int second, int third = 0)
+      : first(first)
+      , second(second)
+      , third(third)
+    {
+    }
+};
+
+static_assert(!std::is_aggregate_v<with_defaulted_third_constructor>);
+static_assert(
+    hpx::traits::detail::arity<with_defaulted_third_constructor>().value == 3);
+static_assert(hpx::traits::has_struct_serialization<
+    with_defaulted_third_constructor>::value);
+
 // Writes and reads the given struct, and returns the result
 template <typename T>
 T round_trip(T const& t)
@@ -212,9 +497,92 @@ void test_single_member()
     HPX_TEST_EQ(round_trip(F{2.5}).value, 2.5);
 }
 
+void test_optional_members()
+{
+    with_optional const original{42, std::vector<std::uint64_t>{1, 2, 3}, 7};
+    auto restored = round_trip(original);
+    HPX_TEST_EQ(restored.type, original.type);
+    HPX_TEST(restored.id_positions == original.id_positions);
+    HPX_TEST_EQ(restored.generation, original.generation);
+
+    with_optional_scalar const scalar{1, std::optional<int>{42}, 3};
+    auto scalar_restored = round_trip(scalar);
+    HPX_TEST_EQ(scalar_restored.first, scalar.first);
+    HPX_TEST(scalar_restored.value == scalar.value);
+    HPX_TEST_EQ(scalar_restored.last, scalar.last);
+
+    with_many_optionals const many{
+        std::optional<int>{1}, std::nullopt, std::optional<int>{3}, 4};
+    auto many_restored = round_trip(many);
+    HPX_TEST(many_restored.first == many.first);
+    HPX_TEST(many_restored.second == many.second);
+    HPX_TEST(many_restored.third == many.third);
+    HPX_TEST_EQ(many_restored.last, many.last);
+
+    with_single_optional const single{std::optional<int>{42}};
+    auto single_restored = round_trip(single);
+    HPX_TEST(single_restored.value == single.value);
+
+    with_variant const variant{std::string{"text"}, 42};
+    auto variant_restored = round_trip(variant);
+    HPX_TEST(variant_restored.value == variant.value);
+    HPX_TEST_EQ(variant_restored.last, variant.last);
+
+    with_optional_and_variant const mixed{
+        std::optional<int>{1}, std::string{"text"}};
+    auto mixed_restored = round_trip(mixed);
+    HPX_TEST(mixed_restored.first == mixed.first);
+    HPX_TEST(mixed_restored.second == mixed.second);
+
+    with_variant_and_optional const mixed_reversed{
+        std::string{"text"}, std::optional<int>{42}};
+    auto mixed_reversed_restored = round_trip(mixed_reversed);
+    HPX_TEST(mixed_reversed_restored.first == mixed_reversed.first);
+    HPX_TEST(mixed_reversed_restored.second == mixed_reversed.second);
+
+    trailing_empty const trailing{7, 8, {}};
+    auto trailing_restored = round_trip(trailing);
+    HPX_TEST_EQ(trailing_restored.first, trailing.first);
+    HPX_TEST_EQ(trailing_restored.second, trailing.second);
+
+    middle_empty const middle{7, 8, {}, 9};
+    auto middle_restored = round_trip(middle);
+    HPX_TEST_EQ(middle_restored.first, middle.first);
+    HPX_TEST_EQ(middle_restored.second, middle.second);
+    HPX_TEST_EQ(middle_restored.last, middle.last);
+
+#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
+    array_and_tail const array_value{{1, 2, 3}, 4};
+    auto array_restored = round_trip(array_value);
+    HPX_TEST_EQ(array_restored.values[0], array_value.values[0]);
+    HPX_TEST_EQ(array_restored.values[1], array_value.values[1]);
+    HPX_TEST_EQ(array_restored.values[2], array_value.values[2]);
+    HPX_TEST_EQ(array_restored.tail, array_value.tail);
+#endif
+
+    with_public_members_and_constructor const constructed{7, 8};
+    auto constructed_restored = round_trip(constructed);
+    HPX_TEST_EQ(constructed_restored.first, constructed.first);
+    HPX_TEST_EQ(constructed_restored.second, constructed.second);
+
+    with_optional_constructor const optional_constructed{7, 8};
+    auto optional_constructed_restored = round_trip(optional_constructed);
+    HPX_TEST_EQ(
+        optional_constructed_restored.first, optional_constructed.first);
+    HPX_TEST_EQ(
+        optional_constructed_restored.second, optional_constructed.second);
+
+    with_defaulted_third_constructor const defaulted_third{7, 8, 9};
+    auto defaulted_third_restored = round_trip(defaulted_third);
+    HPX_TEST_EQ(defaulted_third_restored.first, defaulted_third.first);
+    HPX_TEST_EQ(defaulted_third_restored.second, defaulted_third.second);
+    HPX_TEST_EQ(defaulted_third_restored.third, defaulted_third.third);
+}
+
 int main()
 {
     test_single_member();
+    test_optional_members();
 
     std::vector<char> buf;
     hpx::serialization::output_archive oar(buf);
