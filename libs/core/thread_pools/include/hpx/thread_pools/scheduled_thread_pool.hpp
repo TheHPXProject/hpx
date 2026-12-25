@@ -385,19 +385,19 @@ namespace hpx::threads::detail {
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
             // overall counters for background work
-            std::int64_t background_duration_;
+            detail::single_writer_counter background_duration_;
             std::int64_t reset_background_duration_;
             std::int64_t reset_background_tfunc_times_;
             std::int64_t reset_background_overhead_;
 
             // counters for background work related to sending parcels
-            std::int64_t background_send_duration_;
+            detail::single_writer_counter background_send_duration_;
             std::int64_t reset_background_send_duration_;
             std::int64_t reset_background_send_tfunc_times_;
             std::int64_t reset_background_send_overhead_;
 
             // counters for background work related to receiving parcels
-            std::int64_t background_receive_duration_;
+            detail::single_writer_counter background_receive_duration_;
             std::int64_t reset_background_receive_duration_;
             std::int64_t reset_background_receive_tfunc_times_;
             std::int64_t reset_background_receive_overhead_;

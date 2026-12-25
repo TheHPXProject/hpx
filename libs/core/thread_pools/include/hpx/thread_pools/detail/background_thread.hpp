@@ -31,7 +31,7 @@ namespace hpx::threads::detail {
         {
         }
 
-        std::int64_t& timer;
+        single_writer_counter& timer;
     };
 #else
     HPX_CXX_CORE_EXPORT struct background_work_exec_time

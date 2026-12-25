@@ -119,8 +119,10 @@ namespace hpx {
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         bool network_background_callback(
             [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread,
-            std::int64_t& background_work_exec_time_send,
-            std::int64_t& background_work_exec_time_receive)
+            threads::detail::single_writer_counter&
+                background_work_exec_time_send,
+            threads::detail::single_writer_counter&
+                background_work_exec_time_receive)
         {
             bool result = false;
 
