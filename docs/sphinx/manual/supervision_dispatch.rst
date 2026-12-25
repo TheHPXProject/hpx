@@ -514,6 +514,15 @@ A peer that is still initializing (its shadow is ``started``) is not
 suspected: it pulses ``started``, which can't follow ``losing_locality``. If
 it stops pulsing, it is fenced without a suspicion first.
 
+A known limit: the suspicion is published only if the shadow hasn't changed
+since failure detection decided on it, but the supervision manager has no
+conditional publication, so a heartbeat that is mirrored between that last
+check and the publication of the suspicion is overwritten by it. The
+observers then see the peer suspected although it just sent a heartbeat,
+until its next heartbeat clears the suspicion again (one heartbeat interval
+later). Failure detection itself is not misled: it counts the heartbeat as a
+sign of life all the same.
+
 A suspected peer is still admitted (:hpx:func:`check_admission()
 <hpx::supervision::check_admission>` refuses terminal states only): it may
 only be late. It is up to the observers whether they stop handing it new work

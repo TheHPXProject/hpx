@@ -1177,11 +1177,12 @@ namespace {
     //
     // The suspicion is published only if the state it was decided on is
     // still current (same epoch and sequence number) right before the
-    // publication. The supervision manager has no conditional publication,
-    // so a heartbeat mirrored between that check and the publication is still
-    // overwritten by the suspicion: the observers see the peer suspected
-    // until its next heartbeat clears it. The probes are not misled by it,
-    // they count the heartbeat all the same.
+    // publication. A known limit remains: the supervision manager has no
+    // conditional publication, so a heartbeat mirrored between that check
+    // and the publication is still overwritten by the suspicion, and the
+    // observers see the peer suspected until its next heartbeat clears it,
+    // one heartbeat interval later. The probes are not misled by it, they
+    // count the heartbeat all the same.
     void suspect_silent_peers(
         std::vector<hpx::supervision::server::peer_snapshot> const& peers)
     {
