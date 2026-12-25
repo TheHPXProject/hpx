@@ -271,6 +271,7 @@ fi
 # runs/<position>-<commit>.failed-<time>, see backfill.sh)
 for dir in "${base}"/runs/*-*/; do
     run_commit=${dir%/}
+    run_commit=${run_commit##*/}
     run_commit=${run_commit%.failed-*}
     run_commit=${run_commit##*-}
     if [[ -n "${run_commit}" ]] &&
