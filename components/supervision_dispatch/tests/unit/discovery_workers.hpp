@@ -45,9 +45,9 @@ inline constexpr std::chrono::seconds release_timeout{60};
 // Lets a worker go: tells it to leave and waits for it to exit. A worker that
 // can't be told to leave anymore, for instance because it ended itself after
 // its failure detection found this locality to have failed (see
-// test_poll_timeout), or that doesn't exit, is ended and disconnected instead:
-// shutting down would wait for it otherwise. A no-op for a worker that didn't
-// join, or was let go already.
+// test_poll_timeout), that doesn't exit, or that exits with another code than
+// 0 is ended and disconnected instead: shutting down would wait for it
+// otherwise. A no-op for a worker that didn't join, or was let go already.
 inline void release(worker& w) noexcept
 {
     if (!w.locality)
@@ -76,11 +76,14 @@ inline void release(worker& w) noexcept
             else
             {
                 int const exit_code = exited.get();
-                HPX_TEST_EQ(exit_code, 0);
-                hpx::util::format_to(
-                    std::cerr, "locality {} left, exit code {}", id, exit_code)
-                    << std::endl;
-                return;
+                if (exit_code == 0)
+                {
+                    hpx::util::format_to(std::cerr, "locality {} left", id)
+                        << std::endl;
+                    return;
+                }
+                failure =
+                    hpx::util::format("it exited with code {}", exit_code);
             }
         }
     }
