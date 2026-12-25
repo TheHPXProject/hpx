@@ -574,6 +574,58 @@ void test_small_nodes(Executor const& exec, std::string const& name)
     }
 }
 
+// A graph narrower than the executor's cores, on an executor whose cores
+// wrap around at the end of the pool, called from each worker thread: the
+// workers limited to the width of the graph must be the ones that run its
+// jobs (the caller's among them or not).
+void test_wrapped_cores()
+{
+    auto const cores = static_cast<size_type>(hpx::get_num_worker_threads());
+    if (cores < 3)
+    {
+        return;
+    }
+    std::cout << "parallel_executor, wrapped cores" << std::endl;
+
+    namespace ex = hpx::execution::experimental;
+
+    // a parameter sweep: the caller's worker thread, the first core, the
+    // width of the graph
+    for (size_type caller = 0; caller != cores; ++caller)
+    {
+        hpx::execution::parallel_executor const caller_exec(
+            hpx::threads::thread_priority::bound,
+            hpx::threads::thread_stacksize::default_,
+            hpx::threads::thread_schedule_hint(
+                static_cast<std::int16_t>(caller)));
+
+        hpx::async(caller_exec, [&] {
+            for (size_type first_core = 1; first_core != cores; ++first_core)
+            {
+                auto const exec =
+                    ex::with_first_core(hpx::execution::parallel_executor(),
+                        static_cast<std::size_t>(first_core));
+                for (size_type width = 2; width != cores; ++width)
+                {
+                    // two levels of width jobs and one of one job: more
+                    // jobs than cores, but narrower
+                    dependency_graph g;
+                    size_type const first = g.add_node(width, {});
+                    size_type const second = g.add_node(width, {first});
+                    g.add_node(1, {second});
+                    g.finish();
+
+                    std::vector<std::atomic<int>> calls(2 * width + 1);
+                    hpx::parallel::execution::bulk_sync_execute_dependent(
+                        exec, [&](size_type const job) { ++calls[job]; }, g);
+                    HPX_TEST(std::ranges::all_of(calls,
+                        [](std::atomic<int> const& c) { return c == 1; }));
+                }
+            }
+        }).get();
+    }
+}
+
 // The jobs must not be combined: each gets a task of its own, and its own
 // copies of the arguments.
 template <typename Executor>
@@ -637,6 +689,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_small_nodes(
         hpx::execution::experimental::shared_suspending_fork_join_executor(),
         "shared_suspending_fork_join_executor");
+    test_wrapped_cores();
     test_forwarding();
 
     return hpx::local::finalize();
