@@ -209,8 +209,7 @@ HPX_ITT_TEST_EXPORT void __itt_metadata_add(__itt_domain const*, __itt_id id,
     record(hpx_itt_test::event_kind::metadata, id, name_of(key), value);
 }
 
-// The value of a string is its length; a length of 0 means that the string is
-// zero-terminated.
+// A length of 0 means that the string is zero-terminated.
 HPX_ITT_TEST_EXPORT void __itt_metadata_str_add(__itt_domain const*,
     __itt_id id, __itt_string_handle* key, char const* data, std::size_t length)
 {
@@ -218,7 +217,8 @@ HPX_ITT_TEST_EXPORT void __itt_metadata_str_add(__itt_domain const*,
     {
         length = std::strlen(data);
     }
-    record(hpx_itt_test::event_kind::metadata, id, name_of(key), length);
+    record(hpx_itt_test::event_kind::metadata, id, name_of(key),
+        hpx_itt_test::string_value(data, length));
 }
 
 // Query side, looked up by the test with dlsym. The test reads while HPX
