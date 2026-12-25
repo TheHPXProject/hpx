@@ -292,8 +292,12 @@ namespace hpx::util::detail {
                     }
 
                     // shutdown went past the point of registering the
-                    // termination since the check above
-                    if (too_late_to_register_termination(pre_shutdown_))
+                    // termination since the check above (the registration
+                    // reports that as invalid_status, anything else, like
+                    // running out of memory, goes to the caller)
+                    if (hpx::get_error(registration_failed) ==
+                            hpx::error::invalid_status &&
+                        too_late_to_register_termination(pre_shutdown_))
                     {
                         LRT_(debug).format("pool_timer::start: {}",
                             hpx::get_error_what(registration_failed));
