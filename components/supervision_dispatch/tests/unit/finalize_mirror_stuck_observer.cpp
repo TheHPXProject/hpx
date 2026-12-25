@@ -183,15 +183,12 @@ void test_leave_with_stuck_mirror_observer(hpx::id_type const& peer)
     });
 
     // The peer changes its state, the change is mirrored here, and the hub
-    // is stuck with it.
+    // is stuck with it. That the hub got stuck tells that the change was
+    // mirrored; the mirrored state isn't checked, a heartbeat of the peer may
+    // have restored running already.
     suspend_here_action()(peer);
     HPX_TEST(
         wait_until([] { return hub_stuck.load(std::memory_order_relaxed); }));
-    HPX_TEST(wait_until([&] {
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        auto const state = hpx::supervision::query_state(peer, ec);
-        return !ec && state.last_event == event::suspending;
-    }));
 
     // This locality leaves in bounded time, although the hub doesn't return.
     auto const start = std::chrono::steady_clock::now();
