@@ -441,6 +441,7 @@ void test_move_semantics()
 
     // Move construction must leave source empty
     hpx::detail::intrusive_list<entry> list2(std::move(list1));
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     HPX_TEST(list1.empty());
     HPX_TEST_EQ(list1.size(), std::size_t(0));
     HPX_TEST(list1.front() == nullptr);
@@ -453,6 +454,7 @@ void test_move_semantics()
     // Move assignment must transfer ownership and reset source
     hpx::detail::intrusive_list<entry> list3;
     list3 = std::move(list2);
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     HPX_TEST(list2.empty());
     HPX_TEST_EQ(list2.size(), std::size_t(0));
     HPX_TEST(list2.front() == nullptr);
