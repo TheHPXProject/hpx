@@ -61,7 +61,8 @@ its own run and set its status):
   instead of the last three characters), so this build's own reports stay
   untouched for archiving. The reports of a run are removed from `runs/` once
   the run is in the history; those of runs that weren't pushed are kept, and
-  the next build adds them from there.
+  the next build adds them from there if the run succeeded (a failed run is
+  kept as `runs/<n>-<commit>.failed-<time>`, and the commit runs again).
 - The build line of such a run's README says which build added it
   (`PERFTEST_BACKFILL_BY`). A failure is reported in the log, it doesn't change
   the status of the build.
@@ -81,8 +82,13 @@ The steps below are for adding runs by hand.
   turns it on: a commit whose `env-perftests.sh` doesn't have
   `HPX_WITH_JCC_ERRATUM_MITIGATION` gets it added for its run, or, before
   HPX had the option, the compiler flag it adds
-  (`-DCMAKE_CXX_FLAGS=-mbranches-within-32B-boundaries`, the lane builds with
-  clang). The configure options in the run's record show which.
+  (`-mbranches-within-32B-boundaries`, the lane builds with clang), appended
+  to `CXXFLAGS`: a `CMAKE_CXX_FLAGS` on the command line would replace the
+  `-stdlib=libc++` the llvm module sets there. The option shows in the
+  configure options of the run's record, the flag doesn't. CMake reads
+  `CXXFLAGS` only when it creates the cache, so for such a commit the script
+  removes a `CMakeCache.txt` without the flag, and `_deps/stdexec-*` with it
+  (the update of the patched stdexec checkout fails without the cache).
 - Nothing is submitted to CDash, and nothing is pushed until `push.sh` runs.
 
 ## Setup
