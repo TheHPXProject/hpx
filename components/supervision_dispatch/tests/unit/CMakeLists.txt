@@ -217,8 +217,8 @@ set(finalize_notifies_observers_PARAMETERS
     --hpx:ini=hpx.supervision.failure_detection_timeout=2000
 )
 
-# a peer is suspected after two heartbeat intervals (2 s with this timeout),
-# and fenced after about two timeouts (8 s), see failure_detection_suspicion.cpp
+# a peer is suspected after two heartbeat intervals (2 s with this timeout), and
+# fenced after about two timeouts (8 s), see failure_detection_suspicion.cpp
 set(failure_detection_suspicion_PARAMETERS
     LOCALITIES 2 THREADS_PER_LOCALITY 4
     --hpx:ini=hpx.supervision.failure_detection_timeout=4000
