@@ -242,9 +242,10 @@ void test_leave_notifies_observers(hpx::id_type const& peer)
     std::int64_t const elapsed = finalize_here_action()(peer);
     HPX_TEST_LT(elapsed, static_cast<std::int64_t>(finalize_limit.count()));
 
-    // The stuck observer got completed, and so did the registry's observer:
-    // the peer's state mirrored here latched completed.
-    HPX_TEST(stuck_got_completed_action()(peer));
+    // The stuck observer got completed (possibly only after finalize()
+    // returned, its delivery goes on in the background), and so did the
+    // registry's observer: the peer's state mirrored here latched completed.
+    HPX_TEST(wait_until([&] { return stuck_got_completed_action()(peer); }));
     HPX_TEST(wait_until([&] {
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const state = hpx::supervision::query_state(peer, ec);
