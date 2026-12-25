@@ -510,6 +510,10 @@ suspicion as well:
   failed``), the suspicion doesn't change when: failure detection doesn't
   take the suspicion it published itself for a sign of life.
 
+A peer that is still initializing (its shadow is ``started``) is not
+suspected: it pulses ``started``, which can't follow ``losing_locality``. If
+it stops pulsing, it is fenced without a suspicion first.
+
 A suspected peer is still admitted (:hpx:func:`check_admission()
 <hpx::supervision::check_admission>` refuses terminal states only): it may
 only be late. It is up to the observers whether they stop handing it new work

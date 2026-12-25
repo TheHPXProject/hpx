@@ -416,8 +416,11 @@ Supervision Module
   into it as a suspicion once the peer has missed two heartbeat intervals:
   the peer's next heartbeat clears it (``losing_locality -> running``), a
   suspected peer may still leave normally (``losing_locality ->
-  completed``), and one that stays silent is fenced as before. A suspected
-  peer is still admitted (:hpx-pr:`8982`).
+  completed``), and one that stays silent is fenced as before. Only a peer
+  whose state is ``running`` or ``suspending`` is suspected: a peer that is
+  still in ``started`` (it is initializing) and stops pulsing is fenced
+  without ``losing_locality`` first. A suspected peer is still admitted
+  (:hpx-pr:`8982`).
 - The poll timeout of the failure detector can be configured with the new
   setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
   default ``60000``, also through the environment variable
