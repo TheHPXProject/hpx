@@ -9,6 +9,7 @@ set(tests
     serialization_array
     serialization_valarray
     serialization_builtins
+    serialization_byte_order
     serialization_char
     serialization_chrono
     serialization_complex

@@ -133,8 +133,10 @@ namespace hpx::serialization {
             }
 
             // endianness needs to be saved separately as it is needed to
-            // properly interpret the flags
-            bool const endianness = endian_big();
+            // properly interpret the flags: the byte order of the data, which
+            // is the native one unless the flags name the other one
+            bool const endianness =
+                endian::native == endian::big ? !endian_little() : endian_big();
             save_binary(
                 detail::fundamental_types::none, &endianness, sizeof(bool));
 

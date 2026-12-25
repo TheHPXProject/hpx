@@ -49,15 +49,17 @@ namespace hpx::serialization {
                 buffer, chunks, inbound_data_size))
         {
             // endianness needs to be saved separately as it is needed to
-            // properly interpret the flags
+            // properly interpret the flags: it is the byte order of the data
+            // (see output_archive), set as either flag, so that
+            // endianess_differs() sees a different one on either kind of
+            // machine
             bool endianness = false;
             load_binary(
                 detail::fundamental_types::none, &endianness, sizeof(bool));
-            if (endianness)
-            {
-                flags_ = static_cast<std::uint32_t>(
-                    hpx::serialization::archive_flags::endian_big);
-            }
+            std::uint32_t const endian_flag = static_cast<std::uint32_t>(
+                endianness ? hpx::serialization::archive_flags::endian_big :
+                             hpx::serialization::archive_flags::endian_little);
+            flags_ = endian_flag;
 
 #if !defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
             if ((endianness && (endian::native == endian::little)) ||
@@ -87,7 +89,14 @@ namespace hpx::serialization {
             // overwrite the flags_ now.
             std::uint32_t flags = 0;
             load(flags);
-            flags_ = flags;
+
+            // the flags of the other end may name no byte order (an archive
+            // made without hpx.parcel.endian_out): the order loaded above
+            // stays
+            constexpr auto endian_flags = static_cast<std::uint32_t>(
+                hpx::serialization::archive_flags::endian_big |
+                hpx::serialization::archive_flags::endian_little);
+            flags_ = (flags & ~endian_flags) | endian_flag;
 
             // load the zero-copy limit used by the other end
             std::uint64_t zero_copy_serialization_threshold = 0;
