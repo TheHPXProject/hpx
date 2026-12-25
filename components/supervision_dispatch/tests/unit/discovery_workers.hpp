@@ -95,13 +95,41 @@ inline void release(worker& w) noexcept
     HPX_TEST_MSG(false,
         hpx::util::format("locality {} couldn't be let go: {}", id, failure));
 
-    // the child may be gone already, so may the locality
-    hpx::error_code ec(hpx::throwmode::lightweight);
-    w.child.terminate().get(ec);
-    hpx::force_disconnect(locality, ec);
-    hpx::util::format_to(
-        std::cerr, "locality {} was ended and disconnected", id)
-        << std::endl;
+    // The child may be gone already, so may the locality: report what
+    // happened to each, the test failed already.
+    auto const outcome = [](hpx::error_code const& ec) {
+        return ec ? ec.get_message() : std::string("done");
+    };
+    try
+    {
+        hpx::error_code terminated(hpx::throwmode::lightweight);
+        w.child.terminate().get(terminated);
+
+        std::string exited_state = "not confirmed in time";
+        hpx::future<int> exited = w.child.wait_for_exit();
+        if (exited.wait_for(release_timeout) == hpx::future_status::ready)
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            int const exit_code = exited.get(ec);
+            exited_state = ec ?
+                hpx::util::format("not confirmed: {}", ec.get_message()) :
+                hpx::util::format("exit code {}", exit_code);
+        }
+
+        hpx::error_code disconnected(hpx::throwmode::lightweight);
+        hpx::force_disconnect(locality, disconnected);
+
+        hpx::util::format_to(std::cerr,
+            "locality {}: terminate: {}, exit: {}, force_disconnect: {}", id,
+            outcome(terminated), exited_state, outcome(disconnected))
+            << std::endl;
+    }
+    catch (std::exception const& e)
+    {
+        hpx::util::format_to(std::cerr,
+            "locality {}: ending and disconnecting it failed: {}", id, e.what())
+            << std::endl;
+    }
 }
 
 // The workers of a test, let go when it ends, whichever way it ends: a call
