@@ -621,6 +621,27 @@ namespace hpx::supervision::server {
                         hpx::supervision::publish_event(hpx::launch::sync,
                             peer_locality, peer_locality,
                             hpx::supervision::event::started, seed_epoch, ec1);
+
+                        // For a remote peer the publish above changes the
+                        // peer's own state only. This locality's state of the
+                        // peer is otherwise written by the lifecycle observer
+                        // registered below, once the peer's initial
+                        // notification arrives, and register_observer() does
+                        // not wait for that delivery. Seed it here, so that
+                        // the peer reads as started once join() returns. The
+                        // observer is not registered yet, so nothing has been
+                        // mirrored that this could overwrite; a later
+                        // mirroring at this or a newer epoch is a valid
+                        // transition from it. A failed join undoes this seed
+                        // (see the rollback below).
+                        if (hpx::naming::get_locality_id_from_id(
+                                peer_locality) != hpx::get_locality_id())
+                        {
+                            hpx::error_code ec2(hpx::throwmode::lightweight);
+                            hpx::supervision::publish_event_no_notify(
+                                peer_locality, hpx::supervision::event::started,
+                                seed_epoch, ec2);
+                        }
                     }
                 }
 
