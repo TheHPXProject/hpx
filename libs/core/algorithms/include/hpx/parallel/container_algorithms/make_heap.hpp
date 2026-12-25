@@ -469,6 +469,10 @@ namespace hpx::ranges {
             requires(
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
+                !hpx::parallel::traits::is_indirect_callable_v<ExPolicy, Proj,
+                    hpx::parallel::traits::projected<hpx::identity, Iter>,
+                    hpx::parallel::traits::projected<hpx::identity, Iter>
+                > &&
                 hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
                     hpx::parallel::detail::less,
                     hpx::parallel::traits::projected<Proj, Iter>,
@@ -494,6 +498,10 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::borrowed_range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
+                !hpx::parallel::traits::is_indirect_callable_v<ExPolicy, Proj,
+                    hpx::parallel::traits::projected_range<hpx::identity, Rng>,
+                    hpx::parallel::traits::projected_range<hpx::identity, Rng>
+                > &&
                 hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
                     hpx::parallel::detail::less,
                     hpx::parallel::traits::projected_range<Proj, Rng>,
@@ -567,6 +575,11 @@ namespace hpx::ranges {
         // clang-format off
             requires(
                 std::sentinel_for<Sent, Iter> &&
+                !hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Proj,
+                    hpx::parallel::traits::projected<hpx::identity, Iter>,
+                    hpx::parallel::traits::projected<hpx::identity, Iter>
+                > &&
                 hpx::parallel::traits::is_indirect_callable_v<
                     hpx::execution::sequenced_policy,
                     hpx::parallel::detail::less,
@@ -590,6 +603,11 @@ namespace hpx::ranges {
             requires(
                 std::ranges::borrowed_range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
+                !hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Proj,
+                    hpx::parallel::traits::projected_range<hpx::identity, Rng>,
+                    hpx::parallel::traits::projected_range<hpx::identity, Rng>
+                > &&
                 hpx::parallel::traits::is_indirect_callable_v<
                     hpx::execution::sequenced_policy,
                     hpx::parallel::detail::less,

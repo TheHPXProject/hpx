@@ -14,6 +14,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <span>
@@ -580,6 +581,14 @@ struct make_heap_proj_item
     // Deliberately no operator< to verify transparent default comparator
 };
 
+struct make_heap_defaulted_greater
+{
+    bool operator()(int a, int b = 0) const
+    {
+        return a > b;
+    }
+};
+
 void make_heap_projection_and_rvalue_test()
 {
     std::vector<make_heap_proj_item> const base = {
@@ -660,6 +669,36 @@ void make_heap_projection_and_rvalue_test()
                   std::vector<int>>);
     static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
                   std::vector<int>, std::greater<>>);
+
+    // 4. Disambiguate a comparator that is also unary-callable (defaulted 2nd
+    //    argument) from the projection-only overloads
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(v, make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(
+            hpx::execution::par, v, make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(
+            v.begin(), v.end(), make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(hpx::execution::par, v.begin(),
+            v.end(), make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
