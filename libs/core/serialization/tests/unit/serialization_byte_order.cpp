@@ -51,8 +51,10 @@ int main()
                             hpx::serialization::archive_flags::endian_little),
         native_big);
 
-#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
-    // the other byte order: the values are converted
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS) &&                      \
+    !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
+    // the other byte order: the values are converted (with all types bitwise
+    // serializable, the values can't be converted)
     test_byte_order(static_cast<std::uint32_t>(native_big ?
                             hpx::serialization::archive_flags::endian_little :
                             hpx::serialization::archive_flags::endian_big),
