@@ -200,6 +200,16 @@ while read -r commit; do
         else
             echo 'export CXXFLAGS="${CXXFLAGS:-} -mbranches-within-32B-boundaries"' \
                 >> "${env_file}"
+            # CMake reads CXXFLAGS only when it creates the cache: a cache
+            # without the flag goes, and the patched stdexec checkout with it
+            # (its update fails without the cache)
+            build="${src}/build/perftests"
+            if [[ -f "${build}/CMakeCache.txt" ]] &&
+                ! grep -q '^CMAKE_CXX_FLAGS:.*-mbranches-within-32B-boundaries' \
+                    "${build}/CMakeCache.txt"; then
+                log "[${n}/${total}] ${short}: CMake cache without the JCC flag, removed"
+                rm -rf "${build}/CMakeCache.txt" "${build}"/_deps/stdexec-*
+            fi
         fi
     fi
 

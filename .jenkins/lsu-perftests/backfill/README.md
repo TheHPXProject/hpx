@@ -85,10 +85,9 @@ The steps below are for adding runs by hand.
   to `CXXFLAGS`: a `CMAKE_CXX_FLAGS` on the command line would replace the
   `-stdlib=libc++` the llvm module sets there. The option shows in the
   configure options of the run's record, the flag doesn't. CMake reads
-  `CXXFLAGS` only when it creates the cache: a build tree configured without
-  the flag needs its `CMakeCache.txt` removed, and then its `_deps/stdexec-*`
-  as well (the update of the patched stdexec checkout fails without the
-  cache).
+  `CXXFLAGS` only when it creates the cache, so for such a commit the script
+  removes a `CMakeCache.txt` without the flag, and `_deps/stdexec-*` with it
+  (the update of the patched stdexec checkout fails without the cache).
 - Nothing is submitted to CDash, and nothing is pushed until `push.sh` runs.
 
 ## Setup
