@@ -110,6 +110,13 @@ recorded() {
     done
 }
 
+# The CTest status the reports in $1 recorded for their run
+run_status() {
+    python3 -c 'import json, sys
+print(json.load(open(sys.argv[1]))["run"]["status"])' \
+        "$1/history/metadata.json" 2> /dev/null
+}
+
 # Adds the run of the reports in $1 to upload/data, the log in $2
 add_reports() {
     local reports=$1 upload_log=$2
@@ -158,8 +165,20 @@ while read -r commit; do
         log "[${n}/${total}] ${short}: already in runs.tsv, skipped"
         continue
     fi
-    kept=$(ls -d "${base}"/runs/*-"${commit}"/perftests-reports 2> /dev/null | tail -1)
-    if [[ -n "${kept}" ]] && recorded "${kept}"; then
+    # the reports of an earlier run of the commit that weren't pushed, if that
+    # run succeeded: a failed one (a build broken by the setup, say) stays in
+    # runs/ for a look, and the commit runs again
+    kept=
+    for reports in "${base}"/runs/*-"${commit}"/perftests-reports; do
+        recorded "${reports}" || continue
+        if [[ "$(run_status "${reports}")" == 0 ]]; then
+            kept=${reports}
+        else
+            log "[${n}/${total}] ${short}: the run in" \
+                "${reports%/perftests-reports} failed, not added"
+        fi
+    done
+    if [[ -n "${kept}" ]]; then
         log "[${n}/${total}] ${short}: reports kept in ${kept%/perftests-reports}"
         add_reports "${kept}" "${kept%/perftests-reports}/upload.log"
         continue
