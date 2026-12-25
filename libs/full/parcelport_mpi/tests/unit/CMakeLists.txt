@@ -43,3 +43,17 @@ add_hpx_unit_test(
   ARGS --hpx:ini=hpx.parcel.mpi.sendimm!=1
        --hpx:ini=hpx.parcel.mpi.ack_handshake!=1
 )
+
+# and with zero-copy thresholds that are smaller than the fixed part of the
+# header: 64 bytes if the header holds the ids of the parcels
+# (HPX_WITH_PARCEL_PROFILING), 16 bytes always
+foreach(bytes 64 16)
+  add_hpx_unit_test(
+    "modules.parcelport_mpi" send_immediate_reuse_threshold_${bytes}
+    EXECUTABLE send_immediate_reuse
+    PSEUDO_DEPS_NAME send_immediate_reuse ${send_immediate_reuse_PARAMETERS}
+    RUN_SERIAL
+    ARGS --hpx:ini=hpx.parcel.mpi.sendimm!=1
+         --hpx:ini=hpx.parcel.mpi.zero_copy_serialization_threshold!=${bytes}
+  )
+endforeach()

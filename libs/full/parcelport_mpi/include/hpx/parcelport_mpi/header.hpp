@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <utility>
 #endif
 
@@ -61,6 +62,17 @@ namespace hpx::parcelset::policies::mpi {
         static_assert(offsetof(header_format_t, parcel_id_msb) == 8,
             "tools read the parcel id at byte offset 8 of the header");
 #endif
+
+        // The largest header message that is sent, and the size of the buffers
+        // it is received in. Sender and receiver have to use the same value.
+        // A header message always holds the fixed part, even if the threshold
+        // is smaller.
+        static constexpr size_t get_max_header_size(
+            size_t zero_copy_serialization_threshold) noexcept
+        {
+            return (std::max) (zero_copy_serialization_threshold,
+                sizeof(header_format_t));
+        }
 
         template <typename buffer_type, typename ChunkType>
         static size_t get_header_size(
