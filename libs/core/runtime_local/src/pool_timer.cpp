@@ -47,6 +47,26 @@ namespace hpx::util::detail {
                                                   hpx::state::shutdown);
         }
 
+        // Whether the registration of a timer's termination failed because
+        // it came too late: the registration throws an hpx::exception with
+        // invalid_status then. hpx::get_error() is not enough, it maps the
+        // code of a std::system_error to an hpx::error as well.
+        bool is_late_registration_error(std::exception_ptr const& e)
+        {
+            try
+            {
+                std::rethrow_exception(e);
+            }
+            catch (hpx::exception const& he)
+            {
+                return he.get_error() == hpx::error::invalid_status;
+            }
+            catch (...)
+            {
+                return false;
+            }
+        }
+
         // Identifies the thread that runs a callback of a timer: the HPX
         // thread if there is one (it may move to another OS thread while it
         // is suspended), the OS thread otherwise.
@@ -292,11 +312,9 @@ namespace hpx::util::detail {
                     }
 
                     // shutdown went past the point of registering the
-                    // termination since the check above (the registration
-                    // reports that as invalid_status, anything else, like
-                    // running out of memory, goes to the caller)
-                    if (hpx::get_error(registration_failed) ==
-                            hpx::error::invalid_status &&
+                    // termination since the check above; anything else, like
+                    // running out of memory, goes to the caller
+                    if (is_late_registration_error(registration_failed) &&
                         too_late_to_register_termination(pre_shutdown_))
                     {
                         LRT_(debug).format("pool_timer::start: {}",
