@@ -12,6 +12,7 @@
 #include <hpx/actions_base/actions_base_fwd.hpp>
 #include <hpx/actions_base/actions_base_support.hpp>
 #include <hpx/actions_base/macros.hpp>
+#include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
 #include <cstdint>
@@ -24,6 +25,27 @@
 
 namespace hpx::actions::detail {
 
+    // Maps the names of the actions to their ids and the ids to the functions
+    // that create them.
+    //
+    // The registry is read while parcels are received (create) and sent
+    // (get_id), on the threads of the parcelports. It is written mostly
+    // before that, but not only: a locality that connects to a running
+    // application learns the ids of most of its actions only by the
+    // notification that completes its registration (notify_worker), and the
+    // other localities may send it parcels before (the ones with preassigned
+    // ids, e.g. the lookups of the AGAS services) which are received by other
+    // threads of its parcelport meanwhile. The AGAS root assigns the ids of
+    // a registering locality while it receives the parcels of all others,
+    // and the ids are reset when a runtime ends. The registry is therefore
+    // guarded by a lock, an hpx::util::spinlock, as other tables of HPX that
+    // are used by parcelport threads (e.g. hpx::concurrent::concurrent_vector):
+    // it works on threads that are no HPX threads and before the runtime
+    // exists (static initialization), and readers and writers are served
+    // alike, a writer can't be starved by a stream of readers. The lock is
+    // held only to look up or change the tables (create copies the
+    // constructors and calls them after releasing it), never across a
+    // suspension.
     HPX_CXX_EXPORT struct action_registry
     {
         action_registry(action_registry const&) = delete;
@@ -57,6 +79,7 @@ namespace hpx::actions::detail {
         HPX_EXPORT void fill_missing_typenames();
         HPX_EXPORT std::uint32_t try_get_id(std::string const& type_name) const;
         HPX_EXPORT std::vector<std::string> get_unassigned_typenames() const;
+        HPX_EXPORT std::uint32_t get_max_registered_id() const;
 
         HPX_EXPORT static std::uint32_t get_id(std::string const& type_name);
         HPX_EXPORT static base_action* create(
@@ -64,9 +87,17 @@ namespace hpx::actions::detail {
 
         HPX_EXPORT static action_registry& instance();
 
+    private:
+        // These expect the caller to hold the lock.
+        void register_typename_locked(
+            std::string const& type_name, std::uint32_t id);
+        void assign_id_locked(std::string const& type_name, std::uint32_t id);
+        std::uint32_t try_get_id_locked(std::string const& type_name) const;
+        std::vector<std::string> get_unassigned_typenames_locked() const;
         void cache_id(std::uint32_t id, ctor_t ctor, ctor_t ctor_cont);
         std::string collect_registered_typenames() const;
 
+        mutable hpx::util::spinlock mtx_;
         std::uint32_t max_id_;
         typename_to_ctor_t typename_to_ctor_;
         typename_to_id_t typename_to_id_;

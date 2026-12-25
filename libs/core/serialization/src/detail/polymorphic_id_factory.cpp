@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,8 +32,14 @@ namespace hpx::serialization::detail {
     polymorphic_id_factory::ctor_t polymorphic_id_factory::get_ctor_function(
         std::uint32_t const id, [[maybe_unused]] std::string const* name)
     {
-        cache_t const& vec = id_registry::instance().cache;
+        id_registry const& registry = id_registry::instance();
 
+        // The constructor is copied while the lock is held: the cache may be
+        // reallocated by a concurrent change of the registry (see the comment
+        // of id_registry) as soon as it is released.
+        std::lock_guard<id_registry::registry_mutex_type> l(registry.mtx);
+
+        cache_t const& vec = registry.cache;
         if (id >= vec.size())    //-V104
         {
             std::string msg("Unknown type descriptor " + std::to_string(id));
@@ -52,6 +59,7 @@ namespace hpx::serialization::detail {
         return ctor;
     }
 
+    // expects the caller to hold the lock
     void id_registry::cache_id(std::uint32_t const id, ctor_t const ctor)
     {
         if (id >= cache.size())    //-V104
@@ -70,6 +78,8 @@ namespace hpx::serialization::detail {
     {
         HPX_ASSERT(ctor != nullptr);
 
+        std::lock_guard<registry_mutex_type> l(mtx);
+
         typename_to_ctor.emplace(type_name, ctor);
 
         // populate cache
@@ -79,6 +89,13 @@ namespace hpx::serialization::detail {
     }
 
     void id_registry::register_typename(
+        std::string const& type_name, std::uint32_t id)
+    {
+        std::lock_guard<registry_mutex_type> l(mtx);
+        register_typename_locked(type_name, id);
+    }
+
+    void id_registry::register_typename_locked(
         std::string const& type_name, std::uint32_t id)
     {
         HPX_ASSERT(id != invalid_id);
@@ -105,12 +122,21 @@ namespace hpx::serialization::detail {
 
     void id_registry::assign_id(std::string const& type_name, std::uint32_t id)
     {
-        register_typename(type_name, id);
+        std::lock_guard<registry_mutex_type> l(mtx);
+        assign_id_locked(type_name, id);
+    }
+
+    void id_registry::assign_id_locked(
+        std::string const& type_name, std::uint32_t id)
+    {
+        register_typename_locked(type_name, id);
         assigned.push_back(type_name);
     }
 
     void id_registry::reset_assigned_ids()
     {
+        std::lock_guard<registry_mutex_type> l(mtx);
+
         for (std::string const& type_name : assigned)
             typename_to_id.erase(type_name);
         assigned.clear();
@@ -131,9 +157,11 @@ namespace hpx::serialization::detail {
     // This makes sure that the registries are consistent.
     void id_registry::fill_missing_typenames()
     {
+        std::lock_guard<registry_mutex_type> l(mtx);
+
         // Register all type-names and assign missing ids
-        for (std::string const& str : get_unassigned_typenames())
-            assign_id(str, max_id + 1);
+        for (std::string const& str : get_unassigned_typenames_locked())
+            assign_id_locked(str, max_id + 1);
 
         // Go over all registered mappings from type-names to ids and
         // fill in missing id to constructor mappings.
@@ -156,6 +184,8 @@ namespace hpx::serialization::detail {
 
     std::uint32_t id_registry::try_get_id(std::string const& type_name) const
     {
+        std::lock_guard<registry_mutex_type> l(mtx);
+
         auto const it = typename_to_id.find(type_name);
         if (it == typename_to_id.end())
             return invalid_id;
@@ -163,7 +193,20 @@ namespace hpx::serialization::detail {
         return it->second;
     }
 
+    std::uint32_t id_registry::get_max_registered_id() const
+    {
+        std::lock_guard<registry_mutex_type> l(mtx);
+        return max_id;
+    }
+
     std::vector<std::string> id_registry::get_unassigned_typenames() const
+    {
+        std::lock_guard<registry_mutex_type> l(mtx);
+        return get_unassigned_typenames_locked();
+    }
+
+    std::vector<std::string> id_registry::get_unassigned_typenames_locked()
+        const
     {
         std::vector<std::string> result;
 
@@ -200,6 +243,7 @@ namespace hpx::serialization::detail {
         return id;
     }
 
+    // expects the caller to hold the lock of the registry
     std::string polymorphic_id_factory::collect_registered_typenames()
     {
 #if defined(HPX_DEBUG)
