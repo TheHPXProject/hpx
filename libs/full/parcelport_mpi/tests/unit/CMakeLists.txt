@@ -57,3 +57,13 @@ foreach(bytes 64 16)
          --hpx:ini=hpx.parcel.mpi.zero_copy_serialization_threshold!=${bytes}
   )
 endforeach()
+
+# the layout and the size of the header message, without sending it
+add_hpx_executable(
+  message_header_test INTERNAL_FLAGS
+  SOURCES message_header.cpp
+  EXCLUDE_FROM_ALL
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  FOLDER "Tests/Unit/Modules/Full/ParcelportMPI"
+)
+add_hpx_unit_test("modules.parcelport_mpi" message_header)
