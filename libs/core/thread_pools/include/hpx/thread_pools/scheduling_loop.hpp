@@ -813,8 +813,11 @@ namespace hpx::threads::detail {
                 scheduler.SchedulingPolicy::cleanup_terminated(true);
 
                 // idle long enough: release stacks marked as dirty when
-                // their threads ended (hpx.stacks.unbind_on_reset=3)
-                scheduler.SchedulingPolicy::release_idle_stacks(num_thread);
+                // their threads ended (hpx.stacks.unbind_on_reset=3); work
+                // on other workers' queues stops it only if this worker may
+                // steal it
+                scheduler.SchedulingPolicy::release_idle_stacks(
+                    num_thread, enable_stealing);
             }
             else if (may_exit)
             {
