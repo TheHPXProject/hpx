@@ -96,6 +96,34 @@ namespace {
 // longer than all backoff steps together in the last step.
 int tuned_main()
 {
+    auto* scheduler = hpx::threads::get_self_id_data()->get_scheduler_base();
+    std::size_t const worker = hpx::get_worker_thread_num();
+
+    // New work resets the backoff of a polling sentinel. A spin step after that
+    // is counted as a spin, so the sentinel's time has to start over. These
+    // rules count for themselves, not for the tuner of the pool.
+    using namespace hpx::threads::policies;
+    tuned_scheduling_rules rules(worker + 1);
+    rules.register_parameters(
+        thread_queue_init_parameters(), scheduling_policy_init_parameters());
+    auto const poll_as_sentinel = [&] {
+        for (int i = 0; i != 100 &&
+            !scheduler->polling_sentinel_idle_time(worker).has_value();
+            ++i)
+        {
+            HPX_TEST(scheduler->idle_callback_with_rules(worker, rules));
+        }
+        return scheduler->polling_sentinel_idle_time(worker).has_value();
+    };
+    scheduler->reset_idle_backoff(worker);
+    HPX_TEST(poll_as_sentinel());
+    scheduler->do_some_work(worker);
+    HPX_TEST(scheduler->idle_callback_with_rules(worker, rules));
+    HPX_TEST(!scheduler->polling_sentinel_idle_time(worker).has_value());
+    HPX_TEST(poll_as_sentinel());
+    scheduler->reset_idle_backoff(worker);
+    HPX_TEST(!scheduler->polling_sentinel_idle_time(worker).has_value());
+
     auto const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (long_sentinel_periods.load() == 0 &&
