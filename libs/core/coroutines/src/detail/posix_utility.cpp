@@ -21,9 +21,10 @@ namespace hpx::threads::coroutines::detail::posix {
     // or not
     bool use_guard_pages = true;
 
-    // Default to MADV_FREE (or keep-resident) when recycling mmap'd stacks.
-    // See hpx.stacks.unbind_on_reset and #6793.
-    int unbind_on_reset = 1;
+    // Default to releasing recycled mmap'd stacks with MADV_FREE when a
+    // worker is idle (mode 3), which keeps madvise off the path of a thread
+    // that ends. See hpx.stacks.unbind_on_reset and #6793.
+    int unbind_on_reset = 3;
     // Bytes at the top of a recycled stack that are never advised; 0 means
     // one page. See hpx.stacks.keep_resident.
     std::size_t keep_resident = 0;

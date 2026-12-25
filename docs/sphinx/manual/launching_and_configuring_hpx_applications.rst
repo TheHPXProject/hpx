@@ -209,7 +209,7 @@ The |hpx| configuration section
    large_size = ${HPX_LARGE_STACK_SIZE:<hpx_large_stack_size>}
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
-   unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:3}
    keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}
 
 .. _ini_hpx:
@@ -474,12 +474,12 @@ The |hpx| configuration section
      * Controls how recycled mmap'd coroutine stacks are advised when an HPX
        thread terminates (Linux/FreeBSD with ``HPX_WITH_THREAD_STACK_MMAP=ON``;
        not used on Apple Silicon, which allocates stacks via ``calloc``).
-       ``0`` never advises (pages stay resident). ``1`` (default) uses
+       ``0`` never advises (pages stay resident). ``1`` uses
        ``MADV_FREE`` when available, otherwise keeps pages resident; this
        avoids the cross-CPU TLB shootdowns caused by ``MADV_DONTNEED`` on
        recursive fork-join workloads (see :hpx-issue:`6793`). ``2`` restores
-       the legacy ``MADV_DONTNEED`` behaviour. ``3`` takes the advice off the
-       thread's path: when a thread that went below the resident part ends,
+       the legacy ``MADV_DONTNEED`` behaviour. ``3`` (default) takes the
+       advice off the thread's path: when a thread that went below the resident part ends,
        its stack is only marked, and a worker thread that has been idle long
        enough to clean up terminated threads advises the marked stacks of its
        queues with ``MADV_FREE`` (a few at a time, stopping as soon as it has
@@ -493,7 +493,10 @@ The |hpx| configuration section
        stacks of its own queues: a worker thread that always gets work again
        before that many rounds have passed, for instance from frequent timers
        or a thread that polls, never advises its stacks. Without
-       ``MADV_FREE``, mode ``3`` never advises.
+       ``MADV_FREE``, mode ``3`` never advises. Before |hpx| 2.1.0 the
+       default was ``1``; set it to keep advising each stack when its thread
+       ends, for instance where workers are rarely idle and the stacks should
+       still be given back.
        Modes ``0``, ``1`` and ``3`` do **not** guarantee that recycled stack
        pages are zero-filled before reuse: with ``MADV_FREE``, prior contents
        remain visible until the kernel actually reclaims the page (and mode
