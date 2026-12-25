@@ -60,8 +60,9 @@ namespace hpx::parcelset {
         parcelhandler& operator=(parcelhandler&&) = delete;
 
     private:
-        // make sure the parcel has been properly initialized
-        static void init_parcel(parcel& p);
+        // make sure the parcel has been properly initialized, returns whether
+        // the parcel was given a new id
+        static bool init_parcel(parcel& p);
 
         using mutex_type = hpx::spinlock;
 
