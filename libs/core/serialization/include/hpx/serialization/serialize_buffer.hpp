@@ -399,7 +399,9 @@ namespace hpx::serialization {
         template <typename Archive>
         void load(Archive& ar, unsigned int const)
         {
-            ar >> size_ >> alloc_;    // -V128
+            // size_ has to match data_ even if this throws
+            std::size_t size = 0;
+            ar >> size >> alloc_;    // -V128
 
             constexpr bool is_bitwise = std::is_default_constructible_v<T> &&
                 (hpx::traits::is_bitwise_serializable_v<T> ||
@@ -407,18 +409,19 @@ namespace hpx::serialization {
             if (is_bitwise && !ar.disable_array_optimization() &&
                 !ar.endianess_differs())
             {
-                ar.check_array_size(size_, sizeof(T));
+                ar.check_array_size(size, sizeof(T));
             }
             else if constexpr (detail::needs_full_size_v<T>)
             {
-                ar.check_bytes_left(size_, sizeof(T));
+                ar.check_bytes_left(size, sizeof(T));
             }
 
             data_ = buffer_type(
-                detail::array_allocator<allocator_type>()(alloc_, size_),
-                [alloc = this->alloc_, size = this->size_](T* p) noexcept {
+                detail::array_allocator<allocator_type>()(alloc_, size),
+                [alloc = this->alloc_, size](T* p) noexcept {
                     detail::array_deleter<allocator_type>()(p, alloc, size);
                 });
+            size_ = size;
 
             if (size_ != 0)
             {

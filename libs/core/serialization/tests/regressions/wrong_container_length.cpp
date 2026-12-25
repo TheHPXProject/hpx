@@ -127,6 +127,36 @@ void test_wrong_length_other_chunk()
     HPX_TEST(loaded == other);
 }
 
+// A buffer keeps its old size and data if the new length is wrong.
+void test_wrong_length_keeps_buffer()
+{
+    using buffer_type = hpx::serialization::serialize_buffer<double>;
+
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive oarchive(buffer);
+        oarchive << static_cast<std::size_t>(wrong_length)
+                 << std::allocator<double>();
+    }
+
+    buffer_type loaded(3);
+    double const* const data = loaded.data();
+
+    bool caught = false;
+    try
+    {
+        hpx::serialization::input_archive iarchive(buffer);
+        iarchive >> loaded;
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::serialization_error;
+    }
+    HPX_TEST(caught);
+    HPX_TEST_EQ(loaded.size(), std::size_t(3));
+    HPX_TEST(loaded.data() == data);
+}
+
 // takes no space in the archive
 struct nothing
 {
@@ -191,6 +221,7 @@ int main()
 
     test_wrong_length_device_transport();
     test_wrong_length_other_chunk();
+    test_wrong_length_keeps_buffer();
 
     // no missing data stops loading elements that take no space
     test_wrong_length<std::vector<nothing>>(
