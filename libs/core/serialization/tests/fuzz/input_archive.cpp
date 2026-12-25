@@ -30,6 +30,7 @@ struct message
 {
     std::string text;
     std::vector<std::uint64_t> numbers;
+    std::vector<bool> flags;
     std::map<std::string, std::vector<double>> table;
     hpx::serialization::serialize_buffer<char> bytes;
 
@@ -37,7 +38,7 @@ struct message
     void serialize(Archive& ar, unsigned)
     {
         // clang-format off
-        ar & text & numbers & table & bytes;
+        ar & text & numbers & flags & table & bytes;
         // clang-format on
     }
 };
@@ -78,13 +79,14 @@ void write_seeds(std::filesystem::path const& directory)
 
     write_seed(directory / "empty", message());
     write_seed(directory / "small",
-        {"hpx", {1, 2, 3}, {{"a", {1.5}}},
+        {"hpx", {1, 2, 3}, {true, false}, {{"a", {1.5}}},
             buffer_type("xy", 2, buffer_type::copy)});
 
     std::vector<char> const zeros(64);
     write_seed(directory / "mixed",
         {std::string(40, 'q'),
             {0, (std::numeric_limits<std::uint64_t>::max)(), 64},
+            std::vector<bool>(20, true),
             {{"", {}}, {"key", {0.0, -2.0, 1e300}}},
             buffer_type(zeros.data(), zeros.size(), buffer_type::copy)});
 }
