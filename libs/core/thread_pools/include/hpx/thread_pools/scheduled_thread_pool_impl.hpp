@@ -1436,7 +1436,7 @@ namespace hpx::threads::detail {
             reset_tfunc_total =
                 counter_data_[num].reset_background_tfunc_times_;
 
-            bg_total = counter_data_[num].background_duration_;
+            bg_total = counter_data_[num].background_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_overhead_;
 
             if (reset)
@@ -1496,7 +1496,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_duration_;
+            bg_total = counter_data_[num].background_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_duration_;
 
             if (reset)
@@ -1543,7 +1543,7 @@ namespace hpx::threads::detail {
             reset_tfunc_total =
                 counter_data_[num].reset_background_send_tfunc_times_;
 
-            bg_total = counter_data_[num].background_send_duration_;
+            bg_total = counter_data_[num].background_send_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_send_overhead_;
 
             if (reset)
@@ -1605,7 +1605,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_send_duration_;
+            bg_total = counter_data_[num].background_send_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_send_duration_;
 
             if (reset)
@@ -1653,7 +1653,7 @@ namespace hpx::threads::detail {
             reset_tfunc_total =
                 counter_data_[num].reset_background_receive_tfunc_times_;
 
-            bg_total = counter_data_[num].background_receive_duration_;
+            bg_total = counter_data_[num].background_receive_duration_.load();
             reset_bg_total =
                 counter_data_[num].reset_background_receive_overhead_;
 
@@ -1720,7 +1720,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_receive_duration_;
+            bg_total = counter_data_[num].background_receive_duration_.load();
             reset_bg_total =
                 counter_data_[num].reset_background_receive_duration_;
 

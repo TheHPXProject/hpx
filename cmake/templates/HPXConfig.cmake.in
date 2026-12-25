@@ -9,7 +9,8 @@
 set(HPX_FIND_PACKAGE ON)
 cmake_policy(VERSION 3.18)
 
-# Reassure CMake that <PACKAGENAME>_ROOT variables are meant to be used by find_package
+# Reassure CMake that <PACKAGENAME>_ROOT variables are meant to be used by
+# find_package
 if(POLICY CMP0144)
   cmake_policy(SET CMP0144 NEW)
 endif()
@@ -52,9 +53,14 @@ else()
   include(HPX_SetupStdexec)
 endif()
 
-# Shared builds keep Tracy inside hpx_core, so only static builds need
-# the Tracy targets to link.
-if(HPX_WITH_TRACY AND HPX_WITH_STATIC_LINKING)
+# Build-tree exports can reference the Tracy wrapper even for shared builds.
+# Static consumers also need the exported Tracy client at link time.
+if(HPX_WITH_TRACY
+   AND "@HPX_TRACY_TARGET_EXPORTED@" STREQUAL "ON"
+   AND (HPX_WITH_STATIC_LINKING OR NOT "@HPX_CONFIG_IS_INSTALL@")
+   AND NOT TARGET tracy::tracy
+   AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/HPXTracyTarget.cmake"
+)
   include("${CMAKE_CURRENT_LIST_DIR}/HPXTracyTarget.cmake")
 endif()
 
@@ -118,8 +124,8 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_GASNET)
 endif()
 
 # OpenSHMEM: recreate the imported OpenSHMEM::openshmem target from the values
-# cached at HPX build time (the consumer needs neither pkg-config nor the
-# oshmem module files themselves).
+# cached at HPX build time (the consumer needs neither pkg-config nor the oshmem
+# module files themselves).
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_OPENSHMEM)
   include(HPX_SetupOpenSHMEM)
   hpx_setup_openshmem()

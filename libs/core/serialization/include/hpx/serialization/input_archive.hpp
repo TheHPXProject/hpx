@@ -256,8 +256,20 @@ namespace hpx::serialization {
 
         void load(bool& b)
         {
-            load_binary(detail::fundamental_type_v<bool>, &b, sizeof(bool));
-            HPX_ASSERT(0 == static_cast<int>(b) || 1 == static_cast<int>(b));
+            static_assert(sizeof(bool) == sizeof(std::uint8_t));
+
+            // the byte comes from the message and may be neither 0 nor 1,
+            // which is not a valid bool
+            std::uint8_t value = 0;
+            load_binary(detail::fundamental_type_v<bool>, &value, sizeof(bool));
+            if (value > 1)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "input_archive::load",
+                    "archive data contains an invalid bool value: {}",
+                    static_cast<int>(value));
+            }
+            b = value != 0;
         }
 
 #if defined(HPX_SERIALIZATION_HAVE_ALLOW_RAW_POINTER_SERIALIZATION)
