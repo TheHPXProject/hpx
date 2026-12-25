@@ -44,6 +44,13 @@ what differs between the communication libraries, it has
   pass, computing the checksum on the way: long aligned runs are written where
   they are, short ones are gathered first, and a page that fits into the
   gathering buffer, 4 KB, is one call of ``put_words``,
+* ``dynamic_membership`` (optional, ``false`` if missing): ``true`` if
+  localities may join a running application, leave it or die. The mailbox then
+  keeps the state of each other locality (``membership.hpp``: absent, joining,
+  member, leaving, gone), which the transport changes as it learns about them,
+  and a locality is reached through the parcelport only while it is a member.
+  Without it every locality is a member from start to end, and nothing is kept
+  or checked,
 * ``batch``: sends up to ``max_pages`` pages (``put_page``), then the new value
   of the counter, which must not arrive before the pages (``publish``),
 * ``send_ready(dst)``: false while the pages of the last batch are still needed,

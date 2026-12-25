@@ -16,6 +16,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parcelport_mailbox/membership.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -126,6 +127,12 @@ namespace hpx::parcelset::policies::mailbox {
     // words to the address to in page k, and has read them when it returns.
     // The pages aren't staged at all, there are no staging pages: the page
     // batch writes a page from its pieces with put_page_words.
+    //
+    // A transport whose PEs may join a running application, leave it or die
+    // says so with 'static constexpr bool dynamic_membership = true;'. The
+    // mailbox then keeps the state of each peer (see membership.hpp), and
+    // only members are reached through it. A transport without it has all
+    // PEs from start to end, and nothing is kept or checked.
     namespace detail {
 
         template <typename Transport>
@@ -159,6 +166,23 @@ namespace hpx::parcelset::policies::mailbox {
                 return false;
             }
         }
+
+        template <typename Transport>
+        using dynamic_membership_t = decltype(Transport::dynamic_membership);
+
+        template <typename Transport>
+        constexpr bool dynamic_membership() noexcept
+        {
+            if constexpr (hpx::util::is_detected_v<dynamic_membership_t,
+                              Transport>)
+            {
+                return Transport::dynamic_membership;
+            }
+            else
+            {
+                return false;
+            }
+        }
     }    // namespace detail
 
     // The transport does everything that depends on the communication library.
@@ -173,6 +197,11 @@ namespace hpx::parcelset::policies::mailbox {
 
         // the pages are written from their pieces, see detail::direct_tx
         static constexpr bool direct_tx = detail::direct_tx<Transport>();
+
+        // peers come and go, see detail::dynamic_membership
+        static constexpr bool dynamic_membership =
+            detail::dynamic_membership<Transport>();
+        using membership_type = membership<dynamic_membership>;
 
         // Period (in polls that found the window full or an operation still in
         // flight) between the diagnostic lines about a stalled peer.  A healthy
@@ -196,6 +225,7 @@ namespace hpx::parcelset::policies::mailbox {
                     !detail::direct_tx<Transport>()}
           , checksum_(checksum)
           , probe_window_(probe_window)
+          , membership_(num_pes, my_pe)
           , transport_(HPX_FORWARD(Args, args)...)
         {
             HPX_ASSERT(my_pe < num_pes);
@@ -587,6 +617,18 @@ namespace hpx::parcelset::policies::mailbox {
             return layout_.my_pe;
         }
 
+        // Which peers messages are exchanged with. The transport changes the
+        // states while it learns about its peers (e.g. in allocate(), where
+        // the Blackhole parcelport greets the peers that are running).
+        membership_type& get_membership() noexcept
+        {
+            return membership_;
+        }
+        membership_type const& get_membership() const noexcept
+        {
+            return membership_;
+        }
+
         // Every message gets a fresh id, which the receiver uses to check that
         // the pages it collects all belong to one message.
         std::uint64_t next_message_id() noexcept
@@ -604,9 +646,10 @@ namespace hpx::parcelset::policies::mailbox {
                 char state[128] = "";
                 transport_.describe(pe, state, sizeof(state));
                 std::fprintf(stderr,
-                    "%s: PE %zu peer %zu: sent=%u peer_consumed=%u | "
+                    "%s: PE %zu peer %zu (%s): sent=%u peer_consumed=%u | "
                     "peer_produced=%u consumed=%u%s\n",
                     Transport::name, my_pe(), pe,
+                    name(membership_.state(pe)),
                     produced_locals_[pe].load(std::memory_order_relaxed),
                     load(consumed_beg_[my_pe() * num_pes() + pe]),
                     load(produced_beg_[pe * num_pes() + my_pe()]),
@@ -707,6 +750,10 @@ namespace hpx::parcelset::policies::mailbox {
         std::vector<std::uint64_t> recv_stall_;
 
         std::atomic<std::uint64_t> message_sequence_{0};
+
+        // before the transport: its constructor and allocate() may change it;
+        // takes no space if every PE is a member from start to end
+        HPX_NO_UNIQUE_ADDRESS membership_type membership_;
 
         Transport transport_;
     };

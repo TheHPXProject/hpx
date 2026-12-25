@@ -1,0 +1,173 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// Which of the other PEs a mailbox parcelport exchanges messages with. With a
+// transport whose PEs all start together and stay until the end (GASNet-EX,
+// OpenSHMEM) that is every PE, always. A transport whose PEs may join a
+// running application, leave it or die (the Blackhole parcelport, whose nodes
+// come and go while the host stays) keeps the state of each peer here.
+
+#pragma once
+
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_NETWORKING)
+#include <hpx/assert.hpp>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+namespace hpx::parcelset::policies::mailbox {
+
+    // The state of a peer, as this PE sees it. The memory layout is sized for
+    // every PE the application may have; the state says which of them take
+    // part. A peer goes through
+    //
+    //     absent -> joining -> member -> leaving -> gone -> absent
+    //
+    // and from joining or member directly to gone if it dies or is refused.
+    // Once gone, its slot is absent again only when nothing it wrote can still
+    // arrive, and it may then join again with a new generation.
+    enum class member_state : std::uint8_t
+    {
+        absent,     // not running, or not known yet
+        joining,    // its generation was seen, the handshake isn't over
+        member,     // messages are exchanged with it
+        leaving,    // it leaves: nothing new is sent to it, its pages are read
+        gone,       // it has left or died, nothing is exchanged with it
+    };
+
+    // for diagnostics
+    constexpr char const* name(member_state const s) noexcept
+    {
+        switch (s)
+        {
+        case member_state::absent:
+            return "absent";
+        case member_state::joining:
+            return "joining";
+        case member_state::member:
+            return "member";
+        case member_state::leaving:
+            return "leaving";
+        case member_state::gone:
+            return "gone";
+        }
+        return "unknown";
+    }
+
+    // Whether a peer may go from one state to the other, see member_state.
+    constexpr bool allowed_change(
+        member_state const from, member_state const to) noexcept
+    {
+        switch (from)
+        {
+        case member_state::absent:
+            return to == member_state::joining;
+        case member_state::joining:
+            return to == member_state::member || to == member_state::gone;
+        case member_state::member:
+            return to == member_state::leaving || to == member_state::gone;
+        case member_state::leaving:
+            return to == member_state::gone;
+        case member_state::gone:
+            return to == member_state::absent;
+        }
+        return false;
+    }
+
+    // The states of all peers. Dynamic is false for a transport whose PEs are
+    // all there from start to end: every peer is a member then, and nothing
+    // is stored or checked, so that its fast path doesn't change.
+    template <bool Dynamic>
+    class membership;
+
+    template <>
+    class membership<false>
+    {
+    public:
+        static constexpr bool dynamic = false;
+
+        membership() = default;
+        constexpr membership(std::size_t, std::size_t) noexcept {}
+
+        static constexpr member_state state(std::size_t) noexcept
+        {
+            return member_state::member;
+        }
+
+        static constexpr bool is_member(std::size_t) noexcept
+        {
+            return true;
+        }
+    };
+
+    template <>
+    class membership<true>
+    {
+    public:
+        static constexpr bool dynamic = true;
+
+        // of a parcelport that isn't enabled: nobody is a member
+        membership() = default;
+
+        // All peers are absent at first. This PE is a member of its own
+        // application from the start and stays one: it doesn't watch itself
+        // leave.
+        membership(std::size_t const num_pes, std::size_t const my_pe)
+          : num_pes_(num_pes)
+          , states_(std::make_unique<std::atomic<member_state>[]>(num_pes))
+        {
+            HPX_ASSERT(my_pe < num_pes);
+            for (std::size_t pe = 0; pe != num_pes; ++pe)
+            {
+                states_[pe].store(pe == my_pe ? member_state::member :
+                                                member_state::absent,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        // Acquire: what was set up for a peer before it was given this state
+        // (e.g. its counters reset, once it is a member) is seen once the
+        // state is.
+        member_state state(std::size_t const pe) const noexcept
+        {
+            HPX_ASSERT(pe < num_pes_);
+            return states_[pe].load(std::memory_order_acquire);
+        }
+
+        // The parcelport is asked this for each destination it is to reach
+        // (can_connect), a pe out of range is no member either.
+        bool is_member(std::size_t const pe) const noexcept
+        {
+            return pe < num_pes_ && state(pe) == member_state::member;
+        }
+
+        // Moves a peer from one state to the next. Returns false if it isn't
+        // in state 'from' (anymore): several sources may tell the same news
+        // (e.g. that a peer died), and the first one wins. Release: whoever
+        // sees the new state also sees what was done for it before this call.
+        bool change(std::size_t const pe, member_state from,
+            member_state const to) noexcept
+        {
+            HPX_ASSERT(pe < num_pes_);
+            HPX_ASSERT(allowed_change(from, to));
+            return states_[pe].compare_exchange_strong(
+                from, to, std::memory_order_acq_rel, std::memory_order_acquire);
+        }
+
+    private:
+        std::size_t num_pes_ = 0;
+
+        // std::atomic can't be moved, so not a std::vector; written by
+        // whoever learns about a peer, read by every thread that sends
+        std::unique_ptr<std::atomic<member_state>[]> states_;
+    };
+}    // namespace hpx::parcelset::policies::mailbox
+
+#endif

@@ -296,6 +296,31 @@ namespace hpx::parcelset::policies::mailbox {
                 l.template get<locality_type>().rank());
         }
 
+        // A destination is reached through this parcelport only while it is
+        // a member (see membership.hpp); the parcel handler takes another
+        // parcelport for it otherwise. Every PE is a member for a transport
+        // whose PEs are all there from start to end.
+        bool can_connect(parcelset::locality const& l,
+            bool const use_alternative_parcelport) override
+        {
+            if (!base_type::can_connect(l, use_alternative_parcelport))
+            {
+                return false;
+            }
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                std::int32_t const rank =
+                    l.template get<locality_type>().rank();
+                return rank >= 0 &&
+                    mailboxes_.get_membership().is_member(
+                        static_cast<std::size_t>(rank));
+            }
+            else
+            {
+                return true;
+            }
+        }
+
         parcelset::locality agas_locality(
             util::runtime_configuration const&) const override
         {

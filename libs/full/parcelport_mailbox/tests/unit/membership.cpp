@@ -1,0 +1,163 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The membership of the mailbox parcelports: which peers messages are
+// exchanged with, for transports whose peers come and go and for those whose
+// peers are all there from start to end.
+
+#include <hpx/config.hpp>
+
+#if defined(HPX_HAVE_NETWORKING)
+#include <hpx/modules/parcelport_mailbox.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <cstddef>
+#include <string>
+#include <type_traits>
+
+namespace mailbox = hpx::parcelset::policies::mailbox;
+using mailbox::member_state;
+
+// transports that say whether their peers come and go, or don't say it
+struct static_transport
+{
+};
+struct dynamic_transport
+{
+    static constexpr bool dynamic_membership = true;
+};
+struct explicitly_static_transport
+{
+    static constexpr bool dynamic_membership = false;
+};
+
+static_assert(!mailbox::detail::dynamic_membership<static_transport>());
+static_assert(mailbox::detail::dynamic_membership<dynamic_transport>());
+static_assert(
+    !mailbox::detail::dynamic_membership<explicitly_static_transport>());
+
+// Every peer is a member from start to end, and nothing is stored: the
+// static case costs the transports that have it nothing.
+static_assert(std::is_empty_v<mailbox::membership<false>>);
+static_assert(mailbox::membership<false>::is_member(7));
+static_assert(mailbox::membership<false>::state(3) == member_state::member);
+
+// the way through the states, and the shortcuts for a peer that dies
+static_assert(
+    mailbox::allowed_change(member_state::absent, member_state::joining));
+static_assert(
+    mailbox::allowed_change(member_state::joining, member_state::member));
+static_assert(
+    mailbox::allowed_change(member_state::joining, member_state::gone));
+static_assert(
+    mailbox::allowed_change(member_state::member, member_state::leaving));
+static_assert(
+    mailbox::allowed_change(member_state::member, member_state::gone));
+static_assert(
+    mailbox::allowed_change(member_state::leaving, member_state::gone));
+static_assert(
+    mailbox::allowed_change(member_state::gone, member_state::absent));
+
+// nothing skips the handshake, and a peer that left doesn't come back
+// without becoming absent first
+static_assert(
+    !mailbox::allowed_change(member_state::absent, member_state::member));
+static_assert(
+    !mailbox::allowed_change(member_state::leaving, member_state::member));
+static_assert(
+    !mailbox::allowed_change(member_state::gone, member_state::joining));
+static_assert(
+    !mailbox::allowed_change(member_state::member, member_state::absent));
+
+void test_start()
+{
+    constexpr std::size_t num_pes = 5;
+    mailbox::membership<true> const m(num_pes, 4);
+
+    // this PE is a member of its own application, the others are absent
+    for (std::size_t pe = 0; pe != num_pes; ++pe)
+    {
+        HPX_TEST(m.state(pe) ==
+            (pe == 4 ? member_state::member : member_state::absent));
+        HPX_TEST_EQ(m.is_member(pe), pe == 4);
+    }
+
+    // a rank beyond the layout is no member either
+    HPX_TEST(!m.is_member(num_pes));
+}
+
+void test_not_enabled()
+{
+    // of a parcelport that isn't enabled
+    mailbox::membership<true> const m;
+    HPX_TEST(!m.is_member(0));
+}
+
+void test_join_and_leave()
+{
+    mailbox::membership<true> m(3, 0);
+
+    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
+    HPX_TEST(!m.is_member(1));
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    HPX_TEST(m.is_member(1));
+
+    // a peer that leaves is no member anymore, its pages are still read
+    HPX_TEST(m.change(1, member_state::member, member_state::leaving));
+    HPX_TEST(!m.is_member(1));
+    HPX_TEST(m.change(1, member_state::leaving, member_state::gone));
+
+    // its slot can be taken by a new run of it
+    HPX_TEST(m.change(1, member_state::gone, member_state::absent));
+    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    HPX_TEST(m.is_member(1));
+
+    // the other peer wasn't touched
+    HPX_TEST(m.state(2) == member_state::absent);
+}
+
+void test_first_news_wins()
+{
+    mailbox::membership<true> m(2, 0);
+    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+
+    // Two sources tell that the peer died (e.g. the driver and HPX): the
+    // first one changes the state, the second one finds it changed.
+    HPX_TEST(m.change(1, member_state::member, member_state::gone));
+    HPX_TEST(!m.change(1, member_state::member, member_state::gone));
+    HPX_TEST(m.state(1) == member_state::gone);
+
+    // and an orderly leave that comes too late finds it gone as well
+    HPX_TEST(!m.change(1, member_state::member, member_state::leaving));
+    HPX_TEST(m.state(1) == member_state::gone);
+}
+
+void test_names()
+{
+    HPX_TEST_EQ(std::string(mailbox::name(member_state::absent)), "absent");
+    HPX_TEST_EQ(std::string(mailbox::name(member_state::joining)), "joining");
+    HPX_TEST_EQ(std::string(mailbox::name(member_state::member)), "member");
+    HPX_TEST_EQ(std::string(mailbox::name(member_state::leaving)), "leaving");
+    HPX_TEST_EQ(std::string(mailbox::name(member_state::gone)), "gone");
+}
+
+int main()
+{
+    test_start();
+    test_not_enabled();
+    test_join_and_leave();
+    test_first_news_wins();
+    test_names();
+    return hpx::util::report_errors();
+}
+#else
+int main()
+{
+    return 0;
+}
+#endif
