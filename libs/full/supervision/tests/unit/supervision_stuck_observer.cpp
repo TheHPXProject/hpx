@@ -144,6 +144,12 @@ bool stuck_observer_in_order()
 }
 HPX_PLAIN_ACTION(stuck_observer_in_order, stuck_observer_in_order_action)
 
+event stuck_observer_last()
+{
+    return stuck_recorder.last();
+}
+HPX_PLAIN_ACTION(stuck_observer_last, stuck_observer_last_action)
+
 bool stuck_observer_completed()
 {
     return stuck_recorder.last() == event::completed;
@@ -296,6 +302,54 @@ void test_replay(hpx::id_type const& remote)
     hpx::supervision::remove_target(o.target);
 }
 
+// An event published while an observer is still busy with the target's
+// current state is delivered to it only after that, also if this takes longer
+// than the supervision manager waits before it checks whether the observer's
+// locality can still be reached (see
+// supervision_manager::wait_for_initial_notification()): that locality is
+// alive, so the observer is kept, and gets the event once it has returned.
+void test_replay_published_event(hpx::id_type const& remote)
+{
+    observers o(remote, true);
+
+    HPX_TEST(
+        wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
+    HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 1; }));
+    HPX_TEST(stuck_observer_last_action()(remote) == event::started);
+
+    hpx::future<void> running = hpx::async(
+        [&] { hpx::supervision::publish_event(o.target, event::running, 1); });
+    HPX_TEST(wait_until([&] { return o.recorder.last() == event::running; }));
+    HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 2; }));
+
+    // several times as long as the supervision manager waits between two
+    // checks of the observer's locality: a live observer is kept however long
+    // it takes (this doesn't check that probes were answered meanwhile)
+    hpx::this_thread::sleep_for(std::chrono::seconds(4));
+    HPX_TEST(!running.is_ready());
+    HPX_TEST_EQ(
+        stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
+
+    release_action()(remote);
+    running.get();
+    HPX_TEST_EQ(
+        stuck_observer_size_action()(remote), static_cast<std::size_t>(2));
+    HPX_TEST(stuck_observer_last_action()(remote) == event::running);
+
+    // the observer is still registered and gets the next event as well
+    hpx::supervision::publish_event(o.target, event::completed, 1);
+    HPX_TEST_EQ(
+        stuck_observer_size_action()(remote), static_cast<std::size_t>(3));
+    HPX_TEST(stuck_observer_completed_action()(remote));
+    HPX_TEST(stuck_observer_in_order_action()(remote));
+
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::supervision::unregister_observer(o.stuck, ec);
+    HPX_TEST(!ec);
+
+    hpx::supervision::remove_target(o.target);
+}
+
 // The same if the observer that is still busy is scoped to an earlier epoch,
 // and doesn't get the heartbeats itself.
 void test_replay_earlier_epoch(hpx::id_type const& remote)
@@ -378,6 +432,7 @@ int hpx_main()
         HPX_SUPERVISION_TEST_RUN(test_heartbeat, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_publish_event, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_replay, remotes[0]);
+        HPX_SUPERVISION_TEST_RUN(test_replay_published_event, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_replay_earlier_epoch, remotes[0]);
         HPX_SUPERVISION_TEST_RUN(test_activity_observer);
     }
