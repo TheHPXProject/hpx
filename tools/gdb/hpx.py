@@ -543,6 +543,10 @@ def _parse_riscv64(lines):
     loaded = {}
     # x8 is both s0 and fp; the disassembler may use either name
     alias = {"fp": "s0"}
+    # the stack adjustment: older disassemblers (e.g. gdb 13) print addi with
+    # an immediate as add, and the compressed form may show as c.addi16sp
+    adjust = ("addi", "add", "c.addi16sp", "c.addi")
+    adjusted = [False, False]
     for line in lines:
         ins = line.split(None, 1)
         if not ins:
@@ -550,12 +554,13 @@ def _parse_riscv64(lines):
         op, args = ins[0], (ins[1] if len(ins) > 1 else "")
         args = args.split("#")[0].replace(" ", "")
         if not switched:
-            m = re.fullmatch(r"sp,sp,(-?0x[0-9a-f]+|-?\d+)", args)
-            if op == "addi" and m:
+            m = re.fullmatch(r"sp,(?:sp,)?(-?0x[0-9a-f]+|-?\d+)", args)
+            if op in adjust and m:
                 cur += _number(m.group(1))
+                adjusted[0] = True
                 continue
             m = re.fullmatch(r"(\w+),(-?0x[0-9a-f]+|-?\d+)?\(sp\)", args)
-            if op == "sd" and m:
+            if op in ("sd", "c.sdsp") and m:
                 r = alias.get(m.group(1), m.group(1))
                 off = cur + _number(m.group(2) or "0")
                 if r == "ra" and "ra" in regs:
@@ -572,15 +577,16 @@ def _parse_riscv64(lines):
                 switched, cur = True, 0
             continue
         m = re.fullmatch(r"(\w+),(-?0x[0-9a-f]+|-?\d+)?\(sp\)", args)
-        if op == "ld" and m:
+        if op in ("ld", "c.ldsp") and m:
             loaded[alias.get(m.group(1), m.group(1))] = \
                 cur + _number(m.group(2) or "0")
             continue
-        m = re.fullmatch(r"sp,sp,(-?0x[0-9a-f]+|-?\d+)", args)
-        if op == "addi" and m:
+        m = re.fullmatch(r"sp,(?:sp,)?(-?0x[0-9a-f]+|-?\d+)", args)
+        if op in adjust and m:
             cur += _number(m.group(1))
+            adjusted[1] = True
             continue
-        if op in ("jr", "jalr") or (op == "ret" and not args):
+        if op in ("jr", "jalr", "c.jr") or (op == "ret" and not args):
             # the address jumped to was loaded from the other context, at the
             # offset where this one saved its own (pc, from the second ra)
             target = args.split(",")[-1].split("(")[0] if args else "ra"
@@ -589,7 +595,10 @@ def _parse_riscv64(lines):
                 pc = loaded[target] + base
             sp = cur
             break
-    if base is None or pc is None or sp is None or not regs:
+    # without the stack adjustments the offsets and the stack pointer would be
+    # wrong: a layout that isn't understood is rejected, not guessed
+    if base is None or pc is None or sp is None or not regs or \
+            not all(adjusted) or sp <= 0:
         return None
     regs = {r: off - base for r, off in regs.items()
             if r in RISCV64_SAVED_REGISTERS}
