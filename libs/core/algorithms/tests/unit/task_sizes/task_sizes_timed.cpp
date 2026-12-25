@@ -649,6 +649,34 @@ namespace {
         HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
         HPX_TEST_EQ(c[size - 1], 2.0);
 
+        // through task_size_of_iteration, with a time and with a size only
+        body = recorded();
+        hpx::transform(body_policy, a.begin(), a.end(), c.begin(),
+            hpx::threads::detail::with_task_size(
+                [](double) { return 3.0; }, timing));
+        HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], 3.0);
+
+        timing.time = picoseconds(0);
+        body = recorded();
+        hpx::transform(body_policy, a.begin(), a.end(), c.begin(),
+            hpx::threads::detail::with_task_size(
+                [](double) { return 4.0; }, timing));
+        HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], 4.0);
+
+        // the cost of the operation adds to the one of the scan: a core
+        // costs six times what it costs other loops, which leaves the square
+        // root of a sixth of 17
+        timing.time = picoseconds(1000);
+        timing.core_cost *= 4;
+        scan = recorded();
+        hpx::inclusive_scan(scan_policy, a.begin(), a.end(), c.begin(),
+            hpx::threads::detail::with_task_size(std::plus<double>(), timing),
+            0.0);
+        HPX_TEST_EQ(scan.cores, std::size_t(1));
+        HPX_TEST_EQ(c[size - 1], static_cast<double>(size));
+
         ex::detail::set_core_cost(std::chrono::nanoseconds(0));
     }
 

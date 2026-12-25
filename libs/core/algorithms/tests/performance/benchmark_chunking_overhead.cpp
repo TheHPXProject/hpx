@@ -81,7 +81,7 @@ namespace {
         // the loop body of the parallel merge, with the size merge gives it
         auto const chunk = [](std::size_t, std::size_t) {};
         auto const f = hpx::threads::detail::with_task_size(chunk,
-            hpx::parallel::detail::task_size_of_iteration_with<iterator,
+            hpx::parallel::detail::task_size_of_iteration_with<Policy, iterator,
                 std::ratio<6>,
                 hpx::parallel::detail::task_size_argument_t<iterator,
                     hpx::identity>,

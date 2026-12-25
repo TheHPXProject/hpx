@@ -542,7 +542,8 @@ namespace hpx::parallel {
                     }
                 }
 
-                auto const size = replace_task_size<FwdIter, Proj, T1>(first);
+                auto const size =
+                    replace_task_size<ExPolicy, FwdIter, Proj, T1>(first);
                 return util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(
@@ -659,7 +660,8 @@ namespace hpx::parallel {
                 using zip_iterator =
                     hpx::util::zip_iterator<FwdIter1, FwdIter2>;
 
-                auto const size = replace_task_size<FwdIter1, Proj, T>(first);
+                auto const size =
+                    replace_task_size<ExPolicy, FwdIter1, Proj, T>(first);
                 return util::detail::get_in_out_result(
                     util::foreach_partitioner<ExPolicy>::call(
                         HPX_FORWARD(ExPolicy, policy),

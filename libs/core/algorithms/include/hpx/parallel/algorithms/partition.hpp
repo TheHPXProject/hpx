@@ -1514,7 +1514,7 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size1 = task_size_of_iteration_with<void,
+                auto const size1 = task_size_of_iteration_with<ExPolicy, void,
                     iteration_factors::partition_copy,
                     task_size_argument_t<FwdIter1, Proj>>(pred, first);
 

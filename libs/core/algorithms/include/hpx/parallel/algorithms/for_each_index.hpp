@@ -394,19 +394,39 @@ namespace hpx::parallel::detail {
         for_each_index_seq_impl_right<0, ExPolicy>(m, f);
     }
 
-    // The size of an iteration of the partitioned extent Extent, which calls
-    // f once for each index of the other extents.
-    template <std::size_t Extent, typename Mapping, typename Fun>
+    // The size of a call of f with an index for each extent. The index of the
+    // innermost extent is a value (see for_each_index_arg), the others are
+    // variables of the loops around it.
+    template <typename ExPolicy, std::size_t Innermost, typename IndexType,
+        typename Fun, std::size_t... Is>
+    [[nodiscard]] constexpr hpx::threads::task_size for_each_index_call_size(
+        Fun const& f, hpx::util::index_pack<Is...>) noexcept
+    {
+        return task_size_of_call<ExPolicy,
+            std::conditional_t<Is == Innermost, IndexType, IndexType&>...>(f)
+            .size;
+    }
+
+    // The size of an iteration of the partitioned extent Extent, the
+    // outermost one, which calls f once for each index of the other extents.
+    template <typename ExPolicy, std::size_t Extent, typename Mapping,
+        typename Fun>
     [[nodiscard]] constexpr hpx::threads::task_size
     for_each_index_iteration_size(Mapping const& m, Fun const& f) noexcept
     {
+        constexpr std::size_t innermost = Mapping::rank() - 1 - Extent;
+        hpx::threads::task_size const call_size =
+            for_each_index_call_size<ExPolicy, innermost,
+                typename Mapping::index_type>(
+                f, hpx::util::make_index_pack_t<Mapping::rank()>());
+
         std::size_t calls = 1;
         for (std::size_t r = 0; r != Mapping::rank(); ++r)
         {
             if (r != Extent)
                 calls *= static_cast<std::size_t>(m.extents().extent(r));
         }
-        return hpx::threads::bulk_task_size(task_size_of_call<>(f).size, calls);
+        return hpx::threads::bulk_task_size(call_size, calls);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -474,8 +494,8 @@ namespace hpx::parallel::detail {
                         iter_t first{std::size_t{0}};
 
                         auto const size =
-                            for_each_index_iteration_size<Mapping::rank() - 1>(
-                                m, f);
+                            for_each_index_iteration_size<ExPolicy,
+                                Mapping::rank() - 1>(m, f);
                         auto iter_fun = for_each_index_iteration_left<
                             std::decay_t<ExPolicy>, Mapping, std::decay_t<Fun>>{
                             m, HPX_FORWARD(Fun, f)};
@@ -519,7 +539,8 @@ namespace hpx::parallel::detail {
                 using iter_t = hpx::util::counting_iterator<std::size_t>;
                 iter_t first{std::size_t{0}};
 
-                auto const size = for_each_index_iteration_size<0>(m, f);
+                auto const size =
+                    for_each_index_iteration_size<ExPolicy, 0>(m, f);
                 auto iter_fun =
                     for_each_index_iteration_right<std::decay_t<ExPolicy>,
                         Mapping, std::decay_t<Fun>>{m, HPX_FORWARD(Fun, f)};

@@ -272,7 +272,7 @@ namespace hpx::parallel {
                 ExPolicy&& policy, Iter first, Sent last, F&& f)
             {
                 // an iteration has the size of a call of the generator
-                auto const size = task_size_of_call<>(f);
+                auto const size = task_size_of_call<ExPolicy>(f);
                 auto f1 = generate_iteration<std::decay_t<ExPolicy>,
                     std::decay_t<F>, Iter>{policy, HPX_FORWARD(F, f)};
 
@@ -330,7 +330,7 @@ namespace hpx::parallel {
                 ExPolicy&& policy, FwdIter first, std::size_t count, F&& f)
             {
                 // an iteration has the size of a call of the generator
-                auto const size = task_size_of_call<>(f);
+                auto const size = task_size_of_call<ExPolicy>(f);
                 auto f1 = generate_n_iteration<std::decay_t<ExPolicy>,
                     std::decay_t<F>, FwdIter>{policy, HPX_FORWARD(F, f)};
 

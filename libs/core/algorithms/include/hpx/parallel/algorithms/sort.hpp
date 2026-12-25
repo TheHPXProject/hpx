@@ -738,9 +738,11 @@ namespace hpx::parallel {
                 // see merge_elements_per_step_t). Empty
                 // (null_duration) if the size of the comparison isn't known:
                 // the sort then chooses its cores by the number of elements
-                // alone.
+                // alone. Arg is what the comparison is called with for an
+                // element: the sample sort compares through T const&, the
+                // quicksort through the reference of the iterator.
                 template <typename Kind, bool IsRadix, typename T,
-                    typename Comp>
+                    typename Arg = T const&, typename Comp>
                 [[nodiscard]] hpx::chrono::steady_duration element_sort_time(
                     Comp const& comp, std::size_t n) noexcept
                 {
@@ -754,11 +756,14 @@ namespace hpx::parallel {
                             static_cast<std::int64_t>(std::bit_width(n));
 
                         // a step reads an element, compares it, and writes it
-                        // (the pointer only names the type of the elements)
+                        // (the pointer only names the type of the elements),
+                        // the comparison is called with two elements by the
+                        // vectorizing policies as well
                         T* const elements = nullptr;
                         hpx::threads::task_size_and_time const step =
-                            task_size_of_iteration_with<T*,
-                                comparison_step_factor, T const&, T const&>(
+                            task_size_of_iteration_with<
+                                hpx::execution::sequenced_policy, T*,
+                                comparison_step_factor, Arg, Arg>(
                                 comp, elements);
                         std::int64_t const step_time = step.time.count() > 0 ?
                             step.time.count() :
@@ -1385,15 +1390,17 @@ namespace hpx::parallel {
                         // void: no short ranges sorted otherwise). Its tasks
                         // hold copies of the comparator and the projection:
                         // with a task policy they run after this returns,
-                        // when the caller's arguments are gone.
+                        // when the caller's arguments are gone. It compares
+                        // the elements in place, so that the comparator and
+                        // the projection may take them as non-const.
                         util::compare_projected<std::decay_t<Comp>,
                             std::decay_t<Proj>>
                             projected_comp(HPX_FORWARD(Comp, comp),
                                 HPX_FORWARD(Proj, proj));
                         hpx::chrono::steady_duration const element_time =
                             sort_detail::sort_tuning::element_sort_time<void,
-                                false, std::iter_value_t<RandomIt>>(
-                                projected_comp,
+                                false, std::iter_value_t<RandomIt>,
+                                std::iter_reference_t<RandomIt>>(projected_comp,
                                 static_cast<std::size_t>(last - first));
                         return algorithm_result::get(parallel_sort_async(
                             HPX_FORWARD(ExPolicy, policy), first, last,

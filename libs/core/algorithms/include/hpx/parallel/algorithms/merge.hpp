@@ -1079,7 +1079,8 @@ namespace hpx::parallel {
             // an iteration (an output element) has the size of the
             // comparison of two elements (see iteration_factors::merge)
             hpx::threads::task_size_and_time step =
-                task_size_of_iteration_with<Iter3, iteration_factors::merge,
+                task_size_of_iteration_with<ExPolicy, Iter3,
+                    iteration_factors::merge,
                     task_size_argument_t<Iter1, Proj1>,
                     task_size_argument_t<Iter2, Proj2>>(comp, first1);
 
