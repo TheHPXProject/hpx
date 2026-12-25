@@ -80,6 +80,7 @@ if(HPX_WITH_DATAPAR)
       replace_copy_if_datapar
       replace_copy_datapar
       replace_datapar
+      reverse_datapar
       replace_if_datapar
       replace_kernel_datapar
       scan_datapar

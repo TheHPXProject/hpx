@@ -52,6 +52,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/reduce_deterministic.hpp
     hpx/parallel/algorithms/detail/remove.hpp
     hpx/parallel/algorithms/detail/replace.hpp
+    hpx/parallel/algorithms/detail/reverse.hpp
     hpx/parallel/algorithms/detail/rfa.hpp
     hpx/parallel/algorithms/detail/rotate.hpp
     hpx/parallel/algorithms/detail/sample_sort.hpp
@@ -286,6 +287,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
+      hpx/parallel/datapar/reverse.hpp
       hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp

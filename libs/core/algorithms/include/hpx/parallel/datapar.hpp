@@ -36,6 +36,7 @@
 #include <hpx/parallel/datapar/reduce.hpp>
 #include <hpx/parallel/datapar/remove.hpp>
 #include <hpx/parallel/datapar/replace.hpp>
+#include <hpx/parallel/datapar/reverse.hpp>
 #include <hpx/parallel/datapar/scan.hpp>
 #include <hpx/parallel/datapar/search.hpp>
 #include <hpx/parallel/datapar/sort.hpp>
