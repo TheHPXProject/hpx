@@ -9,7 +9,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/assert.hpp>
+#include <hpx/contracts.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -69,12 +69,14 @@ namespace hpx::lcos::local {
 
     public:
         /// Constructs a channel with the given capacity.
-        explicit base_channel_mpsc(std::size_t size)
+        ///
+        /// \pre size != 0
+        explicit base_channel_mpsc(std::size_t size) HPX_PRE(size != 0)
           : size_(size + 1)
           , buffer_(new T[size + 1])
           , closed_(false)
         {
-            HPX_ASSERT(size != 0);
+            HPX_CONTRACT_ASSERT(size != 0);
 
             head_.data_.store(0, std::memory_order_relaxed);
             tail_.data_.tail_.store(0, std::memory_order_relaxed);
@@ -274,12 +276,14 @@ namespace hpx::lcos::local {
 
     public:
         /// Constructs a channel with at least the requested capacity.
-        explicit base_channel_mpsc(std::size_t size)
+        ///
+        /// \pre size != 0
+        explicit base_channel_mpsc(std::size_t size) HPX_PRE(size != 0)
           : size_(size)
         {
-            HPX_ASSERT(size != 0);
+            HPX_CONTRACT_ASSERT(size != 0);
             std::size_t const capacity =
-                (std::max) (std::size_t(8), std::bit_ceil(size));
+                (std::max)(std::size_t(8), std::bit_ceil(size));
             buffer_mask_ = capacity - 1;
             buffer_ = std::make_unique<cell_type[]>(capacity);
             for (std::size_t i = 0; i != capacity; ++i)
