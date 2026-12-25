@@ -997,22 +997,43 @@ namespace hpx::supervision::server {
             .result;
     }
 
+    bool supervision_manager::background_delivery_pending(
+        hpx::id_type const& target) const
+    {
+        std::scoped_lock<hpx::spinlock> l(mtx_);
+        for (auto it = outstanding_deliveries_.lower_bound(
+                 std::make_pair(target, static_cast<std::uint32_t>(0)));
+            it != outstanding_deliveries_.end() && it->first.first == target;
+            ++it)
+        {
+            if (it->second.background.valid() &&
+                !it->second.background.is_ready())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     supervision_manager::tracked_publication
     supervision_manager::publish_and_notify(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, delivery_mode mode)
     {
-        // Recording an event and registering its deliveries happen in one go
-        // for the events that are delivered in order without being waited
-        // for, see ordered_publications_mtx_. Not for those published with
-        // publish_event(): their delivery doesn't wait for other events
-        // anyway (see fire_events()).
+        // Recording an event and registering its deliveries happen in one go,
+        // see ordered_publications_mtx_: the deliveries to each locality are
+        // registered in the order the events were recorded, and the
+        // decisions below are taken on the state the event replaced.
         std::unique_lock<hpx::mutex> ordered(
             ordered_publications_mtx_, std::defer_lock);
-        if (mode == delivery_mode::heartbeat ||
-            mode == delivery_mode::background)
+        if (mode != delivery_mode::none)
         {
             ordered.lock();
         }
+
+        // Pending background deliveries of target, before the event is
+        // recorded: only needed for the decision on a new epoch below.
+        bool const background_pending = mode == delivery_mode::wait &&
+            ev == event::started && background_delivery_pending(target);
 
         auto [result, notification, had_state_before,
             activity_observers_snapshot, previous_event, previous_epoch, slot] =
@@ -1032,6 +1053,20 @@ namespace hpx::supervision::server {
         if (mode == delivery_mode::heartbeat && had_state_before &&
             (previous_event != notification.event ||
                 previous_epoch != notification.epoch))
+        {
+            mode = delivery_mode::background;
+        }
+
+        // A synchronous publication that opens a new epoch while events of
+        // target published in the background are still being delivered (e.g.
+        // the completed of a locality that left, and joins again) is
+        // delivered in the background, behind them: every observer gets the
+        // end of the old epoch before the start of the new one. It isn't
+        // waited for then; waiting for it would mean waiting for the earlier
+        // deliveries, which may be stuck, or run the callback that published
+        // this event.
+        if (background_pending && had_state_before &&
+            notification.epoch > previous_epoch)
         {
             mode = delivery_mode::background;
         }

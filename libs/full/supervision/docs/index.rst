@@ -72,7 +72,11 @@ Publishing events
     in the background then, in the order the events were recorded, the
     observers on each locality after the events published before in the
     background or as heartbeats. A failed delivery is logged. The synchronous
-    overloads return only once all observers were notified.
+    overloads return only once all observers were notified, except for an
+    event that opens a new epoch while events of an earlier epoch published
+    in the background are still being delivered: it is delivered after them,
+    in the background as well, so that every observer gets the end of the
+    earlier epoch first, and the call doesn't wait for it.
 
 .. _supervision_query_state:
 

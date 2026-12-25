@@ -12,7 +12,9 @@
 //     state may be skipped);
 //   - a terminal event published synchronously may overtake the stuck event
 //     (it isn't ordered against events published in the background), but the
-//     observers never get a non-terminal event of that epoch after it.
+//     observers never get a non-terminal event of that epoch after it;
+//   - a synchronous publication that opens a new epoch is delivered after the
+//     stuck event of the old epoch.
 //
 // All observers live on this locality. The stuck observer is registered
 // first, so it is notified before the recording one.
@@ -225,10 +227,58 @@ void test_no_event_after_terminal()
     hpx::supervision::unregister_observer(recorder_handle);
 }
 
+// A new epoch opened synchronously is delivered after the end of the old one,
+// which is still being delivered in the background.
+void test_new_epoch_after_old_terminal()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::id_type const target = make_test_target();
+    reach_running_at_epoch(here, target, 1);
+
+    auto const stuck = std::make_shared<stuck_observer>();
+    stuck->stuck_on = event::completed;
+    stuck->epoch = 1;
+    auto const recorder = std::make_shared<event_recorder>();
+    auto const [stuck_handle, recorder_handle] =
+        register_observers(target, stuck, recorder);
+    HPX_TEST(wait_until([&] { return recorder->got(event::running, 1); }));
+
+    // the old epoch ends, published in the background (as a leaving
+    // locality does), and its delivery is stuck
+    auto const completed =
+        hpx::supervision::get_supervision_manager().publish_event_tracked(
+            target, event::completed, 1);
+    HPX_TEST(completed.result == hpx::supervision::publish_result::applied);
+    HPX_TEST(wait_until(
+        [&] { return stuck->entered.load(std::memory_order_relaxed); }));
+
+    // a new epoch, opened synchronously (as a locality that joins again
+    // does)
+    HPX_TEST(
+        hpx::supervision::publish_event(hpx::launch::sync, here, target,
+            event::started, 2) == hpx::supervision::publish_result::applied);
+
+    stuck->released.store(true, std::memory_order_relaxed);
+
+    // the recording observer gets the end of the old epoch first
+    HPX_TEST(wait_until(
+        [&] {
+            return recorder->got(event::completed, 1) &&
+                recorder->got(event::started, 2);
+        },
+        arrival_timeout));
+    HPX_TEST_LT(
+        recorder->find(event::completed, 1), recorder->find(event::started, 2));
+
+    hpx::supervision::unregister_observer(stuck_handle);
+    hpx::supervision::unregister_observer(recorder_handle);
+}
+
 int hpx_main()
 {
     test_changing_heartbeat_is_delivered();
     test_no_event_after_terminal();
+    test_new_epoch_after_old_terminal();
     return hpx::local::finalize();
 }
 

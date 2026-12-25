@@ -540,6 +540,11 @@ namespace hpx::supervision::server {
         tracked_publication publish_and_notify(hpx::id_type const& target,
             event ev, std::uint64_t epoch, delivery_mode mode);
 
+        // Whether an event of target published in the background is still
+        // being delivered to some locality (see
+        // outstanding_delivery::background).
+        bool background_delivery_pending(hpx::id_type const& target) const;
+
         // Sends `notification` to all observers of `target`, and returns one
         // future for each locality that has some of them. The observers on
         // the same locality are notified one after the other, different
@@ -1013,13 +1018,15 @@ namespace hpx::supervision::server {
         // source of the pending_delivery::id and activity_slot::id values
         std::uint64_t next_delivery_id_ = 0;
 
-        // Held by publish_heartbeat() and publish_event_in_background() (and
-        // publish_event_tracked()) from before they record an event until
-        // fire_events() registered its deliveries in outstanding_deliveries_
-        // (it doesn't wait for them): the deliveries of these events to one
-        // locality are thus registered, and delivered, in the order the
-        // events were recorded. An hpx::mutex: recording may suspend (e.g.
-        // when waiters are completed).
+        // Held by every publication that notifies observers from before it
+        // records an event until fire_events() registered its deliveries in
+        // outstanding_deliveries_ (it doesn't wait for them): the deliveries
+        // of these events to one locality are thus registered in the order
+        // the events were recorded (those published in the background or as
+        // heartbeats are also delivered in that order), and the decisions
+        // publish_and_notify() takes on the state an event replaced can't be
+        // overtaken by another publication. An hpx::mutex: recording may
+        // suspend (e.g. when waiters are completed).
         hpx::mutex ordered_publications_mtx_;
 
         // Set by refuse_new_observers(true), see there.

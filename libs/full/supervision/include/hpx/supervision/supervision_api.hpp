@@ -150,6 +150,14 @@ namespace hpx::supervision {
     /// except that it returns only once all observers of \a target were
     /// notified.
     ///
+    /// One exception: an event that opens a new epoch of \a target while
+    /// events of an earlier epoch published with the asynchronous
+    /// \a publish_event() are still being delivered (e.g. the \c completed
+    /// of a locality that left and joins again) is delivered after them, in
+    /// the background, and this function doesn't wait for its observers
+    /// then. Every observer gets the end of the earlier epoch before the
+    /// start of the new one.
+    ///
     /// \param locality [in] The locality on which the supervision manager
     ///                 responsible for \a target is running.
     /// \param target   [in] The actor (or component) for which the event
