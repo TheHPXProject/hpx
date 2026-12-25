@@ -18,7 +18,8 @@
 # commit, it looks again at the history on GitHub, which another build may
 # have added the commit's run to meanwhile. A commit whose reports an earlier start
 # kept in runs/ (for example a run committed but not pushed before the clone
-# was replaced) is added again from them, without running the benchmarks.
+# was replaced) is added again from them, without running the benchmarks, if
+# that run succeeded.
 #
 # The benchmarks and the lane scripts are those of each commit. The reports
 # and the history are drawn by perftests_plot.py, perftests_timeline.py and
@@ -166,16 +167,19 @@ while read -r commit; do
         continue
     fi
     # the reports of an earlier run of the commit that weren't pushed, if that
-    # run succeeded: a failed one (a build broken by the setup, say) stays in
-    # runs/ for a look, and the commit runs again
+    # run succeeded: a failed one (a build broken by the setup, say) is moved
+    # out of the way of the commit's next run, kept for a look, and the commit
+    # runs again
     kept=
     for reports in "${base}"/runs/*-"${commit}"/perftests-reports; do
         recorded "${reports}" || continue
         if [[ "$(run_status "${reports}")" == 0 ]]; then
             kept=${reports}
         else
-            log "[${n}/${total}] ${short}: the run in" \
-                "${reports%/perftests-reports} failed, not added"
+            failed=${reports%/perftests-reports}.failed-$(date +%Y%m%dT%H%M%S)
+            mv "${reports%/perftests-reports}" "${failed}"
+            log "[${n}/${total}] ${short}: the run in ${failed}" \
+                "failed, not added"
         fi
     done
     if [[ -n "${kept}" ]]; then
