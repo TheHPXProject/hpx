@@ -11,6 +11,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -243,3 +244,12 @@ namespace hpx::serialization {
         one_shot_wrapper.serialize(ar, version);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename F>
+    struct needs_preprocessing<hpx::util::detail::one_shot_wrapper<F>>
+      : std::bool_constant<needs_preprocessing_v<F>>
+    {
+    };
+}    // namespace hpx::traits

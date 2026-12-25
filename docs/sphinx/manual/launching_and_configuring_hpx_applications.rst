@@ -1445,7 +1445,7 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
-    fast_path = ${HPX_PARCEL_FAST_PATH:0}
+    fast_path = ${HPX_PARCEL_FAST_PATH:-1}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
     device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
     conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
@@ -1576,11 +1576,13 @@ The ``hpx.parcel`` configuration section
        other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
        a machine (see :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.fast_path``
-     * This property defines whether a parcelport that sends parcels
-       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
-       encodes a :term:`parcel` in one pass, without the preprocessing pass,
-       if the destination can take the parcel now and the parcel has no
-       serialization filter.
+     * This property defines which parcels a parcelport that sends parcels
+       immediately (MPI with ``sendimm=1`` in its section, LCI, LCW, GASNet,
+       OpenSHMEM) encodes in one pass, without the preprocessing pass, if the
+       destination can take the :term:`parcel` now and the parcel has no
+       serialization filter: ``-1`` those whose arguments need no
+       preprocessing pass (``hpx::traits::needs_preprocessing``), ``1``
+       every parcel, ``0`` none (every parcel takes both passes).
        A parcel with a value that needs the preprocessing pass (a managed
        ``id_type``, a future or ``task_group`` that is not ready, data the
        device conduit (``hpx.parcel.device_conduit``) moves to the
@@ -1590,7 +1592,7 @@ The ``hpx.parcel`` configuration section
        save function of a user type that relies on the preprocessing pass
        must call ``ar.defer_to_preprocessing()`` before any side effect and,
        if it returns ``true``, return without saving anything.
-       The default is ``0``.
+       The default is ``-1``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.

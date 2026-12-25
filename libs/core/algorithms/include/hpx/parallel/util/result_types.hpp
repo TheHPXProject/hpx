@@ -16,6 +16,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/serialization.hpp>
 
 #include <concepts>
 #include <type_traits>
@@ -649,4 +650,45 @@ namespace hpx::ranges {
     HPX_CXX_CORE_EXPORT using hpx::parallel::util::in_value_result;
     HPX_CXX_CORE_EXPORT using hpx::parallel::util::out_value_result;
 }    // namespace hpx::ranges
+
+namespace hpx::traits {
+
+    // the results of the algorithms answer from their members
+    template <typename I1, typename I2>
+    struct needs_preprocessing<hpx::parallel::util::in_in_result<I1, I2>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<I1, I2>>
+    {
+    };
+
+    template <typename I, typename O>
+    struct needs_preprocessing<hpx::parallel::util::in_out_result<I, O>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<I, O>>
+    {
+    };
+
+    template <typename T>
+    struct needs_preprocessing<hpx::parallel::util::min_max_result<T>>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+
+    template <typename I1, typename I2, typename O>
+    struct needs_preprocessing<hpx::parallel::util::in_in_out_result<I1, I2, O>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<I1, I2, O>>
+    {
+    };
+
+    template <typename I, typename O1, typename O2>
+    struct needs_preprocessing<
+        hpx::parallel::util::in_out_out_result<I, O1, O2>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<I, O1, O2>>
+    {
+    };
+
+    template <typename I, typename F>
+    struct needs_preprocessing<hpx::parallel::util::in_fun_result<I, F>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<I, F>>
+    {
+    };
+}    // namespace hpx::traits
 // namespace hpx::ranges

@@ -165,6 +165,11 @@ namespace hpx::parcelset {
     {
         return data_ ? data_->get_message_handler(loc) : nullptr;
     }
+
+    bool parcel::needs_preprocessing() const
+    {
+        return data_ && data_->needs_preprocessing();
+    }
 #endif
 
     bool parcel::does_termination_detection() const

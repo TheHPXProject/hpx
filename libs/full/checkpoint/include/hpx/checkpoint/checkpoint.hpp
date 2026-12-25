@@ -926,3 +926,12 @@ namespace hpx::util {
     }
     /// \endcond
 }    // namespace hpx::util
+
+namespace hpx::traits {
+
+    // the bytes of the data saved in it
+    template <>
+    struct needs_preprocessing<hpx::util::checkpoint> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
