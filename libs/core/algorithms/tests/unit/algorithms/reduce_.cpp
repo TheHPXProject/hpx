@@ -219,6 +219,31 @@ struct reduce_member_sum
     }
 };
 
+// an overload for rvalues whose result isn't the sum: the fold uses the other
+struct reduce_void_rvalues
+{
+    int operator()(int const& lhs, int const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    void operator()(int&&, int&&) const {}
+};
+
+// returns its first argument as an rvalue reference for rvalues: the fold
+// moves the accumulated value into the reduction and gets it back
+struct reduce_append
+{
+    std::string operator()(std::string const& lhs, std::string const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    std::string&& operator()(std::string&& lhs, std::string&& rhs) const
+    {
+        lhs += rhs;
+        return std::move(lhs);
+    }
+};
+
 // takes the result it adds as const, as the chunks pass it
 struct reduce_const_rhs
 {
@@ -254,6 +279,15 @@ void test_reduce_final_fold_calls()
                 [](std::string const& lhs, std::string const& rhs)
                     -> std::string const& { return lhs < rhs ? rhs : lhs; });
         HPX_TEST_EQ(u, std::string("z"));
+
+        auto const v = hpx::reduce(
+            hpx::execution::par, c.begin(), c.end(), 0, reduce_void_rvalues{});
+        HPX_TEST_EQ(v, 1000);
+
+        auto const x = hpx::reduce(hpx::execution::par, w.begin(), w.end(),
+            std::string(), reduce_append{});
+        HPX_TEST_EQ(x.size(), std::size_t(1000));
+        HPX_TEST_EQ(x[617], 'z');
     }
 }
 
