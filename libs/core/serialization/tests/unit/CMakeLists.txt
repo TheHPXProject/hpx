@@ -11,6 +11,7 @@ set(tests
     serialization_as_block
     serialization_valarray
     serialization_builtins
+    serialization_byte_order
     serialization_char
     serialization_chrono
     serialization_complex
@@ -18,6 +19,7 @@ set(tests
     serialization_chunk_table_bounds
     serialization_custom_constructor
     serialization_deque
+    serialization_element_wise_fallback
     serialization_endianness_scalars
     serialization_error_code
     serialization_filtered_chunks

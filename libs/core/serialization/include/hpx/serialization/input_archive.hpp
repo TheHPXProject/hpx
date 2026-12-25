@@ -92,7 +92,18 @@ namespace hpx::serialization {
             }
 #endif
 
-            flags_ = header.flags;
+            // The header's byte order is that of the data (see
+            // output_archive), set as either flag, so that
+            // endianess_differs() sees a different one on either kind of
+            // machine. The flags of the other end may name no byte order (an
+            // archive made without hpx.parcel.endian_out).
+            constexpr auto endian_flags = static_cast<std::uint32_t>(
+                hpx::serialization::archive_flags::endian_big |
+                hpx::serialization::archive_flags::endian_little);
+            flags_ = (header.flags & ~endian_flags) |
+                static_cast<std::uint32_t>(header.endian_big ?
+                        hpx::serialization::archive_flags::endian_big :
+                        hpx::serialization::archive_flags::endian_little);
             buffer_->set_zero_copy_serialization_threshold(
                 detail::clamp_to_size(
                     header.zero_copy_serialization_threshold));
@@ -157,11 +168,20 @@ namespace hpx::serialization {
                         "Can not bitwise serialize a class that is abstract");
 
 #if !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
-                    if (disable_array_optimization() || endianess_differs())
+                    // The raw bytes are fine with array optimizations
+                    // disabled. A different endianness would need a
+                    // conversion of each member, which a type without
+                    // serialization functions of its own doesn't provide
+                    // (access::serialize would come back here).
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+                    if (endianess_differs())
                     {
-                        access::serialize(*this, t, 0);
-                        return;
+                        HPX_THROW_EXCEPTION(hpx::error::bad_request,
+                            "hpx::serialization::input_archive::load",
+                            "can't convert the endianness of a type that has "
+                            "no serialization functions of its own");
                     }
+#endif
 #else
                     HPX_ASSERT(
                         !(disable_array_optimization() || endianess_differs()));
