@@ -954,6 +954,13 @@ namespace hpx::parcelset {
                     if (&ec != &throws)
                         ec = make_success_code();
                 }
+                else if (&ec != &throws && ec)
+                {
+                    // The caller completes the queued parcels with this error
+                    // and releases the reserved slot after that (see
+                    // get_connection_and_send_parcels).
+                    release_reservation.release();
+                }
                 return sender_connection;
             }
 
@@ -1230,6 +1237,20 @@ namespace hpx::parcelset {
                 // retried with another connect that fails the same way.
                 if (ec)
                 {
+                    // Keep the slot reserved for the connection until the
+                    // queued parcels are completed, as a connection whose
+                    // send fails is removed from the cache only after the
+                    // write handlers ran (see send_pending_parcels_trampoline).
+                    // Released before, other threads could reserve it for
+                    // another connect for the parcels completed here, and the
+                    // eviction could be counted before a parcel was even
+                    // queued that this thread then completes.
+                    auto release_reservation =
+                        hpx::experimental::scope_exit([&] {
+                            connection_cache_.clear(
+                                locality_id, sender_connection);
+                        });
+
                     std::vector<parcel> parcels;
                     std::vector<write_handler_type> handlers;
                     if (dequeue_parcels(locality_id, parcels, handlers, true))
