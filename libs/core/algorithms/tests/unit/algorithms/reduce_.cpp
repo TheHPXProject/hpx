@@ -204,6 +204,35 @@ void test_reduce_non_const_op()
     }
 }
 
+// The fold of the chunk results calls the reduction the way the chunks do:
+// through a member function pointer, and with lvalues for a reduction that
+// takes its first argument by non-const lvalue reference.
+struct reduce_member_sum
+{
+    int value = 0;
+
+    reduce_member_sum combine(reduce_member_sum const& rhs) const
+    {
+        return reduce_member_sum{value + rhs.value};
+    }
+};
+
+void test_reduce_final_fold_calls()
+{
+    for (int i = 0; i != 4; ++i)
+    {
+        std::vector<reduce_member_sum> m(1000, reduce_member_sum{1});
+        auto const r = hpx::reduce(hpx::execution::par, m.begin(), m.end(),
+            reduce_member_sum{}, &reduce_member_sum::combine);
+        HPX_TEST_EQ(r.value, 1000);
+
+        std::vector<int> c(1000, 1);
+        auto const s = hpx::reduce(hpx::execution::par, c.begin(), c.end(), 0,
+            [](int& lhs, int const& rhs) { return lhs + rhs; });
+        HPX_TEST_EQ(s, 1000);
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -220,6 +249,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_reduce_minmax_not_convertible_to_T();
     test_reduce_init_wider_than_value_type();
     test_reduce_non_const_op();
+    test_reduce_final_fold_calls();
 
     reduce_exception_test();
     reduce_bad_alloc_test();

@@ -477,16 +477,28 @@ namespace hpx::parallel {
                         hpx::unwrapping([init = HPX_FORWARD(T_, init),
                                             r = HPX_FORWARD(Reduce, r)](
                                             auto&& results) mutable -> T {
-                            // the results are this call's own: the fold
-                            // moves the accumulated value and each result
-                            // into the reduction (std::accumulate moves the
-                            // accumulated value since C++20)
-                            return std::accumulate(
-                                std::make_move_iterator(
-                                    hpx::util::begin(results)),
-                                std::make_move_iterator(
-                                    hpx::util::end(results)),
-                                HPX_MOVE(init), r);
+                            // The results are this call's own: the fold
+                            // moves the accumulated value (std::accumulate
+                            // hands it over as an rvalue since C++20) and
+                            // each result into the reduction, unless the
+                            // reduction can't take them as rvalues (a
+                            // non-const lvalue reference parameter).
+                            return std::accumulate(hpx::util::begin(results),
+                                hpx::util::end(results), HPX_MOVE(init),
+                                [&r](auto&& acc, auto& result) -> T {
+                                    if constexpr (std::is_invocable_v<Reduce&,
+                                                      T&&,
+                                                      decltype(HPX_MOVE(
+                                                          result))>)
+                                    {
+                                        return HPX_INVOKE(
+                                            r, HPX_MOVE(acc), HPX_MOVE(result));
+                                    }
+                                    else
+                                    {
+                                        return HPX_INVOKE(r, acc, result);
+                                    }
+                                });
                         }));
                 }
                 else
