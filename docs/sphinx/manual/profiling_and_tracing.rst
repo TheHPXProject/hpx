@@ -401,7 +401,7 @@ id that travels with it, and sends these messages:
      * A parcel was created for sending (its id was assigned), before it is
        serialized. This is reported once, by the locality that created the
        parcel. The locality is not known if the parcel is routed through AGAS.
-       ``<thread>`` is the |hpx| thread that created it, or 0 if
+       ``<thread>`` is the parent of the |hpx| thread that created it, or 0 if
        |hpx| did not record it.
    * * ``Parcel Send: id=<msb>:<lsb> size=<bytes> to=L#<locality>``
      * blue

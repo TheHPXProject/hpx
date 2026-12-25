@@ -37,6 +37,23 @@ namespace hpx_itt_test {
         char name[64];
     };
 
+    // The recorded value of a string: a hash (FNV-1a) of it, or 0 if the string
+    // is empty.
+    inline std::uint64_t string_value(
+        char const* str, std::size_t length) noexcept
+    {
+        if (length == 0)
+            return 0;
+
+        std::uint64_t hash = 14695981039346656037ull;
+        for (std::size_t i = 0; i != length; ++i)
+        {
+            hash ^= static_cast<unsigned char>(str[i]);
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
     // Copies all recorded events into 'out' if 'capacity' is enough, and
     // returns the total, so a result above 'capacity' means try again larger.
     using copy_events_fn = std::size_t (*)(event* out, std::size_t capacity);
