@@ -648,6 +648,24 @@ namespace hpx::parcelset::policies::mailbox {
             return membership_;
         }
 
+        // Whether a peer that leaves has sent all it will send: the
+        // transport tells (e.g. as the peer has entered its final barrier,
+        // which it does once its last pages are published). Only for a
+        // transport whose peers come and go.
+        bool peer_finished(std::size_t const pe) noexcept
+        {
+            return transport_.finished(pe);
+        }
+
+        // Whether every page that a peer has published has been read. Only
+        // for a caller holding the receive reservation of it, so that no
+        // message from it is being read meanwhile.
+        bool received_all(std::size_t const src) noexcept
+        {
+            transport_.progress_to(src);    // deliver src's produced
+            return !page_published(src);
+        }
+
         // A new run of a peer starts with nothing produced or consumed, as
         // this one did: forget what was exchanged with the earlier run. The
         // local mirrors, and the two counters the earlier run wrote into

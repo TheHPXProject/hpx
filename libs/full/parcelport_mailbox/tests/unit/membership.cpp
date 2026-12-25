@@ -163,6 +163,38 @@ void test_reachable_and_version()
     HPX_TEST_EQ(m.version(), version);
 }
 
+void test_make_leaving()
+{
+    mailbox::membership<true> m(4, 0);
+
+    // a member leaves: no member anymore, but still reached
+    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    std::uint64_t const version = m.version();
+    HPX_TEST(m.make_leaving(1));
+    HPX_TEST(m.state(1) == member_state::leaving);
+    HPX_TEST(!m.is_member(1));
+    HPX_TEST(m.reachable(1));
+    HPX_TEST_EQ(m.version(), version + 1);
+    HPX_TEST(!m.make_leaving(1));
+    HPX_TEST_EQ(m.version(), version + 1);
+
+    // a joining peer has exchanged nothing yet: it is gone at once
+    HPX_TEST(m.change(2, member_state::absent, member_state::joining));
+    HPX_TEST(m.make_leaving(2));
+    HPX_TEST(m.state(2) == member_state::gone);
+
+    // nothing to leave for one that is gone or absent; out of range ignored
+    HPX_TEST(!m.make_leaving(2));
+    HPX_TEST(!m.make_leaving(3));
+    HPX_TEST(m.state(3) == member_state::absent);
+    HPX_TEST(!m.make_leaving(4));
+
+    // a peer that leaves and dies is made gone by whoever learns it
+    HPX_TEST(m.make_gone(1));
+    HPX_TEST(m.state(1) == member_state::gone);
+}
+
 void test_make_gone()
 {
     mailbox::membership<true> m(4, 0);
@@ -212,6 +244,7 @@ int main()
     test_join_and_leave();
     test_first_news_wins();
     test_reachable_and_version();
+    test_make_leaving();
     test_make_gone();
     test_names();
     return hpx::util::report_errors();

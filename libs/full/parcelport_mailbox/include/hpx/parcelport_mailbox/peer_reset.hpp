@@ -4,11 +4,14 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Starting a peer over, for a mailbox parcelport whose peers come and go: a
-// new run of a peer has the rank, and with it the memory, of the earlier one,
-// and the counters of the pair still count what was exchanged with that one
-// (see membership.hpp). Connection-based parcelports (TCP) don't need this: a
-// new run of a peer has a new connection.
+// Ending and starting over a peer, for a mailbox parcelport whose peers come
+// and go. A peer that leaves is read until it has sent everything: in shared
+// memory nothing tells the receiver that a sender has stopped, as a closed
+// connection does. A new run of a peer has the rank, and with it the memory,
+// of the earlier one, and the counters of the pair still count what was
+// exchanged with that one (see membership.hpp). Connection-based parcelports
+// (TCP) need neither: a peer that leaves closes its connections, a new run of
+// a peer has a new one.
 
 #pragma once
 
@@ -23,6 +26,48 @@
 #include <mutex>
 
 namespace hpx::parcelset::policies::mailbox {
+
+    // A peer that leaves (HPX has disconnected it, see membership::
+    // make_leaving) becomes gone once it has sent all it will send (the
+    // transport tells) and all of that has been read, so that what it sent
+    // last isn't lost (e.g. the answers that hpx::disconnect still sends).
+    // The receive reservation of the peer is held while looking, so that no
+    // message from it is being read and no new one starts. Returns false if
+    // a peer still leaves: it is to be looked at again. A peer that leaves
+    // and has died (hpx::force_disconnect) never finishes: it becomes gone by
+    // what the transport learns about it otherwise (e.g. its heartbeat).
+    template <typename Mailboxes, typename Receiver>
+    bool finish_leaving_peers(Mailboxes& mailboxes, Receiver& receiver)
+    {
+        auto& members = mailboxes.get_membership();
+        bool settled = true;
+        for (std::size_t pe = 0; pe != mailboxes.num_pes(); ++pe)
+        {
+            if (members.state(pe) != member_state::leaving)
+            {
+                continue;
+            }
+
+            int const p = static_cast<int>(pe);
+            if (mailboxes.peer_finished(pe) && receiver.try_reserve(p))
+            {
+                bool const all = mailboxes.received_all(pe);
+                if (all)
+                {
+                    // fails if something else made it gone meanwhile
+                    members.change(pe, member_state::leaving,
+                        member_state::gone);
+                }
+                receiver.release(p);
+                if (all)
+                {
+                    continue;
+                }
+            }
+            settled = false;
+        }
+        return settled;
+    }
 
     // A peer that is gone (e.g. as a new run of it has greeted this one) is
     // started over, so that its new run can become a member. Its messages
@@ -67,7 +112,8 @@ namespace hpx::parcelset::policies::mailbox {
         return settled;
     }
 
-    // When to start peers over: called by whoever progresses the transport
+    // When to end and start peers over: called by whoever progresses the
+    // transport
     // (parcelport_base::progress_gated). Dynamic is false for a transport
     // whose peers are all there from start to end: nothing is kept or done
     // then.
@@ -85,9 +131,10 @@ namespace hpx::parcelset::policies::mailbox {
     class peer_reset<true>
     {
     public:
-        // Looks at the states only when they have changed since all gone
-        // peers were started over, one thread at a time, and costs a load
-        // otherwise.
+        // Looks at the states only when they have changed since all peers
+        // that left were ended and all gone peers started over, one thread
+        // at a time, and costs a load otherwise. While a peer leaves it
+        // looks every time: that it has finished is no change of a state.
         template <typename Mailboxes, typename Sender, typename Receiver>
         void run(
             Mailboxes& mailboxes, Sender& sender, Receiver& receiver) noexcept
@@ -105,7 +152,10 @@ namespace hpx::parcelset::policies::mailbox {
                 return;
             }
 
-            if (reset_gone_peers(mailboxes, sender, receiver))
+            // the peers that have finished leaving are gone, and are
+            // started over in the same pass
+            bool const left = finish_leaving_peers(mailboxes, receiver);
+            if (reset_gone_peers(mailboxes, sender, receiver) && left)
             {
                 settled_version_.store(version, std::memory_order_relaxed);
             }

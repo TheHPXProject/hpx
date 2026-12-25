@@ -323,16 +323,21 @@ namespace hpx::parcelset::policies::mailbox {
         }
 
         // HPX calls this on every other locality once a locality has been
-        // disconnected (hpx::disconnect, hpx::force_disconnect, or failure
-        // detection): its run is over, it never comes back under its
-        // locality id. For a transport whose peers come and go the peer
-        // becomes gone, unless something else (its heartbeat, a new run of
-        // it) told so first: messages to and from it stop, the parcels
-        // waiting for it fail, and once none is in progress the pair is
-        // reset (see peer_reset.hpp). A transport whose peers are all there
-        // from start to end only drops its connections, as before.
+        // disconnected: it never comes back under its locality id. For a
+        // transport whose peers come and go, unless something else (its
+        // heartbeat, a new run of it) told that it is gone first:
+        //  - after hpx::disconnect it leaves (see membership::make_leaving):
+        //    no new message goes to it, but what it still sends (e.g. the
+        //    answers to the calls it received) is read until it has
+        //    finished, then the pair is reset (see peer_reset.hpp);
+        //  - after hpx::force_disconnect ('forced', e.g. it was found dead)
+        //    it is gone at once: nothing more is read from it, the messages
+        //    to it fail instead of waiting for credit it may never return.
+        // In both cases the parcels waiting for it fail (below). A transport
+        // whose peers are all there from start to end only drops its
+        // connections, as before.
         void remove_from_connection_cache(
-            parcelset::locality const& loc) override
+            parcelset::locality const& loc, bool const forced) override
         {
             if constexpr (mailbox_type::dynamic_membership)
             {
@@ -341,11 +346,18 @@ namespace hpx::parcelset::policies::mailbox {
                 if (rank >= 0 &&
                     static_cast<std::size_t>(rank) != mailboxes_.my_pe())
                 {
-                    mailboxes_.get_membership().make_gone(
-                        static_cast<std::size_t>(rank));
+                    auto& members = mailboxes_.get_membership();
+                    if (forced)
+                    {
+                        members.make_gone(static_cast<std::size_t>(rank));
+                    }
+                    else
+                    {
+                        members.make_leaving(static_cast<std::size_t>(rank));
+                    }
                 }
             }
-            base_type::remove_from_connection_cache(loc);
+            base_type::remove_from_connection_cache(loc, forced);
         }
 
         parcelset::locality agas_locality(
