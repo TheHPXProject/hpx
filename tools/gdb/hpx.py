@@ -135,9 +135,21 @@ def children(value):
     """The elements of a standard container."""
     vis = gdb.default_visualizer(value)
     if vis is not None and hasattr(vis, "children"):
-        for _, child in vis.children():
-            yield child
-        return
+        # The printers of the standard library look up the types of their
+        # nodes, e.g. std::__detail::_Hash_node<T, false> for an unordered
+        # set. Debug information doesn't always have them (libstdc++ 13 with
+        # gcc 13, RelWithDebInfo), and then the printer fails at its first
+        # element. Collect all elements first, so that a printer that fails
+        # leaves nothing half done, and walk libstdc++'s members below
+        # instead.
+        try:
+            elements = [child for _, child in vis.children()]
+        except gdb.error:
+            elements = None
+        if elements is not None:
+            for child in elements:
+                yield child
+            return
     tname = type_name(value.type)
     if tname.startswith("std::vector<"):
         begin = value["_M_impl"]["_M_start"]
