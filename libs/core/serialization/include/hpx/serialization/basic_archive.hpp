@@ -482,9 +482,10 @@ namespace hpx::serialization {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Archive>
-    std::size_t bytes_left(Archive const& ar) noexcept
+    void check_bytes_left(Archive const& ar, std::size_t const count,
+        std::size_t const element_size)
     {
-        return ar.bytes_left();
+        ar.check_bytes_left(count, element_size);
     }
 }    // namespace hpx::serialization
 

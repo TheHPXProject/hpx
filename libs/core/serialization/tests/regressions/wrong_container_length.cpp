@@ -94,6 +94,30 @@ void test_wrong_length_device_transport()
             std::uint8_t(0)) == hpx::error::serialization_error);
 }
 
+// If the sender's transport moves the data but none is configured here, the
+// error has to say so instead of reporting missing data.
+void test_no_device_transport()
+{
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive oarchive(buffer, with_transport);
+        oarchive << std::uint64_t(1000) << std::uint8_t(1);
+    }
+
+    std::string what;
+    try
+    {
+        hpx::serialization::input_archive iarchive(buffer);
+        std::vector<double> v;
+        iarchive >> v;
+    }
+    catch (hpx::exception const& e)
+    {
+        what = e.what();
+    }
+    HPX_TEST(what.find("hpx.parcel.device_conduit") != std::string::npos);
+}
+
 // The data of another array is no reason to accept a wrong length.
 void test_wrong_length_other_chunk()
 {
@@ -220,6 +244,7 @@ int main()
         static_cast<std::size_t>(wrong_length), std::allocator<double>());
 
     test_wrong_length_device_transport();
+    test_no_device_transport();
     test_wrong_length_other_chunk();
     test_wrong_length_keeps_buffer();
 
