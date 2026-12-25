@@ -198,8 +198,8 @@ namespace hpx::parcelset {
           , sends_on_hpx_threads_(0)
           , num_thread_(0)
           , max_background_thread_(max_background_threads(ini))
-          , fast_path_(hpx::util::get_entry_as<int>(
-                           ini, "hpx.parcel.fast_path", 0) != 0)
+          , fast_path_(
+                hpx::util::get_entry_as<int>(ini, "hpx.parcel.fast_path", -1))
         {
             std::string const endian_out =
                 get_config_entry("hpx.parcel.endian_out",
@@ -374,7 +374,13 @@ namespace hpx::parcelset {
                 connection_handler_traits<
                     ConnectionHandler>::send_immediate_parcels::value)
             {
-                if (fast_path_ && try_send_fast(dest, p, f))
+                // hpx.parcel.fast_path: 1 tries every parcel with one encode
+                // pass, -1 (the default) only those that don't need the
+                // preprocessing pass, 0 none; the optimistic save gives up if
+                // a value needs that pass after all
+                if ((fast_path_ > 0 ||
+                        (fast_path_ < 0 && !p.needs_preprocessing())) &&
+                    try_send_fast(dest, p, f))
                 {
                     return;
                 }
@@ -948,6 +954,13 @@ namespace hpx::parcelset {
                     if (&ec != &throws)
                         ec = make_success_code();
                 }
+                else if (&ec != &throws && ec)
+                {
+                    // The caller completes the queued parcels with this error
+                    // and releases the reserved slot after that (see
+                    // get_connection_and_send_parcels).
+                    release_reservation.release();
+                }
                 return sender_connection;
             }
 
@@ -1224,6 +1237,20 @@ namespace hpx::parcelset {
                 // retried with another connect that fails the same way.
                 if (ec)
                 {
+                    // Keep the slot reserved for the connection until the
+                    // queued parcels are completed, as a connection whose
+                    // send fails is removed from the cache only after the
+                    // write handlers ran (see send_pending_parcels_trampoline).
+                    // Released before, other threads could reserve it for
+                    // another connect for the parcels completed here, and the
+                    // eviction could be counted before a parcel was even
+                    // queued that this thread then completes.
+                    auto release_reservation =
+                        hpx::experimental::scope_exit([&] {
+                            connection_cache_.clear(
+                                locality_id, sender_connection);
+                        });
+
                     std::vector<parcel> parcels;
                     std::vector<write_handler_type> handlers;
                     if (dequeue_parcels(locality_id, parcels, handlers, true))
@@ -1411,8 +1438,10 @@ namespace hpx::parcelset {
         std::atomic<std::size_t> num_thread_;
         std::size_t const max_background_thread_;
 
-        // try to send parcels with one encode pass (hpx.parcel.fast_path)
-        bool const fast_path_;
+        // which parcels to try to send with one encode pass
+        // (hpx.parcel.fast_path: 1 all, -1 those that need no preprocessing,
+        // 0 none)
+        int const fast_path_;
 
         // set once early parcel handling is finished (see initialized)
         std::atomic<bool> initialized_ = false;

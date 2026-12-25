@@ -330,7 +330,23 @@ namespace hpx::parallel::detail {
         }
     };
 
-    template <typename F, typename T>
+    // compare_to (remove compares the elements with its value) compares its
+    // value with an element as equal_to does
+    template <typename V, typename T>
+    struct datapar_bound_comparison<compare_to<V>, T>
+      : std::bool_constant<datapar_comparison_with_value_v<
+            hpx::parallel::detail::equal_to, V, T>>
+    {
+        template <typename F>
+        static constexpr auto pack_predicate(F const& f)
+        {
+            return hpx::bind_front(
+                datapar_comparison_t<hpx::parallel::detail::equal_to, T>(),
+                static_cast<T>(f.value_));
+        }
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename F, typename T>
     inline constexpr bool datapar_bound_comparison_v =
         datapar_bound_comparison<std::decay_t<F>, T>::value;
 
@@ -368,6 +384,46 @@ namespace hpx::parallel::detail {
                 hpx::traits::get_underlying_function(f));
         else
             return f;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The value of compare_to<V>, the predicate replace and count pass on
+    // (see hpx::replace, hpx::count and their ranges versions), void for other
+    // predicates.
+    template <typename F>
+    struct datapar_compare_to_value_type
+    {
+        using type = void;
+    };
+
+    template <typename V>
+    struct datapar_compare_to_value_type<compare_to<V>>
+    {
+        using type = V;
+    };
+
+    // Whether the value of a compare_to the kernels convert to the element
+    // type T compares with the elements of type T as its conversion to T
+    // does: always for a value of type T. An integral value is compared with
+    // integral elements in their common type (as == compares them), into
+    // which the elements convert one to one; an element is equal to it
+    // exactly where it is equal to the value converted to T, if that compares
+    // equal to the value in the common type (it doesn't for a value of 255
+    // and std::int8_t elements: -1 isn't 255 in int). Otherwise no element is
+    // equal to it.
+    template <typename T, typename V>
+    constexpr bool datapar_compare_to_converts(V const& value) noexcept
+    {
+        if constexpr (std::is_same_v<V, T>)
+        {
+            return true;
+        }
+        else
+        {
+            using common_type = std::common_type_t<T, V>;
+            return static_cast<common_type>(static_cast<T>(value)) ==
+                static_cast<common_type>(value);
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

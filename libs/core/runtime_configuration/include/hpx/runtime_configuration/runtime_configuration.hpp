@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -119,6 +119,9 @@ namespace hpx::util {
         bool use_stack_guard_pages() const;
         // 0: never, 1: MADV_FREE/keep (default), 2: MADV_DONTNEED (legacy)
         int stack_unbind_on_reset() const;
+        // bytes at the top of a recycled stack that are never advised
+        // (0: one page, the default)
+        std::size_t stack_keep_resident() const;
 #endif
 
         // return trace_depth for stack-backtraces

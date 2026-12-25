@@ -26,7 +26,9 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -74,22 +76,6 @@ namespace hpx { namespace parallel { namespace detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////////
-    // The old value of the predicate replace passes to replace_if
-    // (compare_to<V>, see hpx::replace and hpx::ranges::replace), void for
-    // other predicates.
-    template <typename F>
-    struct datapar_replace_old_value_type
-    {
-        using type = void;
-    };
-
-    template <typename V>
-    struct datapar_replace_old_value_type<compare_to<V>>
-    {
-        using type = V;
-    };
-
     // The size of an element in the parallel datapar kernels of replace_if
     // and replace_copy_if. For a predicate that costs about the bytes of its
     // arguments (compare_to of replace and replace_copy, a comparison bound
@@ -151,7 +137,7 @@ namespace hpx { namespace parallel { namespace detail {
     // compare the elements with a value as the kernel compares the lanes:
     //  - the predicate of replace (compare_to), with an old value of the
     //    element type or, for integral elements, of an integral type
-    //    (checked at run time, see datapar_replace_old_value), or
+    //    (checked at run time, see datapar_compare_to_converts), or
     //  - a comparison bound to a value (datapar_bound_comparison_v, for
     //    instance hpx::bind_front(std::less<>(), value) with a value of the
     //    element type or hpx::bind_back(std::equal_to<T>(), value) with the
@@ -171,7 +157,7 @@ namespace hpx { namespace parallel { namespace detail {
         {
             using value_type = std::iter_value_t<InIter>;
             using old_type =
-                typename datapar_replace_old_value_type<std::decay_t<F>>::type;
+                typename datapar_compare_to_value_type<std::decay_t<F>>::type;
             using new_type = std::remove_cvref_t<T>;
             if constexpr (util::detail::iterator_datapar_compatible_v<InIter,
                               traits::policy_datapar_backend_t<ExPolicy>> &&
@@ -216,30 +202,6 @@ namespace hpx { namespace parallel { namespace detail {
         return false;
     }
 
-    // Whether the old value of a replace that datapar_replace_applies admits
-    // compares with the elements of type T as its conversion to T does:
-    // always for an old value of type T. An integral old value is compared
-    // with integral elements in their common type (as == compares them),
-    // into which the elements convert one to one; an element is equal to it
-    // exactly where it is equal to the old value converted to T, if that
-    // compares equal to the old value in the common type (it doesn't for an
-    // old value of 255 and std::int8_t elements: -1 isn't 255 in int).
-    // Otherwise no element is equal to it.
-    template <typename T, typename V>
-    constexpr bool datapar_replace_old_value(V const& old_value) noexcept
-    {
-        if constexpr (std::is_same_v<V, T>)
-        {
-            return true;
-        }
-        else
-        {
-            using common_type = std::common_type_t<T, V>;
-            return static_cast<common_type>(static_cast<T>(old_value)) ==
-                static_cast<common_type>(old_value);
-        }
-    }
-
     // Whether a vectorpack policy compares an old value of type V with
     // elements of type T only after converting it to T: for integral values
     // of another type, which the packs of T would convert (and truncate) on
@@ -267,10 +229,10 @@ namespace hpx { namespace parallel { namespace detail {
             using value_type = std::iter_value_t<InIter>;
             InIter end = std::ranges::next(first, last);
             if constexpr (!std::is_void_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type>)
             {
-                if (!datapar_replace_old_value<value_type>(f.value_))
+                if (!datapar_compare_to_converts<value_type>(f.value_))
                 {
                     // no element is equal to the old value
                     return end;
@@ -299,11 +261,11 @@ namespace hpx { namespace parallel { namespace detail {
         {
             using value_type = std::iter_value_t<InIter>;
             if constexpr (datapar_replace_converts_old_value_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type,
                               value_type, Proj>)
             {
-                if (!datapar_replace_old_value<value_type>(f.value_))
+                if (!datapar_compare_to_converts<value_type>(f.value_))
                 {
                     // no element is equal to the old value
                     return std::ranges::next(first, last);
@@ -452,8 +414,28 @@ namespace hpx { namespace parallel { namespace detail {
         {
             using kernel_policy = datapar_kernel_policy_t<ExPolicy>;
             using value_type = std::iter_value_t<InIter>;
+
+            if (first == last)
+            {
+                return {first, dest};
+            }
+
+            // A store can change the object denoted by new_value. In that
+            // case the scalar loop must read it at each matching element.
+            auto const* replacement = std::addressof(new_value);
+            auto const* out_begin = std::to_address(dest);
+            auto const* out_end = std::to_address(
+                dest + hpx::parallel::detail::distance(first, last));
+            std::less<void const volatile*> const less;
+            if (less(replacement, out_end) && less(out_begin, replacement + 1))
+            {
+                return sequential_replace_copy_if_t<ExPolicy>::invoke_default(
+                    first, last, dest, HPX_FORWARD(F, f), new_value,
+                    HPX_FORWARD(Proj, proj));
+            }
+
             if constexpr (!std::is_void_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type>)
             {
                 auto const old_value = static_cast<value_type>(f.value_);
@@ -461,7 +443,7 @@ namespace hpx { namespace parallel { namespace detail {
                 // where no element can be equal to the old value, the
                 // elements equal to its conversion are copied as they are
                 auto const replacement =
-                    datapar_replace_old_value<value_type>(f.value_) ?
+                    datapar_compare_to_converts<value_type>(f.value_) ?
                     static_cast<value_type>(new_value) :
                     old_value;
 
@@ -492,7 +474,7 @@ namespace hpx { namespace parallel { namespace detail {
             // contiguous)
             using value_type = std::iter_value_t<InIter>;
             if constexpr (datapar_replace_converts_old_value_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type,
                               value_type, Proj>)
             {
@@ -501,7 +483,7 @@ namespace hpx { namespace parallel { namespace detail {
                 // where no element can be equal to the old value, the
                 // elements equal to its conversion are copied as they are
                 auto const replacement =
-                    datapar_replace_old_value<value_type>(f.value_) ?
+                    datapar_compare_to_converts<value_type>(f.value_) ?
                     static_cast<value_type>(new_value) :
                     old_value;
 

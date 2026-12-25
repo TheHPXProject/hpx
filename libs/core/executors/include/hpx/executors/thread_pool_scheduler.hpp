@@ -116,17 +116,49 @@ namespace hpx::execution::experimental {
     struct thread_pool_domain
       : hpx::execution::experimental::detail::sync_wait_domain
     {
+    private:
+        template <typename Sender, typename Env>
+            requires(
+                requires(Sender const& sndr, Env const& env) {
+                    hpx::execution::experimental::get_completion_scheduler<
+                        hpx::execution::experimental::set_value_t>(
+                        hpx::execution::experimental::get_env(sndr), env);
+                } ||
+                requires(Env const& env) {
+                    hpx::execution::experimental::get_scheduler(env);
+                })
+        static constexpr auto bulk_scheduler(
+            Sender const& sndr, Env const& env) noexcept
+        {
+            if constexpr (
+                requires {
+                    hpx::execution::experimental::get_completion_scheduler<
+                        hpx::execution::experimental::set_value_t>(
+                        hpx::execution::experimental::get_env(sndr), env);
+                })
+            {
+                return hpx::execution::experimental::get_completion_scheduler<
+                    hpx::execution::experimental::set_value_t>(
+                    hpx::execution::experimental::get_env(sndr), env);
+            }
+            else
+            {
+                return hpx::execution::experimental::get_scheduler(env);
+            }
+        }
+
+    public:
         // transform_sender for bulk operations (stdexec parallel_scheduler pattern)
         template <bulk_chunked_or_unchunked_sender Sender, typename Env>
-            requires(std::same_as<
-                std::decay_t<decltype(hpx::execution::experimental::
-                        get_scheduler(std::declval<Env const&>()))>,
+            requires(std::same_as<std::decay_t<decltype(bulk_scheduler(
+                                      std::declval<Sender const&>(),
+                                      std::declval<Env const&>()))>,
                 thread_pool_policy_scheduler<Policy>>)
         constexpr auto transform_sender(
             hpx::execution::experimental::set_value_t, Sender&& sndr,
             Env const& env) const noexcept
         {
-            auto sched = hpx::execution::experimental::get_scheduler(env);
+            auto sched = bulk_scheduler(sndr, env);
 
             auto&& [tag, data, child] = sndr;
             auto&& [pol, shape, f] = data;

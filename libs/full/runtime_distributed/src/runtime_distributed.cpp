@@ -382,10 +382,22 @@ namespace hpx {
             // asked for rather than the one it got.
             parcel_handler_.update_endpoints();
 
-            agas::get_big_boot_barrier().wait_hosted(
-                pp ? pp->get_locality_name() : "<console>",
-                agas_client_.get_primary_ns_lva(),
-                agas_client_.get_symbol_ns_lva(), agas_client_.is_connecting());
+            // The root locality may refuse to register this one (e.g. as its
+            // explicit name is taken). The runtime isn't constructed then, its
+            // destructor doesn't run: the parcelports are stopped here.
+            try
+            {
+                agas::get_big_boot_barrier().wait_hosted(
+                    pp ? pp->get_locality_name() : "<console>",
+                    agas_client_.get_primary_ns_lva(),
+                    agas_client_.get_symbol_ns_lva(),
+                    agas_client_.is_connecting());
+            }
+            catch (...)
+            {
+                parcel_handler_.stop();
+                throw;
+            }
         }
 
         agas_client_.initialize(
@@ -2102,6 +2114,39 @@ namespace hpx {
 
         // chose first locality to host the object
         return locality_ids.front();
+    }
+
+    // find the locality with the given explicit name
+    hpx::id_type find_locality(std::string const& name, error_code& ec)
+    {
+        // (the resolution below doesn't reset an earlier error)
+        if (&ec != &throws)
+        {
+            ec = make_success_code();
+        }
+
+        if (name.empty())
+        {
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter, "hpx::find_locality",
+                "a locality can't be looked up by an empty name");
+            return hpx::invalid_id;
+        }
+
+        // The name is bound to the locality's id without credits (see
+        // server::locality_namespace::assign_name)
+        hpx::id_type id = agas::resolve_name(
+            hpx::launch::sync, agas::locality_name_key(name), ec);
+        if (ec)
+        {
+            return hpx::invalid_id;
+        }
+        if (!id)
+        {
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter, "hpx::find_locality",
+                "no locality has the name '{}'", name);
+            return hpx::invalid_id;
+        }
+        return id;
     }
 
     std::uint32_t get_num_localities(hpx::launch::sync_policy,

@@ -10,10 +10,12 @@
 #include <hpx/serialization/detail/serialize_collection.hpp>
 #include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <deque>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -43,3 +45,12 @@ namespace hpx::serialization {
         detail::save_collection(ar, d);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename T, typename Allocator>
+    struct needs_preprocessing<std::deque<T, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits

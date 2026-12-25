@@ -14,10 +14,13 @@
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/serialize_buffer_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <memory>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -30,7 +33,15 @@ namespace hpx::serialization {
             auto* operator()(Allocator alloc, std::size_t size) const
             {
                 auto* p = alloc.allocate(size);
-                std::uninitialized_default_construct(p, p + size);
+                try
+                {
+                    std::uninitialized_default_construct(p, p + size);
+                }
+                catch (...)
+                {
+                    alloc.deallocate(p, size);
+                    throw;
+                }
                 return p;
             }
         };
@@ -68,6 +79,9 @@ namespace hpx::serialization {
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
+    /// A buffer wrapper for contiguous arrays that manages lifetime and
+    /// serialization. The element type \a T must be default constructible, and
+    /// copy assignable for the copying constructors.
     HPX_CXX_CORE_EXPORT template <typename T, typename Allocator>
     class serialize_buffer
     {
@@ -140,7 +154,7 @@ namespace hpx::serialization {
                     [alloc = this->alloc_, size = this->size_](T* p) noexcept {
                         detail::array_deleter<allocator_type>()(p, alloc, size);
                     });
-                std::uninitialized_copy(data, data + size, p);
+                std::copy(data, data + size, p);
             }
             else if (mode == reference)
             {
@@ -173,9 +187,10 @@ namespace hpx::serialization {
           , alloc_(alloc)
         {
             // if 2 allocators are specified we assume mode 'take'
-            data_ = buffer_type(data, [this, dealloc](T* p) noexcept {
-                detail::array_deleter<Deallocator>()(p, dealloc, size_);
-            });
+            data_ =
+                buffer_type(data, [dealloc, size = this->size_](T* p) noexcept {
+                    detail::array_deleter<Deallocator>()(p, dealloc, size);
+                });
         }
 
         template <typename Deleter>
@@ -193,7 +208,7 @@ namespace hpx::serialization {
                     [alloc = this->alloc_, size = this->size_](T* p) noexcept {
                         detail::array_deleter<allocator_type>()(p, alloc, size);
                     });
-                std::uninitialized_copy(data, data + size, p);
+                std::copy(data, data + size, p);
             }
             else
             {
@@ -220,7 +235,7 @@ namespace hpx::serialization {
                     [alloc = this->alloc_, size = this->size_](T* p) noexcept {
                         detail::array_deleter<allocator_type>()(p, alloc, size);
                     });
-                std::uninitialized_copy(data, data + size, p);
+                std::copy(data, data + size, p);
             }
             else if (mode == reference)
             {
@@ -263,7 +278,7 @@ namespace hpx::serialization {
                 p, [alloc = this->alloc_, size = this->size_](T* p) noexcept {
                     detail::array_deleter<allocator_type>()(p, alloc, size);
                 });
-            std::uninitialized_copy(data, data + size, p);
+            std::copy(data, data + size, p);
         }
 
         template <typename Deleter>
@@ -279,7 +294,7 @@ namespace hpx::serialization {
                 p, [alloc = this->alloc_, size = this->size_](T* p) noexcept {
                     detail::array_deleter<allocator_type>()(p, alloc, size);
                 });
-            std::uninitialized_copy(data, data + size, p);
+            std::copy(data, data + size, p);
         }
 
         serialize_buffer(T const* data, std::size_t size, init_mode mode,
@@ -296,7 +311,7 @@ namespace hpx::serialization {
                     [alloc = this->alloc_, size = this->size_](T* p) noexcept {
                         detail::array_deleter<allocator_type>()(p, alloc, size);
                     });
-                std::uninitialized_copy(data, data + size, p);
+                std::copy(data, data + size, p);
             }
             else if (mode == reference)
             {
@@ -410,3 +425,14 @@ namespace hpx::serialization {
         Allocator alloc_;
     };
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // save() writes the allocator too, even for an empty buffer
+    template <typename T, typename Allocator>
+    struct needs_preprocessing<serialization::serialize_buffer<T, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T> ||
+            needs_preprocessing_v<Allocator>>
+    {
+    };
+}    // namespace hpx::traits

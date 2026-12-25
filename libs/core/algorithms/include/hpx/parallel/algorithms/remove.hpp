@@ -224,6 +224,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/remove.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -247,25 +248,6 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
-        HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
-            typename Pred, typename Proj>
-        constexpr Iter sequential_remove_if(
-            Iter first, Sent last, Pred pred, Proj proj)
-        {
-            first = hpx::parallel::detail::sequential_find_if<
-                hpx::execution::sequenced_policy>(first, last, pred, proj);
-
-            if (first != last)
-            {
-                for (Iter i = first; ++i != last;)
-                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *i)))
-                    {
-                        *first++ = std::ranges::iter_move(i);
-                    }
-            }
-            return first;
-        }
-
         // The chunk function of hpx::remove_if: records for each element of
         // a part whether it is removed. A named type, so that executors can
         // recognize the chunks.
@@ -282,14 +264,13 @@ namespace hpx::parallel {
             {
                 using hpx::get;
 
-                // MSVC complains if pred or proj is captured by ref below
-                util::const_loop_n<ExPolicy>(part_begin, part_size,
-                    [pred = pred_, proj = proj_](ZipIter it) mutable {
-                        bool f =
-                            hpx::invoke(pred, hpx::invoke(proj, get<0>(*it)));
-
-                        get<1>(*it) = f;
-                    });
+                // (copies, as a predicate or a projection may change when
+                // called)
+                auto pred = pred_;
+                auto proj = proj_;
+                auto const& iters = part_begin.get_iterator_tuple();
+                sequential_remove_if<ExPolicy>(
+                    get<0>(iters), part_size, get<1>(iters), pred, proj);
             }
         };
 
@@ -306,8 +287,7 @@ namespace hpx::parallel {
             static constexpr Iter sequential(
                 ExPolicy, Iter first, Sent last, Pred&& pred, Proj&& proj)
             {
-                return sequential_remove_if(first, last,
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                return sequential_remove_if<ExPolicy>(first, last, pred, proj);
             }
 
             template <typename ExPolicy, typename Iter, typename Sent,
@@ -341,44 +321,13 @@ namespace hpx::parallel {
                     // (see iteration_factors::remove)
                     task_size_of_iteration_with<void, iteration_factors::remove,
                         task_size_argument_t<Iter, Proj>>(pred, first);
-                // Note: replacing the invoke() with HPX_INVOKE()
-                // below makes gcc generate errors
                 auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
-                auto f2 = [flags, first, count](auto&&...) mutable -> Iter {
-                    auto part_begin = zip_iterator(first, flags.get());
-                    auto dest = first;
-                    auto part_size = count;
-
-                    using execution_policy_type = std::decay_t<ExPolicy>;
-                    if (dest == get<0>(part_begin.get_iterator_tuple()))
-                    {
-                        // Self-assignment must be detected.
-                        util::const_loop_n<execution_policy_type>(
-                            part_begin, part_size, [&dest](zip_iterator it) {
-                                if (!get<1>(*it))
-                                {
-                                    if (dest != get<0>(it.get_iterator_tuple()))
-                                        *dest++ = std::ranges::iter_move(
-                                            get<0>(it.get_iterator_tuple()));
-                                    else
-                                        ++dest;
-                                }
-                            });
-                    }
-                    else
-                    {
-                        // Self-assignment can't be performed.
-                        util::const_loop_n<execution_policy_type>(
-                            part_begin, part_size, [&dest](zip_iterator it) {
-                                if (!get<1>(*it))
-                                    *dest++ = std::ranges::iter_move(
-                                        get<0>(it.get_iterator_tuple()));
-                            });
-                    }
-                    return dest;
+                auto f2 = [flags, first, count](auto&&...) -> Iter {
+                    return sequential_remove_if<ExPolicy>(
+                        first, flags.get(), static_cast<std::size_t>(count));
                 };
 
                 return util::partitioner<ExPolicy, Iter, void>::call(

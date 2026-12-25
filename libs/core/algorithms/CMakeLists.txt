@@ -50,6 +50,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/policy_kind.hpp
     hpx/parallel/algorithms/detail/reduce.hpp
     hpx/parallel/algorithms/detail/reduce_deterministic.hpp
+    hpx/parallel/algorithms/detail/remove.hpp
     hpx/parallel/algorithms/detail/replace.hpp
     hpx/parallel/algorithms/detail/rfa.hpp
     hpx/parallel/algorithms/detail/rotate.hpp
@@ -282,6 +283,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/partition_copy.hpp
       hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
+      hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp

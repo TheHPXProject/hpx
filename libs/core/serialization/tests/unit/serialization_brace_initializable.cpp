@@ -33,6 +33,12 @@ struct A
     int int_number;
 };
 
+// With HPX_SERIALIZATION_WITH_ALL_TYPES_ARE_BITWISE_SERIALIZABLE=ON, every type
+// without its own serialization functions is copied as raw bytes, which is
+// wrong for the structs here that hold a std::string or a std::vector. Mark
+// them, so that they are serialized member by member in any configuration.
+HPX_IS_NOT_BITWISE_SERIALIZABLE(A)
+
 static_assert(hpx::traits::is_brace_constructible<A, 3>(),
     "hpx::traits::is_brace_constructible<A, 3>()");
 static_assert(!hpx::traits::is_brace_constructible<A, 4>(),
@@ -57,6 +63,8 @@ struct B
     A a;
     char sign;
 };
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(B)
 
 static_assert(hpx::traits::is_brace_constructible<B, 2>(),
     "hpx::traits::is_brace_constructible<B, 2>()");
@@ -87,10 +95,14 @@ struct D
     std::vector<std::string> values;
 };
 
+HPX_IS_NOT_BITWISE_SERIALIZABLE(D)
+
 struct E
 {
     A a;
 };
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(E)
 
 // a default member initializer doesn't change anything
 struct F

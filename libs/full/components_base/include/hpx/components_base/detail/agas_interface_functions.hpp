@@ -61,6 +61,9 @@ namespace hpx::agas::detail {
     HPX_CXX_EXPORT extern HPX_EXPORT future<hpx::id_type> (*resolve_name_async)(
         std::string const& name);
 
+    HPX_CXX_EXPORT extern HPX_EXPORT std::string (*get_locality_name)(
+        hpx::id_type const& locality, error_code& ec);
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT extern HPX_EXPORT future<std::uint32_t> (
         *get_num_localities_async)(naming::component_type type);

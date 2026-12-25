@@ -167,7 +167,8 @@ namespace hpx::agas {
     {
         component_ns_.reset(new detail::bootstrap_component_namespace);
         locality_ns_.reset(new detail::bootstrap_locality_namespace(
-            static_cast<server::primary_namespace*>(primary_ns_.ptr())));
+            static_cast<server::primary_namespace*>(primary_ns_.ptr()),
+            &symbol_ns_.get_service()));
 
         constexpr naming::gid_type here =
             naming::get_gid_from_locality_id(agas::booststrap_prefix);
@@ -185,6 +186,18 @@ namespace hpx::agas {
         if (is_console())
         {
             register_name("/0/locality#console", here);
+        }
+
+        // The explicit name of this locality, if it was given one: the other
+        // localities get theirs when they register (see register_worker)
+        if (std::string const name = rtcfg.get_entry("hpx.locality_name", "");
+            !name.empty() && !assign_locality_name(here, name))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::launch_bootstrap",
+                "the name '{}' (hpx.locality_name) can't be given to the root "
+                "locality, it is taken already",
+                name);
         }
     }
 
@@ -238,16 +251,34 @@ namespace hpx::agas {
                 resolved_locality_state const state = is_connecting ?
                     resolved_locality_state::connecting :
                     resolved_locality_state::connected;
-                auto const [it, inserted] = resolved_localities_.emplace(prefix,
-                    resolved_locality{HPX_MOVE(shared_endpoints), state});
+                auto const [it, inserted] = resolved_localities_.emplace(
+                    prefix, resolved_locality{shared_endpoints, state});
 
                 if (!inserted)
                 {
-                    l.unlock();
-                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                        "addressing_service::register_locality",
-                        "locality insertion failed because of a duplicate");
-                    return false;
+                    // The locality is found in the locality namespace as
+                    // soon as allocate() has returned (for instance by
+                    // find_remote_localities()). A parcel sent to it from
+                    // here in between resolves it, which caches its
+                    // endpoints before they are inserted here. Its id was
+                    // never given out before (see
+                    // locality_namespace::allocate), so such an entry
+                    // describes this locality and takes the state it is
+                    // registered with. An entry with other endpoints is a
+                    // duplicate.
+                    resolved_locality& entry = it->second;
+                    if (entry.endpoints && !entry.endpoints->empty() &&
+                        *entry.endpoints != *shared_endpoints)
+                    {
+                        l.unlock();
+                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                            "addressing_service::register_locality",
+                            "locality insertion failed because of a "
+                            "duplicate");
+                        return false;
+                    }
+                    entry.endpoints = HPX_MOVE(shared_endpoints);
+                    entry.state = state;
                 }
             }
 
@@ -257,6 +288,64 @@ namespace hpx::agas {
         {
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_locality");
             return false;
+        }
+    }
+
+    bool addressing_service::assign_locality_name(
+        naming::gid_type const& locality, std::string const& name)
+    {
+        server::locality_namespace* const service = locality_ns_->get_service();
+        if (service == nullptr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "addressing_service::assign_locality_name",
+                "a locality can be given a name on the root locality only");
+        }
+        return service->assign_name(locality, name);
+    }
+
+    void addressing_service::release_locality_name(
+        std::uint32_t const locality_id) noexcept
+    {
+        naming::gid_type const locality =
+            naming::get_gid_from_locality_id(locality_id);
+        try
+        {
+            if (server::locality_namespace* const service =
+                    locality_ns_->get_service())
+            {
+                service->release_name(locality);
+                return;
+            }
+
+            // This runs where the loss is noticed, which may not be an HPX
+            // thread: the root locality is told, without waiting for it.
+            hpx::post(server::locality_namespace::release_name_action(),
+                locality_ns_->gid(), locality);
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+            // The root locality may be gone itself, the name goes with it.
+        }
+    }
+
+    std::string addressing_service::get_locality_name(
+        naming::gid_type const& locality, error_code& ec)
+    {
+        try
+        {
+            std::string name = locality_ns_->get_name(locality);
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return name;
+        }
+        catch (hpx::exception const& e)
+        {
+            HPX_RETHROWS_IF(ec, e, "addressing_service::get_locality_name");
+            return {};
         }
     }
 

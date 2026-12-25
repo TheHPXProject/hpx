@@ -11,6 +11,7 @@
 #include <hpx/naming_base/address.hpp>
 
 #include <cstddef>
+#include <cstdint>
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::naming {
@@ -18,15 +19,22 @@ namespace hpx::naming {
     template <typename Archive>
     void address::save(Archive& ar, unsigned int /* version */) const
     {
-        std::size_t address = reinterpret_cast<std::size_t>(address_);
-        ar & locality_ & type_ & address;
+        std::size_t const address = reinterpret_cast<std::size_t>(address_);
+        serialization::detail::serialize_as_block(
+            ar, locality_.get_msb(), locality_.get_lsb(), type_, address);
     }
 
     template <typename Archive>
     void address::load(Archive& ar, unsigned int /* version */)
     {
-        std::size_t address;
-        ar & locality_ & type_ & address;
+        std::uint64_t msb = 0;
+        std::uint64_t lsb = 0;
+        std::size_t address = 0;
+        serialization::detail::serialize_as_block(ar, msb, lsb, type_, address);
+
+        // strip lock-bit upon receive (as gid_type's load does)
+        locality_.set_msb(msb & ~gid_type::is_locked_mask);
+        locality_.set_lsb(lsb);
         address_ = reinterpret_cast<address_type>(address);
     }
 

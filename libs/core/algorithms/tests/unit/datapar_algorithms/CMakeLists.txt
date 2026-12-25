@@ -20,6 +20,7 @@ if(HPX_WITH_DATAPAR)
       copyif_datapar
       copyn_datapar
       count_datapar
+      count_auto_datapar
       count_kernel_datapar
       countif_datapar
       counting_iterator_packs_datapar
@@ -33,6 +34,7 @@ if(HPX_WITH_DATAPAR)
       policy_datapar_backend_datapar
       filln_datapar
       find_datapar
+      find_if_kernel_datapar
       find_kernel_datapar
       findend_datapar
       findfirstof_datapar
@@ -71,6 +73,10 @@ if(HPX_WITH_DATAPAR)
       partition_copy_datapar
       reduce_datapar
       reduce_kernel_datapar
+      remove_datapar
+      remove_if_datapar
+      remove_if_datapar_float
+      remove_if_datapar_int
       replace_copy_if_datapar
       replace_copy_datapar
       replace_datapar

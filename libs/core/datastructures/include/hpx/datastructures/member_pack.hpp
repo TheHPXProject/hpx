@@ -172,3 +172,13 @@ namespace hpx::serialization {
             ...);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <std::size_t... Is, typename... Ts>
+    struct needs_preprocessing<
+        hpx::util::member_pack<hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
+    {
+    };
+}    // namespace hpx::traits

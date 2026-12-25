@@ -153,6 +153,10 @@ namespace hpx::util {
             "expect_connecting_localities = "
             "${HPX_EXPECT_CONNECTING_LOCALITIES:0}",
 
+            // the explicit name of this locality, none by default (see
+            // hpx::find_locality)
+            "locality_name = ${HPX_LOCALITY_NAME}",
+
             // add placeholders for keys to be added by command line handling
             "os_threads = ${HPX_NUM_WORKER_THREADS:cores}",
             "cores = all",
@@ -285,6 +289,8 @@ namespace hpx::util {
             "use_guard_pages = ${HPX_USE_GUARD_PAGES:1}",
             // 0: never, 1: MADV_FREE when available (default), 2: DONTNEED
             "unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}",
+            // bytes at the top of a recycled stack never advised (0: a page)
+            "keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}",
 #endif
 
             "[hpx.threadpools]",
@@ -1336,6 +1342,24 @@ namespace hpx::util {
             return mode;
         }
         return 1;    // default: MADV_FREE / keep-resident
+    }
+
+    std::size_t runtime_configuration::stack_keep_resident() const
+    {
+        if (util::section const* sec = get_section("hpx.stacks");
+            nullptr != sec)
+        {
+            // A negative value means the default. It is rejected before
+            // parsing: unsigned parsing (std::stoul) would wrap it into a
+            // huge byte count. Parsing unsigned keeps every positive value
+            // a std::size_t can hold, so any request at least as large as
+            // the stack keeps all of it. Invalid text means the default.
+            std::string const keep = sec->get_entry("keep_resident", "0");
+            if (keep.find('-') != std::string::npos)
+                return 0;
+            return hpx::util::from_string<std::size_t>(keep, std::size_t(0));
+        }
+        return 0;    // default: one page
     }
 #endif
 

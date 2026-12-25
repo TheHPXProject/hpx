@@ -170,3 +170,12 @@ namespace hpx::serialization {
             Ts...>::call(ar, *t, version);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename... Ts>
+    struct needs_preprocessing<hpx::tuple<Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
+    {
+    };
+}    // namespace hpx::traits
