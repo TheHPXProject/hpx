@@ -190,6 +190,7 @@ namespace hpx::actions {
         supervision_manager_register_activity_observer_action_id,
         supervision_manager_unregister_activity_observer_action_id,
         supervision_manager_remove_target_action_id,
+        supervision_manager_publish_event_in_background_action_id,
 
         // supervision agent
         supervision_invoke_if_active_action_id,

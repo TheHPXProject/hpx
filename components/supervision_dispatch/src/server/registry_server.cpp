@@ -350,30 +350,22 @@ namespace hpx::supervision::server {
                     hpx::get_locality_id();
 
                 // Publishes one mirrored event. A change of the state (or a
-                // terminal event) goes to every observer with
-                // publish_event(), in this thread: the state has to be
+                // terminal event) goes to every observer with the
+                // asynchronous publish_event(): for this locality it records
+                // the event in this thread, before it returns, so the state is
                 // written before record_mirrored() below runs (evict_fenced()
-                // relies on it), and publish_event() writes it first and then
-                // waits for the observers. The changes thus keep their order
-                // for every observer, the next one is published only once all
-                // observers got this one. An event that repeats the current
+                // relies on it), and it notifies the observers in the
+                // background, in the order the events were recorded. This
+                // callback doesn't wait for them: an observer of the mirrored
+                // state that doesn't answer holds up neither the mirroring of
+                // the peer's later events (failure detection relies on it) nor
+                // an eviction of the peer (see evict_peer(), which waits for
+                // the mirrorings in flight). An event that repeats the current
                 // one (the peer's heartbeat, or its pulse while it
                 // initializes) is passed on as a heartbeat: written right
                 // away, delivered without waiting, skipped for an observer
-                // that is still busy, the next one tells it the same. A
-                // change published later is delivered after it (see
-                // supervision_manager::publish_heartbeat()).
-                //
-                // An observer of the mirrored state that doesn't answer
-                // holds up this callback, and with it the deliveries of the
-                // peer's later events to this locality: the peer's
-                // heartbeats skip it meanwhile, as for any observer on this
-                // locality that doesn't answer (the peer's manager notifies
-                // the observers on one locality one after the other).
-                // Failure detection may fence the peer then. For the same
-                // reason, an observer of the mirrored state must not wait in
-                // its callback for this registry to evict the peer: the
-                // eviction waits for this callback (see evict_peer()).
+                // that is still busy with an earlier event, the next one tells
+                // it the same (see supervision_manager::publish_heartbeat()).
                 auto const publish_mirrored =
                     [&](hpx::supervision::event const ev,
                         std::uint64_t const epoch, bool const change) {
@@ -385,8 +377,17 @@ namespace hpx::supervision::server {
                         }
                         else if (change || hpx::supervision::is_terminal(ev))
                         {
-                            hpx::supervision::publish_event(
-                                peer_locality, ev, epoch, ec_publish);
+                            // ready already, see above; a failure to record
+                            // the event is no reason to stop mirroring
+                            hpx::detail::try_catch_exception_ptr(
+                                [&]() {
+                                    static_cast<void>(
+                                        hpx::supervision::publish_event(
+                                            hpx::find_here(), peer_locality, ev,
+                                            epoch)
+                                            .get(ec_publish));
+                                },
+                                [](std::exception_ptr const&) {});
                         }
                         else
                         {

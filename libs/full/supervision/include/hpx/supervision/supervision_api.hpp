@@ -126,6 +126,13 @@ namespace hpx::supervision {
     /// \note           Publishing is not idempotent: publishing the same
     ///                 event twice creates two distinct records with
     ///                 different timestamps.
+    /// \note           The future doesn't wait for the observers of
+    ///                 \a target: they are notified in the background, in
+    ///                 the order the events were recorded, and a failed
+    ///                 delivery is logged. If \a locality is the calling
+    ///                 locality, the event is recorded before this returns.
+    ///                 Use the synchronous overload to wait for the
+    ///                 observers.
     /// \note           Events are immediately visible to observers on the
     ///                 same locality as \a target; remote observers become
     ///                 aware of the event within about 1-2 parcel
@@ -139,7 +146,9 @@ namespace hpx::supervision {
     ///        locality, blocking until the operation has completed.
     ///
     /// This is the synchronous equivalent of
-    /// \a publish_event(hpx::id_type const&, hpx::id_type const&, event).
+    /// \a publish_event(hpx::id_type const&, hpx::id_type const&, event),
+    /// except that it returns only once all observers of \a target were
+    /// notified.
     ///
     /// \param locality [in] The locality on which the supervision manager
     ///                 responsible for \a target is running.

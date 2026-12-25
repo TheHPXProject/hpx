@@ -83,6 +83,39 @@ namespace hpx::supervision {
             });
     }
 
+    server::supervision_manager::tracked_publication
+    supervision_manager::publish_event_tracked(hpx::id_type const& target,
+        event const ev, std::uint64_t const epoch, hpx::error_code& ec) const
+    {
+        using tracked_publication =
+            server::supervision_manager::tracked_publication;
+
+        if (!server_)
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "hpx::supervision::supervision_manager::publish_event_tracked",
+                "server is not registered");
+            return {
+                .result = publish_result::already_terminal, .delivered = {}};
+        }
+
+        return hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                auto result = server_->publish_event_tracked(target, ev, epoch);
+                if (&ec != &throws)
+                    ec = make_success_code();
+                return result;
+            },
+            [&](std::exception_ptr const& ep) {
+                HPX_RETHROWS_IF(ec, ep,
+                    "hpx::supervision::supervision_manager::publish_event_"
+                    "tracked");
+                return tracked_publication{
+                    .result = publish_result::already_terminal,
+                    .delivered = {}};
+            });
+    }
+
     publish_result supervision_manager::publish_heartbeat(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
         hpx::error_code& ec) const

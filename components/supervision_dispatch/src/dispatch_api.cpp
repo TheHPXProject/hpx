@@ -1229,33 +1229,31 @@ namespace {
                 }
             }
 
-            // Published as a heartbeat: the state is written right here, and
-            // the observers are notified without being waited for, so a
-            // stuck observer can't hold up the detection, and no thread is
-            // left waiting for it. The change that follows (running or
-            // completed, mirrored by the registry, see
-            // server::registry::register_observers(), or failed, published
-            // by the fence) is published with publish_event(), which delivers
-            // it after this one, so the observers get them in order.
-            //
-            // The price: the observers on a locality that is still busy with
-            // an earlier event of the peer are skipped (see
-            // supervision_manager::publish_heartbeat()). An observer that
-            // hasn't answered for two heartbeat intervals misses the
-            // suspicion then, it gets the next change of the state. A
-            // publish_event() on a thread of its own would deliver it to that
-            // observer later, but would leave that thread waiting for it, and
-            // could deliver the suspicion after the event that clears it.
+            // Published with the asynchronous publish_event(): for this
+            // locality it records the suspicion in this thread, before it
+            // returns, and notifies the observers in the background, so a
+            // stuck observer can't hold up the detection. The observers get
+            // the suspicion, and the change that clears it (running or
+            // completed, mirrored by the registry the same way, see
+            // server::registry::register_observers()), in the order they were
+            // recorded. The fence (failed, published by fence_unresponsive_peer()
+            // with the synchronous publish_event()) is not ordered against
+            // them.
             //
             // Best effort: a publication that fails (e.g. the peer was fenced
             // or left meanwhile, which makes the transition invalid) is no
             // suspicion.
             hpx::error_code ec_publish(hpx::throwmode::lightweight);
-            auto const result =
-                hpx::supervision::get_supervision_manager().publish_heartbeat(
-                    peer.peer_locality,
-                    hpx::supervision::event::losing_locality, state.epoch,
-                    ec_publish);
+            auto const result = hpx::detail::try_catch_exception_ptr(
+                [&]() {
+                    return hpx::supervision::publish_event(hpx::find_here(),
+                        peer.peer_locality,
+                        hpx::supervision::event::losing_locality, state.epoch)
+                        .get(ec_publish);
+                },
+                [](std::exception_ptr const&) {
+                    return hpx::supervision::publish_result::stale_epoch;
+                });
             if (ec_publish ||
                 result != hpx::supervision::publish_result::applied)
             {
@@ -2472,12 +2470,16 @@ namespace hpx::supervision {
         // localities that are still busy with an earlier event. An observer
         // that has seen only started would refuse completed.
         //
-        // The two events are published one after the other, and both are
-        // waited for at most one heartbeat interval together: an observer that
-        // doesn't answer (its locality may have died without its connection
-        // reporting an error) must not hold up the leave. That is about as long
-        // as a live observer needs for an event, it gets one every interval.
-        // What isn't done by then goes on in the background, see below.
+        // Both events are recorded right here, before finalize() goes on
+        // (with publish_event_tracked(), which the asynchronous
+        // publish_event() uses as well): a later init() on this locality
+        // starts from the state they leave. The observers are notified in
+        // the background, in this order, and finalize() waits for them at
+        // most one heartbeat interval: an observer that doesn't answer (its
+        // locality may have died without its connection reporting an error)
+        // must not hold up the leave. That is about as long as a live
+        // observer needs for an event, it gets one every interval. What isn't
+        // delivered by then goes on in the background.
         //
         // The observers on one locality are notified one after the other (see
         // supervision_manager::fire_events()), so an observer that doesn't
@@ -2489,66 +2491,33 @@ namespace hpx::supervision {
         hpx::detail::try_catch_exception_ptr(
             [&]() {
                 hpx::id_type const here = hpx::find_here();
-                auto const state = hpx::supervision::query_state(here);
-                bool const publish_running =
+                auto const& manager =
+                    hpx::supervision::get_supervision_manager();
+
+                if (auto const state = hpx::supervision::query_state(here);
                     state.last_event == hpx::supervision::event::started ||
-                    state.last_event == hpx::supervision::event::running;
-
-                // publish_event() publishes an event of this locality in the
-                // calling thread and returns only once all observers got it,
-                // so the publications run on a thread of their own, which
-                // finalize() waits for at most the time given above. The
-                // lambdas hold copies of all they use: they may run after
-                // finalize() returned. completed is published only after
-                // running was, the observers get them in this order.
-                hpx::future<void> published =
-                    hpx::async([here, epoch, publish_running]() {
-                        if (publish_running)
-                        {
-                            hpx::supervision::publish_event(
-                                here, hpx::supervision::event::running, epoch);
-                        }
-                    })
-                        .then(hpx::launch::sync,
-                            [here, epoch](
-                                hpx::future<void>&& running_published) {
-                                running_published.get();    // rethrow, if any
-                                hpx::supervision::publish_event(here,
-                                    hpx::supervision::event::completed, epoch);
-                            });
-
-                if (published.wait_for(current_heartbeat_interval()) ==
-                    hpx::future_status::ready)
+                    state.last_event == hpx::supervision::event::running)
                 {
-                    published.get();    // rethrow, if any
-                    return;
+                    static_cast<void>(manager.publish_event_tracked(
+                        here, hpx::supervision::event::running, epoch));
                 }
 
-                // Not done yet: the publications go on in the background, the
-                // continuation keeps their shared state alive. Their thread
-                // ends once each observer answered, or its delivery failed
-                // (e.g. when its locality goes away, see
-                // supervision_manager::drop_lost_observer()); the runtime
-                // doesn't stop before that. A failure can't be reported to
-                // the caller any more, it is logged.
-                LRT_(info).format(
-                    "supervision finalize: the observers of locality {} were "
-                    "not all told within one heartbeat interval that it "
-                    "leaves, the delivery goes on in the background",
-                    hpx::get_locality_id());
-
-                static_cast<void>(published.then(
-                    hpx::launch::sync, [](hpx::future<void>&& delivered) {
-                        hpx::detail::try_catch_exception_ptr(
-                            [&]() { delivered.get(); },
-                            [](std::exception_ptr const& e) {
-                                LRT_(warning).format(
-                                    "supervision finalize: telling the "
-                                    "observers that this locality leaves "
-                                    "failed: {}",
-                                    hpx::get_error_what(e));
-                            });
-                    }));
+                // Delivered to each observer after running, so this one is
+                // the last to wait for.
+                auto const completed = manager.publish_event_tracked(
+                    here, hpx::supervision::event::completed, epoch);
+                if (completed.delivered.valid() &&
+                    completed.delivered.wait_for(
+                        current_heartbeat_interval()) !=
+                        hpx::future_status::ready)
+                {
+                    LRT_(info).format(
+                        "supervision finalize: the observers of locality {} "
+                        "were not all told within one heartbeat interval "
+                        "that it leaves, the delivery goes on in the "
+                        "background",
+                        hpx::get_locality_id());
+                }
             },
             [&](std::exception_ptr const& e) {
                 // Best-effort: still unregister/re-arm below even if event
@@ -2659,6 +2628,18 @@ namespace hpx::supervision {
         registry const& handle, event const ev, std::uint64_t const epoch,
         hpx::error_code& ec)
     {
-        return publish_event(handle, ev, epoch).get(ec);
+        if (!handle)
+        {
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                "hpx::supervision::publish_event",
+                "the given registry is not valid");
+            return publish_result::already_terminal;
+        }
+
+        // the synchronous overload, which waits for the observers (the
+        // asynchronous one returns once the event is recorded)
+        auto const here = hpx::find_here();
+        return hpx::supervision::publish_event(
+            hpx::launch::sync, here, here, ev, epoch, ec);
     }
 }    // namespace hpx::supervision

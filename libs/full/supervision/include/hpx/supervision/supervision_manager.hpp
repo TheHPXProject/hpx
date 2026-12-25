@@ -48,6 +48,32 @@ namespace hpx::supervision {
         publish_result publish_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch = 0, hpx::error_code& ec = throws) const;
 
+        /// \cond NOINTERNAL
+        /// \brief Records a lifecycle event for target like publish_event(),
+        ///        and returns once it is recorded; the observers are notified
+        ///        in the background.
+        ///
+        /// Internal, not part of the public supervision API: used by the
+        /// asynchronous hpx::supervision::publish_event() and by the
+        /// supervision dispatcher, which waits a limited time for the
+        /// deliveries when its locality leaves. See
+        /// server::supervision_manager::publish_event_in_background() for
+        /// the order of the deliveries.
+        ///
+        /// \param target Target whose supervision state is updated. Must
+        ///               live on this locality.
+        /// \param ev Lifecycle event to apply.
+        /// \param epoch Epoch associated with \p ev.
+        /// \param ec Error code receiving the operation result.
+        ///
+        /// \returns The result of applying \p ev to target's state, and a
+        ///          future that becomes ready once all observers got the event
+        ///          (valid only if it was applied).
+        server::supervision_manager::tracked_publication publish_event_tracked(
+            hpx::id_type const& target, event ev, std::uint64_t epoch,
+            hpx::error_code& ec = throws) const;
+        /// \endcond
+
         /// \brief Publishes a non-terminal event as a sign of life of
         ///        target, without waiting for its observers.
         ///

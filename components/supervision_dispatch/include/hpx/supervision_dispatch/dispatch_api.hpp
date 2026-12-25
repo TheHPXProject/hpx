@@ -409,7 +409,8 @@ namespace hpx::supervision {
     ///
     /// \return A future that becomes ready once the event has been recorded,
     ///         holding the same \a publish_result values as the raw-id
-    ///         overload.
+    ///         overload. The observers are notified in the background, as
+    ///         for the raw-id overload.
     HPX_SUPERVISION_DISPATCH_EXPORT hpx::future<publish_result> publish_event(
         registry const& handle, event ev, std::uint64_t epoch = 0);
 
@@ -417,7 +418,8 @@ namespace hpx::supervision {
     ///        \a handle, blocking until the operation has completed.
     ///
     /// This is the synchronous equivalent of
-    /// \a publish_event(registry const&, event, std::uint64_t).
+    /// \a publish_event(registry const&, event, std::uint64_t), except that it
+    /// returns only once all observers were notified.
     ///
     /// \param policy [in] Tag selecting the blocking overload of
     ///               publish_event().

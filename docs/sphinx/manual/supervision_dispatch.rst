@@ -83,9 +83,10 @@ ordering in reverse - it publishes ``event::completed`` for the local
 locality, unregisters the symbol name, and releases the :hpx:class:`registry <hpx::supervision::registry>` component -
 and is always safe to call speculatively (e.g. during shutdown) even if :hpx:func:`init() <hpx::supervision::init>`
 was never called, since it is a no-op unless the runtime is currently active.
-:hpx:func:`finalize() <hpx::supervision::finalize>` waits for the observers
-of the locality to get ``event::completed`` at most one heartbeat interval (a
-fourth of the failure-detection timeout): an observer that doesn't answer (its
+:hpx:func:`finalize() <hpx::supervision::finalize>` records
+``event::completed`` before it goes on, and waits for the observers of the
+locality to get it at most one heartbeat interval (a fourth of the
+failure-detection timeout): an observer that doesn't answer (its
 locality may have died without its connection reporting an error) doesn't hold
 up the leave, the delivery goes on in the background. The observers on one
 locality are notified one after the other, so such an observer still delays
@@ -497,10 +498,9 @@ is not enough, a heartbeat often arrives a little late), failure detection
 publishes ``event::losing_locality`` into the shadow. Only a peer whose
 shadow is ``running`` (or ``suspending``) is suspected: its heartbeat
 publishes ``running``, which clears the suspicion. The observers of the
-shadow (see "Ongoing synchronization" below) are told without being waited
-for, like for a heartbeat: an observer that is still busy with an earlier
-event of the peer skips the suspicion, and gets the next change. They get the
-way out of the suspicion as well:
+shadow (see "Ongoing synchronization" below) are told in the background, in
+order with the other changes of the shadow, and get the way out of the
+suspicion as well:
 
 - the peer's next heartbeat in the same epoch clears it
   (``losing_locality -> running``);
@@ -745,13 +745,13 @@ Every change mirrored into the shadow is passed on to the observers
 registered for it, on the joining locality, e.g. a hub that watches all peers
 of a locality through their shadows: they learn about a peer's events (its
 ``completed`` when it leaves, its suspicion and its fence, see above) just as
-the peer's own observers do, and in the same order. The callback waits for
-them to get a change: an observer that doesn't answer holds up the mirroring
-of the peer's later events, as any observer on the joining locality that
-doesn't answer does (the peer's events are delivered to the observers on one
-locality one after the other), and failure detection may fence the peer then.
-A repeated event (a heartbeat) is passed on as a heartbeat, without waiting;
-an observer that is still busy skips it. The shadow of a registry that joined its own locality is the
+the peer's own observers do, and in the same order. The callback records each
+change in the shadow and lets the observers be notified in the background
+(the asynchronous :hpx:func:`publish_event() <hpx::supervision::publish_event>`),
+so an observer that doesn't answer holds up neither the mirroring of the
+peer's later events nor the removal of the peer. A repeated event (a
+heartbeat) is passed on as a heartbeat; an observer that is still busy
+skips it. The shadow of a registry that joined its own locality is the
 locality's own state: its observers were told already, nothing is passed on
 then.
 

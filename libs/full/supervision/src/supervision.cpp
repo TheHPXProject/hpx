@@ -39,6 +39,10 @@ HPX_REGISTER_ACTION_ID(
     hpx::supervision::server::supervision_manager::publish_event_action,
     supervision_manager_publish_event_action,
     hpx::actions::supervision_manager_publish_event_action_id)
+HPX_REGISTER_ACTION_ID(hpx::supervision::server::supervision_manager::
+                           publish_event_in_background_action,
+    supervision_manager_publish_event_in_background_action,
+    hpx::actions::supervision_manager_publish_event_in_background_action_id)
 HPX_REGISTER_ACTION_ID(
     hpx::supervision::server::supervision_manager::register_observer_action,
     supervision_manager_register_observer_action,
@@ -137,6 +141,8 @@ namespace hpx::supervision {
     // Publish a lifecycle event from within an actor or action
     namespace {
 
+        // Publishes ev and waits for the observers, see the synchronous
+        // publish_event() overload.
         hpx::future<publish_result> publish_event_helper(
             hpx::id_type const& locality, hpx::id_type const& target,
             hpx::supervision::event const ev, std::uint64_t epoch)
@@ -149,6 +155,28 @@ namespace hpx::supervision {
                     return hpx::make_ready_future<publish_result>(
                         get_supervision_manager().publish_event(
                             target, ev, epoch));
+                },
+                target, ev, epoch);
+        }
+
+        // Publishes ev and returns once it is recorded, the observers are
+        // notified in the background (see
+        // server::supervision_manager::publish_event_in_background()). A
+        // local publication is recorded in the calling thread, the future
+        // returned is ready then.
+        hpx::future<publish_result> publish_event_in_background_helper(
+            hpx::id_type const& locality, hpx::id_type const& target,
+            hpx::supervision::event const ev, std::uint64_t epoch)
+        {
+            using action_type =
+                server::supervision_manager::publish_event_in_background_action;
+            return supervision_dispatch<publish_result, action_type>(
+                locality,
+                [&]() {
+                    return hpx::make_ready_future<publish_result>(
+                        get_supervision_manager()
+                            .publish_event_tracked(target, ev, epoch)
+                            .result);
                 },
                 target, ev, epoch);
         }
@@ -173,7 +201,7 @@ namespace hpx::supervision {
                 "a valid target");
         }
 
-        return publish_event_helper(locality, target, ev, epoch);
+        return publish_event_in_background_helper(locality, target, ev, epoch);
     }
 
     publish_result publish_event(hpx::launch::sync_policy,

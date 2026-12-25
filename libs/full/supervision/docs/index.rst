@@ -66,6 +66,14 @@ Publishing events
     publication for that target is a no-op that returns
     ``publish_result::already_terminal``.
 
+    The future returned by the asynchronous overload becomes ready once the
+    event is recorded by the supervision manager on ``locality`` (before the
+    call returns if that is the calling locality); the observers are notified
+    in the background then, in the order the events were recorded, the
+    observers on each locality after the events published before in the
+    background or as heartbeats. A failed delivery is logged. The synchronous
+    overloads return only once all observers were notified.
+
 .. _supervision_query_state:
 
 Querying lifecycle state
@@ -114,7 +122,8 @@ Registering observers
     for itself (see ``hpx::supervision::init``) aren't delivered to a locality
     that hasn't replied to all earlier events yet, so its observers may see a
     gap in the sequence numbers. A callback that handles a heartbeat must not
-    call ``publish_event`` for the same target and wait for it: that event is
+    call ``publish_event`` for the same target and wait for it (the
+    synchronous overloads do): that event is
     delivered to the observers on the callback's locality only after the
     callback has returned. The same holds for a callback that handles the
     state the target had when the observer was registered. If the observers
@@ -124,10 +133,12 @@ Registering observers
     on the target's locality only.
 
     The supervision dispatcher passes the changes of the state it mirrors for
-    a peer it supervises on to the observers registered for that state, and
-    a locality that leaves (``hpx::supervision::finalize``) waits for its
-    observers to get ``event::completed`` at most one heartbeat interval, the
-    delivery goes on in the background. The dispatcher also publishes
+    a peer it supervises on to the observers registered for that state, with
+    the asynchronous ``publish_event``, so it doesn't wait for them. A
+    locality that leaves (``hpx::supervision::finalize``) records
+    ``event::completed`` before it goes on, and waits for its observers to get
+    it at most one heartbeat interval, the delivery goes on in the
+    background. The dispatcher also publishes
     ``event::losing_locality`` into the mirrored state of a peer that has
     missed two heartbeat intervals, as a suspicion before it fences the peer;
     the peer's next heartbeat clears it (``event::running``), and a suspected

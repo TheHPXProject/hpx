@@ -31,6 +31,7 @@ if(HPX_WITH_NETWORKING)
     discovery_policy
     failure_detection_hidden_heartbeat
     failure_detection_suspicion
+    finalize_mirror_stuck_observer
     finalize_notifies_observers
     migrate_component_fenced_rejoin
     register_fenced_action
@@ -223,6 +224,13 @@ set(finalize_notifies_observers_PARAMETERS
 set(failure_detection_suspicion_PARAMETERS
     LOCALITIES 2 THREADS_PER_LOCALITY 4
     --hpx:ini=hpx.supervision.failure_detection_timeout=4000
+)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long finalize() waits for the observers of the leaving locality
+set(finalize_mirror_stuck_observer_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
 )
 
 # see failure_detection_hidden_heartbeat.cpp for the times this timeout gives
