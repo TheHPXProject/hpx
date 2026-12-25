@@ -97,18 +97,43 @@ std::size_t send_lookups(
 
 // Launches one connecting locality while lookups are sent to all localities,
 // then lets it disconnect again. Returns false if it didn't come up.
+//
+// The lookups are sent by several threads at the same time: the parcelhandler
+// then uses more than one connection to the connecting locality (up to
+// hpx.parcel.max_connections_per_locality), whose messages are received by
+// different threads of its parcelport, also while it handles the
+// notification that completes its registration (notify_worker) and assigns
+// the ids of its actions. A single sender mostly uses a single connection,
+// whose messages are received one after the other. Each of them pauses
+// 'senders' times as long between two rounds as a single one would: they send
+// as many lookups as a single sender together, more would only make the
+// connecting locality fall behind (which this test is not about).
 bool launch_one(std::string const& exe, std::string const& threads,
-    std::size_t const i, std::chrono::microseconds const interval)
+    std::size_t const i, std::chrono::microseconds const interval,
+    std::size_t const senders)
 {
     std::atomic<bool> stop(false);
-    hpx::future<std::size_t> lookups = hpx::async(
-        [&stop, interval]() { return send_lookups(stop, interval); });
+    std::chrono::microseconds const sender_interval =
+        interval * static_cast<std::chrono::microseconds::rep>(senders);
+    std::vector<hpx::future<std::size_t>> lookups;
+    lookups.reserve(senders);
+    for (std::size_t s = 0; s != senders; ++s)
+    {
+        lookups.push_back(hpx::async([&stop, sender_interval]() {
+            return send_lookups(stop, sender_interval);
+        }));
+    }
 
-    // (the flag publishes nothing, getting the future orders the end of the
+    // (the flag publishes nothing, getting the futures orders the end of the
     // lookups with what follows)
     auto const stop_lookups = [&]() {
         stop.store(true, std::memory_order_relaxed);
-        return lookups.get();
+        std::size_t sent = 0;
+        for (hpx::future<std::size_t>& f : lookups)
+        {
+            sent += f.get();
+        }
+        return sent;
     };
 
     // The lookups refer to 'stop' on this stack: if the launch throws before
@@ -116,10 +141,13 @@ bool launch_one(std::string const& exe, std::string const& threads,
     // (not get()) leaves an exception of the lookups to the exception that
     // is already propagating.
     auto const stop_on_exit = hpx::experimental::scope_exit([&]() {
-        if (lookups.valid())
+        stop.store(true, std::memory_order_relaxed);
+        for (hpx::future<std::size_t> const& f : lookups)
         {
-            stop.store(true, std::memory_order_relaxed);
-            lookups.wait();
+            if (f.valid())
+            {
+                f.wait();
+            }
         }
     });
 
@@ -194,10 +222,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::string const threads =
         "--hpx:threads=" + std::to_string(vm["worker-threads"].as<int>());
     std::chrono::microseconds const interval(vm["interval"].as<int>());
+    std::size_t const senders = vm.count("senders") != 0 ?
+        vm["senders"].as<std::size_t>() :
+        static_cast<std::size_t>(hpx::get_os_thread_count());
 
     for (std::size_t i = 0; i != num_workers; ++i)
     {
-        if (!launch_one(exe, threads, i, interval))
+        if (!launch_one(exe, threads, i, interval, senders))
         {
             // the application can't shut down anymore
             HPX_TEST(false);
@@ -226,7 +257,11 @@ int main(int argc, char* argv[])
         ("worker-threads", value<int>()->default_value(4),
         "number of worker threads of each connecting locality")
         ("interval", value<int>()->default_value(100),
-        "pause between two rounds of lookups sent to all localities (in us)")
+        "pause between two rounds of lookups sent to all localities (in us), "
+        "of all senders together")
+        ("senders", value<std::size_t>(),
+        "number of threads that send lookups at the same time (default: the "
+        "number of worker threads of this locality)")
     ;
     // clang-format on
 
