@@ -382,13 +382,17 @@ namespace hpx::threads::coroutines {
             // a debugger this thread waits too. A Ctrl-C ends the process
             // within the watchdog's time also if the reporting thread waits
             // for a debugger (if it reports already, its watchdog is
-            // restarted).
+            // restarted). Only the first Ctrl-C starts it: alarm() replaces
+            // the alarm that is running, so every further one would postpone
+            // the end.
             if (signum == SIGINT)
             {
                 // relaxed: see wait_for_debugger()
-                interrupted_while_reporting.store(
-                    true, std::memory_order_relaxed);
-                start_signal_handler_watchdog();
+                if (!interrupted_while_reporting.exchange(
+                        true, std::memory_order_relaxed))
+                {
+                    start_signal_handler_watchdog();
+                }
             }
             else
             {
