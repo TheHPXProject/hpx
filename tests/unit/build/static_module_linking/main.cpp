@@ -10,7 +10,9 @@
 
 int main()
 {
-    int const count = call();
-    std::printf("registration_count = %d\n", count);
-    return count == 1 ? 0 : 1;
+    int const core = call();
+    int const full = full_count();
+    std::printf("core registration_count = %d, full registration_count = %d\n",
+        core, full);
+    return core == 1 && full == 1 ? 0 : 1;
 }

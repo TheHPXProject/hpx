@@ -7,7 +7,14 @@
 #include <hpx/first/anchor.hpp>
 #include <hpx/second/call.hpp>
 
+int full_registration_count = 0;
+
 int call()
 {
     return anchor();
+}
+
+int full_count()
+{
+    return full_registration_count;
 }
