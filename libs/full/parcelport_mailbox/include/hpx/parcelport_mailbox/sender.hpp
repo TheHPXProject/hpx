@@ -112,6 +112,25 @@ namespace hpx::parcelset::policies::mailbox {
             connections_.push_back(ptr);
         }
 
+        // Reserve a destination without sending anything to it, as a
+        // connection does for its transfer: nothing else is sent to it until
+        // release(). Returns false if it is reserved already. Used to reset
+        // the counters of a peer that is gone (reset_gone_peers() in
+        // peer_reset.hpp).
+        bool try_reserve(int const dst)
+        {
+            std::unique_lock l(connections_mtx_);
+            return busy_dsts_.insert(dst).second;
+        }
+
+        // Give back what try_reserve() took: to the next connection that
+        // waits for the destination, if one has come meanwhile.
+        void release(int const dst)
+        {
+            std::unique_lock l(connections_mtx_);
+            hand_over(dst);
+        }
+
         // True while a transfer to the destination is in flight or waiting.
         bool busy(int dst)
         {
@@ -160,22 +179,8 @@ namespace hpx::parcelset::policies::mailbox {
             std::unique_lock l(connections_mtx_);
             if (finished)
             {
-                int const dst = connection->dst();
                 connection->reserved_dst_ = false;
-                auto it = waiting_.find(dst);
-                if (it != waiting_.end())
-                {
-                    connection_ptr next = HPX_MOVE(it->second.front());
-                    it->second.pop_front();
-                    if (it->second.empty())
-                        waiting_.erase(it);
-                    next->reserved_dst_ = true;
-                    connections_.push_back(HPX_MOVE(next));
-                }
-                else
-                {
-                    busy_dsts_.erase(dst);
-                }
+                hand_over(connection->dst());
                 pending_.fetch_sub(1, std::memory_order_acq_rel);
                 return true;
             }
@@ -184,6 +189,28 @@ namespace hpx::parcelset::policies::mailbox {
             return true;
         }
 
+    private:
+        // The reservation of dst goes to the next connection that waits for
+        // it, or is given up. With connections_mtx_ held.
+        void hand_over(int const dst)
+        {
+            auto it = waiting_.find(dst);
+            if (it != waiting_.end())
+            {
+                connection_ptr next = HPX_MOVE(it->second.front());
+                it->second.pop_front();
+                if (it->second.empty())
+                    waiting_.erase(it);
+                next->reserved_dst_ = true;
+                connections_.push_back(HPX_MOVE(next));
+            }
+            else
+            {
+                busy_dsts_.erase(dst);
+            }
+        }
+
+    public:
         // Diagnostic: print the state of the queues.
         void dump_state(std::size_t my_pe) noexcept
         {

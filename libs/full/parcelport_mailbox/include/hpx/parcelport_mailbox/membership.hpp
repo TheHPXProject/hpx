@@ -105,6 +105,11 @@ namespace hpx::parcelset::policies::mailbox {
         {
             return true;
         }
+
+        static constexpr bool reachable(std::size_t) noexcept
+        {
+            return true;
+        }
     };
 
     template <>
@@ -148,6 +153,23 @@ namespace hpx::parcelset::policies::mailbox {
             return pe < num_pes_ && state(pe) == member_state::member;
         }
 
+        // Whether pages and credits are still exchanged with a peer: with a
+        // member, and with one that leaves until it is gone. Messages to and
+        // from any other peer stop where they are.
+        bool reachable(std::size_t const pe) const noexcept
+        {
+            member_state const s = state(pe);
+            return s == member_state::member || s == member_state::leaving;
+        }
+
+        // Counts the changes of any state: whoever acts on the states (see
+        // peer_reset in peer_reset.hpp) looks at them again only when this
+        // has changed.
+        std::uint64_t version() const noexcept
+        {
+            return version_.load(std::memory_order_acquire);
+        }
+
         // Moves a peer from one state to the next. Returns false if it isn't
         // in state 'from' (anymore): several sources may tell the same news
         // (e.g. that a peer died), and the first one wins. Release: whoever
@@ -157,8 +179,13 @@ namespace hpx::parcelset::policies::mailbox {
         {
             HPX_ASSERT(pe < num_pes_);
             HPX_ASSERT(allowed_change(from, to));
-            return states_[pe].compare_exchange_strong(
-                from, to, std::memory_order_acq_rel, std::memory_order_acquire);
+            if (!states_[pe].compare_exchange_strong(from, to,
+                    std::memory_order_acq_rel, std::memory_order_acquire))
+            {
+                return false;
+            }
+            version_.fetch_add(1, std::memory_order_release);
+            return true;
         }
 
     private:
@@ -167,6 +194,8 @@ namespace hpx::parcelset::policies::mailbox {
         // std::atomic can't be moved, so not a std::vector; written by
         // whoever learns about a peer, read by every thread that sends
         std::unique_ptr<std::atomic<member_state>[]> states_;
+
+        std::atomic<std::uint64_t> version_{0};
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

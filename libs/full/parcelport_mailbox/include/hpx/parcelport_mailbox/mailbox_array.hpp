@@ -411,7 +411,11 @@ namespace hpx::parcelset::policies::mailbox {
                 // goes through its own rx ring like any other.
                 std::size_t const src = lo + (start + k) % width;
                 transport_.progress_probe(src);
-                if (page_published(src))
+
+                // The counters of a peer that is gone may still say that
+                // pages are waiting: nothing is received from it anymore
+                // (always reachable without dynamic membership).
+                if (membership_.reachable(src) && page_published(src))
                 {
                     return static_cast<int>(src);
                 }
@@ -595,12 +599,15 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
-        // Tell src about all pages released so far (no-op if it knows already).
+        // Tell src about all pages released so far (no-op if it knows already,
+        // or if it is gone: its memory may not be there anymore, see
+        // membership::reachable).
         void flush_credits(std::size_t const src) noexcept
         {
             std::uint32_t const consumed =
                 consumed_locals_[src].load(std::memory_order_relaxed);
-            if (consumed != published_locals_[src])
+            if (consumed != published_locals_[src] &&
+                membership_.reachable(src))
             {
                 published_locals_[src] = consumed;
                 transport_.put_credit(
@@ -639,6 +646,40 @@ namespace hpx::parcelset::policies::mailbox {
         membership_type const& get_membership() const noexcept
         {
             return membership_;
+        }
+
+        // A new run of a peer starts with nothing produced or consumed, as
+        // this one did: forget what was exchanged with the earlier run. The
+        // local mirrors, and the two counters the earlier run wrote into
+        // this memory (what it produced here, and what it consumed of what
+        // was sent to it). The pages it left in the ring are found by their
+        // counters only, so they are never read again. Only for a peer that
+        // isn't reachable, and for a caller that holds both the send and the
+        // receive reservation of it (see reset_gone_peers() in
+        // peer_reset.hpp): nobody else uses these counters then. Its new
+        // run hasn't been answered yet, so it hasn't written anything here.
+        void reset_pair(std::size_t const pe) noexcept
+        {
+            HPX_ASSERT(pe != my_pe() && !membership_.reachable(pe));
+
+            produced_locals_[pe].store(0, std::memory_order_relaxed);
+            consumed_locals_[pe].store(0, std::memory_order_relaxed);
+            published_locals_[pe] = 0;
+            if constexpr (Transport::report_stalls)
+            {
+                send_stall_[pe] = 0;
+                recv_stall_[pe] = 0;
+            }
+            std::atomic_ref<std::uint32_t>(produced_beg_[pe * num_pes() +
+                                               my_pe()])
+                .store(0, std::memory_order_relaxed);
+            std::atomic_ref<std::uint32_t>(consumed_beg_[my_pe() * num_pes() +
+                                               pe])
+                .store(0, std::memory_order_relaxed);
+
+            // before the peer is told that it may start (the change of its
+            // state that follows is a release as well)
+            std::atomic_thread_fence(std::memory_order_release);
         }
 
         // Every message gets a fresh id, which the receiver uses to check that

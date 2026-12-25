@@ -22,6 +22,7 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/util.hpp>
 #include <hpx/parcelport_mailbox/mailbox_array.hpp>
+#include <hpx/parcelport_mailbox/peer_reset.hpp>
 #include <hpx/parcelport_mailbox/receiver.hpp>
 #include <hpx/parcelport_mailbox/sender.hpp>
 
@@ -468,6 +469,11 @@ namespace hpx::parcelset::policies::mailbox {
         bool progress_gated(
             std::size_t arena_idx, parcelport_background_mode mode)
         {
+            // By whoever progresses the transport: the worker threads or the
+            // io drivers (worker_progress = 0). Nothing for a transport whose
+            // peers are all there from start to end.
+            peer_reset_.run(mailboxes_, sender_, receiver_);
+
             bool has_work = false;
             if (Policy::thread_multiple())
             {
@@ -542,6 +548,11 @@ namespace hpx::parcelset::policies::mailbox {
         std::mutex serialized_mtx_;
         // the worker threads and io drivers that are inside the transport
         std::atomic<std::size_t> threads_in_progress_{0};
+
+        // starts peers over that are gone, for a transport whose peers come
+        // and go (see peer_reset.hpp), takes no space otherwise
+        HPX_NO_UNIQUE_ADDRESS peer_reset<mailbox_type::dynamic_membership>
+            peer_reset_;
 
     protected:
         std::size_t num_pes_;

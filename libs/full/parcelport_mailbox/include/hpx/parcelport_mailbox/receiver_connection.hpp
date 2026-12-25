@@ -115,6 +115,24 @@ namespace hpx::parcelset::policies::mailbox {
                 }
             } flush{mailboxes_, static_cast<std::size_t>(src_)};
 
+            // A source that is gone sends no more pages: the message it was
+            // sending is lost (always reachable without dynamic membership).
+            // A message that is complete and only waits for its credit to be
+            // returned is kept: no credit is returned to a source that is
+            // gone (flush_credits), so it finishes right away.
+            if ((state_ == connection_state::initialized ||
+                    state_ == connection_state::collecting ||
+                    state_ == connection_state::draining_malformed) &&
+                !mailboxes_.get_membership().reachable(
+                    static_cast<std::size_t>(src_)))
+            {
+                parcels_.clear();
+                buffer_ = buffer_type{};
+                chunk_buffers_.clear();
+                state_ = connection_state::failed;
+                return true;
+            }
+
             switch (state_)
             {
             case connection_state::initialized:

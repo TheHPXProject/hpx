@@ -15,6 +15,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <type_traits>
 
@@ -44,6 +45,7 @@ static_assert(
 static_assert(std::is_empty_v<mailbox::membership<false>>);
 static_assert(mailbox::membership<false>::is_member(7));
 static_assert(mailbox::membership<false>::state(3) == member_state::member);
+static_assert(mailbox::membership<false>::reachable(5));
 
 // the way through the states, and the shortcuts for a peer that dies
 static_assert(
@@ -137,6 +139,30 @@ void test_first_news_wins()
     HPX_TEST(m.state(1) == member_state::gone);
 }
 
+void test_reachable_and_version()
+{
+    mailbox::membership<true> m(2, 0);
+    std::uint64_t version = m.version();
+
+    // pages and credits are exchanged with members and with peers that
+    // leave, until they are gone
+    HPX_TEST(!m.reachable(1));
+    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
+    HPX_TEST(!m.reachable(1));
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    HPX_TEST(m.reachable(1));
+    HPX_TEST(m.change(1, member_state::member, member_state::leaving));
+    HPX_TEST(m.reachable(1));
+    HPX_TEST(m.change(1, member_state::leaving, member_state::gone));
+    HPX_TEST(!m.reachable(1));
+
+    // every change counts, a change that doesn't happen doesn't
+    HPX_TEST_EQ(m.version(), version + 4);
+    version = m.version();
+    HPX_TEST(!m.change(1, member_state::member, member_state::gone));
+    HPX_TEST_EQ(m.version(), version);
+}
+
 void test_names()
 {
     HPX_TEST_EQ(std::string(mailbox::name(member_state::absent)), "absent");
@@ -152,6 +178,7 @@ int main()
     test_not_enabled();
     test_join_and_leave();
     test_first_news_wins();
+    test_reachable_and_version();
     test_names();
     return hpx::util::report_errors();
 }
