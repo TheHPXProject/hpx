@@ -16,7 +16,9 @@
 #include <iterator>
 #include <type_traits>
 
-using namespace hpx::datapar::experimental;
+// the pack the datapar loops use for std::size_t (the backend's native_simd
+// can be narrower: EVE's is 16 bytes for integers on AVX without AVX2)
+using pack_type = hpx::parallel::traits::vector_pack_type_t<std::size_t>;
 
 std::atomic<std::size_t> count_single(0);
 std::atomic<std::size_t> count_simd(0);
@@ -26,7 +28,7 @@ void test_indices(std::size_t)
     ++count_single;
 }
 
-void test_indices(native_simd<std::size_t> const&)
+void test_indices(pack_type const&)
 {
     ++count_simd;
 }
@@ -36,7 +38,8 @@ int hpx_main()
     static_assert(
         std::random_access_iterator<hpx::util::counting_iterator<std::size_t>>);
 
-    constexpr std::size_t size = native_simd<std::size_t>::size();
+    constexpr std::size_t size =
+        hpx::parallel::traits::vector_pack_size_v<pack_type>;
     constexpr std::size_t N = 133 * size + size - 1;
 
     hpx::execution::experimental::chunking_parameters param{};

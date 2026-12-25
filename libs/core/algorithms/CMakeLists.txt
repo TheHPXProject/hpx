@@ -59,6 +59,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
+    hpx/parallel/algorithms/detail/swap_ranges.hpp
     hpx/parallel/algorithms/detail/tag_dispatch.hpp
     hpx/parallel/algorithms/detail/task_size_argument.hpp
     hpx/parallel/algorithms/detail/transfer.hpp
@@ -288,6 +289,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
+      hpx/parallel/datapar/swap_ranges.hpp
       hpx/parallel/datapar/transfer.hpp
       hpx/parallel/datapar/transform.hpp
       hpx/parallel/datapar/transform_loop.hpp
