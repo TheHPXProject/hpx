@@ -190,7 +190,6 @@ namespace hpx::actions {
         supervision_manager_register_activity_observer_action_id,
         supervision_manager_unregister_activity_observer_action_id,
         supervision_manager_remove_target_action_id,
-        supervision_manager_publish_event_in_background_action_id,
 
         // supervision agent
         supervision_invoke_if_active_action_id,
@@ -207,6 +206,12 @@ namespace hpx::actions {
         process_unread_std_input_action_id,
 
         symbol_namespace_unbind_if_equals_action_id,
+
+        // New ids go here, at the end (before last_action_id): inserting one
+        // further up would renumber the ids after it.
+
+        // supervision_manager
+        supervision_manager_publish_event_in_background_action_id,
 
         last_action_id
     };
