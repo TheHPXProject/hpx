@@ -29,8 +29,10 @@
 
 #include <hpx/supervision_dispatch.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -83,13 +85,21 @@ void test_fan_out_join_bidirectional()
     HPX_TEST_EQ(peers.size(), remote_localities.size());
 
     // Bounded, so that a notification a join waits for cannot hold the test
-    // forever.
+    // forever. A hold that ends before the release lets the mirroring supply
+    // the state the checks look at, so it fails the test. The hook runs on
+    // other threads, possibly after this function returned: the flag is
+    // shared with it.
     hpx::promise<void> release_mirroring;
     hpx::shared_future<void> mirroring_released =
         release_mirroring.get_future().share();
+    auto const hold_timed_out = std::make_shared<std::atomic<bool>>(false);
     hpx::supervision::testing::set_lifecycle_observer_hook_for_testing(
-        [mirroring_released] {
-            mirroring_released.wait_for(std::chrono::seconds(5));
+        [mirroring_released, hold_timed_out] {
+            if (mirroring_released.wait_for(std::chrono::seconds(5)) !=
+                hpx::future_status::ready)
+            {
+                hold_timed_out->store(true);
+            }
         });
 
     std::vector<hpx::supervision::discovered_peer> joined;
@@ -111,6 +121,10 @@ void test_fan_out_join_bidirectional()
             HPX_TEST(state.last_event == hpx::supervision::event::started);
         }
     }
+
+    // A hold can only time out before the release above, so the flag is final
+    // here.
+    HPX_TEST(!hold_timed_out->load());
 
     hpx::distributed::barrier::synchronize();
 
