@@ -215,8 +215,12 @@ namespace hpx::iostreams {
             // destination.
             if (!this->detail::data_buffer::empty_locked())
             {
-                // Create the next buffer, returns the previous buffer
+                // Create the next buffer, returns the previous buffer. Count
+                // it while the lock is held: uninitialize relies on a count
+                // of zero meaning that nothing was sent.
                 data_buffer next = this->detail::data_buffer::init_locked();
+                std::uint64_t const generation =
+                    generational_count_.fetch_add(1, std::memory_order_relaxed);
 
                 // Unlock the mutex before we cleanup.
                 l.unlock();
@@ -224,8 +228,8 @@ namespace hpx::iostreams {
                 // Perform the write operation, then destroy the old buffer and
                 // stream.
                 typedef server::output_stream::write_async_action action_type;
-                hpx::post<action_type>(this->get_id(), hpx::get_locality_id(),
-                    generational_count_++, next);
+                hpx::post<action_type>(
+                    this->get_id(), hpx::get_locality_id(), generation, next);
             }
 #else
             HPX_ASSERT(false);
@@ -256,8 +260,11 @@ namespace hpx::iostreams {
 
             // Send even empty buffer to flush the data buffered server-side.
 
-            // Create the next buffer, returns the previous buffer
+            // Create the next buffer, returns the previous buffer, and count
+            // it while the lock is held (see uninitialize)
             data_buffer next = this->detail::data_buffer::init_locked();
+            std::uint64_t const generation =
+                generational_count_.fetch_add(1, std::memory_order_relaxed);
 
             // 26110: Caller failing to hold lock 'l'
 #if defined(HPX_MSVC)
@@ -273,8 +280,8 @@ namespace hpx::iostreams {
             // Perform the write operation, then destroy the old buffer and
             // stream.
             typedef server::output_stream::write_sync_action action_type;
-            hpx::async<action_type>(this->get_id(), hpx::get_locality_id(),
-                generational_count_++, next)
+            hpx::async<action_type>(
+                this->get_id(), hpx::get_locality_id(), generation, next)
                 .get();
 #else
             HPX_ASSERT(false);
@@ -305,8 +312,11 @@ namespace hpx::iostreams {
                     return true;
                 }
 
-                // Create the next buffer, returns the previous buffer
+                // Create the next buffer, returns the previous buffer, and
+                // count it while the lock is held (see uninitialize)
                 data_buffer next = this->detail::data_buffer::init_locked();
+                std::uint64_t const generation =
+                    generational_count_.fetch_add(1, std::memory_order_relaxed);
 
                 // Unlock the mutex before we clean up.
                 l.unlock();
@@ -319,8 +329,8 @@ namespace hpx::iostreams {
                 // Perform the write operation, then destroy the old buffer and
                 // stream.
                 typedef server::output_stream::write_async_action action_type;
-                hpx::post<action_type>(this->get_id(), hpx::get_locality_id(),
-                    generational_count_++, next);
+                hpx::post<action_type>(
+                    this->get_id(), hpx::get_locality_id(), generation, next);
             }
             return true;
 #else
@@ -353,6 +363,24 @@ namespace hpx::iostreams {
 
                 // what is written from now on goes to the local stream
                 local_stream_ = &detail::get_outstream(tag);
+
+                // A locality other than the console gets the id of the
+                // console's stream object only once the console has created
+                // it and registered its name (see create_ostream). If nothing
+                // was ever written to this stream, there is nothing to flush,
+                // and waiting for the id may never end: a console that
+                // doesn't load the iostreams component never creates the
+                // object. Release the stream without waiting then;
+                // release_ostream doesn't use the id.
+                if (!this->base_type::is_ready() &&
+                    generational_count_.load(std::memory_order_relaxed) == 0 &&
+                    this->detail::data_buffer::empty_locked())
+                {
+                    l.unlock();
+                    detail::release_ostream(tag, hpx::invalid_id);
+                    this->base_type::free();
+                    return;
+                }
 
                 streaming_operator_sync(
                     hpx::iostreams::flush_type(), l);    // unlocks
