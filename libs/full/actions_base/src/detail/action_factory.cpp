@@ -53,11 +53,30 @@ namespace hpx::actions::detail {
     void action_registry::register_typename(
         std::string const& type_name, std::uint32_t id)
     {
-        std::lock_guard<hpx::util::spinlock> l(mtx_);
-        register_typename_locked(type_name, id);
+        bool inserted = false;
+        {
+            std::lock_guard<hpx::util::spinlock> l(mtx_);
+            inserted = register_typename_locked(type_name, id);
+        }
+
+        // thrown without the lock: creating the exception may suspend the
+        // thread (stack traces), which a build verifying locks doesn't allow
+        // while the spinlock is held, and an exception handler may look up
+        // the registry
+        if (!inserted)
+        {
+            throw_duplicate_typename(type_name);
+        }
     }
 
-    void action_registry::register_typename_locked(
+    void action_registry::throw_duplicate_typename(std::string const& type_name)
+    {
+        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+            "action_registry::register_typename",
+            "failed to insert {} into typename to id registry.", type_name);
+    }
+
+    bool action_registry::register_typename_locked(
         std::string const& type_name, std::uint32_t id)
     {
         HPX_ASSERT(id != invalid_id);
@@ -65,9 +84,7 @@ namespace hpx::actions::detail {
         if (auto const [it, inserted] = typename_to_id_.emplace(type_name, id);
             !inserted && it->second != 0)
         {
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "action_registry::register_typename",
-                "failed to insert {} into typename to id registry.", type_name);
+            return false;    // the caller throws, after releasing the lock
         }
 
         // populate cache
@@ -81,20 +98,32 @@ namespace hpx::actions::detail {
         {
             max_id_ = id;
         }
+        return true;
     }
 
     void action_registry::assign_id(
         std::string const& type_name, std::uint32_t id)
     {
-        std::lock_guard<hpx::util::spinlock> l(mtx_);
-        assign_id_locked(type_name, id);
+        bool inserted = false;
+        {
+            std::lock_guard<hpx::util::spinlock> l(mtx_);
+            inserted = assign_id_locked(type_name, id);
+        }
+        if (!inserted)
+        {
+            throw_duplicate_typename(type_name);
+        }
     }
 
-    void action_registry::assign_id_locked(
+    bool action_registry::assign_id_locked(
         std::string const& type_name, std::uint32_t id)
     {
-        register_typename_locked(type_name, id);
+        if (!register_typename_locked(type_name, id))
+        {
+            return false;
+        }
         assigned_.push_back(type_name);
+        return true;
     }
 
     void action_registry::reset_assigned_ids()
@@ -129,12 +158,28 @@ namespace hpx::actions::detail {
     // This makes sure that the registries are consistent.
     void action_registry::fill_missing_typenames()
     {
-        std::lock_guard<hpx::util::spinlock> l(mtx_);
+        // the name that couldn't be inserted, if any: thrown after the lock
+        // is released (see register_typename)
+        std::string failed;
+        {
+            std::lock_guard<hpx::util::spinlock> l(mtx_);
+            failed = fill_missing_typenames_locked();
+        }
+        if (!failed.empty())
+        {
+            throw_duplicate_typename(failed);
+        }
+    }
 
+    std::string action_registry::fill_missing_typenames_locked()
+    {
         // Register all type-names and assign missing ids
         for (std::string const& str : get_unassigned_typenames_locked())
         {
-            assign_id_locked(str, max_id_ + 1);
+            if (!assign_id_locked(str, max_id_ + 1))
+            {
+                return str;
+            }
         }
 
         // Go over all registered mappings from type-names to ids and
@@ -156,6 +201,7 @@ namespace hpx::actions::detail {
             HPX_ASSERT(it != typename_to_id_.end());
             cache_id(it->second, d.second.first, d.second.second);
         }
+        return {};
     }
 
     std::uint32_t action_registry::try_get_id(
@@ -207,16 +253,26 @@ namespace hpx::actions::detail {
     std::uint32_t action_registry::get_id(std::string const& type_name)
     {
         action_registry const& this_ = instance();
-        std::lock_guard<hpx::util::spinlock> l(this_.mtx_);
 
-        std::uint32_t const id = this_.try_get_id_locked(type_name);
+        // the message is put together under the lock, the exception is
+        // thrown after it is released (see register_typename)
+        std::uint32_t id = invalid_id;
+        std::string known;
+        {
+            std::lock_guard<hpx::util::spinlock> l(this_.mtx_);
+            id = this_.try_get_id_locked(type_name);
+            if (id == invalid_id)
+            {
+                known = this_.collect_registered_typenames();
+            }
+        }
+
         if (id == invalid_id)
         {
             HPX_THROW_EXCEPTION(hpx::error::serialization_error,
                 "action_registry::get_id", "Unknown typename: {}\n{}",
-                type_name, this_.collect_registered_typenames());
+                type_name, known);
         }
-
         return id;
     }
 
@@ -228,8 +284,11 @@ namespace hpx::actions::detail {
         // The constructors are copied while the lock is held: the cache may
         // be reallocated by a concurrent change of the registry (see the
         // comment of the class) as soon as it is released. They are called
-        // without the lock, they don't need it.
+        // without the lock, they don't need it. An error is put together
+        // under the lock and thrown after it is released (see
+        // register_typename).
         std::pair<ctor_t, ctor_t> ctors(nullptr, nullptr);
+        std::string error;
         {
             std::lock_guard<hpx::util::spinlock> l(this_.mtx_);
 
@@ -244,12 +303,10 @@ namespace hpx::actions::detail {
                 }
                 msg += this_.collect_registered_typenames();
 #endif
-                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
-                    "action_registry::create", msg);
+                error = HPX_MOVE(msg);
             }
-
-            ctors = this_.cache_[static_cast<std::size_t>(id)];
-            if (ctors.first == nullptr || ctors.second == nullptr)    // -V108
+            else if (ctors = this_.cache_[static_cast<std::size_t>(id)];
+                ctors.first == nullptr || ctors.second == nullptr)    // -V108
             {
                 std::string msg(
                     "Unknown type descriptor (undefined constructors)" +
@@ -261,11 +318,15 @@ namespace hpx::actions::detail {
                 }
                 msg += this_.collect_registered_typenames();
 #endif
-                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
-                    "action_registry::create", msg);
+                error = HPX_MOVE(msg);
             }
         }
 
+        if (!error.empty())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                "action_registry::create", error);
+        }
         return !with_continuation ? ctors.first() : ctors.second();
     }
 

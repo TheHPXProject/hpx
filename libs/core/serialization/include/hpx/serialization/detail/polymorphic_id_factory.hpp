@@ -103,10 +103,17 @@ namespace hpx::serialization::detail {
         friend struct ::hpx::util::static_<id_registry>;
         friend class polymorphic_id_factory;
 
-        // These expect the caller to hold the lock.
-        void register_typename_locked(
+        // These expect the caller to hold the lock. They don't throw: the
+        // ones that can fail return false (a name already registered) or the
+        // name that failed, and the caller throws after releasing the lock
+        // (see throw_duplicate_typename).
+        [[nodiscard]] bool register_typename_locked(
             std::string const& type_name, std::uint32_t id);
-        void assign_id_locked(std::string const& type_name, std::uint32_t id);
+        [[nodiscard]] bool assign_id_locked(
+            std::string const& type_name, std::uint32_t id);
+        [[nodiscard]] std::string fill_missing_typenames_locked();
+        [[noreturn]] static void throw_duplicate_typename(
+            std::string const& type_name);
         [[nodiscard]] std::vector<std::string> get_unassigned_typenames_locked()
             const;
         HPX_CORE_EXPORT void cache_id(std::uint32_t id, ctor_t ctor);

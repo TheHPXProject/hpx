@@ -36,25 +36,40 @@ namespace hpx::serialization::detail {
 
         // The constructor is copied while the lock is held: the cache may be
         // reallocated by a concurrent change of the registry (see the comment
-        // of id_registry) as soon as it is released.
-        std::lock_guard<id_registry::registry_mutex_type> l(registry.mtx);
-
-        cache_t const& vec = registry.cache;
-        if (id >= vec.size())    //-V104
+        // of id_registry) as soon as it is released. An error is put together
+        // under the lock and thrown after it is released: creating the
+        // exception may suspend the thread (stack traces), which a build
+        // verifying locks doesn't allow while the spinlock is held, and an
+        // exception handler may look up the registry.
+        ctor_t ctor = nullptr;
+        std::string error;
         {
-            std::string msg("Unknown type descriptor " + std::to_string(id));
-#if defined(HPX_DEBUG)
-            if (name != nullptr)
+            std::lock_guard<id_registry::registry_mutex_type> l(registry.mtx);
+
+            cache_t const& vec = registry.cache;
+            if (id >= vec.size())    //-V104
             {
-                msg += ", for typename " + *name + "\n";
-                msg += collect_registered_typenames();
-            }
+                error = "Unknown type descriptor " + std::to_string(id);
+#if defined(HPX_DEBUG)
+                if (name != nullptr)
+                {
+                    error += ", for typename " + *name + "\n";
+                    error += collect_registered_typenames();
+                }
 #endif
-            HPX_THROW_EXCEPTION(hpx::error::serialization_error,
-                "polymorphic_id_factory::create", msg);
+            }
+            else
+            {
+                ctor = vec[static_cast<std::size_t>(id)];
+            }
         }
 
-        ctor_t const ctor = vec[static_cast<std::size_t>(id)];
+        if (!error.empty())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                "polymorphic_id_factory::create", error);
+        }
+
         HPX_ASSERT(ctor != nullptr);    //-V108
         return ctor;
     }
@@ -91,11 +106,27 @@ namespace hpx::serialization::detail {
     void id_registry::register_typename(
         std::string const& type_name, std::uint32_t id)
     {
-        std::lock_guard<registry_mutex_type> l(mtx);
-        register_typename_locked(type_name, id);
+        bool inserted = false;
+        {
+            std::lock_guard<registry_mutex_type> l(mtx);
+            inserted = register_typename_locked(type_name, id);
+        }
+
+        // thrown without the lock (see get_ctor_function)
+        if (!inserted)
+        {
+            throw_duplicate_typename(type_name);
+        }
     }
 
-    void id_registry::register_typename_locked(
+    void id_registry::throw_duplicate_typename(std::string const& type_name)
+    {
+        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+            "polymorphic_id_factory::register_typename",
+            "failed to insert {} into typename_to_id_t registry", type_name);
+    }
+
+    bool id_registry::register_typename_locked(
         std::string const& type_name, std::uint32_t id)
     {
         HPX_ASSERT(id != invalid_id);
@@ -105,11 +136,7 @@ namespace hpx::serialization::detail {
 
         if (!p.second)
         {
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "polymorphic_id_factory::register_typename",
-                "failed to insert {} into typename_to_id_t registry",
-                type_name);
-            return;
+            return false;    // the caller throws, after releasing the lock
         }
 
         // populate cache
@@ -118,19 +145,31 @@ namespace hpx::serialization::detail {
             cache_id(id, it->second);
 
         max_id = (std::max) (id, max_id);
+        return true;
     }
 
     void id_registry::assign_id(std::string const& type_name, std::uint32_t id)
     {
-        std::lock_guard<registry_mutex_type> l(mtx);
-        assign_id_locked(type_name, id);
+        bool inserted = false;
+        {
+            std::lock_guard<registry_mutex_type> l(mtx);
+            inserted = assign_id_locked(type_name, id);
+        }
+        if (!inserted)
+        {
+            throw_duplicate_typename(type_name);
+        }
     }
 
-    void id_registry::assign_id_locked(
+    bool id_registry::assign_id_locked(
         std::string const& type_name, std::uint32_t id)
     {
-        register_typename_locked(type_name, id);
+        if (!register_typename_locked(type_name, id))
+        {
+            return false;
+        }
         assigned.push_back(type_name);
+        return true;
     }
 
     void id_registry::reset_assigned_ids()
@@ -157,11 +196,27 @@ namespace hpx::serialization::detail {
     // This makes sure that the registries are consistent.
     void id_registry::fill_missing_typenames()
     {
-        std::lock_guard<registry_mutex_type> l(mtx);
+        // the name that couldn't be inserted, if any: thrown after the lock
+        // is released (see get_ctor_function)
+        std::string failed;
+        {
+            std::lock_guard<registry_mutex_type> l(mtx);
+            failed = fill_missing_typenames_locked();
+        }
+        if (!failed.empty())
+        {
+            throw_duplicate_typename(failed);
+        }
+    }
 
+    std::string id_registry::fill_missing_typenames_locked()
+    {
         // Register all type-names and assign missing ids
         for (std::string const& str : get_unassigned_typenames_locked())
-            assign_id_locked(str, max_id + 1);
+        {
+            if (!assign_id_locked(str, max_id + 1))
+                return str;
+        }
 
         // Go over all registered mappings from type-names to ids and
         // fill in missing id to constructor mappings.
@@ -180,6 +235,7 @@ namespace hpx::serialization::detail {
             HPX_ASSERT(it != typename_to_id.end());
             cache_id(it->second, snd);    //-V783
         }
+        return {};
     }
 
     std::uint32_t id_registry::try_get_id(std::string const& type_name) const

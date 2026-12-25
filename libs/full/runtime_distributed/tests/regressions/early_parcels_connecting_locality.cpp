@@ -117,6 +117,24 @@ bool launch_one(std::string const& exe, std::string const& threads,
         interval * static_cast<std::chrono::microseconds::rep>(senders);
     std::vector<hpx::future<std::size_t>> lookups;
     lookups.reserve(senders);
+
+    // The lookups refer to 'stop' on this stack: if anything throws before
+    // they were stopped (launching one of them, or the worker), they have to
+    // end before 'stop' goes away. The guard exists before the first of them
+    // is launched and waits for all launched so far. Waiting (not get())
+    // leaves an exception of the lookups to the exception that is already
+    // propagating.
+    auto const stop_on_exit = hpx::experimental::scope_exit([&]() {
+        stop.store(true, std::memory_order_relaxed);
+        for (hpx::future<std::size_t> const& f : lookups)
+        {
+            if (f.valid())
+            {
+                f.wait();
+            }
+        }
+    });
+
     for (std::size_t s = 0; s != senders; ++s)
     {
         lookups.push_back(hpx::async([&stop, sender_interval]() {
@@ -135,21 +153,6 @@ bool launch_one(std::string const& exe, std::string const& threads,
         }
         return sent;
     };
-
-    // The lookups refer to 'stop' on this stack: if the launch throws before
-    // they were stopped, they have to end before 'stop' goes away. Waiting
-    // (not get()) leaves an exception of the lookups to the exception that
-    // is already propagating.
-    auto const stop_on_exit = hpx::experimental::scope_exit([&]() {
-        stop.store(true, std::memory_order_relaxed);
-        for (hpx::future<std::size_t> const& f : lookups)
-        {
-            if (f.valid())
-            {
-                f.wait();
-            }
-        }
-    });
 
     // The worker has to be terminated if it doesn't connect, so the test
     // needs its child before it has connected.
