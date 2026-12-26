@@ -9,7 +9,7 @@
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 
-#include <hpx/modules/actions_base.hpp>
+#include <hpx/include/actions.hpp>
 
 #include <cstddef>
 #include <string>
@@ -131,7 +131,7 @@ int main()
 
     // Test: auto-registration static member exists (compile-time check)
     // This verifies that reflect_action has the invocation_count_registrar_
-    // static member which enables automatic registration without HPX_REGISTER_ACTION
+    // static member which registers the invocation counts of the action
     {
         HPX_ACTION(app::compute, compute_action);
         using registrar_type =

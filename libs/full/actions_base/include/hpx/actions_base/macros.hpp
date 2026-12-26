@@ -92,9 +92,13 @@
 
 #define HPX_REGISTER_ACTION_EXTERN_DECLARATION(action) /**/
 
-#define HPX_REGISTER_ACTION_2(action, actionname)                              \
+#define HPX_REGISTER_ACTION_OF_TYPE(action)                                    \
     HPX_REGISTER_ACTION_INVOCATION_COUNT(action)                               \
     HPX_REGISTER_PER_ACTION_DATA_COUNTER_TYPES(action)                         \
+    /**/
+
+#define HPX_REGISTER_ACTION_2(action, actionname)                              \
+    HPX_REGISTER_ACTION_OF_TYPE(action)                                        \
     /**/
 
 #define HPX_REGISTER_ACTION_DECLARATION_2(action, actionname) /**/
@@ -293,8 +297,22 @@
 ///       \a HPX_REGISTER_ACTION_ID should be used for a particular action,
 ///       never both.
 ///
-#if defined(HPX_COMPUTE_DEVICE_CODE) || defined(HPX_HAVE_CXX26_REFLECTION)
+#if defined(HPX_COMPUTE_DEVICE_CODE)
 #define HPX_REGISTER_ACTION(...) /**/
+#elif defined(HPX_HAVE_CXX26_REFLECTION)
+// The action keeps the name of its type, but its factory still has to be
+// registered here. A locality that receives the action but never sends it
+// has no other code that does this, so it can't create the action.
+#define HPX_REGISTER_ACTION(...)                                               \
+    HPX_PP_EXPAND(HPX_PP_CAT(                                                  \
+        HPX_REGISTER_ACTION_OF_TYPE_, HPX_PP_NARGS(__VA_ARGS__))(__VA_ARGS__)) \
+    /**/
+#define HPX_REGISTER_ACTION_OF_TYPE_1(action)                                  \
+    HPX_REGISTER_ACTION_OF_TYPE(action)                                        \
+    /**/
+#define HPX_REGISTER_ACTION_OF_TYPE_2(action, actionname)                      \
+    HPX_REGISTER_ACTION_OF_TYPE(action)                                        \
+    /**/
 #else
 #define HPX_REGISTER_ACTION(...)                                               \
     HPX_REGISTER_ACTION_(__VA_ARGS__)                                          \
@@ -339,6 +357,7 @@
 // localities agree on the ids of the other actions through register_worker
 // and notify_worker, so those two can't be sent without one.
 #define HPX_REGISTER_ACTION_ID(action, actionname, actionid)                   \
+    HPX_REGISTER_ACTION_OF_TYPE(action)                                        \
     HPX_REGISTER_ACTION_FACTORY_ID_OF_TYPE(action, actionid)                   \
     /**/
 #else
@@ -414,10 +433,11 @@
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 /// When C++26 reflection is available, HPX_DEFINE_COMPONENT_ACTION_3 uses
-/// reflect_component_action for ^^component::func instead of make_action_t.
-/// This eliminates the need for HPX_REGISTER_ACTION while keeping the same
-/// user-facing macro syntax. The action is passed as Derived, so that its
-/// derived_type is the action and macros like HPX_ACTION_HAS_PRIORITY apply.
+/// reflect_component_action for ^^component::func instead of make_action_t,
+/// keeping the same user-facing macro syntax. HPX_REGISTER_ACTION is still
+/// needed where the action is received only. The action is passed as
+/// Derived, so that its derived_type is the action and macros like
+/// HPX_ACTION_HAS_PRIORITY apply.
 #define HPX_DEFINE_COMPONENT_ACTION_3(component, func, name)                   \
     struct name                                                                \
       : ::hpx::actions::reflect_component_action<^^component::func,            \
@@ -781,12 +801,14 @@
 ///   HPX_ACTION(app::compute, compute_action);
 ///
 /// This replaces the three-step macro sequence:
-///   HPX_PLAIN_ACTION(app::compute, compute_action)
+///   HPX_DEFINE_PLAIN_ACTION(app::compute, compute_action)
 ///   HPX_REGISTER_ACTION_DECLARATION(compute_action)
 ///   HPX_REGISTER_ACTION(compute_action)
 ///
 /// The action name is extracted automatically from the function reflection.
-/// No manual registration is required.
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 ///
 /// \note Requires HPX_WITH_CXX26_REFLECTION=ON
 #define HPX_ACTION(func, name)                                                 \

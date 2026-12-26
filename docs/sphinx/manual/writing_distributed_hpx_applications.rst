@@ -266,8 +266,9 @@ a single macro instead of the three-step process described above::
             {
                 return std::stoi(s);
             }
-            // This single line replaces HPX_DEFINE_COMPONENT_ACTION,
-            // HPX_REGISTER_ACTION_DECLARATION, and HPX_REGISTER_ACTION.
+            // This single line replaces HPX_DEFINE_COMPONENT_ACTION and
+            // HPX_REGISTER_ACTION_DECLARATION. See below for
+            // HPX_REGISTER_ACTION.
             HPX_COMPONENT_ACTION(some_component, some_member_function,
                 some_member_action);
         };
@@ -276,7 +277,10 @@ a single macro instead of the three-step process described above::
 The resulting ``some_member_action`` type can be used exactly like an action
 type created with :c:macro:`HPX_DEFINE_COMPONENT_ACTION`, with :hpx:func:`hpx::post`,
 :hpx:func:`hpx::async`, and :hpx:func:`hpx::sync`, or by invoking it directly. No
-separate registration step is required in the source file.
+separate registration step is required if the executable also sends the action.
+An executable that only receives the action needs
+:c:macro:`HPX_REGISTER_ACTION`, or :c:macro:`HPX_REGISTER_ACTION_ID` instead, but
+never both.
 
 .. _action_invocation:
 
