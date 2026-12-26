@@ -1563,6 +1563,10 @@ namespace hpx::components::server {
     // aborted to end before it aborts the ones that are suspended again
     constexpr std::chrono::seconds abort_suspended_threads_grace_period(1);
 
+    // How long abort_suspended_threads_and_wait() waits at most for the
+    // changes of reference counts this locality still holds to be sent
+    constexpr std::chrono::seconds abort_refcount_flush_limit(2);
+
     void runtime_support::abort_suspended_threads_and_wait(double timeout)
     {
         // Supervision services end once told (see stop()), they don't have to
@@ -1584,6 +1588,32 @@ namespace hpx::components::server {
         auto const deadline = std::chrono::steady_clock::now() +
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double>(use_timeout ? timeout : 0.0));
+
+        // Send the changes of reference counts AGAS still batches for this
+        // locality (as the termination detection does, which the error path
+        // skips): the objects they release are destroyed then. The sends are
+        // synchronous and need the root locality, so they run on a thread of
+        // their own, which is waited for a limited time only. If it doesn't
+        // finish by then, the rounds below abort it like any other thread.
+        {
+            auto limit =
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    abort_refcount_flush_limit);
+            if (use_timeout)
+            {
+                limit = (std::min) (limit,
+                    deadline - std::chrono::steady_clock::now());
+            }
+
+            hpx::future<void> flushed = hpx::async([] {
+                error_code ec(throwmode::lightweight);
+                naming::get_agas_client().start_shutdown(ec);
+            });
+            if (limit > std::chrono::steady_clock::duration::zero())
+            {
+                [[maybe_unused]] auto const status = flushed.wait_for(limit);
+            }
+        }
 
         // Abort in rounds, giving the aborted threads time to end between
         // them. An aborted thread may have to suspend again while it unwinds:
