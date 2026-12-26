@@ -6,7 +6,10 @@
 
 #include <hpx/init.hpp>
 
+#include <algorithm>
+#include <functional>
 #include <iostream>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -130,6 +133,77 @@ void inclusive_scan_benchmark()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+template <typename T>
+void test_inclusive_scan_integral_promotion()
+{
+    std::vector<T> in(2049, T(1));
+    std::vector<T> out(in.size());
+    std::vector<T> expected(in.size());
+
+#if defined(HPX_HAVE_CXX17_STD_SCAN_ALGORITHMS)
+    std::inclusive_scan(
+        in.begin(), in.end(), expected.begin(), std::plus<>{}, T(0));
+#else
+    hpx::parallel::detail::scalar_inclusive_scan(
+        in.begin(), in.end(), expected.begin(), T(0), std::plus<>{});
+#endif
+
+    hpx::inclusive_scan(hpx::execution::par, in.begin(), in.end(), out.begin(),
+        std::plus<>{}, T(0));
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), T(0));
+    hpx::inclusive_scan(hpx::execution::par.with(
+                            hpx::execution::experimental::auto_chunk_size()),
+        in.begin(), in.end(), out.begin(), std::plus<>{}, T(0));
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), T(0));
+    hpx::inclusive_scan(hpx::execution::par(hpx::execution::task), in.begin(),
+        in.end(), out.begin(), std::plus<>{}, T(0))
+        .get();
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+}
+
+void inclusive_scan_promotion_and_mixed_types_test()
+{
+    test_inclusive_scan_integral_promotion<char>();
+    test_inclusive_scan_integral_promotion<signed char>();
+    test_inclusive_scan_integral_promotion<unsigned char>();
+    test_inclusive_scan_integral_promotion<short>();
+    test_inclusive_scan_integral_promotion<unsigned short>();
+
+    // Mixed input/output/init types (e.g. int -> float)
+    std::vector<int> in(2049, 1);
+    std::vector<float> out(in.size());
+    std::vector<float> expected(in.size());
+
+#if defined(HPX_HAVE_CXX17_STD_SCAN_ALGORITHMS)
+    std::inclusive_scan(
+        in.begin(), in.end(), expected.begin(), std::plus<>{}, 2);
+#else
+    hpx::parallel::detail::scalar_inclusive_scan(
+        in.begin(), in.end(), expected.begin(), 2, std::plus<>{});
+#endif
+
+    hpx::inclusive_scan(hpx::execution::par, in.begin(), in.end(), out.begin(),
+        std::plus<>{}, 2);
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), 0.0f);
+    hpx::inclusive_scan(hpx::execution::par.with(
+                            hpx::execution::experimental::auto_chunk_size()),
+        in.begin(), in.end(), out.begin(), std::plus<>{}, 2);
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), 0.0f);
+    hpx::inclusive_scan(hpx::execution::par(hpx::execution::task), in.begin(),
+        in.end(), out.begin(), std::plus<>{}, 2)
+        .get();
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -144,6 +218,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     inclusive_scan_test3();
 
     inclusive_scan_validate();
+    inclusive_scan_promotion_and_mixed_types_test();
     inclusive_scan_benchmark();
 
     return hpx::local::finalize();

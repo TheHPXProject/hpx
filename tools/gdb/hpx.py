@@ -61,6 +61,11 @@ HPX_X86_64_CONTEXT = {
 # callee-saved registers (not d8 to d15).
 AARCH64_SAVED_REGISTERS = frozenset("x%d" % i for i in range(19, 31))
 
+# On riscv64 jump_fcontext saves fs0 to fs11, s0 to s11 and ra, and ra once
+# more as the address to continue at; the stack is shown with the general
+# purpose callee-saved registers (s0 to s11) and ra, not fs0 to fs11.
+RISCV64_SAVED_REGISTERS = frozenset(["ra"] + ["s%d" % i for i in range(12)])
+
 # hpx::threads::thread_schedule_state (libs/core/thread_support/include/hpx/
 # thread_support/thread_enums.hpp), in the upper 8 bits of the thread's state
 SCHEDULE_STATES = ["unknown", "active", "pending", "suspended", "depleted",
@@ -77,6 +82,9 @@ def arch_name():
         return "aarch64"
     if "x86-64" in name or "x86_64" in name:
         return "x86_64"
+    if "riscv" in name:
+        # gdb calls it riscv:rv64; HPX runs only on 64-bit RISC-V
+        return "riscv64"
     return name
 
 
@@ -127,9 +135,21 @@ def children(value):
     """The elements of a standard container."""
     vis = gdb.default_visualizer(value)
     if vis is not None and hasattr(vis, "children"):
-        for _, child in vis.children():
-            yield child
-        return
+        # The printers of the standard library look up the types of their
+        # nodes, e.g. std::__detail::_Hash_node<T, false> for an unordered
+        # set. Debug information doesn't always have them (libstdc++ 13 with
+        # gcc 13, RelWithDebInfo), and then the printer fails at its first
+        # element. Collect all elements first, so that a printer that fails
+        # leaves nothing half done, and walk libstdc++'s members below
+        # instead.
+        try:
+            elements = [child for _, child in vis.children()]
+        except gdb.error:
+            elements = None
+        if elements is not None:
+            for child in elements:
+                yield child
+            return
     tname = type_name(value.type)
     if tname.startswith("std::vector<"):
         begin = value["_M_impl"]["_M_start"]
@@ -523,6 +543,80 @@ def _parse_aarch64(lines):
     return {"regs": regs, "pc": pc - base, "sp": sp}
 
 
+def _parse_riscv64(lines):
+    """The layout of Boost.Context's jump_fcontext for riscv64
+    (jump_riscv64_sysv_elf_gas.S): it makes room on the stack (addi sp,sp,-N),
+    saves the registers there (sd, fsd), keeps the stack pointer as the
+    fcontext (mv a2,sp), switches to the other context's stack (mv sp,a0),
+    loads its registers and the address to continue at (ld a2,off(sp)), frees
+    the room (addi sp,sp,N) and jumps (jr a2)."""
+    regs, pc, sp = {}, None, None
+    cur, base, switched = 0, None, False
+    loaded = {}
+    # x8 is both s0 and fp; the disassembler may use either name
+    alias = {"fp": "s0"}
+    # the stack adjustment: older disassemblers (e.g. gdb 13) print addi with
+    # an immediate as add, and the compressed form may show as c.addi16sp
+    adjust = ("addi", "add", "c.addi16sp", "c.addi")
+    adjusted = [False, False]
+    for line in lines:
+        ins = line.split(None, 1)
+        if not ins:
+            continue
+        op, args = ins[0], (ins[1] if len(ins) > 1 else "")
+        args = args.split("#")[0].replace(" ", "")
+        if not switched:
+            m = re.fullmatch(r"sp,(?:sp,)?(-?0x[0-9a-f]+|-?\d+)", args)
+            if op in adjust and m:
+                cur += _number(m.group(1))
+                adjusted[0] = True
+                continue
+            m = re.fullmatch(r"(\w+),(-?0x[0-9a-f]+|-?\d+)?\(sp\)", args)
+            if op in ("sd", "c.sdsp") and m:
+                r = alias.get(m.group(1), m.group(1))
+                off = cur + _number(m.group(2) or "0")
+                if r == "ra" and "ra" in regs:
+                    # ra a second time: the address to continue at
+                    pc = off
+                else:
+                    regs[r] = off
+                continue
+            if op == "mv" and re.fullmatch(r"\w+,sp", args):
+                # the fcontext: the stack pointer after saving
+                base = cur
+                continue
+            if op == "mv" and re.fullmatch(r"sp,\w+", args):
+                switched, cur = True, 0
+            continue
+        m = re.fullmatch(r"(\w+),(-?0x[0-9a-f]+|-?\d+)?\(sp\)", args)
+        if op in ("ld", "c.ldsp") and m:
+            loaded[alias.get(m.group(1), m.group(1))] = \
+                cur + _number(m.group(2) or "0")
+            continue
+        m = re.fullmatch(r"sp,(?:sp,)?(-?0x[0-9a-f]+|-?\d+)", args)
+        if op in adjust and m:
+            cur += _number(m.group(1))
+            adjusted[1] = True
+            continue
+        if op in ("jr", "jalr", "c.jr") or (op == "ret" and not args):
+            # the address jumped to was loaded from the other context, at the
+            # offset where this one saved its own (pc, from the second ra)
+            target = args.split(",")[-1].split("(")[0] if args else "ra"
+            if pc is None and target in loaded and base is not None:
+                # loaded counts from the fcontext, pc from before saving
+                pc = loaded[target] + base
+            sp = cur
+            break
+    # without the stack adjustments the offsets and the stack pointer would be
+    # wrong: a layout that isn't understood is rejected, not guessed
+    if base is None or pc is None or sp is None or not regs or \
+            not all(adjusted) or sp <= 0:
+        return None
+    regs = {r: off - base for r, off in regs.items()
+            if r in RISCV64_SAVED_REGISTERS}
+    return {"regs": regs, "pc": pc - base, "sp": sp}
+
+
 def _jump_fcontext_address():
     try:
         sym = gdb.lookup_global_symbol("jump_fcontext") or \
@@ -580,6 +674,8 @@ def fcontext_layout():
             layout = _parse_x86_64(lines)
         elif arch == "aarch64":
             layout = _parse_aarch64(lines)
+        elif arch == "riscv64":
+            layout = _parse_riscv64(lines)
     except gdb.error:
         layout = None
     if layout is None:

@@ -388,18 +388,17 @@ namespace hpx::parallel::detail {
                 std::vector<reduce_key_series_states>::iterator>;
             using zip_type_in = typename zip_iterator_in::value_type;
 
-            using zip_iterator_vout = zip_iterator<FwdIter2,
-                std::vector<reduce_key_series_states>::iterator>;
-
             using value_type =
                 typename std::iterator_traits<RanIter2>::value_type;
 
+            // Only the final value of each run belongs in the output.
+            std::vector<value_type> temp(number_of_keys);
             zip_iterator_in states_begin =
                 zip_iterator(values_first, hpx::util::begin(key_state));
             zip_iterator_in states_end = zip_iterator(
                 values_first + number_of_keys, hpx::util::end(key_state));
-            zip_iterator_vout states_out_begin =
-                zip_iterator(values_output, hpx::util::begin(key_state));
+            auto states_out_begin =
+                zip_iterator(temp.begin(), key_state.begin());
 
             zip_type_in initial;
             //
@@ -436,25 +435,17 @@ namespace hpx::parallel::detail {
                 },
                 initial);
 
-            // now copy the values and keys for each element that is marked by
-            // an 'END' state to the final output
-            using zip2_ref = typename hpx::util::zip_iterator<RanIter, FwdIter2,
-                std::vector<reduce_key_series_states>::iterator>::reference;
-
-            std::vector<value_type> temp(number_of_keys);
-            hpx::copy(policy(hpx::execution::non_task), values_output,
-                values_output + number_of_keys, temp.begin());
+            // Copy the key and value at each run end. Discard the state
+            // so that copy_if does not write back into its input.
+            auto discard_state = transform_iterator(
+                key_state.cbegin(), [](auto) { return hpx::ignore; });
 
             return make_pair_result(
                 hpx::ranges::copy_if(policy(hpx::execution::non_task),
-                    zip_iterator(
-                        key_first, temp.begin(), hpx::util::begin(key_state)),
-                    zip_iterator(key_last, temp.begin() + number_of_keys,
-                        hpx::util::end(key_state)),
-                    zip_iterator(keys_output, values_output,
-                        hpx::util::begin(key_state)),
-                    // copies to dest only when 'end' state is true
-                    [](zip2_ref it) { return hpx::get<2>(it).end; }),
+                    zip_iterator(key_first, temp.begin(), key_state.begin()),
+                    zip_iterator(key_last, temp.end(), key_state.end()),
+                    zip_iterator(keys_output, values_output, discard_state),
+                    [](auto const& it) { return hpx::get<2>(it).end; }),
                 keys_output, values_output);
         }
     }

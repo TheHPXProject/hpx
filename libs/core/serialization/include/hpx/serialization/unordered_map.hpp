@@ -83,6 +83,12 @@ namespace hpx::traits {
         std::unordered_map<Key, T, Hash, KeyEqual, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
     {
+        static constexpr bool call(
+            std::unordered_map<Key, T, Hash, KeyEqual, Allocator> const&
+                m) noexcept
+        {
+            return detail::entries_need_preprocessing_for<Key, T>(m);
+        }
     };
 
     template <typename Key, typename T, typename Hash, typename KeyEqual,
@@ -91,5 +97,11 @@ namespace hpx::traits {
         std::unordered_multimap<Key, T, Hash, KeyEqual, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
     {
+        static constexpr bool call(
+            std::unordered_multimap<Key, T, Hash, KeyEqual, Allocator> const&
+                m) noexcept
+        {
+            return detail::entries_need_preprocessing_for<Key, T>(m);
+        }
     };
 }    // namespace hpx::traits
