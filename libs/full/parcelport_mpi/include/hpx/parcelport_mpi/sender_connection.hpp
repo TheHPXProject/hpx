@@ -130,8 +130,9 @@ namespace hpx::parcelset::policies::mpi {
             request_ptr_ = nullptr;
             chunks_idx_ = 0;
             tag_ = acquire_tag(sender_);
-            header_buffer.resize(header::get_header_size(
-                buffer_, pp_->get_zero_copy_serialization_threshold()));
+            header_buffer.resize(header::get_header_size(buffer_,
+                header::get_max_header_size(
+                    pp_->get_zero_copy_serialization_threshold())));
 
             header_ =
                 header(buffer_, header_buffer.data(), header_buffer.size());

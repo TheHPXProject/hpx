@@ -658,6 +658,35 @@ Optionally, add ``Tau_ROOT=$PATH_TO_TAU`` as well. With |apex| enabled,
 :option:`HPX_WITH_PARCEL_PROFILING` is ``ON`` by default. Please see the
 |apex_hpx_doc|_ for detailed instructions on using |apex|_ with |hpx|.
 
+.. _parcel_ids_in_mpi_messages:
+
+Parcel ids in the MPI messages
+==============================
+
+With :option:`HPX_WITH_PARCEL_PROFILING`\ ``=ON``, the MPI parcelport writes the
+id of the first parcel of a message and the number of parcels in the message
+into the header of the message. This does not depend on the tracing backend, and
+also works without one. A tool that records the MPI messages inside the MPI
+library can use it to link a message to its parcels.
+
+The header message has the MPI tag 0. It contains three 64-bit integers in the
+byte order of the machine:
+
+.. list-table::
+   :header-rows: 1
+
+   * * Byte offset
+     * Value
+   * * 8
+     * Upper half of the id of the first parcel (``msb``)
+   * * 16
+     * Lower half of the id of the first parcel (``lsb``)
+   * * 24
+     * Number of parcels in the message
+
+The header also holds the MPI tag of the further messages of the same parcels,
+for example their zero-copy chunks, as an ``int`` at byte offset 4.
+
 References
 ==========
 

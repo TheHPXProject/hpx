@@ -228,6 +228,11 @@ namespace hpx::parcelset {
             p.buffer_size() = archive.bytes_written() - parcel_start;
             HPX_ASSERT(p.buffer_size() <= p.size());
             p.num_chunks() = buffer.chunks_.size();
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            buffer.parcel_id_msb_ = p.parcel_id().get_msb();
+            buffer.parcel_id_lsb_ = p.parcel_id().get_lsb();
+            buffer.num_parcels_ = 1;
+#endif
             encode_finalize(buffer, archive.bytes_written());
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS) &&                                   \
@@ -536,6 +541,14 @@ namespace hpx::parcelset {
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         buffer.data_point_.num_parcels_ = parcels_sent;
+#endif
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        if (parcels_sent != 0)
+        {
+            buffer.parcel_id_msb_ = ps[0].parcel_id().get_msb();
+            buffer.parcel_id_lsb_ = ps[0].parcel_id().get_lsb();
+        }
+        buffer.num_parcels_ = parcels_sent;
 #endif
         detail::encode_finalize(buffer, arg_size);
 
