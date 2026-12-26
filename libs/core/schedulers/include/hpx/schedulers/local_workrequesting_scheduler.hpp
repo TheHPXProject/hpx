@@ -445,15 +445,18 @@ namespace hpx::threads::policies {
             // stop_accepting_tasks and handle_steal_request
             //
             // 32 bit wide to avoid emulated sub-word atomics (e.g. on
-            // RISC-V), and on its own cache line as it is written by other
-            // cores while this core keeps updating its other members.
+            // RISC-V), and on cache lines of its own as it is written by other
+            // cores while this core keeps updating its other members. It is
+            // aligned (aligned_line_data), not only padded (cache_line_data
+            // pads, so the state would share a line with the members before
+            // it). data_ holds scheduler_data with the same alignment already.
             enum class task_channel_state : std::uint32_t
             {
                 accepting,    // victims may send tasks
                 sending,      // a victim is sending tasks right now
                 closed        // core is stopping, don't send tasks
             };
-            util::cache_aligned_data<std::atomic<task_channel_state>>
+            util::aligned_line_data<std::atomic<task_channel_state>>
                 task_channel_state_{task_channel_state::accepting};
 
             // core number this scheduler data instance refers to
@@ -480,6 +483,15 @@ namespace hpx::threads::policies {
             std::uint32_t steal_requests_discarded_ = 0;
 #endif
         };
+
+        // The task channel state starts a cache line and fills whole cache
+        // lines, so that no other member shares a line with it.
+        static_assert(alignof(decltype(scheduler_data::task_channel_state_)) >=
+                    threads::get_cache_line_size() &&
+                sizeof(decltype(scheduler_data::task_channel_state_)) %
+                        threads::get_cache_line_size() ==
+                    0,
+            "the task channel state must be on cache lines of its own");
 
     public:
         explicit local_workrequesting_scheduler(init_parameter_type const& init,
