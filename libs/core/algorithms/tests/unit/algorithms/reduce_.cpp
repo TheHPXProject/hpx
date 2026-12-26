@@ -245,6 +245,18 @@ struct reduce_append
     }
 };
 
+// returns a reference to the larger argument: the fold assigns it to the
+// accumulated value before the arguments go away
+struct reduce_string_max
+{
+    std::string const& operator()(
+        std::string const& lhs, std::string const& rhs) const
+    {
+        // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
+        return lhs < rhs ? rhs : lhs;
+    }
+};
+
 // takes the result it adds as const, as the chunks pass it
 struct reduce_const_rhs
 {
@@ -275,10 +287,8 @@ void test_reduce_final_fold_calls()
 
         std::vector<std::string> w(1000, "a");
         w[617] = "z";
-        auto const u =
-            hpx::reduce(hpx::execution::par, w.begin(), w.end(), std::string(),
-                [](std::string const& lhs, std::string const& rhs)
-                    -> std::string const& { return lhs < rhs ? rhs : lhs; });
+        auto const u = hpx::reduce(hpx::execution::par, w.begin(), w.end(),
+            std::string(), reduce_string_max{});
         HPX_TEST_EQ(u, std::string("z"));
 
         auto const v = hpx::reduce(
