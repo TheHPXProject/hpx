@@ -202,6 +202,18 @@ namespace hpx::components::server {
         ///        may wait for the failed locality and would never end.
         void shutdown_all(double timeout, bool abort_suspended_threads);
 
+        /// \brief Action: abort the threads of this locality that are
+        ///        suspended, and wait for all threads to end, see
+        ///        abort_suspended_threads_and_wait()
+        ///
+        /// The root locality has all localities do this after the application
+        /// has failed, before it runs the (pre-)shutdown functions, see
+        /// shutdown_all().
+        void abort_suspended_threads(double timeout)
+        {
+            abort_suspended_threads_and_wait(timeout);
+        }
+
         /// \brief Abort the threads of this locality that are suspended, and
         ///        wait for all threads to end (after the application has
         ///        failed, see shutdown_all())
@@ -209,6 +221,11 @@ namespace hpx::components::server {
         /// \param timeout [in] The shutdown timeout in seconds, which limits
         ///        the wait; no limit if it isn't positive.
         void abort_suspended_threads_and_wait(double timeout);
+
+        /// \brief Have all localities abort their suspended threads and wait
+        ///        for their threads to end (on the root locality, after the
+        ///        application has failed, see shutdown_all())
+        void abort_suspended_threads_on_all_localities(double timeout);
 
         /// \brief Shutdown this runtime system instance
         [[noreturn]] void terminate(hpx::id_type const& respond_to);
@@ -293,6 +310,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, call_shutdown_functions)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, shutdown)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, shutdown_all)
+        HPX_DEFINE_COMPONENT_ACTION(runtime_support, abort_suspended_threads)
         HPX_DEFINE_COMPONENT_ACTION(
             runtime_support, terminate_act, terminate_action)
         HPX_DEFINE_COMPONENT_ACTION(
@@ -859,6 +877,8 @@ HPX_ACTION_USES_MEDIUM_STACK(
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::shutdown_all_action)
 HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::components::server::runtime_support::abort_suspended_threads_action)
+HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::create_performance_counter_action)
 #if defined(HPX_HAVE_NETWORKING)
 HPX_ACTION_USES_MEDIUM_STACK(
@@ -879,6 +899,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::shutdown_all_action,
     shutdown_all_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::runtime_support::abort_suspended_threads_action,
+    abort_suspended_threads_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::terminate_action,
     terminate_action)

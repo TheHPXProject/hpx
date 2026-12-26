@@ -18,6 +18,7 @@ namespace hpx::actions {
     HPX_CXX_EXPORT enum preassigned_action_id {
         register_worker_action_id = 0,
         notify_worker_action_id,
+        abort_suspended_threads_action_id,
         allocate_action_id,
         base_connect_action_id,
         base_disconnect_action_id,
