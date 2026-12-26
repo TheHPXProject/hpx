@@ -199,6 +199,18 @@ namespace hpx::serialization {
             return size_;
         }
 
+        // Parcel encoding owns transferred id_type credits until the write
+        // succeeds. Standalone archives leave those credits with their data.
+        void enable_credit_tracking() noexcept
+        {
+            credit_tracking_enabled_ = true;
+        }
+
+        [[nodiscard]] bool credit_tracking_enabled() const noexcept
+        {
+            return credit_tracking_enabled_;
+        }
+
         // Whether the data goes through a filter (e.g. compression): the
         // filter reads all of it on the host, also the data of zero-copy
         // chunks.
@@ -562,6 +574,8 @@ namespace hpx::serialization {
 
         detail::output_container_holder buffer_;
         bool filtered_ = false;
+
+        bool credit_tracking_enabled_ = false;
 
         // a host chunk was reported to the transport (host_chunk_waiting)
         bool host_chunk_reported_ = false;

@@ -798,7 +798,8 @@ namespace hpx::parcelset {
                     detail::call_for_each::parcels_type(
                         std::make_move_iterator(ps),
                         std::make_move_iterator(ps + encoded_parcels)),
-                    HPX_MOVE(buffer.conduit_sends_));
+                    HPX_MOVE(buffer.conduit_sends_),
+                    HPX_MOVE(buffer.message_credits_));
 
             if (connection_handler().send_immediate(
                     this, dest_, HPX_MOVE(buffer), HPX_MOVE(callback_fn)))
@@ -874,7 +875,8 @@ namespace hpx::parcelset {
                             handler_type::parcels_type(
                                 std::make_move_iterator(ps),
                                 std::make_move_iterator(ps + encoded_parcels)),
-                            HPX_MOVE(encoded_buffer.conduit_sends_)),
+                            HPX_MOVE(encoded_buffer.conduit_sends_),
+                            HPX_MOVE(encoded_buffer.message_credits_)),
                         sender, addr, encoded_buffer))
                 {
                     // we don't propagate errors for now
@@ -1375,7 +1377,8 @@ namespace hpx::parcelset {
                 // send all the parcels
                 sender_connection->async_write(
                     call_for_each(HPX_MOVE(handlers), HPX_MOVE(parcels),
-                        HPX_MOVE(sender_connection->buffer_.conduit_sends_)),
+                        HPX_MOVE(sender_connection->buffer_.conduit_sends_),
+                        HPX_MOVE(sender_connection->buffer_.message_credits_)),
                     hpx::bind_front(
                         &parcelport_impl::send_pending_parcels_trampoline,
                         this));
@@ -1403,7 +1406,8 @@ namespace hpx::parcelset {
                 sender_connection->async_write(
                     call_for_each(HPX_MOVE(handled_handlers),
                         HPX_MOVE(handled_parcels),
-                        HPX_MOVE(sender_connection->buffer_.conduit_sends_)),
+                        HPX_MOVE(sender_connection->buffer_.conduit_sends_),
+                        HPX_MOVE(sender_connection->buffer_.message_credits_)),
                     hpx::bind_front(
                         &parcelport_impl::send_pending_parcels_trampoline,
                         this));
