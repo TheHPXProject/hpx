@@ -18,7 +18,6 @@ namespace hpx::actions {
     HPX_CXX_EXPORT enum preassigned_action_id {
         register_worker_action_id = 0,
         notify_worker_action_id,
-        abort_suspended_threads_action_id,
         allocate_action_id,
         base_connect_action_id,
         base_disconnect_action_id,
@@ -207,6 +206,11 @@ namespace hpx::actions {
         process_unread_std_input_action_id,
 
         symbol_namespace_unbind_if_equals_action_id,
+
+        // runtime_support: abort the suspended threads after the application
+        // has failed. New ids go here, at the end, so that the existing ones
+        // keep their numbers.
+        abort_suspended_threads_action_id,
 
         last_action_id
     };
