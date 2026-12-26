@@ -462,8 +462,13 @@ namespace hpx::parcelset::policies::mailbox {
         // (reservation held) until the batch has completed locally (the
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
-        // have to wait, and for what a locality sends to itself.
-        if (!error_ && !mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
+        // have to wait, and for what a locality sends to itself.  Also after
+        // an error (e.g. the destination is gone): an earlier batch of the
+        // message may still be in flight, and the pair mustn't be reset
+        // before it has completed (see reset_gone_peers), which releasing
+        // the reservation would allow.  An error before any batch went out
+        // finds nothing in flight.
+        if (!mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
         }
