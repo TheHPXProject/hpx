@@ -849,19 +849,6 @@ namespace hpx::threads::detail {
         return flag.load(std::memory_order_relaxed) ? 1 : 0;
     }
 
-    template <typename InIter, typename OutIter, typename ProjSrc,
-        typename ProjDest>
-    OutIter copy_projected(InIter first, InIter last, OutIter dest,
-        ProjSrc&& srcproj, ProjDest&& destproj)
-    {
-        while (first != last)
-        {
-            HPX_INVOKE(destproj, *dest++) =
-                counter_value(HPX_INVOKE(srcproj, *first++));
-        }
-        return dest;
-    }
-
     template <typename InIter, typename T, typename Proj>
     T accumulate_projected(InIter first, InIter last, T init, Proj&& proj)
     {
@@ -1027,13 +1014,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            num_phases = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_thread_phases_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_duration_times_);
@@ -1041,18 +1021,14 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_duration_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::
-                        reset_thread_phase_duration_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
-                    &scheduling_counter_data::reset_thread_phase_duration_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_phase_duration_times_,
+                reset);
+            num_phases = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::executed_thread_phases_,
+                &scheduling_counter_data::reset_thread_phase_duration_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1093,13 +1069,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            num_threads = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_threads_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_duration_times_);
@@ -1107,17 +1076,13 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_duration_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::reset_thread_duration_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_duration_times_, reset);
+            num_threads =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::executed_threads_,
-                    &scheduling_counter_data::reset_thread_duration_);
-            }
+                    &scheduling_counter_data::reset_thread_duration_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1168,16 +1133,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            tfunc_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::tfunc_times_);
-            num_phases = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_thread_phases_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_overhead_times_);
@@ -1189,23 +1144,19 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::
-                        reset_thread_phase_overhead_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_thread_phase_overhead_times_total_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
-                    &scheduling_counter_data::reset_thread_phase_overhead_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_phase_overhead_times_,
+                reset);
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::
+                    reset_thread_phase_overhead_times_total_,
+                reset);
+            num_phases = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::executed_thread_phases_,
+                &scheduling_counter_data::reset_thread_phase_overhead_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1261,16 +1212,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            tfunc_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::tfunc_times_);
-            num_threads = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_threads_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_overhead_times_);
@@ -1281,22 +1222,17 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::reset_thread_overhead_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_thread_overhead_times_total_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_overhead_times_, reset);
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_thread_overhead_times_total_,
+                reset);
+            num_threads =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::executed_threads_,
-                    &scheduling_counter_data::reset_thread_overhead_);
-            }
+                    &scheduling_counter_data::reset_thread_overhead_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1452,31 +1388,21 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total =
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    std::int64_t(0), &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_tfunc_times_);
 
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::reset_background_tfunc_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::background_duration_,
-                    &scheduling_counter_data::reset_background_overhead_);
-            }
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_background_tfunc_times_, reset);
+            bg_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::background_duration_,
+                &scheduling_counter_data::reset_background_overhead_, reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
@@ -1557,32 +1483,23 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total =
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    std::int64_t(0), &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_send_tfunc_times_);
 
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_send_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_send_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_background_send_tfunc_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_background_send_tfunc_times_,
+                reset);
+            bg_total =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::background_send_duration_,
-                    &scheduling_counter_data::reset_background_send_overhead_);
-            }
+                    &scheduling_counter_data::reset_background_send_overhead_,
+                    reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
@@ -1667,34 +1584,24 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total =
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    std::int64_t(0), &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::
                     reset_background_receive_tfunc_times_);
 
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_receive_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_receive_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_background_receive_tfunc_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::background_receive_duration_,
-                    &scheduling_counter_data::
-                        reset_background_receive_overhead_);
-            }
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_background_receive_tfunc_times_,
+                reset);
+            bg_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::background_receive_duration_,
+                &scheduling_counter_data::reset_background_receive_overhead_,
+                reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
@@ -1797,13 +1704,6 @@ namespace hpx::threads::detail {
         double const creation_total =
             static_cast<double>(sched_->Scheduler::get_creation_time(reset));
 
-        std::int64_t exec_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::exec_times_);
-        std::int64_t tfunc_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::tfunc_times_);
-
         std::int64_t reset_exec_total = accumulate_projected(
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
             &scheduling_counter_data::reset_creation_idle_rate_time_);
@@ -1811,18 +1711,16 @@ namespace hpx::threads::detail {
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
             &scheduling_counter_data::reset_creation_idle_rate_time_total_);
 
-        if (reset)
-        {
-            // Copy tfunc first: a worker adds a phase to exec before it
-            // updates tfunc, so a phase that ends between the two copies
-            // can then only make the next idle time larger, not negative.
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_total_);
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
-        }
+        // Read tfunc first: a worker adds a phase to exec before it
+        // updates tfunc, so a phase that ends between the two reads
+        // can then only make the next idle time larger, not negative.
+        std::int64_t tfunc_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+            &scheduling_counter_data::reset_creation_idle_rate_time_total_,
+            reset);
+        std::int64_t exec_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::exec_times_,
+            &scheduling_counter_data::reset_creation_idle_rate_time_, reset);
 
         HPX_ASSERT(exec_total >= reset_exec_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
@@ -1850,13 +1748,6 @@ namespace hpx::threads::detail {
         double const cleanup_total =
             static_cast<double>(sched_->Scheduler::get_cleanup_time(reset));
 
-        std::int64_t exec_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::exec_times_);
-        std::int64_t tfunc_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::tfunc_times_);
-
         std::int64_t reset_exec_total = accumulate_projected(
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
             &scheduling_counter_data::reset_cleanup_idle_rate_time_);
@@ -1864,18 +1755,16 @@ namespace hpx::threads::detail {
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
             &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
 
-        if (reset)
-        {
-            // Copy tfunc first: a worker adds a phase to exec before it
-            // updates tfunc, so a phase that ends between the two copies
-            // can then only make the next idle time larger, not negative.
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
-        }
+        // Read tfunc first: a worker adds a phase to exec before it
+        // updates tfunc, so a phase that ends between the two reads
+        // can then only make the next idle time larger, not negative.
+        std::int64_t tfunc_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+            &scheduling_counter_data::reset_cleanup_idle_rate_time_total_,
+            reset);
+        std::int64_t exec_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::exec_times_,
+            &scheduling_counter_data::reset_cleanup_idle_rate_time_, reset);
 
         HPX_ASSERT(exec_total >= reset_exec_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
@@ -1901,13 +1790,6 @@ namespace hpx::threads::detail {
     {
         std::lock_guard<std::mutex> const l(reset_values_mtx_);
 
-        std::int64_t exec_total = accumulate_projected(counter_data_.begin(),
-            counter_data_.end(), static_cast<std::int64_t>(0),
-            &scheduling_counter_data::exec_times_);
-        std::int64_t tfunc_total = accumulate_projected(counter_data_.begin(),
-            counter_data_.end(), static_cast<std::int64_t>(0),
-            &scheduling_counter_data::tfunc_times_);
-
         std::int64_t const reset_exec_total =
             accumulate_projected(counter_data_.begin(), counter_data_.end(),
                 static_cast<std::int64_t>(0),
@@ -1917,15 +1799,12 @@ namespace hpx::threads::detail {
                 static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_idle_rate_time_total_);
 
-        if (reset)
-        {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_idle_rate_time_);
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_idle_rate_time_total_);
-        }
+        std::int64_t exec_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::exec_times_,
+            &scheduling_counter_data::reset_idle_rate_time_, reset);
+        std::int64_t tfunc_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+            &scheduling_counter_data::reset_idle_rate_time_total_, reset);
 
         HPX_ASSERT(exec_total >= reset_exec_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
