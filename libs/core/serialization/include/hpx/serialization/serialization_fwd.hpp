@@ -50,3 +50,12 @@ namespace hpx::serialization {
     HPX_CXX_CORE_EXPORT template <typename T>
     constexpr array<T> make_array(T* begin, std::size_t size) noexcept;
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // declared here, as headers access.hpp includes (string.hpp in builds
+    // with C++26 reflection) specialize it before needs_preprocessing.hpp
+    // defines it (see traits/needs_preprocessing.hpp)
+    HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
+    struct needs_preprocessing;
+}    // namespace hpx::traits

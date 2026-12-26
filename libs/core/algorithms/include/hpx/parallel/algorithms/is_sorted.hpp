@@ -306,7 +306,11 @@ namespace hpx::parallel {
             static constexpr bool sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+                // the datapar kernel where it applies, the loop of
+                // is_sorted_sequential otherwise (see is_sorted_takes_kernel)
+                if constexpr (is_sorted_takes_kernel<std::decay_t<ExPolicy>,
+                                  FwdIter_, Sent_,
+                                  util::invoke_projected<Pred, Proj>>::value)
                 {
                     return sequential_is_sorted<std::decay_t<ExPolicy>>(first,
                         last,
@@ -341,10 +345,15 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the predicate called with two
-                // adjacent elements
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<FwdIter_, Proj>,
-                        task_size_argument_t<FwdIter_, Proj>>(pred, first);
+                // adjacent elements, or that of the loop the parts run (see
+                // parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::memory_bound,
+                    parts_iteration_factor<
+                        sequential_is_sorted_t<std::decay_t<ExPolicy>>,
+                        FwdIter_, util::invoke_projected<Pred, Proj>>,
+                    task_size_argument_t<FwdIter_, Proj>,
+                    task_size_argument_t<FwdIter_, Proj>>(pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
                 hpx::parallel::util::cancellation_token<> tok;
@@ -425,18 +434,11 @@ namespace hpx::parallel {
             static constexpr FwdIter_ sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
-                {
-                    return sequential_is_sorted_until<std::decay_t<ExPolicy>>(
-                        first, last,
-                        util::invoke_projected<Pred, Proj>(
-                            HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
-                }
-                else
-                {
-                    return is_sorted_until_sequential(first, last,
-                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-                }
+                // the datapar kernel takes this over where it applies
+                return sequential_is_sorted_until<std::decay_t<ExPolicy>>(first,
+                    last,
+                    util::invoke_projected<Pred, Proj>(
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
             }
 
             template <typename ExPolicy, typename FwdIter_, typename Sent_,
@@ -460,20 +462,25 @@ namespace hpx::parallel {
                         return result::get(std::next(first, count));
                 }
 
-                // an iteration has the size of the predicate called with two
-                // adjacent elements
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<FwdIter_, Proj>,
-                        task_size_argument_t<FwdIter_, Proj>>(pred, first);
-                util::invoke_projected<Pred, Proj> pred_projected{
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
-
                 decltype(auto) policy =
                     hpx::execution::experimental::adapt_placement_mode(
                         HPX_FORWARD(ExPolicy, orgpolicy),
                         hpx::threads::thread_placement_hint::breadth_first);
 
                 using policy_type = std::decay_t<decltype(policy)>;
+
+                // an iteration has the size of the predicate called with two
+                // adjacent elements, or that of the loop the parts run (see
+                // parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::memory_bound,
+                    parts_iteration_factor<
+                        sequential_is_sorted_until_t<policy_type>, FwdIter_,
+                        util::invoke_projected<Pred, Proj>>,
+                    task_size_argument_t<FwdIter_, Proj>,
+                    task_size_argument_t<FwdIter_, Proj>>(pred, first);
+                util::invoke_projected<Pred, Proj> pred_projected{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
                 hpx::parallel::util::cancellation_token<difference_type> tok(
                     count);

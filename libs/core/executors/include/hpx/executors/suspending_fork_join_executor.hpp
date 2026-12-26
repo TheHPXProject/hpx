@@ -147,10 +147,20 @@ namespace hpx::execution::experimental {
         public:
             template <typename Body>
                 requires(!std::is_same_v<Body, region_body>)
-            explicit region_body(Body const& body) noexcept
+            explicit region_body(Body const& body,
+                std::atomic<bool> const* work_done = nullptr) noexcept
               : body_(std::addressof(body))
               , run_(&run<Body>)
+              , work_done_(work_done)
             {
+            }
+
+            // A flag that the body sets once its work is done, if that can
+            // happen before all indices have run (nullptr: the work is done
+            // once they have): the indices left have nothing to do then.
+            std::atomic<bool> const* work_done() const noexcept
+            {
+                return work_done_;
             }
 
             // Run one range of indices.
@@ -173,6 +183,7 @@ namespace hpx::execution::experimental {
 
             void const* body_;
             void (*run_)(void const*, std::size_t, std::size_t, region_ranges*);
+            std::atomic<bool> const* work_done_ = nullptr;
         };
 
         // Run a region of a suspending_fork_join_executor through its
@@ -252,10 +263,10 @@ namespace hpx::execution::experimental {
 
                 // With dynamic scheduling: filled once the calling thread
                 // filled all queues of the region, drained once a share took
-                // the items of all queues after that (see region_ranges), so
-                // that all items were taken. Then the worker threads that
-                // have not taken their offer yet are left out (see
-                // revoke_children).
+                // the items of all queues after that, or once the work is
+                // done (see region_ranges), so that no items are left to
+                // run. Then the worker threads that have not taken their
+                // offer yet are left out (see revoke_children).
                 std::atomic<bool> filled = false;
                 std::atomic<bool> drained = false;
 
@@ -635,7 +646,8 @@ namespace hpx::execution::experimental {
             bool next(std::size_t& first, std::size_t& last) noexcept;
 
         private:
-            // Go on to the next queue. Returns false if no items are left.
+            // Go on to the next queue, once the current one is empty.
+            // Returns false if no items are left, or if the work is done.
             HPX_CORE_EXPORT bool next_queue() noexcept;
 
             suspending_fork_join_shared_data& data;
@@ -757,6 +769,13 @@ namespace hpx::execution::experimental {
                 }
             }
 
+            // The flag that is set once all jobs were released (see
+            // region_body::work_done).
+            std::atomic<bool> const* done_flag() const noexcept
+            {
+                return &done.data_;
+            }
+
         private:
             // The next job of a share, nothing if all jobs have run. Once an
             // exception was stored the jobs left are taken without running
@@ -776,11 +795,36 @@ namespace hpx::execution::experimental {
                         layout.take_rest(p);
                     }
 
-                    // the shares poll: nobody needs to be woken
-                    if (std::uint32_t const count =
-                            layout.leave(p, [](std::uint32_t) {}))
+                    // The shares poll: nobody needs to be woken. A share
+                    // that made a node ready goes on with it: with its own
+                    // entry of the node if it has one (a node that has a part
+                    // on every worker), with the entry of its owner
+                    // otherwise. The other shares would only find it with
+                    // their next search, which takes long with many workers.
+                    std::uint32_t ready_owner = layout_type::no_entry;
+                    if (std::uint32_t const count = layout.leave(p,
+                            [&](std::uint32_t const owner) {
+                                if (ready_owner == layout_type::no_entry ||
+                                    owner == self)
+                                {
+                                    ready_owner = owner;
+                                }
+                            });
+                        count != 0 &&
+                        remaining.fetch_sub(count, std::memory_order_acq_rel) ==
+                            count)
                     {
-                        remaining.fetch_sub(count, std::memory_order_acq_rel);
+                        done.data_.store(true, std::memory_order_release);
+                    }
+
+                    if (ready_owner != layout_type::no_entry)
+                    {
+                        if (auto const next =
+                                layout.find_entry_of(ready_owner, self))
+                        {
+                            layout_type::enter(p, *next);
+                            continue;
+                        }
                     }
 
                     auto const found = wait_for_entry(self);
@@ -821,7 +865,8 @@ namespace hpx::execution::experimental {
                                 {
                                     return false;
                                 }
-                                found = layout.find_entry(self, true);
+                                found =
+                                    layout.find_entry(self, true, &done.data_);
                                 return !found;
                             },
                             "suspending_fork_join_executor::"
@@ -853,6 +898,13 @@ namespace hpx::execution::experimental {
             // the jobs that haven't been released yet (run or skipped)
             std::atomic<std::uint32_t> remaining;
             std::atomic<bool> skip_jobs{false};
+
+            // Set by the release that brings remaining to 0: the searches of
+            // the other shares stop (see find_entry), and so does the region
+            // (see region_body::work_done). On a cache line of its own, as
+            // the searches of all shares read it while the releases change
+            // remaining.
+            hpx::util::cache_aligned_data<std::atomic<bool>> done{false};
 
             // never yields: a yield could throw an interruption out of the
             // noexcept store_exception
@@ -1315,10 +1367,13 @@ namespace hpx::execution::experimental {
             detail::dependent_region<Graph> state(graph, body, width);
             detail::dependent_region_shares<Graph> const shares{&state};
 
-            // A shared executor whose shared instance has too few free slots
-            // runs the graph through the parallel_executor (the shares wait
-            // for each other's jobs: they can't run as independent tasks).
-            if (!try_run_region(detail::region_body(shares), width))
+            // The region ends with the release of the last job: shares that
+            // didn't start yet have nothing left to do. A shared executor
+            // whose shared instance has too few free slots runs the graph
+            // through the parallel_executor (the shares wait for each other's
+            // jobs: they can't run as independent tasks).
+            if (!try_run_region(
+                    detail::region_body(shares, state.done_flag()), width))
             {
                 hpx::parallel::execution::bulk_sync_execute_dependent(
                     parallel_exec_, f, graph, ts...);
