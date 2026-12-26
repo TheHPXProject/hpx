@@ -15,6 +15,7 @@
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/actions.hpp>
 #include <hpx/include/components.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstring>
@@ -84,24 +85,37 @@ HPX_REGISTER_ACTION(reflected_get_action)
 
 ///////////////////////////////////////////////////////////////////////////////
 template <typename Action>
-void test_factory_registered()
+void test_factory_registered(bool with_continuation)
 {
+    using hpx::actions::detail::action_registry;
+
     std::string const name = hpx::actions::detail::get_action_name<Action>();
 
-    auto const& factories =
-        hpx::actions::detail::action_registry::instance().typename_to_ctor_;
-    auto const it = factories.find(name);
-    HPX_TEST_MSG(it != factories.end(), name.c_str());
-    if (it == factories.end())
-        return;
+    // the ids of all registered actions are assigned when the runtime starts,
+    // so both calls throw if the factory of the action is missing
+    std::unique_ptr<hpx::actions::base_action> act;
+    try
+    {
+        act.reset(action_registry::create(
+            action_registry::get_id(name), with_continuation));
+    }
+    catch (hpx::exception const&)
+    {
+    }
 
     // the factory has to create the action it is registered for
-    std::unique_ptr<hpx::actions::base_action> const act(it->second.first());
-    HPX_TEST(act != nullptr);
+    HPX_TEST_MSG(act != nullptr, name.c_str());
     if (act != nullptr)
     {
         HPX_TEST_EQ(std::strcmp(act->get_action_name(), name.c_str()), 0);
     }
+}
+
+template <typename Action>
+void test_factory_registered()
+{
+    test_factory_registered<Action>(false);
+    test_factory_registered<Action>(true);
 }
 
 int main()
