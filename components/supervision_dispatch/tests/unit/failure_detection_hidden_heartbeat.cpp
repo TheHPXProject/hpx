@@ -214,7 +214,12 @@ void test_suspicion_does_not_hide_heartbeat(hpx::id_type const& peer)
 
     hpx::supervision::testing::set_silence_probe_hook_for_testing({});
 
-    finalize_here_action()(peer);
+    // The fence records failed before it tells the parcel layer that the peer
+    // is lost, which abandons the calls to the peer still in flight then: this
+    // call may be one of them, if it starts in between. Its outcome doesn't
+    // matter here, the peer leaves with the runtime in any case.
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    hpx::async<finalize_here_action>(peer).get(ec);
     hpx::supervision::finalize();
 }
 
