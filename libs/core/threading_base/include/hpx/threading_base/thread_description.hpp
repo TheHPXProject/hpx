@@ -318,10 +318,6 @@ namespace hpx::threads {
 
     /// The functions set_thread_description and set_thread_lco_description
     /// change the description of a thread and return the one it had before.
-    ///
-    /// \note             The descriptions are read without a lock: only the
-    ///                   thread referenced by \a id may change them while it
-    ///                   runs (for instance with \a hpx::threads::get_self_id()).
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT threads::thread_description
     set_thread_description(thread_id_type const& id,
         threads::thread_description const& desc = threads::thread_description(),

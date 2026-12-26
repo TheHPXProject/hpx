@@ -109,10 +109,14 @@ namespace hpx {
             // A function without a name of its own would be described by the
             // current description: nothing would change. Done for every
             // continuation, so it's skipped.
-            if (traits::get_function_annotation<std::decay_t<F>>::call(f) ==
-                nullptr)
+            if constexpr (!std::is_same_v<std::decay_t<F>,
+                              hpx::threads::thread_description>)
             {
-                return;
+                if (traits::get_function_annotation<std::decay_t<F>>::call(f) ==
+                    nullptr)
+                {
+                    return;
+                }
             }
 #endif
             auto const* self = hpx::threads::get_self_ptr();

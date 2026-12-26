@@ -4,9 +4,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// A thread changes its descriptions without a lock while other threads read
-// them. Every read has to give one of the descriptions that were set, never a
-// mix of two.
+// A thread changes its descriptions while other threads read them, and
+// another thread changes its LCO description at the same time. Every read has
+// to give one of the descriptions that were set, never a mix of two.
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
@@ -45,6 +45,22 @@ namespace {
         std::atomic<hpx::threads::thread_data*> writer{nullptr};
         std::atomic<std::size_t> readers_done{0};
         std::atomic<std::size_t> unexpected{0};
+
+        // the second writer changes the LCO description of the first one
+        hpx::future<void> other_writer_done = hpx::async([&] {
+            hpx::threads::thread_data* thrd = nullptr;
+            while ((thrd = writer.load()) == nullptr)
+            {
+                hpx::this_thread::yield();
+            }
+
+            bool flip = false;
+            while (readers_done.load() != num_readers)
+            {
+                thrd->set_lco_description(flip ? first : second);
+                flip = !flip;
+            }
+        });
 
         hpx::future<void> writer_done = hpx::async([&] {
             auto const self = hpx::threads::get_self_id();
@@ -86,6 +102,7 @@ namespace {
 
         hpx::wait_all(readers);
         writer_done.get();
+        other_writer_done.get();
 
         HPX_TEST_EQ(unexpected.load(), static_cast<std::size_t>(0));
     }
@@ -96,9 +113,9 @@ int hpx_main()
 {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
     std::size_t const num_threads = hpx::get_os_thread_count();
-    if (num_threads > 1)
+    if (num_threads > 2)
     {
-        test_concurrent_reads(num_threads - 1);
+        test_concurrent_reads(num_threads - 2);
     }
 #endif
     return hpx::local::finalize();

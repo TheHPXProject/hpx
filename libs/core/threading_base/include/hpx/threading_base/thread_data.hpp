@@ -331,8 +331,7 @@ namespace hpx::threads {
             return {"<unknown>"};
         }
 #else
-        // The descriptions are read without a lock. Only the thread itself
-        // may set them while it runs.
+        // The descriptions are read without a lock.
         threads::thread_description get_description() const noexcept
         {
             return description_.load();
@@ -347,7 +346,7 @@ namespace hpx::threads {
         threads::thread_description set_lco_description(
             threads::thread_description const& value) noexcept
         {
-            return lco_description_.exchange_name(value);
+            return lco_description_.exchange_if_changed(value);
         }
 #endif
 

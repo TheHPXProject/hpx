@@ -14,16 +14,17 @@
 #include <hpx/threading_base/thread_description.hpp>
 
 #include <cstdint>
+#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#include <type_traits>
 #endif
 
 namespace hpx::threads::detail {
 
-    // Holds a thread description without a lock (a sequence lock). Only one
-    // thread may store at a time: the thread the description belongs to, or
-    // any thread while that thread doesn't run. Any thread may load, a load
-    // that overlaps a store is retried.
+    // Holds a thread description in a sequence lock: a store claims the
+    // sequence number (stores are serialized), a load doesn't write and is
+    // retried if it overlaps a store.
     HPX_CXX_CORE_EXPORT class atomic_thread_description
     {
         using data_type = thread_description::data_type;
@@ -73,52 +74,98 @@ namespace hpx::threads::detail {
             return desc;
         }
 
-        // Stores the given description, returns the one stored before. Only
-        // the single writer may call this.
+        // Stores the given description, returns the one stored before.
         thread_description exchange(thread_description const& desc) noexcept
         {
-            // nothing else stores, so the fields can't change while being read
+            std::uint32_t const seq = begin_store();
+
+            // no other store runs, the fields can't change while being read
             thread_description old_desc;
             read(old_desc);
+            write(desc);
 
-            store(desc);
+            end_store(seq);
             return old_desc;
         }
 
-        // Like exchange, but leaves the stored description alone if it has
-        // the same kind and name (or address) already, keeping its tracing
-        // handle: for a description whose handle isn't used (the LCO
-        // description, set on every suspension, mostly to the same name).
-        // Only the single writer may call this.
-        thread_description exchange_name(
+        // Like exchange, but leaves the stored fields alone if they are equal
+        // to the given ones already (mostly the case for the LCO description,
+        // set on every suspension).
+        thread_description exchange_if_changed(
             thread_description const& desc) noexcept
         {
+            std::uint32_t const seq = begin_store();
+
             thread_description old_desc;
             read(old_desc);
-
             if (old_desc.data_.type_ != desc.data_.type_ ||
-                value_of(old_desc) != value_of(desc))
+                value_of(old_desc) != value_of(desc) ||
+                !same_handle(old_desc.desc_tracing_, desc.desc_tracing_))
             {
-                store(desc);
+                write(desc);
             }
+
+            end_store(seq);
             return old_desc;
         }
 
-        // Only the single writer may call this.
         void store(thread_description const& desc) noexcept
         {
-            std::uint32_t const seq = seq_.load(std::memory_order_relaxed);
-            seq_.store(seq + 1, std::memory_order_relaxed);
-            std::atomic_thread_fence(std::memory_order_release);
-
-            type_.store(desc.data_.type_, std::memory_order_relaxed);
-            value_.store(value_of(desc), std::memory_order_relaxed);
-            handle_.store(desc.desc_tracing_, std::memory_order_relaxed);
-
-            seq_.store(seq + 2, std::memory_order_release);
+            std::uint32_t const seq = begin_store();
+            write(desc);
+            end_store(seq);
         }
 
     private:
+        // Claims the sequence number for a store (makes it odd), returns the
+        // even number it had.
+        std::uint32_t begin_store() noexcept
+        {
+            std::uint32_t seq = seq_.load(std::memory_order_relaxed);
+            while ((seq & 1) != 0 ||
+                !seq_.compare_exchange_weak(seq, seq + 1,
+                    std::memory_order_acquire, std::memory_order_relaxed))
+            {
+                if ((seq & 1) != 0)
+                {
+                    HPX_SMT_PAUSE;    // another store is in progress
+                    seq = seq_.load(std::memory_order_relaxed);
+                }
+            }
+
+            // the fields are written after the odd sequence number is visible
+            std::atomic_thread_fence(std::memory_order_release);
+            return seq;
+        }
+
+        void end_store(std::uint32_t const seq) noexcept
+        {
+            seq_.store(seq + 2, std::memory_order_release);
+        }
+
+        void write(thread_description const& desc) noexcept
+        {
+            type_.store(desc.data_.type_, std::memory_order_relaxed);
+            value_.store(value_of(desc), std::memory_order_relaxed);
+            handle_.store(desc.desc_tracing_, std::memory_order_relaxed);
+        }
+
+        // a template, so only the branch for the tracing backend in use is
+        // instantiated
+        template <typename Handle>
+        static bool same_handle(Handle const& lhs, Handle const& rhs) noexcept
+        {
+            if constexpr (std::is_empty_v<Handle>)
+            {
+                return true;
+            }
+            else
+            {
+                static_assert(std::has_unique_object_representations_v<Handle>);
+                return std::memcmp(&lhs, &rhs, sizeof(Handle)) == 0;
+            }
+        }
+
         static std::uintptr_t value_of(thread_description const& desc) noexcept
         {
             auto const& data = desc.data_;
