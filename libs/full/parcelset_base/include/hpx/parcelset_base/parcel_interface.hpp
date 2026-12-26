@@ -91,6 +91,9 @@ namespace hpx::parcelset::detail {
         virtual policies::message_handler* get_message_handler(
             locality const& loc) const = 0;
 
+        // whether saving the parcel's action may need the preprocessing pass
+        virtual bool needs_preprocessing() const = 0;
+
         virtual bool does_termination_detection() const = 0;
 
         virtual split_gids_type move_split_gids() const = 0;
@@ -195,6 +198,11 @@ namespace hpx::parcelset {
         serialization::binary_filter* get_serialization_filter() const;
         policies::message_handler* get_message_handler(
             locality const& loc) const;
+
+        // Whether saving the parcel may need the preprocessing pass of the
+        // archive: a parcel that doesn't can be encoded in one pass (see
+        // encode_parcel_optimistic).
+        [[nodiscard]] bool needs_preprocessing() const;
 
         [[nodiscard]] bool does_termination_detection() const;
 

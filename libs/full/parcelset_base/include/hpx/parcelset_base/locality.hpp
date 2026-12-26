@@ -333,4 +333,28 @@ namespace hpx::parcelset {
         std::ostream& os, endpoints_type const& endpoints);
 }    // namespace hpx::parcelset
 
+namespace hpx::traits {
+
+    // numbers and a string
+    template <>
+    struct needs_preprocessing<hpx::parcelset::locality_capabilities>
+      : std::false_type
+    {
+    };
+
+    // the parcelport's name, the endpoint saved into an archive of its own
+    // and sent as a block of bytes, and the capabilities
+    template <>
+    struct needs_preprocessing<hpx::parcelset::locality> : std::false_type
+    {
+    };
+
+    // locality is complete here, unlike the elements the map's own answer
+    // has to allow for
+    template <>
+    struct needs_preprocessing<hpx::parcelset::endpoints_type> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
 #include <hpx/config/warnings_suffix.hpp>

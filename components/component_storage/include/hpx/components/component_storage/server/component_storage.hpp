@@ -45,9 +45,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & gids;
-            // clang-format on
         }
     };
 
@@ -104,9 +102,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & bytes_;
-            // clang-format on
         }
 
         buffer_type bytes_;
@@ -148,9 +144,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & type & id_positions & generation;
-            // clang-format on
         }
     };
 
@@ -454,6 +448,32 @@ namespace hpx::components::server {
         bool owns_credits_ = true;
     };
 }    // namespace hpx::components::server
+
+namespace hpx::traits {
+
+    // the ids whose credits were renewed (std::vector<naming::gid_type>
+    // answers false)
+    template <>
+    struct needs_preprocessing<hpx::components::server::renewed_credits>
+      : std::false_type
+    {
+    };
+
+    // the serialized state as a block of bytes (which makes stored_data,
+    // whose members are saved one by one, answer false as well)
+    template <>
+    struct needs_preprocessing<hpx::components::server::component_data>
+      : std::false_type
+    {
+    };
+
+    // numbers
+    template <>
+    struct needs_preprocessing<hpx::components::server::stored_info>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
 
 #include <hpx/config/warnings_suffix.hpp>
 

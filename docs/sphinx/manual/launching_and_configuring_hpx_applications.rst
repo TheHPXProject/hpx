@@ -210,6 +210,7 @@ The |hpx| configuration section
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
    unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}
 
 .. _ini_hpx:
 
@@ -487,10 +488,24 @@ The |hpx| configuration section
        pages on next touch. FreeBSD's ``MADV_DONTNEED`` only lowers page
        priority and does **not** scrub residual stack data; ``MADV_FREE`` is
        not a substitute for that guarantee either. Even on Linux, mode ``2``
-       does not sanitize the entire stack: the top page is excluded, a clean
+       does not sanitize the entire stack: the resident part (see
+       ``hpx.stacks.keep_resident``) is excluded, a clean
        watermark skips advice, and failed advice leaves old contents in place
        for reuse. Do not rely on any stack recycling mode to scrub secrets;
        clear sensitive data explicitly before its lifetime ends.
+   * * ``hpx.stacks.keep_resident``
+     * The number of bytes at the top of a recycled stack that are never
+       advised by ``hpx.stacks.unbind_on_reset``, rounded up to whole pages.
+       The default, ``0``, keeps one page. The check that decides whether a
+       stack is advised at all looks at the bottom of this part: a thread
+       that stays within it costs nothing when it is recycled, and for a
+       deeper thread only the pages below it are advised. Each stack in the
+       thread pools keeps at least this part resident (this value rounded up
+       to whole pages, at least one page); other pages can stay resident as
+       well, for instance with ``MADV_FREE`` until the kernel reclaims them.
+       Negative values are treated as ``0``.
+       Larger values help where ``madvise`` and the page faults after it are
+       expensive (some RISC-V systems, for instance).
 
 The ``hpx.tracing`` configuration section
 .........................................
@@ -1430,7 +1445,7 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
-    fast_path = ${HPX_PARCEL_FAST_PATH:0}
+    fast_path = ${HPX_PARCEL_FAST_PATH:-1}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
     device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
     conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
@@ -1486,7 +1501,10 @@ The ``hpx.parcel`` configuration section
    * * ``hpx.parcel.array_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        array optimizations during serialization of :term:`parcel` data. The default is
-       ``1``.
+       ``1``. If |hpx| was configured with
+       ``HPX_SERIALIZATION_WITH_ALL_TYPES_ARE_BITWISE_SERIALIZABLE=ON``, array
+       optimizations can't be disabled; a value of ``0`` disables the zero copy
+       optimizations only.
    * * ``hpx.parcel.zero_copy_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        zero copy optimizations during serialization of :term:`parcel` data. The default
@@ -1558,11 +1576,13 @@ The ``hpx.parcel`` configuration section
        other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
        a machine (see :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.fast_path``
-     * This property defines whether a parcelport that sends parcels
-       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
-       encodes a :term:`parcel` in one pass, without the preprocessing pass,
-       if the destination can take the parcel now and the parcel has no
-       serialization filter.
+     * This property defines which parcels a parcelport that sends parcels
+       immediately (MPI with ``sendimm=1`` in its section, LCI, LCW, GASNet,
+       OpenSHMEM) encodes in one pass, without the preprocessing pass, if the
+       destination can take the :term:`parcel` now and the parcel has no
+       serialization filter: ``-1`` those whose arguments need no
+       preprocessing pass (``hpx::traits::needs_preprocessing``), ``1``
+       every parcel, ``0`` none (every parcel takes both passes).
        A parcel with a value that needs the preprocessing pass (a managed
        ``id_type``, a future or ``task_group`` that is not ready, data the
        device conduit (``hpx.parcel.device_conduit``) moves to the
@@ -1572,7 +1592,7 @@ The ``hpx.parcel`` configuration section
        save function of a user type that relies on the preprocessing pass
        must call ``ar.defer_to_preprocessing()`` before any side effect and,
        if it returns ``true``, return without saving anything.
-       The default is ``0``.
+       The default is ``-1``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.
@@ -1691,6 +1711,7 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    max_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_MPI_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   sendimm = ${HPX_HAVE_PARCELPORT_MPI_SENDIMM:0}
    ack_handshake = 0
    max_header_receives = ${HPX_HAVE_PARCELPORT_MPI_MAX_HEADER_RECEIVES:0}
    device_memory = ${HPX_HAVE_PARCELPORT_MPI_DEVICE_MEMORY:1}
@@ -1775,6 +1796,15 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    * * ``hpx.parcel.mpi.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.mpi.sendimm``
+     * This property makes the MPI parcelport send each parcel as soon as it
+       is put, encoded in one pass where possible, instead of queuing the
+       parcels and sending them over the connections of its cache. The
+       one-pass encode starts with a buffer as large as what fits into the
+       header message (``hpx.parcel.mpi.zero_copy_serialization_threshold``
+       less the header's fixed part), so that a parcel sent in one message
+       doesn't have to grow it. The default is taken from
+       ``HPX_HAVE_PARCELPORT_MPI_SENDIMM`` (``0`` if not defined).
    * * ``hpx.parcel.mpi.ack_handshake``
      * This property enables acknowledgement handshakes for parcels
        transmitted via MPI to serialize delivery and avoid race conditions

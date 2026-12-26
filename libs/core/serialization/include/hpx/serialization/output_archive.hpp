@@ -11,6 +11,7 @@
 #include <hpx/config.hpp>
 #include <hpx/serialization/config/defines.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/serialization/access.hpp>
 #include <hpx/serialization/basic_archive.hpp>
 #include <hpx/serialization/detail/archive_header.hpp>
@@ -162,7 +163,10 @@ namespace hpx::serialization {
             // format), the zero-copy limit and whether a filter follows, in one
             // block
             detail::archive_header header;
-            header.endian_big = endian_big();
+            // the byte order of the data: the native one unless the flags
+            // name the other one
+            header.endian_big =
+                endian::native == endian::big ? !endian_little() : endian_big();
             header.has_filter = filter != nullptr;
             header.flags = flags_;
             header.zero_copy_serialization_threshold =
@@ -284,11 +288,20 @@ namespace hpx::serialization {
                         "Can not bitwise serialize a class that is abstract");
 
 #if !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
-                    if (disable_array_optimization() || endianess_differs())
+                    // The raw bytes are fine with array optimizations
+                    // disabled. A different endianness would need a
+                    // conversion of each member, which a type without
+                    // serialization functions of its own doesn't provide
+                    // (access::serialize would come back here).
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+                    if (endianess_differs())
                     {
-                        access::serialize(*this, t, 0);
-                        return;
+                        HPX_THROW_EXCEPTION(hpx::error::bad_request,
+                            "hpx::serialization::output_archive::save",
+                            "can't convert the endianness of a type that has "
+                            "no serialization functions of its own");
                     }
+#endif
 #else
                     HPX_ASSERT(
                         !(disable_array_optimization() || endianess_differs()));
@@ -317,40 +330,23 @@ namespace hpx::serialization {
                         sizeof(T) <= sizeof(std::int64_t),
                     "integral type is larger than supported");
 
-#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
-                if (HPX_UNLIKELY(endianess_differs()))
-                {
-                    T val = t;
-                    reverse_bytes(sizeof(T), reinterpret_cast<char*>(&val));
-                    save_binary(detail::fundamental_type_v<T>, &val, sizeof(T));
-                }
-                else
-                {
-                    save_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
-                }
-#else
-                save_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
-#endif
+                save_fundamental(t);
             }
             else
             {
                 static_assert(std::is_enum_v<T>);
-                using underlying_type = std::underlying_type_t<T>;
-
-                auto const val = static_cast<underlying_type>(t);
-                save_binary(detail::fundamental_type_v<underlying_type>, &val,
-                    sizeof(underlying_type));
+                save_fundamental(static_cast<std::underlying_type_t<T>>(t));
             }
         }
 
         void save(float const f)
         {
-            save_binary(detail::fundamental_type_v<float>, &f, sizeof(float));
+            save_fundamental(f);
         }
 
         void save(double const d)
         {
-            save_binary(detail::fundamental_type_v<double>, &d, sizeof(double));
+            save_fundamental(d);
         }
 
         void save(long double const d)
@@ -394,6 +390,19 @@ namespace hpx::serialization {
 
     private:
         friend struct basic_archive<output_archive>;
+
+        // save a value in the byte order of the archive
+        template <typename T>
+        void save_fundamental(T t)
+        {
+#if defined(HPX_SERIALIZATION_HAVE_SUPPORTS_ENDIANESS)
+            if (HPX_UNLIKELY(endianess_differs()))
+            {
+                reverse_bytes(sizeof(T), reinterpret_cast<char*>(&t));
+            }
+#endif
+            save_binary(detail::fundamental_type_v<T>, &t, sizeof(T));
+        }
 
     public:
         void save_binary(detail::fundamental_types t, void const* address,

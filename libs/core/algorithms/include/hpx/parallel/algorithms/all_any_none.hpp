@@ -341,7 +341,6 @@ namespace hpx {
 #include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
-#include <hpx/parallel/util/invoke_projected.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
@@ -396,8 +395,7 @@ namespace hpx::parallel {
                 ExPolicy, Iter first, Sent last, F&& f, Proj&& proj)
             {
                 return detail::sequential_find_if<ExPolicy>(first, last,
-                           util::invoke_projected<F, Proj>(HPX_FORWARD(F, f),
-                               HPX_FORWARD(Proj, proj))) == last;
+                           HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj)) == last;
             }
 
             template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -492,8 +490,7 @@ namespace hpx::parallel {
                 ExPolicy, Iter first, Sent last, F&& f, Proj&& proj)
             {
                 return detail::sequential_find_if<ExPolicy>(first, last,
-                           util::invoke_projected<F, Proj>(HPX_FORWARD(F, f),
-                               HPX_FORWARD(Proj, proj))) != last;
+                           HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj)) != last;
             }
 
             template <typename ExPolicy, typename FwdIter, typename Sent,

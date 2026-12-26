@@ -343,7 +343,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & endpoints;
 
             std::size_t address = reinterpret_cast<std::size_t>(primary_ns_ptr);
@@ -362,7 +361,6 @@ namespace hpx::agas {
             ar & is_connecting;
             ar & registration_id;
             ar & locality_name;
-            // clang-format on
         }
     };
 
@@ -419,7 +417,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & try_again;
             if (try_again)
                 return;
@@ -439,9 +436,30 @@ namespace hpx::agas {
             ar & agas_endpoints;
             ar & ids;
             ar & endpoints;
-            // clang-format on
         }
     };
+
+}    // namespace hpx::agas
+
+namespace hpx::traits {
+
+    // the endpoints, addresses, numbers, strings and type names of the
+    // locality that registers: nothing whose saving defers to the
+    // preprocessing pass (an endpoints_type answers true only because the
+    // map's answer allows for incomplete element types)
+    template <>
+    struct needs_preprocessing<hpx::agas::registration_header> : std::false_type
+    {
+    };
+
+    // the same for the answer of locality 0
+    template <>
+    struct needs_preprocessing<hpx::agas::notification_header> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::agas {
 
     // {{{ early action forwards
     void register_worker(registration_header const& header);
@@ -906,9 +924,15 @@ namespace hpx::agas {
     void big_boot_barrier::spin()
     {
         std::unique_lock<std::mutex> lock(mtx);
-        while (connected != 0)
+        while (connected != 0 && !aborted_)
         {
             cond.wait(lock);    //-V1089
+        }
+
+        // Startup failed: do not touch AGAS, just return.
+        if (aborted_)
+        {
+            return;
         }
 
         // pre-cache all known locality endpoints in local AGAS on locality 0 as well
@@ -1028,6 +1052,7 @@ namespace hpx::agas {
       , cond()
       , mtx()
       , connected(get_number_of_bootstrap_connections(ini_))
+      , aborted_(false)
     {
         // register all not registered typenames
         if (service_type == service_mode::bootstrap)
@@ -1124,7 +1149,7 @@ namespace hpx::agas {
         bool notify = false;
         {
             std::lock_guard<std::mutex> lk(mtx, std::adopt_lock);
-            if (agas_client.get_status() == hpx::state::starting)
+            if (!aborted_ && agas_client.get_status() == hpx::state::starting)
             {
                 --connected;
                 if (connected == 0)
@@ -1163,6 +1188,34 @@ namespace hpx::agas {
         // called from ~addressing_service, also when the runtime's
         // construction failed before the barrier was created
         bbb.get().reset();
+    }
+
+    void big_boot_barrier::abort()
+    {
+        // Abort wakes bootstrap waiters, but does not release held startup
+        // work. If construction unwinds before release_held(), the
+        // parcel-handler destructor drops that work.
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (aborted_)
+            {
+                return;
+            }
+            aborted_ = true;
+            connected = 0;
+        }
+
+        cond.notify_all();
+    }
+    void abort_big_boot_barrier()
+    {
+        util::reinitializable_static<std::shared_ptr<big_boot_barrier>, bbb_tag>
+            bbb;
+        // no-op if construction failed before the barrier existed
+        if (bbb.get())
+        {
+            bbb.get()->abort();
+        }
     }
 
     big_boot_barrier& get_big_boot_barrier()

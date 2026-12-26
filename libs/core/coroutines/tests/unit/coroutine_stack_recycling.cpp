@@ -6,10 +6,12 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/coroutines.hpp>
+#include <hpx/modules/hardware.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -199,6 +201,86 @@ namespace {
             invalid_thread_id, coroutine_stack_size);
         HPX_TEST_EQ(outer().first, thread_schedule_state::terminated);
     }
+
+#if defined(__linux) || defined(linux) || defined(__linux__) ||                \
+    defined(__FreeBSD__)
+#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
+    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
+    !defined(HPX_HAVE_ADDRESS_SANITIZER)
+    // Write 2 KB of stack per level, without yielding (only the tests below
+    // use it, so it is defined in their #if): about 2 KB times
+    // (levels + 1) of the stack is touched. The check after the recursive
+    // call keeps the compiler from turning it into a loop that reuses one
+    // frame.
+    HPX_NOINLINE void write_stack(unsigned int levels)
+    {
+        unsigned char volatile data[2048];
+        for (std::size_t i = 0; i != sizeof(data); ++i)
+            data[i] = static_cast<unsigned char>(levels + i);
+        if (levels != 0)
+            write_stack(levels - 1);
+        HPX_TEST_EQ(data[0], static_cast<unsigned char>(levels));
+    }
+
+    // Run one coroutine that touches at least the given number of bytes of
+    // its stack (2 KB per level of write_stack) and return whether its stack
+    // was advised when it was recycled.
+    bool advised_after(std::size_t bytes)
+    {
+        auto const levels = static_cast<unsigned int>(bytes / 2048);
+        coroutine c(
+            [levels](coroutine::arg_type) {
+                write_stack(levels);
+                return coroutine::result_type{
+                    thread_schedule_state::terminated, invalid_thread_id};
+            },
+            invalid_thread_id, coroutine_stack_size);
+        auto const unbinds = c.impl()->get_stack_unbind_count(false);
+        HPX_TEST_EQ(c().first, thread_schedule_state::terminated);
+        return c.impl()->get_stack_unbind_count(false) != unbinds;
+    }
+
+    // hpx.stacks.keep_resident moves the watermark: threads that stay within
+    // the resident part are not advised, deeper ones are, and nothing is
+    // advised when the whole stack is kept. Depths are in pages, so the test
+    // holds for any page size the stack has room for.
+    void test_keep_resident()
+    {
+        namespace posix = hpx::threads::coroutines::detail::posix;
+        std::size_t const page = hpx::util::hardware::page_size();
+        auto const stack_size = static_cast<std::size_t>(coroutine_stack_size);
+        if (stack_size < 8 * page)
+            return;    // not enough pages for the depths below
+
+        std::size_t const old_keep = posix::keep_resident;
+
+        // The default (one page): a thread touching two pages is advised.
+        posix::keep_resident = 0;
+        HPX_TEST(advised_after(2 * page));
+
+        // Two pages kept: half a page is not advised, three pages are.
+        posix::keep_resident = 2 * page;
+        HPX_TEST(!advised_after(page / 2));
+        HPX_TEST(advised_after(3 * page));
+
+        // Values are rounded up to pages: one byte more keeps three pages,
+        // so two pages are not advised.
+        posix::keep_resident = 2 * page + 1;
+        HPX_TEST(!advised_after(2 * page));
+
+        // The whole stack kept: never advised.
+        posix::keep_resident = stack_size;
+        HPX_TEST(!advised_after(3 * page));
+
+        // Values close to the largest std::size_t keep the whole stack as
+        // well (no overflow when they are rounded up to pages).
+        posix::keep_resident = (std::numeric_limits<std::size_t>::max)();
+        HPX_TEST(!advised_after(3 * page));
+
+        posix::keep_resident = old_keep;
+    }
+#endif
+#endif
 }    // namespace
 
 int main()
@@ -236,6 +318,16 @@ int main()
                 HPX_TEST_EQ(
                     fresh.impl()->get_stack_unbind_count(false), unbinds);
             }
+#endif
+#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
+    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
+    !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(MADV_FREE)
+            if (mode != 0)
+#else
+            if (mode == 2)
+#endif
+                test_keep_resident();
 #endif
             test_recycling();
             test_exception_and_direct_execution();

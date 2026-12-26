@@ -11,10 +11,12 @@
 #include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <valarray>
 #endif
 
@@ -49,3 +51,12 @@ namespace hpx::serialization {
             ar << v;
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename T>
+    struct needs_preprocessing<std::valarray<T>>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits

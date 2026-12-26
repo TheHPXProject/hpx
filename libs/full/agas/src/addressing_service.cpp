@@ -251,16 +251,34 @@ namespace hpx::agas {
                 resolved_locality_state const state = is_connecting ?
                     resolved_locality_state::connecting :
                     resolved_locality_state::connected;
-                auto const [it, inserted] = resolved_localities_.emplace(prefix,
-                    resolved_locality{HPX_MOVE(shared_endpoints), state});
+                auto const [it, inserted] = resolved_localities_.emplace(
+                    prefix, resolved_locality{shared_endpoints, state});
 
                 if (!inserted)
                 {
-                    l.unlock();
-                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                        "addressing_service::register_locality",
-                        "locality insertion failed because of a duplicate");
-                    return false;
+                    // The locality is found in the locality namespace as
+                    // soon as allocate() has returned (for instance by
+                    // find_remote_localities()). A parcel sent to it from
+                    // here in between resolves it, which caches its
+                    // endpoints before they are inserted here. Its id was
+                    // never given out before (see
+                    // locality_namespace::allocate), so such an entry
+                    // describes this locality and takes the state it is
+                    // registered with. An entry with other endpoints is a
+                    // duplicate.
+                    resolved_locality& entry = it->second;
+                    if (entry.endpoints && !entry.endpoints->empty() &&
+                        *entry.endpoints != *shared_endpoints)
+                    {
+                        l.unlock();
+                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                            "addressing_service::register_locality",
+                            "locality insertion failed because of a "
+                            "duplicate");
+                        return false;
+                    }
+                    entry.endpoints = HPX_MOVE(shared_endpoints);
+                    entry.state = state;
                 }
             }
 

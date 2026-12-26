@@ -8,6 +8,7 @@ set(tests
     adaptive_spin_tuner
     idle_round_limit
     idle_tuning_table
+    local_queue_stealing_mode
     lockfree_fifo_double_backend
     min_tasks_to_steal_staged
     numa_stealing_domains
@@ -48,6 +49,7 @@ endif()
 
 set(workrequesting_numa_hint_PARAMETERS THREADS_PER_LOCALITY 4)
 
+set(local_queue_stealing_mode_PARAMETERS THREADS_PER_LOCALITY 1)
 set(min_tasks_to_steal_staged_PARAMETERS THREADS_PER_LOCALITY 4)
 set(queue_length_all_threads_PARAMETERS THREADS_PER_LOCALITY 1)
 set(idle_tuning_table_PARAMETERS THREADS_PER_LOCALITY 2)

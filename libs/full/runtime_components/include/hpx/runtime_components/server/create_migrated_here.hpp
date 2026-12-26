@@ -47,9 +47,17 @@ namespace hpx::components::server {
         // the answer was delayed). If the id can't be resolved (it was
         // released, or the AGAS home is gone), the new instance is left
         // alone.
-        HPX_CXX_EXPORT template <typename Component>
-        void discard_uncommitted_migration(
-            naming::gid_type const& gid, naming::address const& addr)
+        //
+        // The answer comes only once no migration of the object is in
+        // progress anymore. The migration may have been committed, and the
+        // object migrated away and back here by later migrations meanwhile.
+        // The instance created by the last of them may have been given the
+        // same address as this one. The address doesn't tell them apart, the
+        // state of the new instance (held by the caller) does: it is not given
+        // to another instance as long as it is held.
+        HPX_CXX_EXPORT template <typename Component, typename Data>
+        void discard_uncommitted_migration(naming::gid_type const& gid,
+            naming::address const& addr, Data const& data)
         {
             naming::address current;
             try
@@ -81,8 +89,15 @@ namespace hpx::components::server {
             // created by that migration must not be marked instead of this one,
             // all parcels for the object would be sent around forever.
             auto* p = get_lva<Component>::call(addr.address_);
-            bool const discard =
-                agas::mark_as_migrated(gid, addr.address_, [p]() -> bool {
+            bool const discard = agas::mark_as_migrated(
+                gid, addr.address_, [p, &data]() -> bool {
+                    // Leave another instance at the same address alone, it
+                    // was created by a later migration (see above).
+                    if (p->migration_data() != data)
+                    {
+                        return false;
+                    }
+
                     // Nothing should be running on the new instance, it was
                     // not reachable. Leave it alone if something does.
                     if (p->pin_count() != 0)
@@ -163,9 +178,10 @@ namespace hpx::components::server {
         // the resolution of migratable ids only.
         naming::gid_type unmanaged_id = id;
         naming::detail::strip_credits_from_gid(unmanaged_id);
-        auto discard = [unmanaged_id, addr]() {
+        auto discard = [unmanaged_id, addr,
+                           data = new_instance->migration_data()]() {
             detail::discard_uncommitted_migration<
-                typename wrapping_type::derived_type>(unmanaged_id, addr);
+                typename wrapping_type::derived_type>(unmanaged_id, addr, data);
         };
 
         // At this point the object has been fully migrated. Record its current
