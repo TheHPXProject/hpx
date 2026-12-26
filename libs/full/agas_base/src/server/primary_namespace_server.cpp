@@ -11,8 +11,10 @@
 #include <hpx/format.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -88,8 +90,9 @@ namespace hpx::agas::server {
     }
 
     // start migration of the given object
-    std::pair<hpx::id_type, naming::address> primary_namespace::begin_migration(
-        naming::gid_type id, std::uint32_t const locality_id)
+    hpx::tuple<hpx::id_type, naming::address, std::uint64_t>
+    primary_namespace::begin_migration(
+        naming::gid_type id, std::uint32_t const locality_id, bool tracked)
     {
         util::scoped_timer<std::atomic<std::int64_t>> update(
             counter_data_.begin_migration_.time_,
@@ -109,7 +112,8 @@ namespace hpx::agas::server {
                                 "response(no_success)",
                 id);
 
-            return std::make_pair(hpx::invalid_id, naming::address());
+            return hpx::make_tuple(
+                hpx::invalid_id, naming::address(), std::uint64_t{0});
         }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
@@ -119,7 +123,8 @@ namespace hpx::agas::server {
         // for the object would wait forever. The loss is recorded before
         // those migrations are ended, which happens under this lock: either
         // the loss is seen here, or this migration is ended with the others.
-        if (parcelset::detail::was_locality_lost(locality_id))
+        auto const epoch = parcelset::detail::live_locality_epoch(locality_id);
+        if (!epoch)
         {
             l.unlock();
 
@@ -127,33 +132,45 @@ namespace hpx::agas::server {
                                 "response(initiating_locality_lost)",
                 id);
 
-            return std::make_pair(hpx::invalid_id, naming::address());
+            return hpx::make_tuple(
+                hpx::invalid_id, naming::address(), std::uint64_t{0});
         }
 #endif
 
-        auto it = migrating_objects_.find(id);
-        if (it == migrating_objects_.end())
-        {
-            std::pair<migration_table_type::iterator, bool> const p =
-                migrating_objects_.emplace(std::piecewise_construct,
-                    std::forward_as_tuple(id), std::forward_as_tuple());
-            HPX_ASSERT(p.second);
-            it = p.first;
-        }
-        else
-        {
-            HPX_ASSERT(!hpx::get<0>(it->second));
-        }
+        // The coordinator may still be waiting for the source's reply after
+        // this gate has been released and a later attempt has begun.
+        auto const attempt = tracked ? ++last_attempt_ : 0;
+        auto receipt =
+            !tracked ? nullptr : std::make_shared<std::atomic<bool>>(false);
+        auto const it = migrating_objects_.try_emplace(id).first;
+        HPX_ASSERT(!it->second.active);
 
         // flag this id as being migrated, by the given locality
-        hpx::get<0>(it->second) = true;    //-V601
-        hpx::get<3>(it->second) = locality_id;
+        it->second.active = true;    //-V601
+        it->second.source = locality_id;
+        it->second.attempt = attempt;
+        it->second.committed = HPX_MOVE(receipt);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        it->second.source_epoch = *epoch;
+#endif
 
         gva const& g(hpx::get<1>(r));
         naming::address addr(g.prefix, g.type, g.lva());
         hpx::id_type loc(
             hpx::get<2>(r), hpx::id_type::management_type::unmanaged);
-        return std::make_pair(loc, addr);
+        return hpx::make_tuple(HPX_MOVE(loc), HPX_MOVE(addr), attempt);
+    }
+
+    std::shared_ptr<std::atomic<bool> const>
+    primary_namespace::migration_commit_receipt(
+        naming::gid_type const& id, std::uint64_t attempt)
+    {
+        std::lock_guard l(mutex_);
+        auto const it = migrating_objects_.find(id);
+        if (it != migrating_objects_.end() && it->second.active &&
+            it->second.attempt == attempt)
+            return it->second.committed;
+        return {};
     }
 
     // migration of the given object is complete
@@ -162,7 +179,8 @@ namespace hpx::agas::server {
 #pragma warning(push)
 #pragma warning(disable : 26115)
 #endif
-    bool primary_namespace::end_migration(naming::gid_type const& id)
+    bool primary_namespace::end_migration(
+        naming::gid_type const& id, std::uint64_t attempt)
     {
         util::scoped_timer<std::atomic<std::int64_t>> update(
             counter_data_.end_migration_.time_,
@@ -171,24 +189,27 @@ namespace hpx::agas::server {
 
         std::unique_lock<mutex_type> l(mutex_);
 
-        using hpx::get;
-
         if (auto const it = migrating_objects_.find(id);
-            it != migrating_objects_.end())
+            it != migrating_objects_.end() && it->second.active &&
+            it->second.attempt == attempt)
         {
             // flag this id as not being migrated anymore
-            get<0>(it->second) = false;
-            if (get<1>(it->second) != 0)
+            it->second.active = false;
+            if (it->second.waiters != 0)
             {
-                get<2>(it->second).notify_all(HPX_MOVE(l), hpx::throws);
+                it->second.finished.notify_all(HPX_MOVE(l), hpx::throws);
             }
             else
             {
                 migrating_objects_.erase(it);
             }
+            return true;
         }
 
-        return true;
+        // The untagged API historically allowed redundant cleanup.
+        auto const it = migrating_objects_.find(id);
+        return attempt == 0 &&
+            (it == migrating_objects_.end() || !it->second.active);
     }
 
     // A locality that has started migrations was lost. Nobody ends those
@@ -197,18 +218,17 @@ namespace hpx::agas::server {
     // already: a migration is committed (see commit_migration) by this
     // locality before it ends.
     void primary_namespace::end_migrations_of_locality(
-        std::uint32_t const locality_id)
+        std::uint32_t const locality_id, std::uint64_t epoch)
     {
         std::unique_lock<mutex_type> l(mutex_);
-
-        using hpx::get;
 
         std::size_t ended = 0;
         for (auto it = migrating_objects_.begin();
             it != migrating_objects_.end();
             /**/)
         {
-            if (!get<0>(it->second) || get<3>(it->second) != locality_id)
+            if (!it->second.active || it->second.source != locality_id ||
+                it->second.source_epoch > epoch)
             {
                 ++it;
                 continue;
@@ -222,10 +242,10 @@ namespace hpx::agas::server {
             // flag this id as not being migrated anymore, the waiting
             // requests remove the entry once they have all resumed
             ++ended;
-            get<0>(it->second) = false;
-            if (get<1>(it->second) != 0)
+            it->second.active = false;
+            if (it->second.waiters != 0)
             {
-                get<2>(it->second).notify_all_no_unlock(l, hpx::throws);
+                it->second.finished.notify_all_no_unlock(l, hpx::throws);
                 ++it;
             }
             else
@@ -246,7 +266,7 @@ namespace hpx::agas::server {
 
     // commit the migration of the given object: rebind it and end the migration
     bool primary_namespace::commit_migration(naming::gid_type const& id,
-        gva const& g, naming::gid_type const& locality)
+        gva const& g, naming::gid_type const& locality, std::uint64_t attempt)
     {
         util::scoped_timer<std::atomic<std::int64_t>> update(
             counter_data_.end_migration_.time_,
@@ -255,13 +275,12 @@ namespace hpx::agas::server {
 
         std::unique_lock<mutex_type> l(mutex_);
 
-        using hpx::get;
-
         // The migration may have been ended already, because the locality it
         // was started from was lost (see end_migrations_of_locality). The
         // binding is left as it is then: the new instance is not used.
         auto const it = migrating_objects_.find(id);
-        if (it == migrating_objects_.end() || !get<0>(it->second))
+        if (it == migrating_objects_.end() || !it->second.active ||
+            it->second.attempt != attempt)
         {
             l.unlock();
 
@@ -325,14 +344,16 @@ namespace hpx::agas::server {
             gaddr.offset = g.offset;
             git->second.second = locality;
             rebound = true;
+            if (auto const& receipt = it->second.committed)
+                receipt->store(true, std::memory_order_release);
         }
 
         // end the migration while still holding the lock: the requests held
         // back see the new binding only
-        get<0>(it->second) = false;
-        if (get<1>(it->second) != 0)
+        it->second.active = false;
+        if (it->second.waiters != 0)
         {
-            get<2>(it->second).notify_all(HPX_MOVE(l), hpx::throws);
+            it->second.finished.notify_all(HPX_MOVE(l), hpx::throws);
         }
         else
         {
@@ -357,31 +378,23 @@ namespace hpx::agas::server {
     {
         HPX_ASSERT_OWNS_LOCK(l);
 
-        using hpx::get;
+        auto const it = migrating_objects_.find(id);
+        if (it == migrating_objects_.end())
+            return;
 
-        if (auto const it = migrating_objects_.find(id);
-            it != migrating_objects_.end())
-        {
-            // The entry isn't removed while requests are counted as waiting,
-            // so the iterator stays valid.
-            ++get<1>(it->second);
-
-            // The object may be migrated again after this request was woken
-            // up, but before it runs: the next migration reuses the entry.
-            // Wait for that one as well. Otherwise the entry would be removed
-            // below while the migration is in progress, which could not be
-            // committed anymore then (see commit_migration).
-            while (get<0>(it->second) && !ec)
-            {
-                get<2>(it->second).wait(l, ec);
-            }
-
-            // The last request removes the entry, unless waiting has failed
-            // while the migration is still in progress.
-            if (--get<1>(it->second) == 0 && !get<0>(it->second))    //-V516
-            {
+        auto& entry = it->second;
+        ++entry.waiters;
+        auto on_exit = hpx::experimental::scope_exit([&] {
+            if (--entry.waiters == 0 && !entry.active)
                 migrating_objects_.erase(it);
-            }
+        });
+        // Another migration may start before this waiter takes the lock
+        // again. Wait for that attempt too and leave its gate intact.
+        while (entry.active)
+        {
+            entry.finished.wait(l, ec);
+            if (ec)
+                break;
         }
     }
 

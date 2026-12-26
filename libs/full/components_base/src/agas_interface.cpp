@@ -12,6 +12,7 @@
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -379,17 +380,21 @@ namespace hpx::agas {
     hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
         hpx::id_type const& id)
     {
-        return detail::begin_migration(id);
+        return detail::begin_migration(id, false).then(
+            launch::sync, [](auto ready) {
+                auto [loc, addr, attempt] = ready.get();
+                return std::make_pair(HPX_MOVE(loc), HPX_MOVE(addr));
+            });
     }
 
     bool end_migration(hpx::id_type const& id)
     {
-        return detail::end_migration(id);
+        return detail::end_migration(id, 0);
     }
 
     bool end_migration(hpx::id_type const& id, naming::address const& addr)
     {
-        return detail::end_migration_with_address(id, addr);
+        return detail::end_migration_with_address(id, addr, 0);
     }
 
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,

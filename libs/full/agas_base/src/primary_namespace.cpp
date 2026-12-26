@@ -11,6 +11,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -154,8 +155,8 @@ namespace hpx { namespace agas {
             hpx::id_type::management_type::unmanaged);
     }
 
-    hpx::future<std::pair<hpx::id_type, naming::address>>
-    primary_namespace::begin_migration(naming::gid_type const& id)
+    hpx::future<hpx::tuple<hpx::id_type, naming::address, std::uint64_t>>
+    primary_namespace::begin_migration(naming::gid_type const& id, bool tracked)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         hpx::id_type dest = hpx::id_type(
@@ -166,19 +167,21 @@ namespace hpx { namespace agas {
         std::uint32_t const here = agas::get_locality_id();
         if (naming::get_locality_id_from_gid(dest.get_gid()) == here)
         {
-            return hpx::make_ready_future(server_->begin_migration(id, here));
+            return hpx::make_ready_future(
+                server_->begin_migration(id, here, tracked));
         }
 
         server::primary_namespace::begin_migration_action action;
-        return hpx::async(action, HPX_MOVE(dest), id, here);
+        return hpx::async(action, HPX_MOVE(dest), id, here, tracked);
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(id);
         return hpx::make_ready_future(
-            std::pair<hpx::id_type, naming::address>{});
+            hpx::tuple<hpx::id_type, naming::address, std::uint64_t>{});
 #endif
     }
-    bool primary_namespace::end_migration(naming::gid_type const& id)
+    bool primary_namespace::end_migration(
+        naming::gid_type const& id, std::uint64_t attempt)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         // the migration may be ended by the locality the object lives on
@@ -188,11 +191,11 @@ namespace hpx { namespace agas {
         if (naming::get_locality_id_from_gid(dest.get_gid()) ==
             agas::get_locality_id())
         {
-            return server_->end_migration(id);
+            return server_->end_migration(id, attempt);
         }
 
         server::primary_namespace::end_migration_action action;
-        return action(HPX_MOVE(dest), id);
+        return action(HPX_MOVE(dest), id, attempt);
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(id);
@@ -201,13 +204,13 @@ namespace hpx { namespace agas {
     }
 
     void primary_namespace::end_migrations_of_locality(
-        std::uint32_t const locality_id)
+        std::uint32_t const locality_id, std::uint64_t epoch)
     {
-        server_->end_migrations_of_locality(locality_id);
+        server_->end_migrations_of_locality(locality_id, epoch);
     }
 
     bool primary_namespace::end_migration(naming::gid_type const& id,
-        gva const& g, naming::gid_type const& locality)
+        gva const& g, naming::gid_type const& locality, std::uint64_t attempt)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         // the migration is committed by the locality the object lives on
@@ -217,11 +220,11 @@ namespace hpx { namespace agas {
         if (naming::get_locality_id_from_gid(dest.get_gid()) ==
             agas::get_locality_id())
         {
-            return server_->commit_migration(id, g, locality);
+            return server_->commit_migration(id, g, locality, attempt);
         }
 
         server::primary_namespace::commit_migration_action action;
-        return action(HPX_MOVE(dest), id, g, locality);
+        return action(HPX_MOVE(dest), id, g, locality, attempt);
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(id);

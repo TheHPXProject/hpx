@@ -105,7 +105,8 @@ namespace hpx::components {
                 // The component must not be pinned yet: another operation that
                 // was faster would wait for it to be unpinned, while this one
                 // would wait for the other one to end.
-                auto const [host, addr] = agas::begin_migration(id).get();
+                auto const [host, addr, attempt] =
+                    agas::detail::begin_migration(id, true).get();
                 if (!host)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::invalid_status,
@@ -137,7 +138,7 @@ namespace hpx::components {
                 // Whatever has happened, the requests have to be released. This
                 // may suspend, which must not be done while handling an
                 // exception: the thread may be resumed by another OS thread.
-                agas::end_migration(id);
+                agas::detail::end_migration(id, attempt);
 
                 if (error)
                 {

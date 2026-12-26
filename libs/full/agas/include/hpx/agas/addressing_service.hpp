@@ -1344,21 +1344,24 @@ namespace hpx::agas {
 
         /// start/stop migration of an object
         ///
-        /// \returns Current locality and address of the object to migrate
-        hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
-            hpx::id_type const& id);
-        bool end_migration(hpx::id_type const& id);
+        /// \returns The current locality, address, and the attempt number
+        ///          issued by the primary namespace (zero for untracked calls).
+        hpx::future<hpx::tuple<hpx::id_type, naming::address, std::uint64_t>>
+        begin_migration(hpx::id_type const& id, bool tracked);
+        bool end_migration(hpx::id_type const& id, std::uint64_t attempt);
 
         /// Commit the migration of an object: rebind its id to the new
         /// address and end the migration, atomically. Returns false if the
         /// id is not being migrated (anymore), if the address' locality is
         /// known to be lost, or if the address can't be bound. Throws
         /// hpx::error::bad_parameter for an invalid id or address.
-        bool end_migration(hpx::id_type const& id, naming::address const& addr);
+        bool end_migration(hpx::id_type const& id, naming::address const& addr,
+            std::uint64_t attempt);
 
         /// End the migrations started by the given (lost) locality of the
         /// objects whose ids are managed by this locality.
-        void end_migrations_of_locality(std::uint32_t locality_id);
+        void end_migrations_of_locality(
+            std::uint32_t locality_id, std::uint64_t epoch);
 
         /// Check whether an object is marked as having migrated away.
         std::pair<bool, components::pinned_ptr> was_object_migrated(

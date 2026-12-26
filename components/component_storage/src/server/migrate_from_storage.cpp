@@ -144,15 +144,15 @@ namespace hpx::components::server {
                     "for managing the address of the given object");
             }
 
-            auto const [storage, addr] =
-                agas::begin_migration(to_resurrect).get();
+            auto const [storage, addr, attempt] =
+                agas::detail::begin_migration(to_resurrect, true).get();
 
             // End the migration if an error occurs before it is committed
             bool committed = false;
             auto const end_migration = hpx::experimental::scope_exit([&]() {
                 if (!committed)
                 {
-                    agas::end_migration(to_resurrect);
+                    agas::detail::end_migration(to_resurrect, attempt);
                 }
             });
 
@@ -191,7 +191,8 @@ namespace hpx::components::server {
             // migration is still in progress then, it is ended by the scope
             // guard above, and the data stays in the storage: the id is still
             // bound to it.
-            if (!agas::end_migration(to_resurrect, new_addr))
+            if (!agas::detail::end_migration_with_address(
+                    to_resurrect, new_addr, attempt))
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                     "hpx::components::server::trigger_migrate_from_storage_"

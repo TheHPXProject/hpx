@@ -17,13 +17,16 @@
 // affect a newer instance of the same object on the same locality.
 
 #include <hpx/config.hpp>
+#include <hpx/modules/components_base.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/actions.hpp>
 #include <hpx/include/components.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/agas.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
@@ -189,6 +192,35 @@ int main()
 
     hpx::naming::address const before =
         hpx::agas::resolve(hpx::launch::sync, id);
+
+    // A stale cleanup or commit must not touch a newer migration of the
+    // same id, even when it is begun by the same locality.
+    auto const [old_locality, original, first] =
+        hpx::agas::detail::begin_migration(id, true).get();
+    auto const receipt = hpx::naming::get_agas_client()
+                             .get_local_primary_namespace_service()
+                             .migration_commit_receipt(id.get_gid(), first);
+    HPX_TEST(receipt && !receipt->load());
+    HPX_TEST(
+        hpx::agas::detail::end_migration_with_address(id, original, first));
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    auto const here = hpx::get_locality_id();
+    // This epoch remains in effect for the rest of the test.
+    hpx::parcelset::detail::locality_rejoined(here, 1);
+#endif
+    auto const [new_locality, current, second] =
+        hpx::agas::detail::begin_migration(id, true).get();
+    HPX_TEST_NEQ(first, second);
+    HPX_TEST(!hpx::agas::detail::end_migration(id, first));
+    HPX_TEST(receipt && receipt->load());
+    HPX_TEST(
+        !hpx::agas::detail::end_migration_with_address(id, original, first));
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // The loss handler of epoch zero resumes after admission reopened.
+    hpx::naming::get_agas_client().end_migrations_of_locality(here, 0);
+#endif
+    HPX_TEST(
+        hpx::agas::detail::end_migration_with_address(id, current, second));
 
     // A new address with an invalid component type is refused.
     HPX_TEST(!commit_broken_address(id, [](hpx::naming::address& a) {
