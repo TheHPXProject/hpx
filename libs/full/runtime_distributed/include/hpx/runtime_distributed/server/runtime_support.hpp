@@ -208,10 +208,12 @@ namespace hpx::components::server {
         ///
         /// The root locality has all localities do this after the application
         /// has failed, before it runs the (pre-)shutdown functions, see
-        /// shutdown_all().
+        /// shutdown_all(). The root waits for this for a limited time only:
+        /// the aborting stops once the (pre-)shutdown functions start on this
+        /// locality, it must not abort them.
         void abort_suspended_threads(double timeout)
         {
-            abort_suspended_threads_and_wait(timeout);
+            abort_suspended_threads_and_wait(timeout, true);
         }
 
         /// \brief Abort the threads of this locality that are suspended, and
@@ -220,7 +222,11 @@ namespace hpx::components::server {
         ///
         /// \param timeout [in] The shutdown timeout in seconds, which limits
         ///        the wait; no limit if it isn't positive.
-        void abort_suspended_threads_and_wait(double timeout);
+        /// \param stop_at_shutdown_functions [in] Stop aborting threads once
+        ///        the (pre-)shutdown functions have started on this locality
+        ///        (see call_shutdown_functions()).
+        void abort_suspended_threads_and_wait(
+            double timeout, bool stop_at_shutdown_functions = false);
 
         /// \brief Have all localities abort their suspended threads and wait
         ///        for their threads to end (on the root locality, after the
@@ -558,6 +564,18 @@ namespace hpx::components::server {
         // shutdown is in progress already, which then switches to the
         // shutdown after an error (see shutdown_all()).
         std::atomic<bool> application_failed_;
+
+        // Set once the (pre-)shutdown functions start on this locality (see
+        // call_shutdown_functions()). The rounds of aborting suspended threads
+        // the root locality asked for (see abort_suspended_threads()) stop
+        // then: the root goes on with the shutdown functions once it has
+        // waited for them for a while, and these rounds would abort the
+        // shutdown functions that suspend. Guarded by abort_rounds_mtx_,
+        // which is held while a round aborts threads, so that no round
+        // aborts threads once the flag is set.
+        using abort_rounds_mtx_type = hpx::spinlock;
+        abort_rounds_mtx_type abort_rounds_mtx_;
+        bool abort_rounds_stopped_ = false;
 
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;

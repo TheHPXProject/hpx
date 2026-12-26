@@ -1628,6 +1628,11 @@ namespace hpx::components::server {
 
         // Relaxed is enough, see shutdown_sequence_ below.
         application_failed_.store(false, std::memory_order_relaxed);
+        {
+            std::lock_guard<abort_rounds_mtx_type> abort_rounds_lock(
+                abort_rounds_mtx_);
+            abort_rounds_stopped_ = false;
+        }
 
         // A runtime that runs again runs its shutdown functions again.
         // Relaxed is enough: nothing runs them before the runtime has been
@@ -1649,8 +1654,9 @@ namespace hpx::components::server {
 
     // How long abort_suspended_threads_on_all_localities() waits for the
     // other localities to have aborted their threads if no shutdown timeout
-    // limits it. The other localities keep aborting their threads if it gives
-    // up, the root locality goes on with the shutdown functions then.
+    // limits it. The root locality goes on with the shutdown functions then,
+    // the other localities stop aborting threads once these start there (see
+    // abort_rounds_stopped_).
     constexpr std::chrono::seconds abort_on_all_localities_limit(10);
 
     void runtime_support::abort_suspended_threads_on_all_localities(
@@ -1700,7 +1706,8 @@ namespace hpx::components::server {
     // changes of reference counts this locality still holds to be sent
     constexpr std::chrono::seconds abort_refcount_flush_limit(2);
 
-    void runtime_support::abort_suspended_threads_and_wait(double timeout)
+    void runtime_support::abort_suspended_threads_and_wait(
+        double timeout, bool const stop_at_shutdown_functions)
     {
         // Supervision services end once told (see stop()), they don't have to
         // be aborted. This locality may not have been part of any termination
@@ -1784,7 +1791,22 @@ namespace hpx::components::server {
                 }
             }
 
-            tm.abort_all_suspended_threads();
+            // The rounds the root locality asked for stop once the
+            // (pre-)shutdown functions have started here, see
+            // abort_rounds_stopped_. Aborting doesn't suspend, it can be done
+            // under the lock.
+            {
+                std::lock_guard<abort_rounds_mtx_type> l(abort_rounds_mtx_);
+                if (stop_at_shutdown_functions && abort_rounds_stopped_)
+                {
+                    LRT_(info).format(
+                        "runtime_support::abort_suspended_threads_and_wait: "
+                        "the shutdown functions have started, stop aborting "
+                        "suspended threads");
+                    break;
+                }
+                tm.abort_all_suspended_threads();
+            }
 
             if (no_time_left)
             {
@@ -2306,6 +2328,14 @@ namespace hpx::components::server {
 
     void runtime_support::call_shutdown_functions(bool const pre_shutdown)
     {
+        // Rounds of aborting suspended threads the root locality asked for
+        // after the application has failed must not abort the functions that
+        // run now, see abort_rounds_stopped_.
+        {
+            std::lock_guard<abort_rounds_mtx_type> l(abort_rounds_mtx_);
+            abort_rounds_stopped_ = true;
+        }
+
         // The pre-shutdown functions finish before the shutdown functions
         // start, whoever runs them. Every caller runs the pre-shutdown phase
         // first already, for them this finds it done (or waits for it).
