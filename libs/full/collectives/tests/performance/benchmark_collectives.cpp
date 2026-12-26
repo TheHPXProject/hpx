@@ -27,6 +27,7 @@
 #include <numeric>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <vector>
 
 using namespace hpx::collectives;
@@ -114,7 +115,81 @@ struct vector_adder
         }
         return result;
     }
+
+    // Combines the scalar payloads of the --scalar runs.
+    int operator()(int a, int b) const noexcept
+    {
+        return a + b;
+    }
 };
+
+////////////////////////////////////////////////////////////////////////////////
+// Payload of one site: test_size ints in a std::vector<int>, or a single int
+// with --scalar.
+template <typename Payload>
+inline constexpr bool is_scalar_payload_v = std::is_same_v<Payload, int>;
+
+// Number of ints one payload carries (reported as the size of the run).
+template <typename Payload>
+int payload_size(int test_size) noexcept
+{
+    if constexpr (is_scalar_payload_v<Payload>)
+    {
+        return 1;
+    }
+    else
+    {
+        return test_size;
+    }
+}
+
+// Run type reported in the results, e.g. "multi_use" or "multi_use_scalar".
+template <typename Payload>
+std::string payload_type(std::string type)
+{
+    if constexpr (is_scalar_payload_v<Payload>)
+    {
+        type += "_scalar";
+    }
+    return type;
+}
+
+template <typename Payload>
+Payload make_payload(int test_size, int value)
+{
+    if constexpr (is_scalar_payload_v<Payload>)
+    {
+        return value;
+    }
+    else
+    {
+        return Payload(static_cast<std::size_t>(test_size), value);
+    }
+}
+
+// Sets every element of an existing payload, keeping its allocation.
+void fill_payload(std::vector<int>& payload, int value)
+{
+    std::fill(payload.begin(), payload.end(), value);
+}
+
+void fill_payload(int& payload, int value) noexcept
+{
+    payload = value;
+}
+
+// Whether a received payload holds the expected value in every element.
+bool payload_holds(std::vector<int> const& payload, int test_size, int expected)
+{
+    return payload.size() == static_cast<std::size_t>(test_size) &&
+        std::all_of(payload.begin(), payload.end(),
+            [expected](int value) { return value == expected; });
+}
+
+bool payload_holds(int payload, int /* test_size */, int expected) noexcept
+{
+    return payload == expected;
+}
 
 void create_parent_dir(std::filesystem::path const& file_path)
 {
@@ -219,7 +294,8 @@ void write_to_file(std::string const& collective, std::string const& type,
     std::string runtime_file_path = "result/hpx/" + pp_type + "/" +
         std::to_string(num_l) + "/" + collective + "/runtimes_" + collective +
         "_" + type;
-    if (arity != -1 && type == "hierarchical")
+    if (arity != -1 &&
+        (type == "hierarchical" || type == "hierarchical_scalar"))
     {
         runtime_file_path = runtime_file_path + "_" + std::to_string(arity);
     }
@@ -275,6 +351,7 @@ void write_to_file(std::string const& collective, std::string const& type,
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // Hierarchical collectives
+template <typename Payload>
 void test_scatter_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -313,14 +390,13 @@ void test_scatter_hierarchical(int arity, int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> send_data;
+    std::vector<Payload> send_data;
     if (this_locality == 0)
     {
-        send_data.assign(num_localities,
-            std::vector<int>(static_cast<std::size_t>(test_size), 0));
+        send_data.assign(num_localities, make_payload<Payload>(test_size, 0));
     }
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
@@ -329,7 +405,7 @@ void test_scatter_hierarchical(int arity, int lpn, std::size_t iterations,
         {
             for (std::size_t j = 0; j < num_localities; ++j)
             {
-                std::fill(send_data[j].begin(), send_data[j].end(),
+                fill_payload(send_data[j],
                     static_cast<int>(42 + i) + static_cast<int>(j));
             }
         }
@@ -347,7 +423,7 @@ void test_scatter_hierarchical(int arity, int lpn, std::size_t iterations,
         }
         else
         {
-            ft_data = scatter_from<std::vector<int>>(communicators,
+            ft_data = scatter_from<Payload>(communicators,
                 this_site_arg(this_locality), generation_arg(i + 1));
         }
         recv_data = ft_data.get();
@@ -356,14 +432,8 @@ void test_scatter_hierarchical(int arity, int lpn, std::size_t iterations,
             result[i - warmup_iterations] = elapsed;
 
         // Check for correctness
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int check : recv_data)
-        {
-            if (!HPX_TEST_EQ(
-                    static_cast<int>(42 + i) + static_cast<int>(this_locality),
-                    check))
-                break;
-        }
+        HPX_TEST(payload_holds(recv_data, test_size,
+            static_cast<int>(42 + i) + static_cast<int>(this_locality)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -375,12 +445,14 @@ void test_scatter_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -419,14 +491,14 @@ void test_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(
-            static_cast<std::size_t>(test_size), static_cast<int>(i));
+        Payload iter_data =
+            make_payload<Payload>(test_size, static_cast<int>(i));
 
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
@@ -454,16 +526,8 @@ void test_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
         // Check for correctness
         if (this_locality == 0)
         {
-            HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-            for (int value : recv_data)
-            {
-                if (!HPX_TEST_EQ(
-                        static_cast<int>(i) * static_cast<int>(num_localities),
-                        value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data, test_size,
+                static_cast<int>(i) * static_cast<int>(num_localities)));
         }
     }
 
@@ -476,12 +540,14 @@ void test_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_broadcast_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -520,8 +586,8 @@ void test_broadcast_hierarchical(int arity, int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
@@ -534,13 +600,12 @@ void test_broadcast_hierarchical(int arity, int lpn, std::size_t iterations,
         if (this_locality == 0)
         {
             ft_data = broadcast_to(communicators,
-                std::vector<int>(
-                    static_cast<std::size_t>(test_size), static_cast<int>(i)),
+                make_payload<Payload>(test_size, static_cast<int>(i)),
                 this_site_arg(this_locality), generation_arg(i + 1));
         }
         else
         {
-            ft_data = broadcast_from<std::vector<int>>(communicators,
+            ft_data = broadcast_from<Payload>(communicators,
                 this_site_arg(this_locality), generation_arg(i + 1));
         }
         recv_data = ft_data.get();
@@ -551,14 +616,7 @@ void test_broadcast_hierarchical(int arity, int lpn, std::size_t iterations,
         // Check for correctness
         if (this_locality == 0)
         {
-            HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-            for (int value : recv_data)
-            {
-                if (!HPX_TEST_EQ(static_cast<int>(i), value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
         }
     }
 
@@ -571,12 +629,14 @@ void test_broadcast_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_gather_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -615,14 +675,14 @@ void test_gather_hierarchical(int arity, int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> recv_data;
-    hpx::future<std::vector<std::vector<int>>> ft_data;
+    std::vector<Payload> recv_data;
+    hpx::future<std::vector<Payload>> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(static_cast<std::size_t>(test_size),
-            static_cast<int>(i + this_locality));
+        Payload iter_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
 
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
@@ -652,15 +712,8 @@ void test_gather_hierarchical(int arity, int lpn, std::size_t iterations,
             HPX_TEST_EQ(num_localities, recv_data.size());
             for (std::size_t j = 0; j != recv_data.size(); ++j)
             {
-                HPX_TEST_EQ(
-                    static_cast<std::size_t>(test_size), recv_data[j].size());
-                for (int value : recv_data[j])
-                {
-                    if (!HPX_TEST_EQ(static_cast<int>(i + j), value))
-                    {
-                        break;
-                    }
-                }
+                HPX_TEST(payload_holds(
+                    recv_data[j], test_size, static_cast<int>(i + j)));
             }
         }
     }
@@ -674,12 +727,14 @@ void test_gather_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_all_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -718,20 +773,20 @@ void test_all_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
+    Payload recv_data{};
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(
-            static_cast<std::size_t>(test_size), static_cast<int>(i));
+        Payload iter_data =
+            make_payload<Payload>(test_size, static_cast<int>(i));
 
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
             .get();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<int>> ft_data =
+        hpx::future<Payload> ft_data =
             all_reduce(communicators, std::move(iter_data), vector_adder{},
                 this_site_arg(this_locality), generation_arg(i + 1));
         recv_data = ft_data.get();
@@ -741,16 +796,8 @@ void test_all_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
             result[i - warmup_iterations] = elapsed;
 
         // Check for correctness: every site should have the sum
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(
-                    static_cast<int>(i) * static_cast<int>(num_localities),
-                    value))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size,
+            static_cast<int>(i) * static_cast<int>(num_localities)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -762,12 +809,14 @@ void test_all_reduce_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_inclusive_scan_hierarchical(int arity, int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -807,21 +856,21 @@ void test_inclusive_scan_hierarchical(int arity, int lpn,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> send_data;
-    std::vector<int> recv_data;
+    Payload send_data{};
+    Payload recv_data{};
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        send_data =
-            std::vector<int>(test_size, static_cast<int>(i + this_locality));
+        send_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
 
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
             .get();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<int>> ft_data =
+        hpx::future<Payload> ft_data =
             // NOLINTNEXTLINE(bugprone-use-after-move)
             inclusive_scan(communicators, std::move(send_data), vector_adder{},
                 this_site_arg(this_locality), generation_arg(i + 1));
@@ -837,14 +886,7 @@ void test_inclusive_scan_hierarchical(int arity, int lpn,
         {
             expected += static_cast<int>(i + j);
         }
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(expected, value))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size, expected));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -856,12 +898,14 @@ void test_inclusive_scan_hierarchical(int arity, int lpn,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_exclusive_scan_hierarchical(int arity, int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -901,23 +945,23 @@ void test_exclusive_scan_hierarchical(int arity, int lpn,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> send_data;
-    std::vector<int> init_data;
-    std::vector<int> recv_data;
+    Payload send_data{};
+    Payload init_data{};
+    Payload recv_data{};
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        send_data =
-            std::vector<int>(test_size, static_cast<int>(i + this_locality));
-        init_data = std::vector<int>(test_size, static_cast<int>(i));
+        send_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
+        init_data = make_payload<Payload>(test_size, static_cast<int>(i));
 
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
             .get();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<int>> ft_data =
+        hpx::future<Payload> ft_data =
             // NOLINTNEXTLINE(bugprone-use-after-move)
             exclusive_scan(communicators, std::move(send_data),
                 // NOLINTNEXTLINE(bugprone-use-after-move)
@@ -935,14 +979,7 @@ void test_exclusive_scan_hierarchical(int arity, int lpn,
         {
             expected += static_cast<int>(i + j);
         }
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(expected, value))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size, expected));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -954,8 +991,9 @@ void test_exclusive_scan_hierarchical(int arity, int lpn,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
@@ -1027,6 +1065,7 @@ void test_barrier_hierarchical(int arity, int lpn, std::size_t iterations,
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // One shot collectives
+template <typename Payload>
 void test_one_shot_use_scatter(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1046,14 +1085,13 @@ void test_one_shot_use_scatter(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> send_data;
+    std::vector<Payload> send_data;
     if (this_locality == 0)
     {
-        send_data.assign(num_localities,
-            std::vector<int>(static_cast<std::size_t>(test_size), 0));
+        send_data.assign(num_localities, make_payload<Payload>(test_size, 0));
     }
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
@@ -1062,7 +1100,7 @@ void test_one_shot_use_scatter(int lpn, std::size_t iterations,
         {
             for (std::size_t j = 0; j < num_localities; ++j)
             {
-                std::fill(send_data[j].begin(), send_data[j].end(),
+                fill_payload(send_data[j],
                     static_cast<int>(42 + i) + static_cast<int>(j));
             }
         }
@@ -1079,7 +1117,7 @@ void test_one_shot_use_scatter(int lpn, std::size_t iterations,
         }
         else
         {
-            ft_data = scatter_from<std::vector<int>>(scatter_direct_basename,
+            ft_data = scatter_from<Payload>(scatter_direct_basename,
                 this_site_arg(this_locality), generation_arg(i + 1));
         }
         recv_data = ft_data.get();
@@ -1088,14 +1126,8 @@ void test_one_shot_use_scatter(int lpn, std::size_t iterations,
             result[i - warmup_iterations] = elapsed;
 
         // Check for correctness
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int check : recv_data)
-        {
-            if (!HPX_TEST_EQ(
-                    static_cast<int>(42 + i) + static_cast<int>(this_locality),
-                    check))
-                break;
-        }
+        HPX_TEST(payload_holds(recv_data, test_size,
+            static_cast<int>(42 + i) + static_cast<int>(this_locality)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1104,12 +1136,14 @@ void test_one_shot_use_scatter(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_one_shot_use_reduce(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1129,14 +1163,14 @@ void test_one_shot_use_reduce(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(
-            static_cast<std::size_t>(test_size), static_cast<int>(i));
+        Payload iter_data =
+            make_payload<Payload>(test_size, static_cast<int>(i));
 
         barrier.wait();
         // Time collective
@@ -1162,16 +1196,8 @@ void test_one_shot_use_reduce(int lpn, std::size_t iterations,
         // Check for correctness
         if (this_locality == 0)
         {
-            HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-            for (int value : recv_data)
-            {
-                if (!HPX_TEST_EQ(
-                        static_cast<int>(i) * static_cast<int>(num_localities),
-                        value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data, test_size,
+                static_cast<int>(i) * static_cast<int>(num_localities)));
         }
     }
 
@@ -1181,12 +1207,14 @@ void test_one_shot_use_reduce(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1206,8 +1234,8 @@ void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
@@ -1218,16 +1246,14 @@ void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
         if (this_locality == 0)
         {
             ft_data = broadcast_to(broadcast_direct_basename,
-                std::vector<int>(
-                    static_cast<std::size_t>(test_size), static_cast<int>(i)),
+                make_payload<Payload>(test_size, static_cast<int>(i)),
                 num_sites_arg(num_localities), this_site_arg(this_locality),
                 generation_arg(i + 1));
         }
         else
         {
-            ft_data =
-                broadcast_from<std::vector<int>>(broadcast_direct_basename,
-                    this_site_arg(this_locality), generation_arg(i + 1));
+            ft_data = broadcast_from<Payload>(broadcast_direct_basename,
+                this_site_arg(this_locality), generation_arg(i + 1));
         }
         recv_data = ft_data.get();
         double const elapsed = timer.elapsed();
@@ -1237,14 +1263,7 @@ void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
         // Check for correctness
         if (this_locality == 0)
         {
-            HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-            for (int value : recv_data)
-            {
-                if (!HPX_TEST_EQ(static_cast<int>(i), value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
         }
     }
 
@@ -1254,12 +1273,14 @@ void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_one_shot_use_gather(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1279,14 +1300,14 @@ void test_one_shot_use_gather(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> recv_data;
-    hpx::future<std::vector<std::vector<int>>> ft_data;
+    std::vector<Payload> recv_data;
+    hpx::future<std::vector<Payload>> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(static_cast<std::size_t>(test_size),
-            static_cast<int>(i + this_locality));
+        Payload iter_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
 
         barrier.wait();
         // Time collective
@@ -1315,15 +1336,8 @@ void test_one_shot_use_gather(int lpn, std::size_t iterations,
             HPX_TEST_EQ(num_localities, recv_data.size());
             for (std::size_t j = 0; j != recv_data.size(); ++j)
             {
-                HPX_TEST_EQ(
-                    static_cast<std::size_t>(test_size), recv_data[j].size());
-                for (int value : recv_data[j])
-                {
-                    if (!HPX_TEST_EQ(static_cast<int>(i + j), value))
-                    {
-                        break;
-                    }
-                }
+                HPX_TEST(payload_holds(
+                    recv_data[j], test_size, static_cast<int>(i + j)));
             }
         }
     }
@@ -1334,12 +1348,14 @@ void test_one_shot_use_gather(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_one_shot_use_all_reduce(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1359,37 +1375,28 @@ void test_one_shot_use_all_reduce(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
+    Payload recv_data{};
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(
-            static_cast<std::size_t>(test_size), static_cast<int>(i));
+        Payload iter_data =
+            make_payload<Payload>(test_size, static_cast<int>(i));
 
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<int>> ft_data =
-            all_reduce(all_reduce_direct_basename, std::move(iter_data),
-                vector_adder{}, num_sites_arg(num_localities),
-                this_site_arg(this_locality), generation_arg(i + 1));
+        hpx::future<Payload> ft_data = all_reduce(all_reduce_direct_basename,
+            std::move(iter_data), vector_adder{}, num_sites_arg(num_localities),
+            this_site_arg(this_locality), generation_arg(i + 1));
         recv_data = ft_data.get();
         double const elapsed = timer.elapsed();
         if (i >= warmup_iterations && i < warmup_iterations + iterations)
             result[i - warmup_iterations] = elapsed;
 
         // Check for correctness
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(
-                    static_cast<int>(i) * static_cast<int>(num_localities),
-                    value))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size,
+            static_cast<int>(i) * static_cast<int>(num_localities)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1398,14 +1405,16 @@ void test_one_shot_use_all_reduce(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // Multi-use shot collectives
+template <typename Payload>
 void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1429,14 +1438,13 @@ void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> send_data;
+    std::vector<Payload> send_data;
     if (this_locality == 0)
     {
-        send_data.assign(num_localities,
-            std::vector<int>(static_cast<std::size_t>(test_size), 0));
+        send_data.assign(num_localities, make_payload<Payload>(test_size, 0));
     }
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
@@ -1445,7 +1453,7 @@ void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
         {
             for (std::size_t j = 0; j < num_localities; ++j)
             {
-                std::fill(send_data[j].begin(), send_data[j].end(),
+                fill_payload(send_data[j],
                     static_cast<int>(42 + i) + static_cast<int>(j));
             }
         }
@@ -1461,7 +1469,7 @@ void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
         }
         else
         {
-            ft_data = scatter_from<std::vector<int>>(
+            ft_data = scatter_from<Payload>(
                 scatter_direct_client, generation_arg(i + 1));
         }
         recv_data = ft_data.get();
@@ -1470,14 +1478,8 @@ void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
             result[i - warmup_iterations] = elapsed;
 
         // Check for correctness
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int check : recv_data)
-        {
-            if (!HPX_TEST_EQ(
-                    static_cast<int>(42 + i) + static_cast<int>(this_locality),
-                    check))
-                break;
-        }
+        HPX_TEST(payload_holds(recv_data, test_size,
+            static_cast<int>(42 + i) + static_cast<int>(this_locality)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1486,12 +1488,14 @@ void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_multiple_use_with_generation_reduce(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1515,14 +1519,14 @@ void test_multiple_use_with_generation_reduce(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(
-            static_cast<std::size_t>(test_size), static_cast<int>(i));
+        Payload iter_data =
+            make_payload<Payload>(test_size, static_cast<int>(i));
 
         barrier.wait();
         // Time collective
@@ -1546,16 +1550,8 @@ void test_multiple_use_with_generation_reduce(int lpn, std::size_t iterations,
         // Check for correctness
         if (this_locality == 0)
         {
-            HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-            for (int value : recv_data)
-            {
-                if (!HPX_TEST_EQ(
-                        static_cast<int>(i) * static_cast<int>(num_localities),
-                        value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data, test_size,
+                static_cast<int>(i) * static_cast<int>(num_localities)));
         }
     }
 
@@ -1565,12 +1561,14 @@ void test_multiple_use_with_generation_reduce(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_multiple_use_with_generation_broadcast(int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -1595,8 +1593,8 @@ void test_multiple_use_with_generation_broadcast(int lpn,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
-    hpx::future<std::vector<int>> ft_data;
+    Payload recv_data{};
+    hpx::future<Payload> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
@@ -1607,13 +1605,12 @@ void test_multiple_use_with_generation_broadcast(int lpn,
         if (this_locality == 0)
         {
             ft_data = broadcast_to(broadcast_direct_client,
-                std::vector<int>(
-                    static_cast<std::size_t>(test_size), static_cast<int>(i)),
+                make_payload<Payload>(test_size, static_cast<int>(i)),
                 generation_arg(i + 1));
         }
         else
         {
-            ft_data = broadcast_from<std::vector<int>>(
+            ft_data = broadcast_from<Payload>(
                 broadcast_direct_client, generation_arg(i + 1));
         }
         recv_data = ft_data.get();
@@ -1624,14 +1621,7 @@ void test_multiple_use_with_generation_broadcast(int lpn,
         // Check for correctness
         if (this_locality == 0)
         {
-            HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-            for (int value : recv_data)
-            {
-                if (!HPX_TEST_EQ(static_cast<int>(i), value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
         }
     }
 
@@ -1641,12 +1631,14 @@ void test_multiple_use_with_generation_broadcast(int lpn,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_multiple_use_with_generation_gather(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1670,14 +1662,14 @@ void test_multiple_use_with_generation_gather(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> recv_data;
-    hpx::future<std::vector<std::vector<int>>> ft_data;
+    std::vector<Payload> recv_data;
+    hpx::future<std::vector<Payload>> ft_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(static_cast<std::size_t>(test_size),
-            static_cast<int>(i + this_locality));
+        Payload iter_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
 
         barrier.wait();
         // Time collective
@@ -1704,15 +1696,8 @@ void test_multiple_use_with_generation_gather(int lpn, std::size_t iterations,
             HPX_TEST_EQ(num_localities, recv_data.size());
             for (std::size_t j = 0; j != recv_data.size(); ++j)
             {
-                HPX_TEST_EQ(
-                    static_cast<std::size_t>(test_size), recv_data[j].size());
-                for (int value : recv_data[j])
-                {
-                    if (!HPX_TEST_EQ(static_cast<int>(i + j), value))
-                    {
-                        break;
-                    }
-                }
+                HPX_TEST(payload_holds(
+                    recv_data[j], test_size, static_cast<int>(i + j)));
             }
         }
     }
@@ -1723,12 +1708,14 @@ void test_multiple_use_with_generation_gather(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_multiple_use_with_generation_all_reduce(int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -1753,36 +1740,27 @@ void test_multiple_use_with_generation_all_reduce(int lpn,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<int> recv_data;
+    Payload recv_data{};
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(
-            static_cast<std::size_t>(test_size), static_cast<int>(i));
+        Payload iter_data =
+            make_payload<Payload>(test_size, static_cast<int>(i));
 
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<int>> ft_data =
-            all_reduce(all_reduce_direct_client, std::move(iter_data),
-                vector_adder{}, generation_arg(i + 1));
+        hpx::future<Payload> ft_data = all_reduce(all_reduce_direct_client,
+            std::move(iter_data), vector_adder{}, generation_arg(i + 1));
         recv_data = ft_data.get();
         double const elapsed = timer.elapsed();
         if (i >= warmup_iterations && i < warmup_iterations + iterations)
             result[i - warmup_iterations] = elapsed;
 
         // Check for correctness
-        HPX_TEST_EQ(static_cast<std::size_t>(test_size), recv_data.size());
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(
-                    static_cast<int>(i) * static_cast<int>(num_localities),
-                    value))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size,
+            static_cast<int>(i) * static_cast<int>(num_localities)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1791,8 +1769,9 @@ void test_multiple_use_with_generation_all_reduce(int lpn,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
@@ -1883,6 +1862,7 @@ void test_multiple_use_with_generation_barrier(int lpn, std::size_t iterations,
     }
 }
 
+template <typename Payload>
 void test_all_gather_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -1921,18 +1901,18 @@ void test_all_gather_hierarchical(int arity, int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> recv_data;
+    std::vector<Payload> recv_data;
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(static_cast<std::size_t>(test_size),
-            static_cast<int>(i + this_locality));
+        Payload iter_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
             .get();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<std::vector<int>>> ft_data =
+        hpx::future<std::vector<Payload>> ft_data =
             all_gather(communicators, std::move(iter_data),
                 this_site_arg(this_locality), generation_arg(i + 1));
         recv_data = ft_data.get();
@@ -1944,15 +1924,8 @@ void test_all_gather_hierarchical(int arity, int lpn, std::size_t iterations,
         HPX_TEST_EQ(num_localities, recv_data.size());
         for (std::size_t j = 0; j != recv_data.size(); ++j)
         {
-            HPX_TEST_EQ(
-                static_cast<std::size_t>(test_size), recv_data[j].size());
-            for (int value : recv_data[j])
-            {
-                if (!HPX_TEST_EQ(static_cast<int>(i + j), value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(
+                recv_data[j], test_size, static_cast<int>(i + j)));
         }
     }
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1964,12 +1937,14 @@ void test_all_gather_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_one_shot_use_all_to_all(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -1988,18 +1963,18 @@ void test_one_shot_use_all_to_all(int lpn, std::size_t iterations,
         create_communicator("/test/timing_reduce/all_to_all/one_shot/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
-    std::vector<std::vector<int>> send_data(
-        num_localities, std::vector<int>(block_size, 0));
-    std::vector<std::vector<int>> recv_data;
+    std::size_t const block_size =
+        static_cast<std::size_t>(payload_size<Payload>(test_size));
+    std::vector<Payload> send_data(
+        num_localities, make_payload<Payload>(test_size, 0));
+    std::vector<Payload> recv_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
         for (std::size_t j = 0; j < num_localities; ++j)
         {
-            std::fill(send_data[j].begin(), send_data[j].end(),
-                static_cast<int>(this_locality + j + i));
+            fill_payload(send_data[j], static_cast<int>(this_locality + j + i));
         }
         barrier.wait();
         // Time collective
@@ -2017,15 +1992,8 @@ void test_one_shot_use_all_to_all(int lpn, std::size_t iterations,
         HPX_TEST_EQ(recv_data.size(), num_localities);
         for (std::size_t s = 0; s != num_localities; ++s)
         {
-            HPX_TEST_EQ(recv_data[s].size(), block_size);
-            for (int value : recv_data[s])
-            {
-                if (!HPX_TEST_EQ(
-                        value, static_cast<int>(s + this_locality + i)))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data[s], test_size,
+                static_cast<int>(s + this_locality + i)));
         }
     }
 
@@ -2038,12 +2006,14 @@ void test_one_shot_use_all_to_all(int lpn, std::size_t iterations,
         std::string const mod_name = pairwise_threshold_option == -1 ?
             "single_use" :
             "single_use_p" + std::to_string(pairwise_threshold_option);
-        write_to_file(operation, mod_name, -1, num_localities, lpn, test_size,
+        write_to_file(operation, payload_type<Payload>(mod_name), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
             warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_multiple_use_with_generation_all_to_all(int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -2066,18 +2036,16 @@ void test_multiple_use_with_generation_all_to_all(int lpn,
         create_communicator("/test/timing_reduce/all_to_all/multi_use/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
-    std::vector<std::vector<int>> send_data(
-        num_localities, std::vector<int>(block_size, 0));
-    std::vector<std::vector<int>> recv_data;
+    std::vector<Payload> send_data(
+        num_localities, make_payload<Payload>(test_size, 0));
+    std::vector<Payload> recv_data;
 
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
         for (std::size_t j = 0; j < num_localities; ++j)
         {
-            std::fill(send_data[j].begin(), send_data[j].end(),
-                static_cast<int>(this_locality + j + i));
+            fill_payload(send_data[j], static_cast<int>(this_locality + j + i));
         }
         barrier.wait();
         // Time collective
@@ -2093,15 +2061,8 @@ void test_multiple_use_with_generation_all_to_all(int lpn,
         HPX_TEST_EQ(recv_data.size(), num_localities);
         for (std::size_t s = 0; s != num_localities; ++s)
         {
-            HPX_TEST_EQ(recv_data[s].size(), block_size);
-            for (int value : recv_data[s])
-            {
-                if (!HPX_TEST_EQ(
-                        value, static_cast<int>(s + this_locality + i)))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data[s], test_size,
+                static_cast<int>(s + this_locality + i)));
         }
     }
 
@@ -2111,12 +2072,14 @@ void test_multiple_use_with_generation_all_to_all(int lpn,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 
+template <typename Payload>
 void test_all_to_all_hierarchical(int arity, int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation, int fallback_threshold)
@@ -2154,19 +2117,17 @@ void test_all_to_all_hierarchical(int arity, int lpn, std::size_t iterations,
         create_communicator("/test/timing_reduce/all_to_all/hierarchical/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
-    // Each destination block carries test_size ints
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
-    std::vector<std::vector<int>> send_data(
-        num_localities, std::vector<int>(block_size, 0));
-    std::vector<std::vector<int>> recv_data;
+    // Each destination block carries one payload
+    std::vector<Payload> send_data(
+        num_localities, make_payload<Payload>(test_size, 0));
+    std::vector<Payload> recv_data;
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
         // Refill: block j carries (this_locality + j + i)
         for (std::size_t j = 0; j < num_localities; ++j)
         {
-            std::fill(send_data[j].begin(), send_data[j].end(),
-                static_cast<int>(this_locality + j + i));
+            fill_payload(send_data[j], static_cast<int>(this_locality + j + i));
         }
         hpx::collectives::barrier(sync_communicators,
             this_site_arg(this_locality), generation_arg(i + 1))
@@ -2176,7 +2137,7 @@ void test_all_to_all_hierarchical(int arity, int lpn, std::size_t iterations,
         // so the pre-allocated shape survives for the next iteration.
         auto iter_data = send_data;
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<std::vector<int>>> ft_data =
+        hpx::future<std::vector<Payload>> ft_data =
             all_to_all(communicators, std::move(iter_data),
                 this_site_arg(this_locality), generation_arg(i + 1));
         recv_data = ft_data.get();
@@ -2187,15 +2148,8 @@ void test_all_to_all_hierarchical(int arity, int lpn, std::size_t iterations,
         HPX_TEST_EQ(recv_data.size(), num_localities);
         for (std::size_t s = 0; s != num_localities; ++s)
         {
-            HPX_TEST_EQ(recv_data[s].size(), block_size);
-            for (int value : recv_data[s])
-            {
-                if (!HPX_TEST_EQ(
-                        value, static_cast<int>(s + this_locality + i)))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(recv_data[s], test_size,
+                static_cast<int>(s + this_locality + i)));
         }
     }
     // Aggregate per-iteration maxima once, off the measured path.
@@ -2207,12 +2161,14 @@ void test_all_to_all_hierarchical(int arity, int lpn, std::size_t iterations,
         std::string const mod_name = fallback_threshold < 0 ?
             std::string("hierarchical") :
             "hierarchical_t" + std::to_string(fallback_threshold);
-        write_to_file(operation, mod_name, arity, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>(mod_name), arity,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 ////////////////////////////////////////////////////////////////////////////////////////
+template <typename Payload>
 void test_one_shot_use_all_gather(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -2232,16 +2188,16 @@ void test_one_shot_use_all_gather(int lpn, std::size_t iterations,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> recv_data;
+    std::vector<Payload> recv_data;
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(static_cast<std::size_t>(test_size),
-            static_cast<int>(i + this_locality));
+        Payload iter_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<std::vector<int>>> ft_data =
+        hpx::future<std::vector<Payload>> ft_data =
             all_gather(all_gather_direct_basename, std::move(iter_data),
                 num_sites_arg(num_localities), this_site_arg(this_locality),
                 generation_arg(i + 1));
@@ -2253,15 +2209,8 @@ void test_one_shot_use_all_gather(int lpn, std::size_t iterations,
         HPX_TEST_EQ(num_localities, recv_data.size());
         for (std::size_t j = 0; j != recv_data.size(); ++j)
         {
-            HPX_TEST_EQ(
-                static_cast<std::size_t>(test_size), recv_data[j].size());
-            for (int value : recv_data[j])
-            {
-                if (!HPX_TEST_EQ(static_cast<int>(i + j), value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(
+                recv_data[j], test_size, static_cast<int>(i + j)));
         }
     }
 
@@ -2271,12 +2220,14 @@ void test_one_shot_use_all_gather(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 ////////////////////////////////////////////////////////////////////////////////////////
+template <typename Payload>
 void test_multiple_use_with_generation_all_gather(int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -2301,16 +2252,16 @@ void test_multiple_use_with_generation_all_gather(int lpn,
             num_sites_arg(num_localities), this_site_arg(this_locality));
     std::vector<double> result(iterations, 0.0);
     // Data
-    std::vector<std::vector<int>> recv_data;
+    std::vector<Payload> recv_data;
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> iter_data(static_cast<std::size_t>(test_size),
-            static_cast<int>(i + this_locality));
+        Payload iter_data = make_payload<Payload>(
+            test_size, static_cast<int>(i + this_locality));
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
-        hpx::future<std::vector<std::vector<int>>> ft_data =
+        hpx::future<std::vector<Payload>> ft_data =
             all_gather(all_gather_direct_client, std::move(iter_data),
                 generation_arg(i + 1));
         recv_data = ft_data.get();
@@ -2321,15 +2272,8 @@ void test_multiple_use_with_generation_all_gather(int lpn,
         HPX_TEST_EQ(num_localities, recv_data.size());
         for (std::size_t j = 0; j != recv_data.size(); ++j)
         {
-            HPX_TEST_EQ(
-                static_cast<std::size_t>(test_size), recv_data[j].size());
-            for (int value : recv_data[j])
-            {
-                if (!HPX_TEST_EQ(static_cast<int>(i + j), value))
-                {
-                    break;
-                }
-            }
+            HPX_TEST(payload_holds(
+                recv_data[j], test_size, static_cast<int>(i + j)));
         }
     }
 
@@ -2339,12 +2283,14 @@ void test_multiple_use_with_generation_all_gather(int lpn,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 ////////////////////////////////////////////////////////////////////////////////////////
+template <typename Payload>
 void test_one_shot_use_exclusive_scan(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -2362,19 +2308,18 @@ void test_one_shot_use_exclusive_scan(int lpn, std::size_t iterations,
     auto const timing_comm =
         create_communicator("/test/timing_reduce/exclusive_scan/one_shot/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
     std::vector<double> result(iterations, 0.0);
-    std::vector<int> recv_data;
+    Payload recv_data{};
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> value(
-            block_size, static_cast<int>(this_locality + 1 + i));
+        Payload value = make_payload<Payload>(
+            test_size, static_cast<int>(this_locality + 1 + i));
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
         recv_data = exclusive_scan(exclusive_scan_basename, std::move(value),
-            std::vector<int>(block_size, 0), vector_adder{},
+            make_payload<Payload>(test_size, 0), vector_adder{},
             num_sites_arg(num_localities), this_site_arg(this_locality),
             generation_arg(i + 1))
                         .get();
@@ -2384,14 +2329,7 @@ void test_one_shot_use_exclusive_scan(int lpn, std::size_t iterations,
         int expected = 0;
         for (std::size_t j = 0; j < this_locality; ++j)
             expected += static_cast<int>(j + 1 + i);
-        HPX_TEST_EQ(recv_data.size(), block_size);
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(value, expected))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size, expected));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -2400,12 +2338,14 @@ void test_one_shot_use_exclusive_scan(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 ////////////////////////////////////////////////////////////////////////////////////////
+template <typename Payload>
 void test_multiple_use_with_generation_exclusive_scan(int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -2428,19 +2368,18 @@ void test_multiple_use_with_generation_exclusive_scan(int lpn,
     auto const timing_comm =
         create_communicator("/test/timing_reduce/exclusive_scan/multi_use/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
     std::vector<double> result(iterations, 0.0);
-    std::vector<int> recv_data;
+    Payload recv_data{};
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> value(
-            block_size, static_cast<int>(this_locality + 1 + i));
+        Payload value = make_payload<Payload>(
+            test_size, static_cast<int>(this_locality + 1 + i));
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
         recv_data = exclusive_scan(exclusive_scan_client, std::move(value),
-            std::vector<int>(block_size, 0), vector_adder{},
+            make_payload<Payload>(test_size, 0), vector_adder{},
             generation_arg(i + 1))
                         .get();
         double const elapsed = timer.elapsed();
@@ -2449,14 +2388,7 @@ void test_multiple_use_with_generation_exclusive_scan(int lpn,
         int expected = 0;
         for (std::size_t j = 0; j < this_locality; ++j)
             expected += static_cast<int>(j + 1 + i);
-        HPX_TEST_EQ(recv_data.size(), block_size);
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(value, expected))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size, expected));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -2465,11 +2397,13 @@ void test_multiple_use_with_generation_exclusive_scan(int lpn,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
+template <typename Payload>
 void test_one_shot_use_inclusive_scan(int lpn, std::size_t iterations,
     std::size_t warmup_iterations, std::size_t cooldown_iterations,
     int test_size, std::string const& operation)
@@ -2487,14 +2421,13 @@ void test_one_shot_use_inclusive_scan(int lpn, std::size_t iterations,
     auto const timing_comm =
         create_communicator("/test/timing_reduce/inclusive_scan/one_shot/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
     std::vector<double> result(iterations, 0.0);
-    std::vector<int> recv_data;
+    Payload recv_data{};
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> value(
-            block_size, static_cast<int>(this_locality + 1 + i));
+        Payload value = make_payload<Payload>(
+            test_size, static_cast<int>(this_locality + 1 + i));
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
@@ -2508,14 +2441,7 @@ void test_one_shot_use_inclusive_scan(int lpn, std::size_t iterations,
         int expected = 0;
         for (std::size_t j = 0; j <= this_locality; ++j)
             expected += static_cast<int>(j + 1 + i);
-        HPX_TEST_EQ(recv_data.size(), block_size);
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(value, expected))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size, expected));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -2524,12 +2450,14 @@ void test_one_shot_use_inclusive_scan(int lpn, std::size_t iterations,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "single_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("single_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
 ////////////////////////////////////////////////////////////////////////////////////////
+template <typename Payload>
 void test_multiple_use_with_generation_inclusive_scan(int lpn,
     std::size_t iterations, std::size_t warmup_iterations,
     std::size_t cooldown_iterations, int test_size,
@@ -2552,14 +2480,13 @@ void test_multiple_use_with_generation_inclusive_scan(int lpn,
     auto const timing_comm =
         create_communicator("/test/timing_reduce/inclusive_scan/multi_use/",
             num_sites_arg(num_localities), this_site_arg(this_locality));
-    std::size_t const block_size = static_cast<std::size_t>(test_size);
     std::vector<double> result(iterations, 0.0);
-    std::vector<int> recv_data;
+    Payload recv_data{};
     for (std::size_t i = 0;
         i != warmup_iterations + iterations + cooldown_iterations; ++i)
     {
-        std::vector<int> value(
-            block_size, static_cast<int>(this_locality + 1 + i));
+        Payload value = make_payload<Payload>(
+            test_size, static_cast<int>(this_locality + 1 + i));
         barrier.wait();
         // Time collective
         hpx::chrono::high_resolution_timer const timer;
@@ -2572,14 +2499,7 @@ void test_multiple_use_with_generation_inclusive_scan(int lpn,
         int expected = 0;
         for (std::size_t j = 0; j <= this_locality; ++j)
             expected += static_cast<int>(j + 1 + i);
-        HPX_TEST_EQ(recv_data.size(), block_size);
-        for (int value : recv_data)
-        {
-            if (!HPX_TEST_EQ(value, expected))
-            {
-                break;
-            }
-        }
+        HPX_TEST(payload_holds(recv_data, test_size, expected));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -2588,8 +2508,9 @@ void test_multiple_use_with_generation_inclusive_scan(int lpn,
 
     if (this_locality == 0)
     {
-        write_to_file(operation, "multi_use", -1, num_localities, lpn,
-            test_size, warmup_iterations, cooldown_iterations, iterations,
+        write_to_file(operation, payload_type<Payload>("multi_use"), -1,
+            num_localities, lpn, payload_size<Payload>(test_size),
+            warmup_iterations, cooldown_iterations, iterations,
             std::move(result));
     }
 }
@@ -2606,6 +2527,54 @@ struct benchmarking_functions
         hierarchical;
 };
 
+// Benchmarks by operation; barrier has no payload and is the same for both.
+template <typename Payload>
+std::map<std::string, benchmarking_functions> make_benchmarking_functions()
+{
+    return {
+        {"scatter",
+            {test_one_shot_use_scatter<Payload>,
+                test_multiple_use_with_generation_scatter<Payload>,
+                test_scatter_hierarchical<Payload>}},
+        {"reduce",
+            {test_one_shot_use_reduce<Payload>,
+                test_multiple_use_with_generation_reduce<Payload>,
+                test_reduce_hierarchical<Payload>}},
+        {"broadcast",
+            {test_one_shot_use_broadcast<Payload>,
+                test_multiple_use_with_generation_broadcast<Payload>,
+                test_broadcast_hierarchical<Payload>}},
+        {"gather",
+            {test_one_shot_use_gather<Payload>,
+                test_multiple_use_with_generation_gather<Payload>,
+                test_gather_hierarchical<Payload>}},
+        {"all_reduce",
+            {test_one_shot_use_all_reduce<Payload>,
+                test_multiple_use_with_generation_all_reduce<Payload>,
+                test_all_reduce_hierarchical<Payload>}},
+        {"all_gather",
+            {test_one_shot_use_all_gather<Payload>,
+                test_multiple_use_with_generation_all_gather<Payload>,
+                test_all_gather_hierarchical<Payload>}},
+        {"all_to_all",
+            {test_one_shot_use_all_to_all<Payload>,
+                test_multiple_use_with_generation_all_to_all<Payload>,
+                test_all_to_all_hierarchical<Payload>}},
+        {"barrier",
+            {test_one_shot_use_barrier,
+                test_multiple_use_with_generation_barrier,
+                test_barrier_hierarchical}},
+        {"exclusive_scan",
+            {test_one_shot_use_exclusive_scan<Payload>,
+                test_multiple_use_with_generation_exclusive_scan<Payload>,
+                test_exclusive_scan_hierarchical<Payload>}},
+        {"inclusive_scan",
+            {test_one_shot_use_inclusive_scan<Payload>,
+                test_multiple_use_with_generation_inclusive_scan<Payload>,
+                test_inclusive_scan_hierarchical<Payload>}},
+    };
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     int const arity = vm["arity"].as<int>();
@@ -2617,6 +2586,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     int const warmup_iterations = vm["warmup_iterations"].as<int>();
     int const cooldown_iterations = vm["cooldown_iterations"].as<int>();
     bool const skip_one_shot = vm["skip_one_shot"].as<bool>();
+    bool const scalar = vm["scalar"].as<bool>();
     pairwise_threshold_option = vm["pairwise_threshold"].as<int>();
 
     if (iterations <= 0 || warmup_iterations < 0 || cooldown_iterations < 0 ||
@@ -2630,48 +2600,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     if (hpx::get_num_localities(hpx::launch::sync) > 1)
     {
-        std::map<std::string, benchmarking_functions> const benchmarking = {
-            {"scatter",
-                {test_one_shot_use_scatter,
-                    test_multiple_use_with_generation_scatter,
-                    test_scatter_hierarchical}},
-            {"reduce",
-                {test_one_shot_use_reduce,
-                    test_multiple_use_with_generation_reduce,
-                    test_reduce_hierarchical}},
-            {"broadcast",
-                {test_one_shot_use_broadcast,
-                    test_multiple_use_with_generation_broadcast,
-                    test_broadcast_hierarchical}},
-            {"gather",
-                {test_one_shot_use_gather,
-                    test_multiple_use_with_generation_gather,
-                    test_gather_hierarchical}},
-            {"all_reduce",
-                {test_one_shot_use_all_reduce,
-                    test_multiple_use_with_generation_all_reduce,
-                    test_all_reduce_hierarchical}},
-            {"all_gather",
-                {test_one_shot_use_all_gather,
-                    test_multiple_use_with_generation_all_gather,
-                    test_all_gather_hierarchical}},
-            {"all_to_all",
-                {test_one_shot_use_all_to_all,
-                    test_multiple_use_with_generation_all_to_all,
-                    test_all_to_all_hierarchical}},
-            {"barrier",
-                {test_one_shot_use_barrier,
-                    test_multiple_use_with_generation_barrier,
-                    test_barrier_hierarchical}},
-            {"exclusive_scan",
-                {test_one_shot_use_exclusive_scan,
-                    test_multiple_use_with_generation_exclusive_scan,
-                    test_exclusive_scan_hierarchical}},
-            {"inclusive_scan",
-                {test_one_shot_use_inclusive_scan,
-                    test_multiple_use_with_generation_inclusive_scan,
-                    test_inclusive_scan_hierarchical}},
-        };
+        std::map<std::string, benchmarking_functions> const benchmarking =
+            scalar ? make_benchmarking_functions<int>() :
+                     make_benchmarking_functions<std::vector<int>>();
 
         auto it = benchmarking.find(operation);
         if (it == benchmarking.end())
@@ -2742,7 +2673,11 @@ int main(int argc, char* argv[])
             value<bool>()->implicit_value(true)->default_value(false),
             "Skip the one-shot (single_use) benchmark when --arity=-1, "
             "running only the multi_use benchmark. Accepts a bare "
-            "--skip_one_shot or an explicit --skip_one_shot=true/false.");
+            "--skip_one_shot or an explicit --skip_one_shot=true/false.")
+        ("scalar", bool_switch()->default_value(false),
+            "Give every site a single int as its payload instead of "
+            "test_size ints in a std::vector<int> (test_size is ignored, the "
+            "results report size 1 and append _scalar to the type).");
     // clang-format on
 
     std::vector<std::string> const cfg = {"hpx.run_hpx_main!=1"};
