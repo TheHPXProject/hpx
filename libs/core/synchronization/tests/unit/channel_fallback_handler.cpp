@@ -9,10 +9,8 @@
 
 #include <hpx/contracts.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
-#include <hpx/synchronization/channel_mpmc.hpp>
-#include <hpx/synchronization/channel_mpsc.hpp>
-#include <hpx/synchronization/channel_spsc.hpp>
 
 #include <string>
 

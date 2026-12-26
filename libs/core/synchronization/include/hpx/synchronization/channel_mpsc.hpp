@@ -283,7 +283,7 @@ namespace hpx::lcos::local {
         {
             HPX_CONTRACT_ASSERT(size != 0);
             std::size_t const capacity =
-                (std::max)(std::size_t(8), std::bit_ceil(size));
+                (std::max) (std::size_t(8), std::bit_ceil(size));
             buffer_mask_ = capacity - 1;
             buffer_ = std::make_unique<cell_type[]>(capacity);
             for (std::size_t i = 0; i != capacity; ++i)
