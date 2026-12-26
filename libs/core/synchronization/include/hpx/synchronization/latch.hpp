@@ -122,7 +122,12 @@ namespace hpx {
         ///                 counter == 0.
         bool try_wait() const noexcept
         {
-            return counter_.load(std::memory_order_acquire) == 0;
+            if (counter_.load(std::memory_order_acquire) != 0)
+            {
+                return false;
+            }
+            std::unique_lock l(mtx_.data_, std::try_to_lock);
+            return l.owns_lock() && notified_;
         }
 
         /// If counter_ is 0, returns immediately. Otherwise, blocks the
@@ -207,16 +212,7 @@ namespace hpx {
         /// Wakes the waiting threads after the latch reaches zero.
         void notify_waiters(std::unique_lock<mutex_type>&& l) const
         {
-            // Note: we use notify_one repeatedly instead of notify_all as we
-            // know that our implementation of condition_variable::notify_one
-            // relinquishes the lock before resuming the waiting thread
-            // that avoids suspension of this thread when it tries to
-            // re-lock the mutex while exiting from condition_variable::wait
-            while (cond_.data_.notify_one(
-                HPX_MOVE(l), threads::thread_priority::boost))
-            {
-                l = std::unique_lock(mtx_.data_);
-            }
+            cond_.data_.notify_all(l, threads::thread_priority::boost, true);
         }
 
         /// Mutex protecting the wait condition.
