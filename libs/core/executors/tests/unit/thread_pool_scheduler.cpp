@@ -2528,6 +2528,47 @@ void test_bulk_from_os_thread()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_bulk_first_core()
+{
+    std::size_t const num_os_threads = hpx::get_os_thread_count();
+    if (num_os_threads < 3)
+    {
+        return;
+    }
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+
+    ex::thread_pool_scheduler base_sched{};
+    std::size_t const first_cores[] = {1, num_os_threads - 1};
+    std::size_t const item_counts[] = {1, 2, 16};
+
+    for (std::size_t const first_core : first_cores)
+    {
+        auto const sched = ex::with_first_core(base_sched, first_core);
+
+        for (std::size_t caller = 0; caller != num_os_threads; ++caller)
+        {
+            auto const caller_sched =
+                ex::with_hint(ex::with_priority(base_sched,
+                                  hpx::threads::thread_priority::bound),
+                    hpx::threads::thread_schedule_hint(
+                        static_cast<std::int16_t>(caller)));
+
+            tt::sync_wait(ex::schedule(caller_sched) | ex::then([&]() {
+                HPX_TEST_EQ(hpx::get_local_worker_thread_num(), caller);
+                for (std::size_t const num_items : item_counts)
+                {
+                    std::atomic<std::size_t> count(0);
+                    tt::sync_wait(ex::bulk(sched, ex::just(), num_items,
+                        [&](std::size_t) { ++count; }));
+                    HPX_TEST_EQ(count.load(), num_items);
+                }
+            }));
+        }
+    }
+}
+
 int hpx_main()
 {
     test_execute();
@@ -2577,6 +2618,7 @@ int hpx_main()
     test_scheduler_copy_avoidance();
     test_sender_receiver_set_error_on_execute_failure();
     test_bulk_from_os_thread();
+    test_bulk_first_core();
 
     return hpx::local::finalize();
 }

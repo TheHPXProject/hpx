@@ -397,6 +397,78 @@ void test_bulk_sync_interrupted()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+void test_first_core()
+{
+    std::size_t const num_os_threads = hpx::get_os_thread_count();
+    if (num_os_threads < 2)
+    {
+        return;
+    }
+
+    std::size_t const first_core = num_os_threads - 1;
+    std::size_t const num_items =
+        (std::min) (std::size_t(2), num_os_threads - 1);
+
+    hpx::execution::parallel_executor base_exec;
+    auto const exec_steal =
+        hpx::execution::experimental::with_first_core(base_exec, first_core);
+
+    hpx::threads::thread_schedule_hint no_steal_hint;
+    no_steal_hint.sharing_mode(
+        hpx::threads::thread_sharing_hint::do_not_share_function);
+    auto const exec_no_steal =
+        hpx::execution::experimental::with_hint(exec_steal, no_steal_hint);
+
+    std::vector<int> shape(num_items);
+    std::iota(shape.begin(), shape.end(), 0);
+
+    auto run_checks = [&](auto const& exec) {
+        std::atomic<std::size_t> count(0);
+        hpx::parallel::execution::bulk_sync_execute(
+            exec, [&](int) { ++count; }, shape);
+        HPX_TEST_EQ(count.load(), num_items);
+
+        auto res = hpx::parallel::execution::bulk_sync_execute(
+            exec, [](int i) { return i + 1; }, shape);
+        HPX_TEST_EQ(res.size(), num_items);
+        for (std::size_t i = 0; i != num_items; ++i)
+        {
+            HPX_TEST_EQ(res[i], static_cast<int>(i + 1));
+        }
+
+        count.store(0);
+        hpx::when_all(hpx::parallel::execution::bulk_async_execute(
+                          exec, [&](int) { ++count; }, shape))
+            .get();
+        HPX_TEST_EQ(count.load(), num_items);
+
+        auto async_res = hpx::parallel::execution::bulk_async_execute(
+            exec, [](int i) { return i + 2; }, shape)
+                             .get();
+        HPX_TEST_EQ(async_res.size(), num_items);
+        for (std::size_t i = 0; i != num_items; ++i)
+        {
+            HPX_TEST_EQ(async_res[i], static_cast<int>(i + 2));
+        }
+    };
+
+    for (std::size_t caller = 0; caller != num_os_threads; ++caller)
+    {
+        auto const caller_exec = hpx::execution::experimental::with_hint(
+            hpx::execution::experimental::with_priority(
+                base_exec, hpx::threads::thread_priority::bound),
+            hpx::threads::thread_schedule_hint(
+                static_cast<std::int16_t>(caller)));
+
+        hpx::parallel::execution::async_execute(caller_exec, [&]() {
+            HPX_TEST_EQ(hpx::get_local_worker_thread_num(), caller);
+            run_checks(exec_steal);
+            run_checks(exec_no_steal);
+        }).get();
+    }
+}
+
 int hpx_main()
 {
     static_check_executor();
@@ -412,6 +484,7 @@ int hpx_main()
     test_bulk_then();
 
     test_processing_mask();
+    test_first_core();
 
     return hpx::local::finalize();
 }
