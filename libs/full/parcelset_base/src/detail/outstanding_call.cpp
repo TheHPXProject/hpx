@@ -488,7 +488,7 @@ namespace hpx::parcelset::detail {
             // locality_lost
             std::unordered_map<std::uint32_t, std::uint64_t> rejoined_epochs;
 
-            std::vector<void (*)(std::uint32_t)> handlers;
+            std::vector<void (*)(std::uint32_t, std::uint64_t)> handlers;
         };
 
         lost_localities& get_lost_localities()
@@ -502,19 +502,17 @@ namespace hpx::parcelset::detail {
         bool record_locality_lost(std::uint32_t const locality_id,
             std::optional<std::uint64_t> const epoch)
         {
-            std::vector<void (*)(std::uint32_t)> handlers;
+            std::uint64_t cutoff = 0;
+            std::vector<void (*)(std::uint32_t, std::uint64_t)> handlers;
             {
                 auto& lost = get_lost_localities();
                 std::lock_guard<hpx::spinlock> l(lost.mtx);
-                if (epoch)
-                {
-                    // a later epoch has started since the one fenced
-                    auto const it = lost.rejoined_epochs.find(locality_id);
-                    if (it != lost.rejoined_epochs.end() && it->second > *epoch)
-                    {
-                        return false;
-                    }
-                }
+                auto const it = lost.rejoined_epochs.find(locality_id);
+                auto const current =
+                    it == lost.rejoined_epochs.end() ? 0 : it->second;
+                cutoff = epoch.value_or(current);
+                if (current > cutoff)
+                    return false;
                 lost.ids.insert(locality_id);
                 handlers = lost.handlers;
             }
@@ -522,7 +520,7 @@ namespace hpx::parcelset::detail {
             // the handlers are invoked without holding the lock, they may wait
             for (auto const handler : handlers)
             {
-                handler(locality_id);
+                handler(locality_id, cutoff);
             }
 
             abandon_outstanding_calls(locality_id);
@@ -541,11 +539,22 @@ namespace hpx::parcelset::detail {
         return record_locality_lost(locality_id, epoch);
     }
 
-    void add_locality_lost_handler(void (*handler)(std::uint32_t))
+    void add_locality_lost_handler(
+        void (*handler)(std::uint32_t, std::uint64_t))
     {
         auto& lost = get_lost_localities();
         std::lock_guard<hpx::spinlock> l(lost.mtx);
         lost.handlers.push_back(handler);
+    }
+
+    std::optional<std::uint64_t> live_locality_epoch(std::uint32_t locality_id)
+    {
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> l(lost.mtx);
+        if (lost.ids.contains(locality_id))
+            return std::nullopt;
+        auto const it = lost.rejoined_epochs.find(locality_id);
+        return it == lost.rejoined_epochs.end() ? 0 : it->second;
     }
 
     bool was_locality_lost(std::uint32_t const locality_id)

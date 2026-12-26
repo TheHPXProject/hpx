@@ -159,17 +159,24 @@ namespace hpx::agas::server {
         gva_table_type gvas_;
         refcnt_table_type refcnts_;
 
-        // For each id being migrated: whether the migration is in progress,
-        // the number of requests waiting for its end, the condition they wait
-        // on, and the locality that has started the migration.
-        using migration_table_type = std::map<naming::gid_type,
-            hpx::tuple<bool, std::size_t,
-                lcos::local::detail::condition_variable, std::uint32_t>>;
+        struct migration_entry
+        {
+            bool active = false;
+            std::size_t waiters = 0;
+            lcos::local::detail::condition_variable finished;
+            std::uint32_t source = 0;
+            std::uint64_t attempt = 0;
+            std::uint64_t source_epoch = 0;
+            std::shared_ptr<std::atomic<bool>> committed;
+        };
+        using migration_table_type =
+            std::map<naming::gid_type, migration_entry>;
 
         std::string instance_name_;
         naming::gid_type next_id_;     // next available gid
         naming::gid_type locality_;    // our locality id
         migration_table_type migrating_objects_;
+        std::uint64_t last_attempt_ = 0;
 
     public:
         // data structure holding all counters for the component_namespace
@@ -300,20 +307,25 @@ namespace hpx::agas::server {
         // API
         // Start the migration of the given object, the given locality
         // performs it (the locality the object lives on).
-        std::pair<hpx::id_type, naming::address> begin_migration(
-            naming::gid_type id, std::uint32_t locality_id);
-        bool end_migration(naming::gid_type const& id);
+        hpx::tuple<hpx::id_type, naming::address, std::uint64_t>
+        begin_migration(
+            naming::gid_type id, std::uint32_t locality_id, bool tracked);
+        bool end_migration(naming::gid_type const& id, std::uint64_t attempt);
+
+        std::shared_ptr<std::atomic<bool> const> migration_commit_receipt(
+            naming::gid_type const& id, std::uint64_t attempt);
 
         // End the migrations started by the given locality, as it was lost
         // (see parcelset::detail::locality_lost).
-        void end_migrations_of_locality(std::uint32_t locality_id);
+        void end_migrations_of_locality(
+            std::uint32_t locality_id, std::uint64_t epoch);
 
         // Rebind the given id to the new location of the migrated object and
         // end its migration, atomically (no resolution of the id can see the
         // old binding after the migration has ended). Returns false and
         // changes nothing if the id is not being migrated (anymore).
         bool commit_migration(naming::gid_type const& id, gva const& g,
-            naming::gid_type const& locality);
+            naming::gid_type const& locality, std::uint64_t attempt);
 
         resolved_type resolve_gid(naming::gid_type const& id);
 

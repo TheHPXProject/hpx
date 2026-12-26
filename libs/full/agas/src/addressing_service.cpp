@@ -3066,8 +3066,8 @@ namespace hpx::agas {
         }
     }
 
-    hpx::future<std::pair<hpx::id_type, naming::address>>
-    addressing_service::begin_migration(hpx::id_type const& id)
+    hpx::future<hpx::tuple<hpx::id_type, naming::address, std::uint64_t>>
+    addressing_service::begin_migration(hpx::id_type const& id, bool tracked)
     {
         if (!id)
         {
@@ -3080,10 +3080,11 @@ namespace hpx::agas {
         naming::gid_type const gid(
             naming::detail::get_stripped_gid(id.get_gid()));
 
-        return primary_ns_.begin_migration(gid);
+        return primary_ns_.begin_migration(gid, tracked);
     }
 
-    bool addressing_service::end_migration(hpx::id_type const& id)
+    bool addressing_service::end_migration(
+        hpx::id_type const& id, std::uint64_t attempt)
     {
         if (!id)
         {
@@ -3096,11 +3097,11 @@ namespace hpx::agas {
         naming::gid_type const gid(
             naming::detail::get_stripped_gid(id.get_gid()));
 
-        return primary_ns_.end_migration(gid);
+        return primary_ns_.end_migration(gid, attempt);
     }
 
-    bool addressing_service::end_migration(
-        hpx::id_type const& id, naming::address const& addr)
+    bool addressing_service::end_migration(hpx::id_type const& id,
+        naming::address const& addr, std::uint64_t attempt)
     {
         if (!id || !addr)
         {
@@ -3116,13 +3117,13 @@ namespace hpx::agas {
 
         // the object lives on the locality given by the address
         gva const g(addr.locality_, addr.type_, 1, addr.address_, 0);
-        return primary_ns_.end_migration(gid, g, addr.locality_);
+        return primary_ns_.end_migration(gid, g, addr.locality_, attempt);
     }
 
     void addressing_service::end_migrations_of_locality(
-        std::uint32_t const locality_id)
+        std::uint32_t const locality_id, std::uint64_t epoch)
     {
-        primary_ns_.end_migrations_of_locality(locality_id);
+        primary_ns_.end_migrations_of_locality(locality_id, epoch);
     }
 
     bool addressing_service::was_object_migrated_locked(
