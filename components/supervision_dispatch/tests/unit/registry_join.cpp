@@ -102,9 +102,25 @@ void test_last_registry_rollback()
     HPX_TEST(!manager.fail_exclusive_registry_target(here, 1));
     manager.release_registry_target(here, true);
     HPX_TEST(manager.query_state(here).last_event == event::started);
-    HPX_TEST(manager.fail_exclusive_registry_target(here, 1));
-    HPX_TEST(manager.query_state(here).last_event == event::failed);
     manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::failed);
+    reset_shared_shadow_state();
+
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 2);
+    manager.acquire_registry_target(here);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, 2));
+    manager.commit_registry_target(here, 2);
+    manager.release_registry_target(here, true);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, 2));
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    manager.release_registry_target(here, false);
+
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 3);
+    manager.note_registry_mirror(here, 3);
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::unknown);
     reset_shared_shadow_state();
 
     // A graceful leave defers removal of epoch 0. Its pending join rolls

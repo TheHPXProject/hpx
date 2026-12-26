@@ -292,6 +292,18 @@ namespace hpx::supervision {
             });
     }
 
+    void supervision_manager::note_registry_mirror(
+        hpx::id_type const& target, std::uint64_t epoch) const
+    {
+        server_->note_registry_mirror(target, epoch);
+    }
+
+    void supervision_manager::commit_registry_target(
+        hpx::id_type const& target, std::uint64_t epoch) const
+    {
+        server_->commit_registry_target(target, epoch);
+    }
+
     bool supervision_manager::fail_exclusive_registry_target(
         hpx::id_type const& target, std::uint64_t epoch) const
     {

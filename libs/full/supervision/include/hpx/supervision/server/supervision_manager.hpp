@@ -260,6 +260,15 @@ namespace hpx::supervision::server {
         void remove_target(hpx::id_type const& target);
         bool fail_exclusive_registry_target(
             hpx::id_type const& target, std::uint64_t epoch);
+        /// Record the epoch first mirrored by a registry observer so a
+        /// failed join can retire the shadow it created.
+        void note_registry_mirror(
+            hpx::id_type const& target, std::uint64_t epoch);
+
+        /// A successful join supersedes a pending rollback of its epoch.
+        void commit_registry_target(
+            hpx::id_type const& target, std::uint64_t epoch);
+
         std::optional<lifecycle_state> acquire_registry_target(
             hpx::id_type const& target);
         void release_registry_target(
@@ -864,6 +873,8 @@ namespace hpx::supervision::server {
         {
             std::size_t count = 0;
             std::optional<std::uint64_t> rollback_cleanup_epoch;
+            std::optional<std::uint64_t> pending_fence;
+            std::optional<std::uint64_t> committed_epoch;
         };
         std::map<hpx::id_type, registry_ownership> registry_owners_;
 

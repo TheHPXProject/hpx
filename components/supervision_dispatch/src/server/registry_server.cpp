@@ -196,7 +196,8 @@ namespace hpx::supervision::server {
             return;
 
         // Each remaining entry owns one reference, regardless of its number
-        // of joins. No action or observer can still be using this registry.
+        // of joins. Its lifecycle observer keeps this registry alive until the
+        // peer drops the observer, so none can still be invoking it here.
         for (auto const& [peer, entry] : peers_)
         {
             cleanup_peer(
@@ -368,9 +369,13 @@ namespace hpx::supervision::server {
                     local_state.epoch < notification.epoch)
                 {
                     hpx::error_code ec1(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, notification.epoch,
-                        ec1);
+                    if (hpx::supervision::publish_event_no_notify(peer_locality,
+                            hpx::supervision::event::started,
+                            notification.epoch, ec1) == publish_result::applied)
+                    {
+                        get_supervision_manager().note_registry_mirror(
+                            peer_locality, notification.epoch);
+                    }
                 }
 
                 // Mirror the peer's event onto peer_locality's local state at
@@ -711,18 +716,9 @@ namespace hpx::supervision::server {
                         // locality, publishing event::failed on its own
                         // supervision manager would make it terminal for every
                         // other locality observing it.
-                        [[maybe_unused]] bool const fenced =
-                            get_supervision_manager()
-                                .fail_exclusive_registry_target(
-                                    peer_locality, *seeded_over_tombstone);
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-                        if (fenced && naming::is_locality(peer_locality))
-                        {
-                            hpx::parcelset::detail::locality_lost(
-                                naming::get_locality_id_from_id(peer_locality),
-                                *seeded_over_tombstone);
-                        }
-#endif
+                        get_supervision_manager()
+                            .fail_exclusive_registry_target(
+                                peer_locality, *seeded_over_tombstone);
                     }
                 }
                 catch (...)
@@ -787,6 +783,8 @@ namespace hpx::supervision::server {
                 entry.join_epoch = reported_join_epoch;
             }
             reported_join_epoch = entry.join_epoch;
+            get_supervision_manager().commit_registry_target(
+                peer_locality, reported_join_epoch);
             entry.ready = true;
 
             // the reference of this join() (see peer_entry::joins)
@@ -1214,8 +1212,9 @@ namespace hpx::supervision::server {
         hpx::id_type const& activity_observer,
         bool const preserve_terminal_state)
     {
-        // The last registry can detach the shared shadow under the manager's
-        // lock. A terminal shadow remains as the peer's epoch tombstone.
+        // finalize() relies on the local cleanup being complete on return.
+        // Even a graceful leave preserves a terminal peer's epoch so a
+        // later join can distinguish its new incarnation.
         hpx::error_code ec(hpx::throwmode::lightweight);
         get_supervision_manager().release_registry_target(
             peer_locality, preserve_terminal_state, ec);
