@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -723,8 +723,7 @@ namespace hpx::threads::detail {
                     continue;
                 }
 
-                // a worker that took over leaves once all work is done; its
-                // background thread was stopped before
+                // a worker that took over leaves once all work is done
                 if (take_over)
                 {
                     // the check for terminating below is skipped
@@ -743,6 +742,50 @@ namespace hpx::threads::detail {
                     {
                         if (scheduler.take_over_work(num_thread))
                             continue;
+                    }
+
+                    // The work left may wait for the background work: a
+                    // thread suspended until a parcel has been sent (e.g. a
+                    // termination detection token, see runtime_support)
+                    // resumes only when a parcelport that is progressed by
+                    // the background work reports it, or when its wait times
+                    // out. No other worker is left to do it, so this one
+                    // goes on with it while threads other than background
+                    // threads are left (leave_scheduling_loop doesn't count
+                    // those either). The background thread is stopped
+                    // before leaving, as in the idle path above: it may
+                    // create threads, and nobody would run them once the
+                    // last worker has left.
+                    if (do_background_work)
+                    {
+                        if (scheduler.SchedulingPolicy::get_thread_count() >
+                            scheduler.SchedulingPolicy::
+                                get_background_thread_count())
+                        {
+                            // it was stopped before leave() was tried
+                            if (background_thread == nullptr)
+                            {
+                                create_background_thread(background_thread,
+                                    scheduler, num_thread, params,
+                                    background_running, idle_loop_count);
+                            }
+
+                            [[maybe_unused]] hpx::tracing::
+                                background_work_region bg_zone(num_thread);
+                            call_and_create_background_thread(background_thread,
+                                next_thrd, scheduler, num_thread,
+                                bg_work_exec_time_init, context_storage, params,
+                                background_running, idle_loop_count);
+                            continue;
+                        }
+
+                        if (background_thread != nullptr)
+                        {
+                            stop_background_thread(background_thread, next_thrd,
+                                scheduler, num_thread, bg_work_exec_time_init,
+                                context_storage, background_running);
+                            continue;
+                        }
                     }
 
                     if (leave())
