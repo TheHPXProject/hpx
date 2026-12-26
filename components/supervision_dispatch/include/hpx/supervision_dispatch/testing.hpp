@@ -16,6 +16,7 @@
 /// \page hpx::supervision::testing::set_evict_peer_hook_for_testing
 /// \page hpx::supervision::testing::set_lifecycle_observer_hook_for_testing
 /// \page hpx::supervision::testing::set_evict_peer_wait_hook_for_testing
+/// \page hpx::supervision::testing::set_join_hook_for_testing
 /// \page hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing
 /// \page hpx::supervision::testing::announce_for_testing
 /// \page hpx::supervision::testing::set_finalize_hook_for_testing
@@ -174,6 +175,19 @@ namespace hpx::supervision::testing {
     /// wait.
     HPX_SUPERVISION_DISPATCH_EXPORT std::size_t
     evict_peers_waiting_for_mirrors_for_testing();
+
+    /// Installs \p hook to be called by registry::join() on this locality
+    /// once it read (and holds) the joined peer's local supervision state,
+    /// before it publishes event::started on the peer and registers its
+    /// observers there. Only joins that create a new entry call it, not
+    /// those that find the peer joined already. Pass an empty function to
+    /// remove the hook. Not part of the public dispatch API - exists only so
+    /// tests can hold a join between reading the peer's state and acting on
+    /// it deterministically.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_join_hook_for_testing(
+        hpx::function<void()> hook);
 
     /// Sends the announcement a locality sends once its init() succeeded to
     /// \p to, on behalf of \p peer, naming \p registry as the registry of

@@ -109,6 +109,24 @@ namespace hpx::supervision {
         void remove_target(
             hpx::id_type const& target, hpx::error_code& ec = throws) const;
 
+        /// Reserve the shared local shadow for a registry entry before
+        /// registering its observers. Repeated joins of that entry share
+        /// the reservation.
+        /// Return the lifecycle observed while acquiring this reservation.
+        std::optional<lifecycle_state> acquire_registry_target(
+            hpx::id_type const& target) const;
+
+        /// Fence the failed join only while it is the peer's sole registry.
+        bool fail_exclusive_registry_target(
+            hpx::id_type const& target, std::uint64_t epoch) const;
+
+        /// Release a registry entry's reservation. The last release removes
+        /// a nonterminal shadow. Rollback can preserve a record that
+        /// predated the first reservation. Terminal shadows retain the last
+        /// epoch for a later rejoin.
+        void release_registry_target(hpx::id_type const& target,
+            bool preserve_record, hpx::error_code& ec = throws) const;
+
         // Register an agent to be notified of activation/deactivation
         // transitions across all targets tracked by this locality's supervision
         // manager. Unlike register_observer(), this is deliberately
