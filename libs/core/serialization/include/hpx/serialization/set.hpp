@@ -76,11 +76,23 @@ namespace hpx::traits {
     struct needs_preprocessing<std::set<T, Compare, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(
+            std::set<T, Compare, Allocator> const& c) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                c.begin(), c.end());
+        }
     };
 
     template <typename T, typename Compare, typename Allocator>
     struct needs_preprocessing<std::multiset<T, Compare, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(
+            std::multiset<T, Compare, Allocator> const& c) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                c.begin(), c.end());
+        }
     };
 }    // namespace hpx::traits

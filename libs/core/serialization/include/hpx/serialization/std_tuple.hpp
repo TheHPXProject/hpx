@@ -86,5 +86,13 @@ namespace hpx::traits {
     struct needs_preprocessing<std::tuple<Ts...>>
       : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
     {
+        static constexpr bool call(std::tuple<Ts...> const& t) noexcept
+        {
+            return std::apply(
+                [](auto const&... elements) {
+                    return (needs_preprocessing_for(elements) || ...);
+                },
+                t);
+        }
     };
 }    // namespace hpx::traits
