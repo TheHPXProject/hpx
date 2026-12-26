@@ -15,6 +15,7 @@ set(tests
     fenced_dispatch
     finalize_refuses_observers
     finalize_with_pending_sweep
+    init_rollback_after_stuck_finalize
     query_publish
     registry_evict_fenced
     registry_join
@@ -242,6 +243,13 @@ set(failure_detection_hidden_heartbeat_PARAMETERS
 )
 
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long finalize() waits for the stuck observer
+set(init_rollback_after_stuck_finalize_PARAMETERS
+    THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
 
 set(migrate_component_fenced_rejoin_PARAMETERS LOCALITIES 2)
 

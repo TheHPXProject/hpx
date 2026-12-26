@@ -661,11 +661,32 @@ namespace {
                 // detection finds it silent. (The pulse has ended by now, so
                 // no event::started follows this one; a later init() starts a
                 // new, higher epoch.)
+                //
+                // Published in the background, like the events of finalize()
+                // (publish_event_tracked(), which the asynchronous
+                // publish_event() uses as well): recorded right here, and
+                // delivered behind the events published in the background
+                // before it. The event::started of this cycle may be one of
+                // them: a synchronous event::started that opens a new epoch
+                // while the event::completed of the previous cycle is still
+                // being delivered goes into the background as well (see
+                // supervision_manager::publish_and_notify()). Published
+                // synchronously, event::failed would overtake both: an
+                // observer would get the end of this epoch before its start,
+                // and then drop that start as outdated, and a registry that
+                // mirrors this locality would miss the end of the previous
+                // cycle. Nothing waits for the observers here.
                 if (started_epoch != 0)
                 {
-                    hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event(here,
-                        hpx::supervision::event::failed, started_epoch, ec2);
+                    hpx::detail::try_catch_exception_ptr(
+                        [&]() {
+                            static_cast<void>(
+                                hpx::supervision::get_supervision_manager()
+                                    .publish_event_tracked(here,
+                                        hpx::supervision::event::failed,
+                                        started_epoch));
+                        },
+                        [](std::exception_ptr const&) {});
                 }
 
                 // Step 7: refuse new observers and joins again if a finalize()
