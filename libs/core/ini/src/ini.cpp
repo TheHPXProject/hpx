@@ -891,6 +891,35 @@ namespace hpx::util {
                 }
             }
         }
+
+        // Only recursive entry lookups count towards the depth limit.
+        constexpr std::size_t max_expansion_depth = 64;
+
+        struct expansion_depth_guard
+        {
+            static thread_local std::size_t depth;
+
+            expansion_depth_guard()
+            {
+                if (depth >= max_expansion_depth)
+                {
+                    // The section is locked here. Don't use
+                    // HPX_THROW_EXCEPTION, it invokes handlers that read the
+                    // runtime configuration, which would lock it again.
+                    throw hpx::exception(hpx::error::bad_parameter,
+                        "section::expand: cyclic reference or too deeply "
+                        "nested ini expansion");
+                }
+                ++depth;
+            }
+
+            ~expansion_depth_guard()
+            {
+                --depth;
+            }
+        };
+
+        thread_local std::size_t expansion_depth_guard::depth = 0;
     }    // namespace
 
     void section::expand(std::unique_lock<mutex_type>& l, std::string& value,
@@ -928,6 +957,7 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            expansion_depth_guard const guard;
 
             // the entry's value is fully expanded; escaped again, so that
             // its literal "${" and "$[" survive the final unescaping
@@ -1036,6 +1066,7 @@ namespace hpx::util {
                     to_expand == expand_this :
                     to_expand.substr(0, colon) == expand_this)
             {
+                expansion_depth_guard const guard;
                 // stored as it is, so escaped again (see expand_bracket)
                 std::string const inserted =
                     escape_expansions(colon == std::string::npos ?
