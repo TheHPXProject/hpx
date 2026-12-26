@@ -646,9 +646,30 @@ namespace hpx::parcelset::policies::mailbox {
         // then (see parcelhandler::reachability_changed). The locality is
         // that of the peer's run: of the run that joined, or of the one that
         // stopped being a member, whose generation the membership keeps.
-        void reset_peers()
+        //
+        // What of it calls the transport (e.g. received_all progresses it)
+        // is serialized with progress() as progress() is: with 'gated', for
+        // a library that allows only one thread at a time, under
+        // serialized_mtx_, and skipped (to be done again) if another thread
+        // holds it. Not for the io drivers, which call progress() without
+        // the lock as well. Completing the parcels of a peer that was
+        // started over is done outside of the lock: their handlers may
+        // suspend, or send more.
+        void reset_peers(bool const gated)
         {
-            peer_reset_.run(mailboxes_, sender_, receiver_,
+            auto const gate = [this, gated](auto&& f) {
+                if (!gated || Policy::thread_multiple())
+                {
+                    f();
+                    return;
+                }
+                std::unique_lock l(serialized_mtx_, std::try_to_lock);
+                if (l.owns_lock())
+                {
+                    f();
+                }
+            };
+            peer_reset_.run(mailboxes_, sender_, receiver_, gate,
                 [this](std::size_t const pe) { fail_parcels_to(pe); });
 
             if constexpr (mailbox_type::dynamic_membership)
@@ -669,7 +690,7 @@ namespace hpx::parcelset::policies::mailbox {
         bool progress_gated(
             std::size_t arena_idx, parcelport_background_mode mode)
         {
-            reset_peers();
+            reset_peers(true);
 
             bool has_work = false;
             if (Policy::thread_multiple())
@@ -728,7 +749,7 @@ namespace hpx::parcelset::policies::mailbox {
             in_progress_guard const guard(threads_in_progress_);
             while (!stopped_.load(std::memory_order_seq_cst))
             {
-                reset_peers();
+                reset_peers(false);
                 progress(arena_idx, parcelport_background_mode::all);
                 if constexpr (Policy::deferred_dispatch)
                 {

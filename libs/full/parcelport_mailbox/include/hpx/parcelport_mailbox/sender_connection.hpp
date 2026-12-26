@@ -79,6 +79,27 @@ namespace hpx::parcelset::policies::mailbox {
             return dst_;
         }
 
+        // Whether the destination's run is still the one this connection
+        // was made for. Of a transport whose peers come and go, a rank may
+        // be reset and a new run join on it while a connection of the old
+        // run waits (e.g. one promoted while the reset held the destination,
+        // see sender::hand_over): its pages must not reach the new run.
+        // Generation 0 (e.g. the AGAS locality during bootstrap) stands for
+        // whichever run is there, see membership::is_run.
+        bool for_current_run() const noexcept
+        {
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                return mailboxes_->get_membership().is_run(
+                    static_cast<std::size_t>(dst_),
+                    there_.get<locality_type>().generation());
+            }
+            else
+            {
+                return true;
+            }
+        }
+
         static constexpr void verify_(
             parcelset::locality const& /* parcel_locality_id */) noexcept
         {
@@ -368,8 +389,12 @@ namespace hpx::parcelset::policies::mailbox {
             // for a broken connection of another parcelport, which reports
             // that its peer went away as locality_was_disconnected as well).
             // Pages that were sent are found by nobody (always reachable
-            // without dynamic membership).
-            if (!mailboxes.get_membership().reachable(dst))
+            // without dynamic membership). The same for a connection of a
+            // run that has ended while a new run of the rank is reachable
+            // (see for_current_run): checked before each batch, as the
+            // rank may be reset between two of them.
+            if (!mailboxes.get_membership().reachable(dst) ||
+                !for_current_run())
             {
                 error_ = error_code(hpx::error::locality_was_disconnected,
                     hpx::throwmode::lightweight);
