@@ -50,11 +50,22 @@ namespace hpx::parcelset::policies::mailbox {
         using locality_type = typename Policy::locality_type;
 
     public:
-        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+        // there is the destination as the parcels name it: the parcelport's
+        // connection cache files the connection under it, so it is kept as
+        // it is (of a transport whose peers come and go, it names a run, not
+        // only a rank, see parcelport_base::make_here).
+        sender_connection(
+            sender_type* s, parcelset::locality there, mailbox_type* mailboxes)
           : sender_(s)
-          , dst_(dst)
+          , dst_(there.get<locality_type>().rank())
           , mailboxes_(mailboxes)
-          , there_(parcelset::locality(locality_type(dst_)))
+          , there_(HPX_MOVE(there))
+        {
+        }
+
+        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+          : sender_connection(
+                s, parcelset::locality(locality_type(dst)), mailboxes)
         {
         }
 
@@ -352,6 +363,19 @@ namespace hpx::parcelset::policies::mailbox {
 
         while (chunk_idx_ < num_chunks_)
         {
+            // A destination that is gone returns no credit anymore: the
+            // message fails, finish() hands the error to the handlers (as
+            // for a broken connection of another parcelport, which reports
+            // that its peer went away as locality_was_disconnected as well).
+            // Pages that were sent are found by nobody (always reachable
+            // without dynamic membership).
+            if (!mailboxes.get_membership().reachable(dst))
+            {
+                error_ = error_code(hpx::error::locality_was_disconnected,
+                    hpx::throwmode::lightweight);
+                return true;
+            }
+
             // Send as many pages as there is credit for in one batch: stage
             // them into consecutive tx slots and publish them together.
             // send_credits() is 0 if the window is full or the previous batch
@@ -414,7 +438,7 @@ namespace hpx::parcelset::policies::mailbox {
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
         // have to wait, and for what a locality sends to itself.
-        if (!mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
+        if (!error_ && !mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
         }

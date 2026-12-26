@@ -67,17 +67,17 @@ namespace hpx::parcelset::policies::mailbox {
 
         constexpr static void run() noexcept {}
 
+        // A connection to the destination as the parcels name it (see
+        // sender_connection), or to a rank.
+        connection_ptr create_connection(parcelset::locality const& there)
+        {
+            check_destination(there.get<locality_type>().rank());
+            return std::make_shared<connection_type>(this, there, mailboxes_);
+        }
+
         connection_ptr create_connection(int dest)
         {
-            if (dest < 0 ||
-                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "mailbox::sender::create_connection",
-                    "{}: destination rank {} is outside the job [0, {})",
-                    Policy::name, dest, mailboxes_->num_pes());
-            }
-            return std::make_shared<connection_type>(this, dest, mailboxes_);
+            return create_connection(parcelset::locality(locality_type(dest)));
         }
 
         // Enqueue a connection to be driven by any progress thread.
@@ -110,6 +110,25 @@ namespace hpx::parcelset::policies::mailbox {
                 l.lock();
             }
             connections_.push_back(ptr);
+        }
+
+        // Reserve a destination without sending anything to it, as a
+        // connection does for its transfer: nothing else is sent to it until
+        // release(). Returns false if it is reserved already. Used to reset
+        // the counters of a peer that is gone (reset_gone_peers() in
+        // peer_reset.hpp).
+        bool try_reserve(int const dst)
+        {
+            std::unique_lock l(connections_mtx_);
+            return busy_dsts_.insert(dst).second;
+        }
+
+        // Give back what try_reserve() took: to the next connection that
+        // waits for the destination, if one has come meanwhile.
+        void release(int const dst)
+        {
+            std::unique_lock l(connections_mtx_);
+            hand_over(dst);
         }
 
         // True while a transfer to the destination is in flight or waiting.
@@ -160,22 +179,8 @@ namespace hpx::parcelset::policies::mailbox {
             std::unique_lock l(connections_mtx_);
             if (finished)
             {
-                int const dst = connection->dst();
                 connection->reserved_dst_ = false;
-                auto it = waiting_.find(dst);
-                if (it != waiting_.end())
-                {
-                    connection_ptr next = HPX_MOVE(it->second.front());
-                    it->second.pop_front();
-                    if (it->second.empty())
-                        waiting_.erase(it);
-                    next->reserved_dst_ = true;
-                    connections_.push_back(HPX_MOVE(next));
-                }
-                else
-                {
-                    busy_dsts_.erase(dst);
-                }
+                hand_over(connection->dst());
                 pending_.fetch_sub(1, std::memory_order_acq_rel);
                 return true;
             }
@@ -184,6 +189,28 @@ namespace hpx::parcelset::policies::mailbox {
             return true;
         }
 
+    private:
+        // The reservation of dst goes to the next connection that waits for
+        // it, or is given up. With connections_mtx_ held.
+        void hand_over(int const dst)
+        {
+            auto it = waiting_.find(dst);
+            if (it != waiting_.end())
+            {
+                connection_ptr next = HPX_MOVE(it->second.front());
+                it->second.pop_front();
+                if (it->second.empty())
+                    waiting_.erase(it);
+                next->reserved_dst_ = true;
+                connections_.push_back(HPX_MOVE(next));
+            }
+            else
+            {
+                busy_dsts_.erase(dst);
+            }
+        }
+
+    public:
         // Diagnostic: print the state of the queues.
         void dump_state(std::size_t my_pe) noexcept
         {
@@ -226,8 +253,7 @@ namespace hpx::parcelset::policies::mailbox {
             parcel_buffer_type buffer, callback_fn_type&& callbackFn,
             bool const send_now = false)
         {
-            int dest_rank = dest.get<locality_type>().rank();
-            auto connection = create_connection(dest_rank);
+            auto connection = create_connection(dest);
             connection->buffer_ = HPX_MOVE(buffer);
             connection->async_write(HPX_MOVE(callbackFn), nullptr);
             add(connection, send_now);
@@ -235,6 +261,18 @@ namespace hpx::parcelset::policies::mailbox {
         }
 
     private:
+        void check_destination(int const dest) const
+        {
+            if (dest < 0 ||
+                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "mailbox::sender::create_connection",
+                    "{}: destination rank {} is outside the job [0, {})",
+                    Policy::name, dest, mailboxes_->num_pes());
+            }
+        }
+
         mailbox_type* mailboxes_;
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         parcelset::parcelport* pp_;

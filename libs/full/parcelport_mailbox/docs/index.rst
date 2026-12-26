@@ -44,6 +44,33 @@ what differs between the communication libraries, it has
   pass, computing the checksum on the way: long aligned runs are written where
   they are, short ones are gathered first, and a page that fits into the
   gathering buffer, 4 KB, is one call of ``put_words``,
+* ``dynamic_membership`` (optional, ``false`` if missing): ``true`` if
+  localities may join a running application, leave it or die. The mailbox then
+  keeps the state of each other locality (``membership.hpp``: absent, joining,
+  member, leaving, gone), which the transport changes as it learns about them
+  (its ``allocate`` gets it: ``allocate(layout, membership)``), and a locality
+  is reached through the parcelport only while it is a member. Such a
+  transport also has
+
+  * ``finished(pe)``: a locality that leaves has sent all it will send (what
+    it has published is read before it is gone),
+  * ``stopped(pe)``: the run of a locality can't write into this memory
+    anymore (its process has ended, a new run of it has started). A gone
+    locality's counters are reset, and it becomes absent, only then: a late
+    write of the old run would change what the next run starts from. That
+    HPX has disconnected a locality doesn't tell this.
+
+  Each run of a locality has a generation, a number other than 0 that tells
+  its runs apart: the transport sets this run's with
+  ``membership::set_my_generation`` while it allocates, and gives a joining
+  locality's with ``membership::join(pe, generation)``. The parcelport's
+  locality type then carries it: a constructor ``(rank, generation)`` and
+  ``generation()``, compared and ordered with the rank. A locality names a
+  run, so a parcel or a disconnect notification for a run that is over
+  never reaches the next run on the same rank; generation 0 stands for
+  whichever run is there (the AGAS locality, before it has registered).
+  Without ``dynamic_membership`` every locality is a member from start to
+  end, and nothing is kept or checked,
 * ``batch``: sends up to ``max_pages`` pages (``put_page``), then the new value
   of the counter, which must not arrive before the pages (``publish``),
 * ``send_ready(dst)``: false while the pages of the last batch are still needed,
