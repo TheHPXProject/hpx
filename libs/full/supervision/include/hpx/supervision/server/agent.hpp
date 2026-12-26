@@ -94,8 +94,11 @@ namespace hpx::supervision::server {
         std::map<hpx::id_type, std::uint64_t> terminal_epochs_;
     };
 
-    // Create a local agent wrapping the given function
-    HPX_EXPORT hpx::id_type create_agent(lifecycle_callback f);
+    // Create a local agent wrapping the given function. Exported from the
+    // module as well: the low-level supervision_manager::register_observer
+    // takes such an agent, and one agent may be registered for several
+    // targets that way.
+    HPX_CXX_EXPORT HPX_EXPORT hpx::id_type create_agent(lifecycle_callback f);
 
 }    // namespace hpx::supervision::server
 
