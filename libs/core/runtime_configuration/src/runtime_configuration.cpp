@@ -287,9 +287,9 @@ namespace hpx::util {
 #if defined(__linux) || defined(linux) || defined(__linux__) ||                \
     defined(__FreeBSD__)
             "use_guard_pages = ${HPX_USE_GUARD_PAGES:1}",
-            // 0: never, 1: MADV_FREE when available (default), 2: DONTNEED,
-            // 3: MADV_FREE when a worker is idle
-            "unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}",
+            // 0: never, 1: MADV_FREE when available, 2: DONTNEED,
+            // 3: MADV_FREE when a worker is idle (default)
+            "unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:3}",
             // bytes at the top of a recycled stack never advised (0: a page)
             "keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}",
 #endif
@@ -1335,14 +1335,14 @@ namespace hpx::util {
             nullptr != sec)
         {
             int const mode =
-                hpx::util::get_entry_as<int>(*sec, "unbind_on_reset", 1);
+                hpx::util::get_entry_as<int>(*sec, "unbind_on_reset", 3);
             if (mode < 0 || mode > 3)
             {
-                return 1;
+                return 3;
             }
             return mode;
         }
-        return 1;    // default: MADV_FREE / keep-resident
+        return 3;    // default: MADV_FREE when a worker is idle
     }
 
     std::size_t runtime_configuration::stack_keep_resident() const

@@ -121,7 +121,9 @@ and the memory is still given back when the program is idle (after
 mode: a worker thread that always gets work again before that, for instance
 from frequent timers, keeps its stacks). The local, local-priority (and the
 static schedulers built on them), work-requesting and shared-priority
-schedulers support it. The default stays ``1``.
+schedulers support it. It is the new default; ``1``, the previous default,
+advises each stack with ``MADV_FREE`` when its thread ends, which still gives
+the memory back where workers are rarely idle.
 
 Breaking changes
 ================
