@@ -354,13 +354,14 @@ namespace hpx::parcelset::policies::mailbox {
         {
             // A destination that is gone returns no credit anymore: the
             // message fails, finish() hands the error to the handlers (as
-            // for a broken connection of another parcelport). Pages that were
-            // sent are found by nobody (always reachable without dynamic
-            // membership).
+            // for a broken connection of another parcelport, which reports
+            // that its peer went away as locality_was_disconnected as well).
+            // Pages that were sent are found by nobody (always reachable
+            // without dynamic membership).
             if (!mailboxes.get_membership().reachable(dst))
             {
-                error_ = error_code(
-                    hpx::error::network_error, hpx::throwmode::lightweight);
+                error_ = error_code(hpx::error::locality_was_disconnected,
+                    hpx::throwmode::lightweight);
                 return true;
             }
 

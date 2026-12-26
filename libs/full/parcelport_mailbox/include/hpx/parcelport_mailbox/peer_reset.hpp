@@ -77,9 +77,15 @@ namespace hpx::parcelset::policies::mailbox {
     // answers it. Both reservations of the peer are held meanwhile, so that
     // no sender or receiver uses its counters. Returns false if a peer is
     // left whose messages haven't stopped yet: it is to be tried again.
-    template <typename Mailboxes, typename Sender, typename Receiver>
-    bool reset_gone_peers(
-        Mailboxes& mailboxes, Sender& sender, Receiver& receiver)
+    //
+    // on_reset(pe) is called for each peer that was started over, after its
+    // reservations are released: its run is over, and what still waits to
+    // be sent to it never will be (the parcelport completes it, see
+    // parcelport_base::fail_parcels_to).
+    template <typename Mailboxes, typename Sender, typename Receiver,
+        typename OnReset>
+    bool reset_gone_peers(Mailboxes& mailboxes, Sender& sender,
+        Receiver& receiver, OnReset&& on_reset)
     {
         auto& members = mailboxes.get_membership();
         bool settled = true;
@@ -108,6 +114,8 @@ namespace hpx::parcelset::policies::mailbox {
 
             receiver.release(p);
             sender.release(p);
+
+            on_reset(pe);
         }
         return settled;
     }
@@ -121,8 +129,10 @@ namespace hpx::parcelset::policies::mailbox {
     class peer_reset
     {
     public:
-        template <typename Mailboxes, typename Sender, typename Receiver>
-        static constexpr void run(Mailboxes&, Sender&, Receiver&) noexcept
+        template <typename Mailboxes, typename Sender, typename Receiver,
+            typename OnReset>
+        static constexpr void run(
+            Mailboxes&, Sender&, Receiver&, OnReset&&) noexcept
         {
         }
     };
@@ -135,9 +145,12 @@ namespace hpx::parcelset::policies::mailbox {
         // that left were ended and all gone peers started over, one thread
         // at a time, and costs a load otherwise. While a peer leaves it
         // looks every time: that it has finished is no change of a state.
-        template <typename Mailboxes, typename Sender, typename Receiver>
-        void run(
-            Mailboxes& mailboxes, Sender& sender, Receiver& receiver) noexcept
+        // on_reset is called for each peer that was started over (see
+        // reset_gone_peers).
+        template <typename Mailboxes, typename Sender, typename Receiver,
+            typename OnReset>
+        void run(Mailboxes& mailboxes, Sender& sender, Receiver& receiver,
+            OnReset&& on_reset) noexcept
         {
             std::uint64_t const version =
                 mailboxes.get_membership().version();
@@ -155,7 +168,8 @@ namespace hpx::parcelset::policies::mailbox {
             // the peers that have finished leaving are gone, and are
             // started over in the same pass
             bool const left = finish_leaving_peers(mailboxes, receiver);
-            if (reset_gone_peers(mailboxes, sender, receiver) && left)
+            if (reset_gone_peers(mailboxes, sender, receiver, on_reset) &&
+                left)
             {
                 settled_version_.store(version, std::memory_order_relaxed);
             }

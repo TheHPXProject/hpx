@@ -161,6 +161,7 @@ namespace hpx::parcelset::policies::mailbox {
 
         bool do_run()
         {
+            ran_.store(true, std::memory_order_release);
             sender_.run();
             receiver_.run();
 
@@ -204,6 +205,25 @@ namespace hpx::parcelset::policies::mailbox {
 
         void do_stop()
         {
+            // A parcelport whose peers come and go is constructed, and joins
+            // the peers, before its locality registers with AGAS, but runs
+            // only once it is registered. If the locality ends before (e.g.
+            // AGAS refused it as its name is taken) the parcelport has
+            // exchanged nothing, and nobody waits for it: the others never
+            // learn about a locality that wasn't registered, so they would
+            // neither enter the final barrier with it nor drop it. It leaves
+            // without the barrier; once its heartbeat stops (or by whatever
+            // else its transport learns) the others take it for gone. The
+            // PEs of a transport that are there from start to end all run,
+            // and wait for each other in the barrier.
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                if (!ran_.load(std::memory_order_acquire))
+                {
+                    return;
+                }
+            }
+
             // Wait until all queued work is done. With worker progress this
             // thread drives the progress as well, as nothing else may be left
             // to do so. Otherwise the io drivers do, and it only waits: they
@@ -290,11 +310,45 @@ namespace hpx::parcelset::policies::mailbox {
             return environment::get_processor_name();
         }
 
+        // A destination whose run is over (see membership::reachable) isn't
+        // connected to anymore: the parcels queued for it complete with
+        // locality_was_disconnected (parcelport_impl::
+        // get_connection_and_send_parcels does that with the error), instead
+        // of going into a connection whose message fails at its first step.
         std::shared_ptr<sender_connection<Policy>> create_connection(
-            parcelset::locality const& l, error_code&)
+            parcelset::locality const& l, error_code& ec)
         {
-            return sender_.create_connection(
-                l.template get<locality_type>().rank());
+            std::int32_t const rank = l.template get<locality_type>().rank();
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                if (rank >= 0 &&
+                    !mailboxes_.get_membership().reachable(
+                        static_cast<std::size_t>(rank)))
+                {
+                    HPX_THROWS_IF(ec, hpx::error::locality_was_disconnected,
+                        "mailbox::parcelport_base::create_connection",
+                        "{}: the run of peer {} is over", Policy::name, rank);
+                    return {};
+                }
+            }
+            return sender_.create_connection(rank);
+        }
+
+        // The run of peer pe is over (its heartbeat has stopped, a new run of
+        // it has greeted this one, or HPX has disconnected it), and the peer
+        // was started over (see peer_reset.hpp). The parcels still queued
+        // for it, waiting for a connection, would wait forever: nothing else
+        // completes them if HPX doesn't learn that the locality is gone (e.g.
+        // it ended while this one was still sending to it), and they keep
+        // the parcelport from stopping (parcelport_impl::flush_parcels).
+        // They complete with locality_was_disconnected, as when HPX
+        // disconnects a locality (see remove_from_connection_cache). Parcels
+        // to it that are put later take another parcelport: it isn't a
+        // member anymore (see can_connect).
+        void fail_parcels_to(std::size_t const pe)
+        {
+            this->fail_pending_parcels(parcelset::locality(
+                locality_type(static_cast<std::int32_t>(pe))));
         }
 
         // A destination is reached through this parcelport only while it is
@@ -400,6 +454,46 @@ namespace hpx::parcelset::policies::mailbox {
                 return false;
             }
             return progress_gated(num_thread % arena_count_, mode);
+        }
+
+        // parcelport_impl::flush_parcels waits until no parcel is queued or
+        // being sent anymore. The parcels of this parcelport move on only by
+        // its background work: the queued ones are handed to the sender
+        // (trigger_pending_work), the sender and the receiver step the
+        // transport, and peer_reset completes the parcels to a peer whose
+        // run is over. The worker threads drive it (worker_progress > 0),
+        // but while the runtime stops they don't anymore: the thread manager
+        // stops before the parcel handler, and parcels that its last threads
+        // sent (e.g. a termination detection token, see runtime_support)
+        // would wait forever. So the background work is driven here, by the
+        // thread that flushes, until nothing is queued or pending in the
+        // sender anymore. With worker_progress = 0 the io drivers progress
+        // the transport until do_stop, the queued parcels are handed over by
+        // the background work as well.
+        void flush_parcels() override
+        {
+            hpx::util::yield_while(
+                [this] {
+                    bool const pending =
+                        this->get_pending_parcels_count(false) != 0 ||
+                        sender_.has_pending();
+                    if (pending)
+                    {
+                        // every arena, so that all of the receive side is
+                        // looked at as well: a peer may wait for this one to
+                        // read before it returns credit
+                        for (std::size_t arena = 0; arena != arena_count_;
+                            ++arena)
+                        {
+                            this->do_background_work(
+                                arena, parcelport_background_mode::all);
+                        }
+                    }
+                    return pending;
+                },
+                "mailbox::parcelport_base::flush_parcels");
+
+            base_type::flush_parcels();
         }
 
         // Bootstrap is over: the worker threads take over the progress from the
@@ -510,7 +604,8 @@ namespace hpx::parcelset::policies::mailbox {
             // By whoever progresses the transport: the worker threads or the
             // io drivers (worker_progress = 0). Nothing for a transport whose
             // peers are all there from start to end.
-            peer_reset_.run(mailboxes_, sender_, receiver_);
+            peer_reset_.run(mailboxes_, sender_, receiver_,
+                [this](std::size_t const pe) { fail_parcels_to(pe); });
 
             bool has_work = false;
             if (Policy::thread_multiple())
@@ -579,6 +674,8 @@ namespace hpx::parcelset::policies::mailbox {
 
         std::atomic<bool> stopped_{false};
         std::atomic<bool> startup_done_{false};
+        // set by do_run(): the parcelport has run (see do_stop)
+        std::atomic<bool> ran_{false};
         int worker_progress_;
         bool send_immediate_;
 

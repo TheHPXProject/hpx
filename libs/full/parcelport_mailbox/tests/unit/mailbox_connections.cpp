@@ -1070,6 +1070,10 @@ void test_receiver_starts_again(std::size_t slots)
     restart_fixture<Policy> f(slots);
     run run0(f.net, 0, slots);
 
+    // the peers that locality 0 has started over (see reset_gone_peers)
+    std::vector<std::size_t> reset_pes;
+    auto const record_reset = [&](std::size_t pe) { reset_pes.push_back(pe); };
+
     // A locality that hasn't joined isn't reached: a message to it fails at
     // once, and nothing is written to it.
     f.send(run0, 1, make_message(10));
@@ -1098,9 +1102,10 @@ void test_receiver_starts_again(std::size_t slots)
         HPX_TEST(run0.mailboxes.get_membership().change(
             1, member_state::member, member_state::gone));
         HPX_TEST(!mailbox::reset_gone_peers(
-            run0.mailboxes, run0.sender, run0.receiver));
+            run0.mailboxes, run0.sender, run0.receiver, record_reset));
         HPX_TEST(run0.mailboxes.get_membership().state(1) ==
             member_state::gone);
+        HPX_TEST(reset_pes.empty());
 
         // the message fails at its next step
         run0.sender.background_work();
@@ -1112,11 +1117,15 @@ void test_receiver_starts_again(std::size_t slots)
         f.net.deliver(0);
     }
 
-    // locality 0 starts the pair over
+    // locality 0 starts the pair over, and says so once
     HPX_TEST(mailbox::reset_gone_peers(
-        run0.mailboxes, run0.sender, run0.receiver));
+        run0.mailboxes, run0.sender, run0.receiver, record_reset));
     HPX_TEST(
         run0.mailboxes.get_membership().state(1) == member_state::absent);
+    HPX_TEST(reset_pes == std::vector<std::size_t>{1});
+    HPX_TEST(mailbox::reset_gone_peers(
+        run0.mailboxes, run0.sender, run0.receiver, record_reset));
+    HPX_TEST_EQ(reset_pes.size(), std::size_t(1));
     HPX_TEST_EQ(f.net.consumed(0, 1), std::uint32_t(0));
 
     // The new run of locality 1 joins. Its messages start at the beginning of
@@ -1181,7 +1190,7 @@ void test_sender_starts_again(std::size_t slots)
     // locality 1 starts the pair over, the counters the first run wrote into
     // its memory are forgotten
     HPX_TEST(mailbox::reset_gone_peers(
-        run1.mailboxes, run1.sender, run1.receiver));
+        run1.mailboxes, run1.sender, run1.receiver, [](std::size_t) {}));
     HPX_TEST(
         run1.mailboxes.get_membership().state(0) == member_state::absent);
     HPX_TEST_EQ(f.net.produced(0, 1), std::uint32_t(0));
@@ -1268,7 +1277,7 @@ void test_peer_leaves(std::size_t slots)
     HPX_TEST(mailbox::finish_leaving_peers(run0.mailboxes, run0.receiver));
     HPX_TEST(members.state(1) == member_state::gone);
     HPX_TEST(mailbox::reset_gone_peers(
-        run0.mailboxes, run0.sender, run0.receiver));
+        run0.mailboxes, run0.sender, run0.receiver, [](std::size_t) {}));
     HPX_TEST(members.state(1) == member_state::absent);
     HPX_TEST_EQ(f.net.produced(1, 0), std::uint32_t(0));
     HPX_TEST_EQ(f.num_failed, 0);
