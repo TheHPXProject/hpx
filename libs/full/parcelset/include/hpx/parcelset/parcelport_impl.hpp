@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -1092,6 +1093,22 @@ namespace hpx::parcelset {
         }
 
         ///////////////////////////////////////////////////////////////////////
+        // Make room for count more elements in v before anything is moved in
+        // (which keeps enqueue_parcel(s) strongly exception safe). The
+        // capacity at least doubles when it grows: reserve(size() + count)
+        // alone would allocate exactly that much, and a destination whose
+        // parcels stay queued would then move all of them again for each new
+        // one, under mtx_.
+        template <typename Vector>
+        static void reserve_more(Vector& v, std::size_t const count)
+        {
+            std::size_t const needed = v.size() + count;
+            if (needed > v.capacity())
+            {
+                v.reserve((std::max) (needed, 2 * v.capacity()));
+            }
+        }
+
         void enqueue_parcel(
             locality const& locality_id, parcel&& p, write_handler_type&& f)
         {
@@ -1105,8 +1122,8 @@ namespace hpx::parcelset {
             // handler are moved in: if this throws, the caller still holds
             // both (see put_parcel).
             mapped_type& e = pending_parcels_[locality_id];
-            hpx::get<0>(e).reserve(hpx::get<0>(e).size() + 1);
-            hpx::get<1>(e).reserve(hpx::get<1>(e).size() + 1);
+            reserve_more(hpx::get<0>(e), 1);
+            reserve_more(hpx::get<1>(e), 1);
             bool const inserted =
                 parcel_destinations_.insert(locality_id).second;
 
@@ -1139,10 +1156,8 @@ namespace hpx::parcelset {
             HPX_ASSERT(hpx::get<0>(e).size() == hpx::get<1>(e).size());
             if (!hpx::get<0>(e).empty())
             {
-                std::size_t const new_size =
-                    hpx::get<0>(e).size() + parcels.size();
-                hpx::get<0>(e).reserve(new_size);
-                hpx::get<1>(e).reserve(new_size);
+                reserve_more(hpx::get<0>(e), parcels.size());
+                reserve_more(hpx::get<1>(e), handlers.size());
             }
             bool const inserted =
                 parcel_destinations_.insert(locality_id).second;
