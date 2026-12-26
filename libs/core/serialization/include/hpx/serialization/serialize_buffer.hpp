@@ -434,5 +434,12 @@ namespace hpx::traits {
       : std::bool_constant<detail::elements_need_preprocessing_v<T> ||
             needs_preprocessing_v<Allocator>>
     {
+        static bool call(
+            serialization::serialize_buffer<T, Allocator> const& b) noexcept
+        {
+            return needs_preprocessing_v<Allocator> ||
+                detail::elements_need_preprocessing_for<T>(
+                    b.data(), b.data() + b.size());
+        }
     };
 }    // namespace hpx::traits
