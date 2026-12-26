@@ -478,10 +478,10 @@ void test_contention_visibility()
         t.join();
     }
 
-    HPX_TEST_LT(std::uint64_t{0},
-        shared_acquisitions.load(std::memory_order_relaxed));
-    HPX_TEST_LT(std::uint64_t{0},
-        upgrade_acquisitions.load(std::memory_order_relaxed));
+    HPX_TEST_LT(
+        std::uint64_t{0}, shared_acquisitions.load(std::memory_order_relaxed));
+    HPX_TEST_LT(
+        std::uint64_t{0}, upgrade_acquisitions.load(std::memory_order_relaxed));
     HPX_TEST_LT(std::uint64_t{0},
         shared_to_exclusive_acquisitions.load(std::memory_order_relaxed));
 
