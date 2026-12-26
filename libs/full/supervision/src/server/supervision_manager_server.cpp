@@ -134,6 +134,14 @@ namespace hpx::supervision::server {
 
     namespace {
 
+        // Whether the delivery of an event published in the background to
+        // some locality (see outstanding_delivery::background) is still
+        // under way.
+        bool in_progress(hpx::shared_future<void> const& delivery)
+        {
+            return delivery.valid() && !delivery.is_ready();
+        }
+
         // Events are published on the locality that tracks the target, and
         // only redistributed to the observers through their callbacks. A
         // delivery that fails is therefore the observer's problem, not the
@@ -1006,8 +1014,7 @@ namespace hpx::supervision::server {
             it != outstanding_deliveries_.end() && it->first.first == target;
             ++it)
         {
-            if (it->second.background.valid() &&
-                !it->second.background.is_ready())
+            if (in_progress(it->second.background))
             {
                 return true;
             }
@@ -1030,11 +1037,6 @@ namespace hpx::supervision::server {
             ordered.lock();
         }
 
-        // Pending background deliveries of target, before the event is
-        // recorded: only needed for the decision on a new epoch below.
-        bool const background_pending = mode == delivery_mode::wait &&
-            ev == event::started && background_delivery_pending(target);
-
         auto [result, notification, had_state_before,
             activity_observers_snapshot, previous_event, previous_epoch, slot] =
             apply_event_and_resolve(target, ev, epoch, mode);
@@ -1043,30 +1045,34 @@ namespace hpx::supervision::server {
             return {.result = result, .delivered = {}};
         }
 
-        // A heartbeat that changes the state of target (e.g. running after a
-        // suspicion, losing_locality) is a change all observers have to get:
-        // it is delivered in order with the other events published in the
-        // background, not skipped for a locality that is still busy. Only a
-        // heartbeat that repeats the current state may be skipped, the next
-        // one tells the same. (The first event of target stays a heartbeat:
-        // no delivery of target is outstanding then, it isn't skipped.)
-        if (mode == delivery_mode::heartbeat && had_state_before &&
+        // Two kinds of event that are delivered in the background, in order
+        // with the events published there before, although they were not
+        // published that way:
+        //
+        // - A heartbeat that changes the state of target (e.g. running after
+        //   a suspicion, losing_locality) is a change all observers have to
+        //   get, it must not be skipped for a locality that is still busy.
+        //   Only a heartbeat that repeats the current state may be skipped,
+        //   the next one tells the same. (The first event of target stays a
+        //   heartbeat: no delivery of target is outstanding then, it isn't
+        //   skipped.)
+        // - A synchronous event::started that opens a new epoch while events
+        //   of target published in the background are still being delivered
+        //   (e.g. the completed of a locality that left, and joins again)
+        //   goes behind them: every observer gets the end of the old epoch
+        //   before the start of the new one. It isn't waited for then;
+        //   waiting for it would mean waiting for the earlier deliveries,
+        //   which may be stuck, or run the callback that published this
+        //   event. ordered_publications_mtx_ is held, so no delivery can be
+        //   registered meanwhile: one that is pending now was so when the
+        //   event was recorded.
+        bool const changes_state = had_state_before &&
             (previous_event != notification.event ||
-                previous_epoch != notification.epoch))
-        {
-            mode = delivery_mode::background;
-        }
-
-        // A synchronous publication that opens a new epoch while events of
-        // target published in the background are still being delivered (e.g.
-        // the completed of a locality that left, and joins again) is
-        // delivered in the background, behind them: every observer gets the
-        // end of the old epoch before the start of the new one. It isn't
-        // waited for then; waiting for it would mean waiting for the earlier
-        // deliveries, which may be stuck, or run the callback that published
-        // this event.
-        if (background_pending && had_state_before &&
-            notification.epoch > previous_epoch)
+                previous_epoch != notification.epoch);
+        if ((mode == delivery_mode::heartbeat && changes_state) ||
+            (mode == delivery_mode::wait && ev == event::started &&
+                had_state_before && notification.epoch > previous_epoch &&
+                background_delivery_pending(target)))
         {
             mode = delivery_mode::background;
         }
@@ -1899,8 +1905,7 @@ namespace hpx::supervision::server {
                                 naming::get_locality_id_from_gid(
                                     agent.get_gid())));
                         outstanding_it != outstanding_deliveries_.end() &&
-                        outstanding_it->second.background.valid() &&
-                        !outstanding_it->second.background.is_ready())
+                        in_progress(outstanding_it->second.background))
                     {
                         earlier_background = outstanding_it->second.background;
                     }

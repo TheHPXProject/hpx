@@ -196,11 +196,10 @@ namespace hpx::supervision::server {
         /// (e.g. running after a suspicion), though: it is delivered to
         /// every observer, in order, like an event published with
         /// publish_event_in_background(). Events published later are still
-        /// delivered after this
-        /// one, and publish_event() waits for that: as for the notification
-        /// of the current state (see register_observer()), a callback
-        /// handling a heartbeat must not publish an event for \p target with
-        /// publish_event() (use
+        /// delivered after this one, and publish_event() waits for that: as
+        /// for the notification of the current state (see
+        /// register_observer()), a callback handling a heartbeat must not
+        /// publish an event for \p target with publish_event() (use
         /// publish_event_no_notify()). Not exposed as an action, like
         /// publish_event_no_notify().
         ///
