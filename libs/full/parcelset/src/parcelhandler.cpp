@@ -878,12 +878,33 @@ namespace hpx::parcelset {
     void parcelhandler::reachability_changed(
         parcelport const& pp, locality const& endpoint, bool const reachable)
     {
-        // The parcelports that come after pp in the order they are tried in
-        // (see find_appropriate_destination). The parcelports don't change
-        // anymore once they run, the lock is taken as for any traversal (see
-        // on_start_thread).
+        // Forgets the destinations chosen before that match. A choice that
+        // is being made concurrently, with what pp could reach before, isn't
+        // kept either (see find_appropriate_destination).
+        auto const forget = [this](auto&& matches) {
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase([&](auto const& entry) {
+                return matches(*entry.second);
+            });
+            ++destinations_removed_;
+        };
+
+        if (!reachable)
+        {
+            // pp can't reach the endpoint anymore: its choices for it go
+            forget([&](destination_type const& destination) {
+                return destination.first.get() == &pp &&
+                    destination.second == endpoint;
+            });
+            return;
+        }
+
+        // pp reaches the endpoint (again): the choices of the parcelports
+        // that come after it in the order they are tried in (see
+        // find_appropriate_destination) go, it is preferred to them. The
+        // parcelports don't change anymore once they run, the lock is taken
+        // as for any traversal (see on_start_thread).
         std::vector<parcelport const*> later;
-        if (reachable)
         {
             std::lock_guard<std::mutex> l(pports_mtx_);
             bool after = false;
@@ -899,22 +920,10 @@ namespace hpx::parcelset {
                 }
             }
         }
-
-        std::lock_guard<mutex_type> l(destinations_mtx_);
-        destinations_.erase([&](auto const& entry) {
-            destination_type const& destination = *entry.second;
-            if (!reachable)
-            {
-                return destination.first.get() == &pp &&
-                    destination.second == endpoint;
-            }
+        forget([&](destination_type const& destination) {
             return std::ranges::find(later, destination.first.get()) !=
                 later.end();
         });
-
-        // A choice that is being made concurrently, with what pp could reach
-        // before, isn't kept (see find_appropriate_destination).
-        ++destinations_removed_;
     }
 
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(

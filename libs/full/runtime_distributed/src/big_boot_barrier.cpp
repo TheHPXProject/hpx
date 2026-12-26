@@ -265,22 +265,17 @@ namespace hpx::agas {
             });
     }    // }}}
 
-    // The response to a locality that registers after the startup goes to
-    // its bootstrap endpoint through the bootstrap parcelport: the locality
-    // receives through no other parcelport before it is hosted (its other
-    // parcelports run only once wait_hosted() has returned). The parcel
-    // handler would choose any parcelport that can reach it, e.g. one that
-    // shares memory with it and has accepted it already, and the response
-    // would never be read.
+    // The response to a locality that registers after the startup goes
+    // through the bootstrap parcelport: the locality reads no other one
+    // before it is hosted (wait_hosted()), while the parcel handler might
+    // choose any parcelport that can reach it.
     //
-    // A failure to send it is not a fatal error of the startup (see
-    // apply()): it is handled like that of any parcel sent through the parcel
-    // handler (see parcelhandler::put_parcel). The parcel write handler
-    // installed there sees it first (e.g. a connection the locality has
-    // reset, with node fault tolerance); one it hasn't handled is reported,
-    // not rethrown, as this handler runs on a thread of the parcelport, where
-    // an exception would end the program. default_write_handler can't be used
-    // here: it runs the default policy, not the installed one, and rethrows.
+    // A failure to send it is handled as for any parcel (see
+    // parcelhandler::put_parcel), not as a fatal error of the startup (see
+    // apply()): the installed parcel write handler sees it first, one it
+    // hasn't handled is reported, not rethrown, as this runs on a thread of
+    // the parcelport. default_write_handler can't be used: it runs the
+    // default policy, not the installed one, and rethrows.
     template <typename Action, typename... Args>
     void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
