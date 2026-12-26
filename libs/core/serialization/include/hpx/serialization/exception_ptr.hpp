@@ -9,10 +9,12 @@
 #include <hpx/config.hpp>
 #include <hpx/serialization/macros.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <functional>
+#include <type_traits>
 #endif
 
 namespace hpx::util {
@@ -77,3 +79,15 @@ namespace hpx::serialization {
 
     HPX_SERIALIZATION_SPLIT_FREE(HPX_CXX_CORE_EXPORT, std::exception_ptr)
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the handler the runtime installs (save_custom_exception) writes the
+    // exception's type, message and location: strings and numbers. A handler
+    // of one's own that saves an id_type makes the optimistic save give up,
+    // and the parcel takes both passes.
+    template <>
+    struct needs_preprocessing<std::exception_ptr> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

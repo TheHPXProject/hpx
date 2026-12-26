@@ -364,7 +364,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & endpoints;
 
             std::size_t address = reinterpret_cast<std::size_t>(primary_ns_ptr);
@@ -383,7 +382,6 @@ namespace hpx::agas {
             ar & is_connecting;
             ar & registration_id;
             ar & locality_name;
-            // clang-format on
         }
     };
 
@@ -440,7 +438,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & try_again;
             if (try_again)
                 return;
@@ -460,9 +457,30 @@ namespace hpx::agas {
             ar & agas_endpoints;
             ar & ids;
             ar & endpoints;
-            // clang-format on
         }
     };
+
+}    // namespace hpx::agas
+
+namespace hpx::traits {
+
+    // the endpoints, addresses, numbers, strings and type names of the
+    // locality that registers: nothing whose saving defers to the
+    // preprocessing pass (an endpoints_type answers true only because the
+    // map's answer allows for incomplete element types)
+    template <>
+    struct needs_preprocessing<hpx::agas::registration_header> : std::false_type
+    {
+    };
+
+    // the same for the answer of locality 0
+    template <>
+    struct needs_preprocessing<hpx::agas::notification_header> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::agas {
 
     // {{{ early action forwards
     void register_worker(registration_header const& header);

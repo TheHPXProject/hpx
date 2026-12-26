@@ -15,6 +15,7 @@ set(tests
     fenced_dispatch
     finalize_refuses_observers
     finalize_with_pending_sweep
+    init_rollback_after_stuck_finalize
     query_publish
     registry_evict_fenced
     registry_join
@@ -29,8 +30,14 @@ if(HPX_WITH_NETWORKING)
     tests
     discovery_init_liveness
     discovery_policy
+    failure_detection_hidden_heartbeat
+    failure_detection_suspicion
+    finalize_mirror_stuck_observer
+    finalize_notifies_observers
     migrate_component_fenced_rejoin
     register_fenced_action
+    registry_join_during_reinit
+    registry_mirror_overtaken_terminal
     registry_name_repair
   )
 
@@ -224,11 +231,58 @@ set(fenced_dispatch_PARAMETERS LOCALITIES 2)
 
 set(finalize_refuses_observers_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long finalize() waits for the observers of the leaving locality
+set(finalize_notifies_observers_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
+
+# a peer is suspected after two heartbeat intervals (2 s with this timeout), and
+# fenced after about two timeouts (8 s), see failure_detection_suspicion.cpp
+set(failure_detection_suspicion_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4000
+)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long finalize() waits for the observers of the leaving locality
+set(finalize_mirror_stuck_observer_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
+
+# see failure_detection_hidden_heartbeat.cpp for the times this timeout gives
+set(failure_detection_hidden_heartbeat_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4000
+)
+
 set(finalize_with_pending_sweep_PARAMETERS LOCALITIES 2)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long finalize() waits for the stuck observer
+set(init_rollback_after_stuck_finalize_PARAMETERS
+    THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
 
 set(migrate_component_fenced_rejoin_PARAMETERS LOCALITIES 2)
 
 set(register_fenced_action_PARAMETERS LOCALITIES 2)
+
+# long: the peer's heartbeat is stopped, it must not be fenced during the test
+set(registry_mirror_overtaken_terminal_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=60000
+)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long the peer's finalize() waits for the stuck observer
+set(registry_join_during_reinit_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
 
 set(registry_mirroring_PARAMETERS LOCALITIES 2)
 set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)

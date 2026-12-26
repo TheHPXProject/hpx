@@ -13,6 +13,8 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_sorted.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/invoke_projected.hpp>
@@ -61,6 +63,83 @@ namespace hpx::parallel::detail {
             return traits::vector_pack_size_v<vector_type> > 1;
         }
     }
+
+    // Whether is_sorted and is_sorted_until called with ExPolicy on a range
+    // of Iter run the kernel. The vectorpack policies do where
+    // is_sorted_datapar_compatible allows it. The other policies do where
+    // the result can't differ from the scalar loop: a comparator known to
+    // order the values with < or > and an identity projection (compared
+    // lane-wise), on a range of a value type they run through the kernels
+    // (datapar_kernel_value_type_v), where the policy takes the kernels
+    // (datapar_policy_takes_kernel_v). Each comparison of two neighbours
+    // stands on its own, so a lane gives the same answer as the scalar loop,
+    // also for NaN. For these policies an admitted call must run the kernel:
+    // to_non_simd leaves them unchanged, so a fallback would select the same
+    // overload again.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename PredProj>
+    constexpr bool is_sorted_kernel_applies() noexcept
+    {
+        if constexpr (hpx::is_vectorpack_execution_policy_v<
+                          std::decay_t<ExPolicy>>)
+        {
+            return is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>();
+        }
+        else if constexpr (requires(std::decay_t<ExPolicy> const& policy) {
+                               policy.to_simd();
+                           })
+        {
+            // (nested, datapar_kernel_policy_t is named only for policies
+            // that have a vectorpack counterpart)
+            if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
+                is_sorted_datapar_compatible<datapar_kernel_policy_t<ExPolicy>,
+                    Iter, PredProj>())
+            {
+                return datapar_kernel_value_type_v<std::iter_value_t<Iter>,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    // The whole-range calls of is_sorted that the kernel takes (see the
+    // overload below).
+    template <typename ExPolicy, typename Iter, typename Sent,
+        typename PredProj>
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::sized_sentinel_for<Sent, Iter> &&
+                is_sorted_kernel_applies<ExPolicy, Iter, PredProj>()))
+    struct is_sorted_takes_kernel<ExPolicy, Iter, Sent, PredProj>
+      : std::true_type
+    {
+    };
+
+    // Where the parts take the kernel, an iteration has the kernel's factor
+    // (iteration_factors::is_sorted_kernel) instead of that of the
+    // element-wise loop (see parts_iteration_factor); for is_sorted and
+    // is_sorted_until.
+    template <typename ExPolicy, typename Iter, typename PredProj>
+        requires(is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
+    struct parts_iteration_factor<sequential_is_sorted_t<ExPolicy>, Iter,
+        PredProj>
+    {
+        using factor = iteration_factors::is_sorted_kernel;
+    };
+
+    template <typename ExPolicy, typename Iter, typename PredProj>
+        requires(is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
+    struct parts_iteration_factor<sequential_is_sorted_until_t<ExPolicy>, Iter,
+        PredProj>
+    {
+        using factor = iteration_factors::is_sorted_kernel;
+    };
 
     struct is_sorted_no_cancellation
     {
@@ -156,15 +235,18 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::sized_sentinel_for<Sent, Iter> &&
+                is_sorted_kernel_applies<ExPolicy, Iter, PredProj>()))
     constexpr bool hpx_invoke(sequential_is_sorted_t<ExPolicy>, Iter first,
         Sent last, PredProj&& pred_projected)
     {
         if constexpr (std::sized_sentinel_for<Sent, Iter> &&
-            is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+            is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
         {
             is_sorted_no_cancellation tok;
-            return !datapar_is_sorted<ExPolicy>::has_inversion(first,
+            return !datapar_is_sorted<
+                datapar_kernel_policy_t<ExPolicy>>::has_inversion(first,
                 static_cast<std::size_t>(detail::distance(first, last)), tok,
                 pred_projected);
         }
@@ -180,14 +262,15 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Token, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
     Iter hpx_invoke(sequential_is_sorted_t<ExPolicy>, Iter part_begin,
         std::size_t part_size, Token& tok, PredProj& pred_projected)
     {
-        if constexpr (is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+        if constexpr (is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
         {
-            if (datapar_is_sorted<ExPolicy>::has_inversion(
-                    part_begin, part_size, tok, pred_projected))
+            if (datapar_is_sorted<datapar_kernel_policy_t<ExPolicy>>::
+                    has_inversion(part_begin, part_size, tok, pred_projected))
                 tok.cancel();
 
             if (part_size == 0)
@@ -206,19 +289,21 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::sized_sentinel_for<Sent, Iter> &&
+                is_sorted_kernel_applies<ExPolicy, Iter, PredProj>()))
     constexpr Iter hpx_invoke(sequential_is_sorted_until_t<ExPolicy>,
         Iter first, Sent last, PredProj&& pred_projected)
     {
         if constexpr (std::sized_sentinel_for<Sent, Iter> &&
-            is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+            is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
         {
             is_sorted_no_cancellation tok;
             return first +
-                static_cast<std::iter_difference_t<Iter>>(
-                    datapar_is_sorted<ExPolicy>::first_inversion(first,
-                        static_cast<std::size_t>(detail::distance(first, last)),
-                        tok, pred_projected));
+                static_cast<std::iter_difference_t<Iter>>(datapar_is_sorted<
+                    datapar_kernel_policy_t<ExPolicy>>::first_inversion(first,
+                    static_cast<std::size_t>(detail::distance(first, last)),
+                    tok, pred_projected));
         }
         else
         {
@@ -232,20 +317,21 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Token, typename PredProj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
     Iter hpx_invoke(sequential_is_sorted_until_t<ExPolicy>,
         std::size_t base_idx, Iter part_begin, std::size_t part_size,
         Token& tok, PredProj& pred_projected)
     {
-        if constexpr (is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>())
+        if constexpr (is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
         {
             if (part_size == 0)
                 return part_begin;
 
             is_sorted_until_part_cancellation<Token> part_tok{tok, base_idx};
-            std::size_t const pos =
-                datapar_is_sorted<ExPolicy>::first_inversion(
-                    part_begin, part_size, part_tok, pred_projected);
+            std::size_t const pos = datapar_is_sorted<
+                datapar_kernel_policy_t<ExPolicy>>::first_inversion(part_begin,
+                part_size, part_tok, pred_projected);
             if (pos != part_size)
                 tok.cancel(base_idx + pos);
 

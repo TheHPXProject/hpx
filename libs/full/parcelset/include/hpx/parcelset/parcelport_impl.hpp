@@ -1237,8 +1237,18 @@ namespace hpx::parcelset {
                 static_cast<int>(detail::device_conduit_flags(
                     *this, p.destination_locality_id()));
 
+            // A parcelport may say how large to make the buffer at first,
+            // e.g. what it sends in one go (encode_buffer_size)
+            std::size_t initial_size = 512;
+            if constexpr (requires(
+                              ConnectionHandler& h) { h.encode_buffer_size(); })
+            {
+                initial_size = connection_handler().encode_buffer_size();
+            }
+
             typename ConnectionHandler::sender_type::parcel_buffer_type buffer;
-            if (!encode_parcel_optimistic(*this, p, buffer, flags))
+            if (!encode_parcel_optimistic(
+                    *this, p, buffer, flags, initial_size))
             {
                 return false;
             }
