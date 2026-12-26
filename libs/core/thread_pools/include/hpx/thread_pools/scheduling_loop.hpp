@@ -530,17 +530,25 @@ namespace hpx::threads::detail {
                     {
                         if (HPX_LIKELY(next_thrd == nullptr))
                         {
-                            // A polling thread can keep picking itself up,
-                            // resetting idle_loop_count on every yield. Give
-                            // staged work on busy workers a chance to run
-                            // without scanning their queues on every yield.
-                            bool const steal = enable_stealing_staged ||
-                                (enable_stealing &&
-                                    ++yields_without_work >
-                                        steal_staged_threshold);
+                            // A lone polling thread resets idle_loop_count
+                            // on each yield. Let the local priority queue
+                            // scheduler probe for staged work periodically.
+                            // Work-requesting schedulers still see an idle
+                            // count of zero here.
+                            bool steal = enable_stealing_staged;
+                            if (!steal && enable_stealing &&
+                                ++yields_without_work > steal_staged_threshold)
+                            {
+                                // With another pending thread we cannot
+                                // take staged work. Avoid scanning victims
+                                // and counting unsuccessful looks at them.
+                                yields_without_work = 0;
+                                steal =
+                                    !scheduler.has_work_for(num_thread, false);
+                            }
                             scheduler.wait_or_add_new(num_thread, running,
                                 idle_loop_count, steal, added);
-                            if (steal || added != 0)
+                            if (added != 0)
                                 yields_without_work = 0;
                         }
 
