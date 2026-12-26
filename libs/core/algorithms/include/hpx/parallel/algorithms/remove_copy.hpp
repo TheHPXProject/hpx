@@ -339,7 +339,7 @@ namespace hpx::parallel {
                 Sent last, FwdIter2 dest, T const& val, Proj&& proj)
             {
 #if defined(HPX_HAVE_DATAPAR)
-                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+                if constexpr (std::contiguous_iterator<FwdIter1> &&
                     std::is_integral_v<T> &&
                     std::is_same_v<T, std::iter_value_t<FwdIter1>> &&
                     std::is_same_v<std::decay_t<Proj>, hpx::identity>)
@@ -349,7 +349,8 @@ namespace hpx::parallel {
                     { return !(x == val); };
                     return copy_if<IterPair>().call(
                         HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                        HPX_MOVE(keep), HPX_FORWARD(Proj, proj));
+                        hpx::simd_safe(HPX_MOVE(keep)),
+                        HPX_FORWARD(Proj, proj));
                 }
                 else
 #endif
@@ -406,6 +407,15 @@ namespace hpx::parallel {
                         std::not_fn(HPX_FORWARD(F, f)),
                         HPX_FORWARD(Proj, proj));
                 }
+                else if constexpr (std::contiguous_iterator<InIter> &&
+                    std::is_same_v<std::decay_t<Proj>, hpx::identity> &&
+                    hpx::traits::is_simd_safe_v<std::decay_t<F>,
+                        std::iter_value_t<InIter>>)
+                {
+                    return sequential_copy_if<ExPolicy>(first, last, dest,
+                        hpx::simd_safe(std::not_fn(HPX_FORWARD(F, f))),
+                        HPX_FORWARD(Proj, proj));
+                }
                 else
 #endif
                     return sequential_remove_copy_if(first, last, dest,
@@ -423,6 +433,16 @@ namespace hpx::parallel {
                     return copy_if<IterPair>().call(
                         HPX_FORWARD(ExPolicy, policy), first, last, dest,
                         std::not_fn(HPX_FORWARD(F, f)),
+                        HPX_FORWARD(Proj, proj));
+                }
+                else if constexpr (std::contiguous_iterator<FwdIter1> &&
+                    std::is_same_v<std::decay_t<Proj>, hpx::identity> &&
+                    hpx::traits::is_simd_safe_v<std::decay_t<F>,
+                        std::iter_value_t<FwdIter1>>)
+                {
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        hpx::simd_safe(std::not_fn(HPX_FORWARD(F, f))),
                         HPX_FORWARD(Proj, proj));
                 }
                 else

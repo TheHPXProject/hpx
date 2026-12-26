@@ -19,6 +19,7 @@
 #include <iterator>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -798,6 +799,81 @@ void test_simd_remove_copy_family()
     check(par_simd);
 }
 
+void test_filtering_fallbacks_and_chunk_boundaries()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    auto const parallel =
+        par.with(hpx::execution::experimental::static_chunk_size(17));
+    std::vector<int> input(513, -1);
+    input[16] = 10;
+    input[17] = 20;
+    input[33] = 30;
+    input[34] = 40;
+    input.back() = 50;
+
+    auto const check = [&](auto const& policy) {
+        std::array<long long, 7> output{};
+        auto dest = output.begin() + 1;
+        std::atomic<unsigned> pack_calls{0};
+        auto const reject = hpx::simd_safe([&](auto const& x) {
+            if constexpr (traits::is_vector_pack_v<std::decay_t<decltype(x)>>)
+            {
+                ++pack_calls;
+            }
+            return x < 0;
+        });
+        auto end = hpx::remove_copy_if(
+            policy, input.begin(), input.end(), dest, reject);
+        std::array<long long, 7> const expected{{0, 10, 20, 30, 40, 50, 0}};
+        HPX_TEST(end == output.end() - 1);
+        HPX_TEST(output == expected);
+
+        using backend = traits::policy_datapar_backend_t<decltype(policy)>;
+        using pack = traits::vector_pack_type_t<int>;
+        constexpr bool expect_packs =
+            traits::datapar_backend_traits<backend>::has_fast_pack_operations &&
+            traits::vector_pack_size_v<pack> > 1;
+        HPX_TEST_EQ(pack_calls.load() != 0, expect_packs);
+
+        output.fill(0);
+        end = hpx::remove_copy(policy, input.begin(), input.end(), dest, -1LL);
+        HPX_TEST(end == output.end() - 1);
+        HPX_TEST(output == expected);
+
+        std::deque<int> deque(input.begin(), input.end());
+        output.fill(0);
+        pack_calls = 0;
+        end = hpx::remove_copy_if(
+            policy, deque.begin(), deque.end(), dest, reject);
+        HPX_TEST(end == output.end() - 1);
+        HPX_TEST(output == expected);
+        HPX_TEST_EQ(pack_calls.load(), 0u);
+
+        std::vector<int> scratch(input.size());
+        try
+        {
+            hpx::copy_if(policy, input.begin(), input.end(), scratch.begin(),
+                [](int) -> bool { throw std::runtime_error("filter"); });
+            HPX_TEST(false);
+        }
+        catch (hpx::exception_list const& errors)
+        {
+            HPX_TEST(errors.size() != 0);
+        }
+    };
+    check(seq);
+    check(parallel);
+
+    std::array<int, 3> const source{{7, 1, 1}};
+    std::array<int, 3> destination{{1, 0, 0}};
+    auto const end = hpx::remove_copy(seq, source.begin(), source.end(),
+        destination.begin(), destination.front());
+    HPX_TEST(end == destination.end());
+    HPX_TEST(destination == source);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -829,6 +905,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_copy_if_bounded_stores();
     test_copy_if_automatic_dispatch();
     test_simd_remove_copy_family();
+    test_filtering_fallbacks_and_chunk_boundaries();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();
