@@ -797,7 +797,7 @@ with section("parse"):
     'cache_line_size': {'pargs': {'nargs': 1}},
     'commit_docs': {'pargs': {'nargs': 1}},
     'create_cmake_test': {'pargs': {'nargs': 6}},
-    'create_pkgconfig_generation_test': {'pargs': {'nargs': 2}},
+    'create_standalone_build_test': {'pargs': {'nargs': 2}},
     'create_pkgconfig_test': {'pargs': {'nargs': 2}},
     'destructive_interference_size': {'pargs': {'nargs': 2}},
     'find_openshmem': {'pargs': {'nargs': 0}},
