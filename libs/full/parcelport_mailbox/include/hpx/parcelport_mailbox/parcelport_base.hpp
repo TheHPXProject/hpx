@@ -558,14 +558,23 @@ namespace hpx::parcelset::policies::mailbox {
         // progress() for any thread: if the library allows only one thread at a
         // time, a thread that finds another one driving progress returns right
         // away.
+        // Ends the runs of the peers that have left and starts the peers that
+        // are gone over, failing the parcels still queued for them (see
+        // peer_reset.hpp and fail_parcels_to). By whoever progresses the
+        // transport: the worker threads (progress_gated) or the io drivers
+        // (io_service_work, worker_progress = 0), which call progress()
+        // directly. Nothing for a transport whose peers are all there from
+        // start to end.
+        void reset_peers()
+        {
+            peer_reset_.run(mailboxes_, sender_, receiver_,
+                [this](std::size_t const pe) { fail_parcels_to(pe); });
+        }
+
         bool progress_gated(
             std::size_t arena_idx, parcelport_background_mode mode)
         {
-            // By whoever progresses the transport: the worker threads or the
-            // io drivers (worker_progress = 0). Nothing for a transport whose
-            // peers are all there from start to end.
-            peer_reset_.run(mailboxes_, sender_, receiver_,
-                [this](std::size_t const pe) { fail_parcels_to(pe); });
+            reset_peers();
 
             bool has_work = false;
             if (Policy::thread_multiple())
@@ -624,6 +633,7 @@ namespace hpx::parcelset::policies::mailbox {
             in_progress_guard const guard(threads_in_progress_);
             while (!stopped_.load(std::memory_order_seq_cst))
             {
+                reset_peers();
                 progress(arena_idx, parcelport_background_mode::all);
                 if constexpr (Policy::deferred_dispatch)
                 {
