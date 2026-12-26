@@ -1,10 +1,13 @@
-# Copyright (c) 2019-2022 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests put_parcels_with_coalescing)
+set(tests coalesced_send_error put_parcels_with_coalescing)
+
+set(coalesced_send_error_PARAMETERS LOCALITIES 2)
+set(coalesced_send_error_FLAGS DEPENDENCIES parcel_coalescing)
 
 set(put_parcels_with_coalescing_PARAMETERS LOCALITIES 2)
 set(put_parcels_with_coalescing_FLAGS DEPENDENCIES iostreams_component
