@@ -878,12 +878,53 @@ namespace hpx::parcelset {
     void parcelhandler::reachability_changed(
         parcelport const& pp, locality const& endpoint, bool const reachable)
     {
-        // The parcelports that come after pp in the order they are tried in
-        // (see find_appropriate_destination). The parcelports don't change
-        // anymore once they run, the lock is taken as for any traversal (see
-        // on_start_thread).
+        // Forgets the destinations chosen before that match. A choice that
+        // is being made concurrently, with what pp could reach before, isn't
+        // kept either (see find_appropriate_destination).
+        auto const forget = [this](auto&& matches) {
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase([&](auto const& entry) {
+                return matches(entry.first, *entry.second);
+            });
+            ++destinations_removed_;
+        };
+
+        if (!reachable)
+        {
+            // pp can't reach the endpoint anymore: its choices for it go
+            std::vector<std::uint32_t> lost;
+            forget([&](std::uint32_t const id,
+                       destination_type const& destination) {
+                bool const drop = destination.first.get() == &pp &&
+                    destination.second == endpoint;
+                if (drop)
+                {
+                    lost.push_back(id);
+                }
+                return drop;
+            });
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // A locality that pp has lost may have died: failure detection
+            // can look at it at once (see detail::locality_suspected). Only
+            // those whose parcels went through pp are known here without
+            // asking AGAS, which this may not do on a thread that progresses
+            // a transport. A locality that was sent nothing through pp isn't
+            // suspected: failure detection finds it in its own time.
+            for (std::uint32_t const id : lost)
+            {
+                detail::locality_suspected(id);
+            }
+#endif
+            return;
+        }
+
+        // pp reaches the endpoint (again): the choices of the parcelports
+        // that come after it in the order they are tried in (see
+        // find_appropriate_destination) go, it is preferred to them. The
+        // parcelports don't change anymore once they run, the lock is taken
+        // as for any traversal (see on_start_thread).
         std::vector<parcelport const*> later;
-        if (reachable)
         {
             std::lock_guard<std::mutex> l(pports_mtx_);
             bool after = false;
@@ -899,44 +940,10 @@ namespace hpx::parcelset {
                 }
             }
         }
-
-        // the localities whose choice of pp is dropped as pp has lost them
-        std::vector<std::uint32_t> lost;
-        {
-            std::lock_guard<mutex_type> l(destinations_mtx_);
-            destinations_.erase([&](auto const& entry) {
-                destination_type const& destination = *entry.second;
-                if (!reachable)
-                {
-                    bool const drop = destination.first.get() == &pp &&
-                        destination.second == endpoint;
-                    if (drop)
-                    {
-                        lost.push_back(entry.first);
-                    }
-                    return drop;
-                }
-                return std::ranges::find(later, destination.first.get()) !=
-                    later.end();
-            });
-
-            // A choice that is being made concurrently, with what pp could
-            // reach before, isn't kept (see find_appropriate_destination).
-            ++destinations_removed_;
-        }
-
-#if defined(HPX_HAVE_FORCE_DISCONNECT)
-        // A locality that pp has lost may have died: failure detection can
-        // look at it at once (see detail::locality_suspected). Only those
-        // whose parcels went through pp are known here without asking AGAS,
-        // which this may not do on a thread that progresses a transport. A
-        // locality that was sent nothing through pp isn't suspected: failure
-        // detection finds it in its own time.
-        for (std::uint32_t const id : lost)
-        {
-            detail::locality_suspected(id);
-        }
-#endif
+        forget([&](std::uint32_t, destination_type const& destination) {
+            return std::ranges::find(later, destination.first.get()) !=
+                later.end();
+        });
     }
 
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(

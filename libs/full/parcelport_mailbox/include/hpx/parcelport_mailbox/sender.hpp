@@ -68,13 +68,16 @@ namespace hpx::parcelset::policies::mailbox {
         constexpr static void run() noexcept {}
 
         // A connection to the destination as the parcels name it (see
-        // sender_connection), or to a rank.
+        // sender_connection).
         connection_ptr create_connection(parcelset::locality const& there)
         {
             check_destination(there.get<locality_type>().rank());
             return std::make_shared<connection_type>(this, there, mailboxes_);
         }
 
+        // A connection to a rank, whichever run is there: only the tests
+        // use it, the parcelport names a run (see parcelport_base::
+        // run_locality).
         connection_ptr create_connection(int dest)
         {
             return create_connection(parcelset::locality(locality_type(dest)));
@@ -189,28 +192,6 @@ namespace hpx::parcelset::policies::mailbox {
             return true;
         }
 
-    private:
-        // The reservation of dst goes to the next connection that waits for
-        // it, or is given up. With connections_mtx_ held.
-        void hand_over(int const dst)
-        {
-            auto it = waiting_.find(dst);
-            if (it != waiting_.end())
-            {
-                connection_ptr next = HPX_MOVE(it->second.front());
-                it->second.pop_front();
-                if (it->second.empty())
-                    waiting_.erase(it);
-                next->reserved_dst_ = true;
-                connections_.push_back(HPX_MOVE(next));
-            }
-            else
-            {
-                busy_dsts_.erase(dst);
-            }
-        }
-
-    public:
         // Diagnostic: print the state of the queues.
         void dump_state(std::size_t my_pe) noexcept
         {
@@ -261,6 +242,26 @@ namespace hpx::parcelset::policies::mailbox {
         }
 
     private:
+        // The reservation of dst goes to the next connection that waits for
+        // it, or is given up. With connections_mtx_ held.
+        void hand_over(int const dst)
+        {
+            auto it = waiting_.find(dst);
+            if (it != waiting_.end())
+            {
+                connection_ptr next = HPX_MOVE(it->second.front());
+                it->second.pop_front();
+                if (it->second.empty())
+                    waiting_.erase(it);
+                next->reserved_dst_ = true;
+                connections_.push_back(HPX_MOVE(next));
+            }
+            else
+            {
+                busy_dsts_.erase(dst);
+            }
+        }
+
         void check_destination(int const dest) const
         {
             if (dest < 0 ||
