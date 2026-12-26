@@ -875,6 +875,48 @@ namespace hpx::parcelset {
         return !locality_ids.empty();
     }
 
+    void parcelhandler::reachability_changed(
+        parcelport const& pp, locality const& endpoint, bool const reachable)
+    {
+        // The parcelports that come after pp in the order they are tried in
+        // (see find_appropriate_destination). The parcelports don't change
+        // anymore once they run, the lock is taken as for any traversal (see
+        // on_start_thread).
+        std::vector<parcelport const*> later;
+        if (reachable)
+        {
+            std::lock_guard<std::mutex> l(pports_mtx_);
+            bool after = false;
+            for (auto const& [idx, p] : pports_)
+            {
+                if (after)
+                {
+                    later.push_back(p.get());
+                }
+                else if (p.get() == &pp)
+                {
+                    after = true;
+                }
+            }
+        }
+
+        std::lock_guard<mutex_type> l(destinations_mtx_);
+        destinations_.erase([&](auto const& entry) {
+            destination_type const& destination = *entry.second;
+            if (!reachable)
+            {
+                return destination.first.get() == &pp &&
+                    destination.second == endpoint;
+            }
+            return std::ranges::find(later, destination.first.get()) !=
+                later.end();
+        });
+
+        // A choice that is being made concurrently, with what pp could reach
+        // before, isn't kept (see find_appropriate_destination).
+        ++destinations_removed_;
+    }
+
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(
         naming::gid_type const& dest_gid)
     {
