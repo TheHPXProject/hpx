@@ -295,57 +295,60 @@ void test_reach_report()
     mailbox::membership<true> m(3, 0);
     mailbox::reach_report<true> report(3);
 
+    // what a look tells, after the last one
+    auto const look = [&]() {
+        told.clear();
+        report.run(m, 0, tell);
+        return told;
+    };
+
+    // the next run of peer 2, which is gone: it joins, and becomes a member
+    // if asked to
+    auto const rejoin = [&](std::uint64_t generation, bool member) {
+        HPX_TEST(m.change(2, member_state::gone, member_state::absent));
+        HPX_TEST(m.join(2, generation));
+        if (member)
+        {
+            HPX_TEST(m.change(2, member_state::joining, member_state::member));
+        }
+    };
+
     // nothing has changed yet
-    report.run(m, 0, tell);
-    HPX_TEST(told.empty());
+    HPX_TEST(look().empty());
 
     // a peer that joins is told once it is a member, and only once
     HPX_TEST(m.join(1, 11));
-    report.run(m, 0, tell);
-    HPX_TEST(told.empty());
+    HPX_TEST(look().empty());
     HPX_TEST(m.change(1, member_state::joining, member_state::member));
-    report.run(m, 0, tell);
-    report.run(m, 0, tell);
-    HPX_TEST((told == tell_list{{1, 11, true}}));
+    HPX_TEST((look() == tell_list{{1, 11, true}}));
+    HPX_TEST(look().empty());
 
     // one that leaves is told once it stops being a member
     HPX_TEST(m.make_leaving(1));
-    report.run(m, 0, tell);
-    HPX_TEST((told == tell_list{{1, 11, true}, {1, 11, false}}));
+    HPX_TEST((look() == tell_list{{1, 11, false}}));
 
     // a change that comes and goes between two looks isn't told
     HPX_TEST(m.join(2, 21));
     HPX_TEST(m.make_gone(2));
-    report.run(m, 0, tell);
-    HPX_TEST_EQ(told.size(), std::size_t(2));
+    HPX_TEST(look().empty());
 
-    // A run that is a member and is replaced before the next look, by a run
-    // that hasn't become a member yet: the loss is told for the run that
+    // A run that was told to be a member is replaced before the next look,
+    // by a run that isn't a member yet: the loss is told for the run that
     // was told, not for the one that joins.
-    HPX_TEST(m.change(2, member_state::gone, member_state::absent));
-    HPX_TEST(m.join(2, 22));
-    HPX_TEST(m.change(2, member_state::joining, member_state::member));
-    report.run(m, 0, tell);
-    HPX_TEST((told.back() == std::tuple{std::size_t(2), 22, true}));
-    told.clear();
+    rejoin(22, true);
+    HPX_TEST((look() == tell_list{{2, 22, true}}));
     HPX_TEST(m.make_gone(2));
-    HPX_TEST(m.change(2, member_state::gone, member_state::absent));
-    HPX_TEST(m.join(2, 23));
-    report.run(m, 0, tell);
-    HPX_TEST((told == tell_list{{2, 22, false}}));
+    rejoin(23, false);
+    HPX_TEST((look() == tell_list{{2, 22, false}}));
 
     // A run that leaves and a next run that becomes a member, all between
     // two looks: both are told, the loss first, though the peer is a member
     // at both looks.
     HPX_TEST(m.change(2, member_state::joining, member_state::member));
-    report.run(m, 0, tell);
-    told.clear();
+    HPX_TEST((look() == tell_list{{2, 23, true}}));
     HPX_TEST(m.make_gone(2));
-    HPX_TEST(m.change(2, member_state::gone, member_state::absent));
-    HPX_TEST(m.join(2, 24));
-    HPX_TEST(m.change(2, member_state::joining, member_state::member));
-    report.run(m, 0, tell);
-    HPX_TEST((told == tell_list{{2, 23, false}, {2, 24, true}}));
+    rejoin(24, true);
+    HPX_TEST((look() == tell_list{{2, 23, false}, {2, 24, true}}));
 
     // a transport whose peers are all there from start to end tells nothing
     told.clear();

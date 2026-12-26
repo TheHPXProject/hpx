@@ -645,7 +645,7 @@ namespace hpx::parcelset::policies::mailbox {
         // keeps the parcelport it chose for a locality, it chooses again
         // then (see parcelhandler::reachability_changed). The locality is
         // that of the peer's run: of the run that joined, or of the one that
-        // stopped being a member, whose generation the membership keeps.
+        // stopped being a member, whose generation reach_report keeps.
         //
         // What of it calls the transport (e.g. received_all progresses it)
         // is serialized with progress() as progress() is: with 'gated', for
