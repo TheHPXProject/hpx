@@ -775,6 +775,16 @@ the ``wait()`` method to synchronize the tasks and wait for them to complete.
    :start-after: //[task_group_docs
    :end-before: //]
 
+``wait_sender()`` provides a lazy sender for the same synchronization: starting
+it calls ``wait()`` on the starting thread. An HPX thread suspends while the
+group's tasks finish. The sender completes with no values, or reports the
+exception list from ``wait()`` through the sender error channel. A task
+stopped by its scheduler counts as finished, as it does for ``wait()``. A stop
+request on the receiver does not cancel the group's tasks. Keep the group
+alive until the sender operation and all its tasks finish, and start only one
+wait operation at a time. After a successful wait, the group can be used for
+another set of tasks.
+
 .. note::
 
    `task groups` and `task blocks` are both ways to group and synchronize parallel tasks, but

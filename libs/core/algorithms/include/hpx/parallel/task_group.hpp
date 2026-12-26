@@ -1,4 +1,5 @@
 //  Copyright (c) 2021-2025 Hartmut Kaiser
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -154,6 +155,25 @@ namespace hpx::experimental {
 
         /// \brief Waits for all tasks in the group to complete or be cancelled.
         HPX_CORE_EXPORT void wait();
+
+        /// \brief Returns a sender that waits for the tasks in this group.
+        ///
+        /// The sender starts waiting only when it is started. It completes
+        /// with no values after all tasks have finished, or with the same
+        /// exception list that \c wait() would throw. A scheduler stopping a
+        /// task added through \c run() counts as task completion, as with
+        /// \c wait(). A stop request on the receiver does not cancel the
+        /// group's tasks. The group must outlive the sender operation and its
+        /// tasks. Only one wait operation may be active at a time.
+        ///
+        /// \returns A sender that can be composed with other sender algorithms.
+        auto wait_sender()
+        {
+            // wait() suspends an HPX thread until the group is complete.
+            // Keep the sender lazy and avoid scheduling an extra waiter.
+            return hpx::execution::experimental::then(
+                hpx::execution::experimental::just(), [this] { wait(); });
+        }
 
         /// \brief Adds an exception to this \c task_group
         HPX_CORE_EXPORT void add_exception(std::exception_ptr p);
