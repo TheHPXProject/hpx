@@ -220,21 +220,28 @@ namespace {
         std::atomic<bool> refusing_joins_{false};
 
         // A parcelport's hint that it has lost a peer (see
-        // on_locality_suspected): per locality id, a future that becomes
-        // ready once the hint has come. The probe of such a peer doesn't
-        // wait for a terminal event first: it suspects the peer at once and
-        // looks whether it is silent (see failure_detection_loop). An entry
-        // is made by the first probe or hint for a locality, and goes once a
-        // probe has used its hint. Guarded by hints_mtx_, a spinlock: it is
-        // never held across a suspension (unlike suspicions_mtx_).
+        // on_locality_suspected), per locality id. The probe of such a peer
+        // doesn't wait for a terminal event first: it suspects the peer at
+        // once and looks whether it is silent (see failure_detection_loop).
+        // Each probe waits for the hint with a promise of its own, which it
+        // takes back when it ends without the hint (see wait_for_hint and
+        // stop_waiting_for_hint), so that the probes of a peer that is never
+        // hinted leave nothing behind. A hint that comes while no probe
+        // waits is kept for the next one. Guarded by hints_mtx_, a
+        // spinlock: it is never held across a suspension (unlike
+        // suspicions_mtx_), and no promise is set or destroyed under it, as
+        // that runs what waits for it.
         struct hint
         {
-            hpx::promise<void> promise;
-            hpx::shared_future<void> future = promise.get_future();
-            bool set = false;
+            // the probes that wait, by the number of their wait
+            std::vector<std::pair<std::uint64_t, hpx::promise<void>>> waiting;
+
+            // a hint came while no probe waited
+            bool pending = false;
         };
         hpx::spinlock hints_mtx_;
         std::unordered_map<std::uint32_t, hint> hints_;
+        std::uint64_t last_hint_wait_ = 0;    // guarded by hints_mtx_
     };
 
     // Singleton constructed on first use and shared by every
@@ -789,43 +796,99 @@ namespace {
             runtime_is_shutting_down();
     }
 
-    // The future that becomes ready once a parcelport has lost the given
-    // locality (see dispatch_state::hints_).
-    hpx::shared_future<void> hint_of(std::uint32_t const locality_id)
+    // A probe's wait for a hint (see dispatch_state::hints_): its number,
+    // 0 for a hint that had come already, and the future that becomes ready
+    // with the hint.
+    struct hint_wait
+    {
+        std::uint64_t number = 0;
+        hpx::future<void> future;
+    };
+
+    hint_wait wait_for_hint(std::uint32_t const locality_id)
     {
         dispatch_state& ds = get_dispatch_state();
         std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-        return ds.hints_[locality_id].future;
+        auto& h = ds.hints_[locality_id];
+        if (h.pending)
+        {
+            h.pending = false;
+            return {0, hpx::make_ready_future()};
+        }
+        hpx::promise<void> promise;
+        hpx::future<void> future = promise.get_future();
+        std::uint64_t const number = ++ds.last_hint_wait_;
+        h.waiting.emplace_back(number, HPX_MOVE(promise));
+        return {number, HPX_MOVE(future)};
     }
 
-    // A probe has used the hint for the given locality: a later hint is
-    // taken again.
-    void forget_hint(std::uint32_t const locality_id)
-    {
-        dispatch_state& ds = get_dispatch_state();
-        std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-        ds.hints_.erase(locality_id);
-    }
-
-    // Takes the hint that a parcelport has lost the given locality. The
-    // promise is set without holding the lock: setting it runs the
-    // continuations of the probe that waits for it.
-    void take_hint(std::uint32_t const locality_id)
+    // A probe has ended without its hint: it stops waiting. A hint that has
+    // come meanwhile (it took the promise already, or it had come before
+    // the wait) is kept for the next probe. The promise is destroyed after
+    // the lock is released: it breaks, which runs the continuation of the
+    // probe's when_any, which has finished already.
+    void stop_waiting_for_hint(
+        std::uint32_t const locality_id, std::uint64_t const number)
     {
         hpx::promise<void> promise;
         {
             dispatch_state& ds = get_dispatch_state();
             std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-            auto& s = ds.hints_[locality_id];
-            if (s.set)
+            auto const it = ds.hints_.find(locality_id);
+            if (it == ds.hints_.end())
             {
+                return;    // cleared for a new cycle
+            }
+            auto& waiting = it->second.waiting;
+            auto const w = std::ranges::find(waiting, number,
+                &std::pair<std::uint64_t, hpx::promise<void>>::first);
+            if (number == 0 || w == waiting.end())
+            {
+                it->second.pending = true;
                 return;
             }
-            s.set = true;
-            // the entry's future keeps the shared state
-            promise = HPX_MOVE(s.promise);
+            promise = HPX_MOVE(w->second);
+            waiting.erase(w);
         }
-        promise.set_value();
+    }
+
+    // Takes the hint that a parcelport has lost the given locality: the
+    // probes that wait get it, or the next one does. The promises are set
+    // without holding the lock: setting them runs the continuations of the
+    // probes.
+    void take_hint(std::uint32_t const locality_id)
+    {
+        std::vector<std::pair<std::uint64_t, hpx::promise<void>>> waiting;
+        {
+            dispatch_state& ds = get_dispatch_state();
+            std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
+            auto& h = ds.hints_[locality_id];
+            if (h.waiting.empty())
+            {
+                h.pending = true;
+                return;
+            }
+            waiting.swap(h.waiting);
+        }
+        for (auto& w : waiting)
+        {
+            w.second.set_value();
+        }
+    }
+
+    // Hints left by an earlier cycle say nothing about the next one: cleared
+    // by init() before it makes the dispatcher active, while the stop flag
+    // of the earlier cycle still refuses new ones (see
+    // on_locality_suspected). Destroyed without holding the
+    // lock: a promise that wasn't set breaks, which runs what waits for it
+    // (a probe of the earlier cycle, which ignores it).
+    void clear_hints()
+    {
+        std::unordered_map<std::uint32_t, dispatch_state::hint> old;
+        dispatch_state& ds = get_dispatch_state();
+        std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
+        old.swap(ds.hints_);
+        // destroyed after the lock_guard: declared before it
     }
 
     // The handler of parcelset::detail::locality_suspected: a parcelport
@@ -1294,8 +1357,7 @@ namespace {
     // at least `silence`, as described above. Returns whether the suspicion
     // was published. `reason` ends the log message.
     bool suspect_peer(hpx::id_type const& peer_locality,
-        std::chrono::steady_clock::duration const silence,
-        char const* reason)
+        std::chrono::steady_clock::duration const silence, char const* reason)
     {
         dispatch_state& ds = get_dispatch_state();
 
@@ -1476,26 +1538,17 @@ namespace {
 
         dispatch_state& ds = get_dispatch_state();
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // A parcelport that loses a peer tells failure detection (see
         // on_locality_suspected). Handlers can't be removed: added once per
-        // process, it does nothing while detection doesn't run.
+        // process, it does nothing while detection doesn't run. Without
+        // networking there is no parcelport to tell.
         static std::once_flag suspected_handler_added;
         std::call_once(suspected_handler_added, [] {
             hpx::parcelset::detail::add_locality_suspected_handler(
                 &on_locality_suspected);
         });
-
-        // Hints left by an earlier cycle say nothing about this one.
-        // Destroyed without holding the lock: a promise that wasn't set
-        // breaks, which runs what waits for it (a probe of that cycle,
-        // which ignores it).
-        {
-            std::unordered_map<std::uint32_t, dispatch_state::hint> old;
-            {
-                std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-                old.swap(ds.hints_);
-            }
-        }
+#endif
 
         // Consecutive query_state failure count per peer. Persists across
         // sweeps (unlike everything else in this loop) so a peer that is
@@ -1829,20 +1882,22 @@ namespace {
                 // ends after poll_timeout, and nothing waits for it.
                 std::uint32_t const peer_id =
                     hpx::naming::get_locality_id_from_id(peer.peer_locality);
-                auto either = [&ds, peer_id,
+                hint_wait hint = wait_for_hint(peer_id);
+                auto either = [&ds, peer_id, hint_number = hint.number,
                                   guarded_cont = HPX_MOVE(guarded_cont),
                                   suspected_cont = HPX_MOVE(suspected_cont)](
                                   auto&& any) mutable -> hpx::future<void> {
                     auto result = any.get();
                     if (result.index == 0)
                     {
+                        // ended without the hint (see above)
+                        stop_waiting_for_hint(peer_id, hint_number);
                         return guarded_cont(
                             HPX_MOVE(hpx::get<0>(result.futures)));
                     }
 
                     // A hint of an earlier cycle is broken (its promise
-                    // went with finalize()), it says nothing.
-                    forget_hint(peer_id);
+                    // went with clear_hints()), it says nothing.
                     if (hpx::get<1>(result.futures).has_exception() ||
                         needs_stopping(ds.stop_failure_detection_) ||
                         !hpx::is_running())
@@ -1856,7 +1911,7 @@ namespace {
                     hpx::when_any(
                         hpx::supervision::await_terminal(
                             peer.peer_locality, state.epoch, poll_timeout),
-                        hint_of(peer_id))
+                        HPX_MOVE(hint.future))
                         .then(hpx::launch::sync, HPX_MOVE(either)));
             }
 
@@ -2398,6 +2453,10 @@ namespace hpx::supervision {
                             announced;
                         std::uint64_t cycle = 0;
                         registry local_registry;
+
+                        // what an earlier cycle left, before the
+                        // dispatcher is active again (see clear_hints)
+                        clear_hints();
                         {
                             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
                             ds.in_flight_init_ = hpx::shared_future<registry>();
