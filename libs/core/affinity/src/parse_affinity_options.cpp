@@ -136,8 +136,12 @@ namespace {
 
     auto specs_def = spec % ',';
 
+    // the end of a range is stored negated, which doesn't work for zero
+    auto range_end_zero = '-' >> +x3::lit('0') >> !x3::digit;
+
     auto spec_def =
-            (x3::uint_ >> -(x3::int_))
+            (+x3::lit('0') >> range_end_zero >> x3::attr(bounds_type{0}))
+        |   (x3::uint_ >> !range_end_zero >> -(x3::int_))
         |   partlit("all", bounds_type{spec_type::all_entities()})
         ;
     // clang-format on
@@ -207,54 +211,36 @@ namespace hpx::threads::detail {
                 break;    // we will not get more than 'all'
             }
 
-            if (auto second = first; ++second != last)
-            {
-                if (*second == 0 || *second == spec_type::all_entities())
-                {
-                    // one element only
-                    if (default_last <= static_cast<std::size_t>(*first))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the resource id given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
-                    result.push_back(*first);
-                }
-                else if (*second < 0)
-                {
-                    // all elements between min and -max
-                    if (default_last <= static_cast<std::size_t>(-*second))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the upper limit given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
+            auto second = first;
+            ++second;
 
-                    for (std::int64_t i = *first; i <= -*second; ++i)
-                    {
-                        result.push_back(i);
-                    }
-                }
-                else
+            if (second != last && *second < 0 &&
+                *second != spec_type::all_entities())
+            {
+                // all elements between min and -max
+                if (-*second < *first)
                 {
-                    // just min and max
-                    if (default_last <= static_cast<std::size_t>(*second))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the upper limit given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
-                    result.push_back(*first);
-                    result.push_back(*second);
+                    result.clear();
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "extract_bounds",
+                        "the lower limit given is larger than the upper "
+                        "limit");
+                    return result;
+                }
+
+                if (default_last <= static_cast<std::size_t>(-*second))
+                {
+                    result.clear();
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "extract_bounds",
+                        "the upper limit given is larger than the "
+                        "number of existing resources");
+                    return result;
+                }
+
+                for (std::int64_t i = *first; i <= -*second; ++i)
+                {
+                    result.push_back(i);
                 }
                 first = second;
             }
