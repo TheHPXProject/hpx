@@ -358,12 +358,15 @@ void test_contention_visibility()
     constexpr std::size_t num_writers = 2;
     constexpr std::size_t num_readers = 2;
     constexpr std::size_t iterations = 2000;
+    constexpr std::size_t max_reader_yields = 10000;
 
     hpx::shared_mutex mtx;
     std::uint64_t value_a = 0;
     std::uint64_t value_b = 0;
     std::atomic<bool> done{false};
-    std::atomic<std::uint64_t> extra_writes{0};
+    std::atomic<std::uint64_t> shared_acquisitions{0};
+    std::atomic<std::uint64_t> upgrade_acquisitions{0};
+    std::atomic<std::uint64_t> shared_to_exclusive_acquisitions{0};
 
     std::vector<hpx::thread> writers;
     writers.reserve(num_writers);
@@ -402,10 +405,13 @@ void test_contention_visibility()
 
             while (!done.load(std::memory_order_relaxed))
             {
-                if (step++ % 4 == 0)
+                std::size_t const current_step = step++;
+                if (current_step % 4 == 0)
                 {
                     if (mtx.try_lock_upgrade())
                     {
+                        upgrade_acquisitions.fetch_add(
+                            1, std::memory_order_relaxed);
                         std::uint64_t const a = value_a;
                         std::uint64_t const b = value_b;
                         HPX_TEST_EQ(a, b);
@@ -413,10 +419,7 @@ void test_contention_visibility()
                         last_seen = a;
                         mtx.unlock_upgrade();
                     }
-                    else
-                    {
-                        hpx::this_thread::yield();
-                    }
+                    hpx::this_thread::yield();
                     continue;
                 }
 
@@ -426,25 +429,28 @@ void test_contention_visibility()
                     continue;
                 }
 
+                shared_acquisitions.fetch_add(1, std::memory_order_relaxed);
                 std::uint64_t const a = value_a;
                 std::uint64_t const b = value_b;
                 HPX_TEST_EQ(a, b);
                 HPX_TEST_LTE(last_seen, a);
                 last_seen = a;
 
-                if (step % 8 == 0 && mtx.try_unlock_shared_and_lock())
+                if (current_step % 4 == 2 && mtx.try_unlock_shared_and_lock())
                 {
+                    shared_to_exclusive_acquisitions.fetch_add(
+                        1, std::memory_order_relaxed);
                     HPX_TEST_EQ(value_a, value_b);
                     ++value_a;
                     ++value_b;
                     last_seen = value_a;
-                    extra_writes.fetch_add(1, std::memory_order_relaxed);
                     mtx.unlock();
                 }
                 else
                 {
                     mtx.unlock_shared();
                 }
+                hpx::this_thread::yield();
             }
         });
     }
@@ -453,15 +459,35 @@ void test_contention_visibility()
     {
         t.join();
     }
+
+    for (std::size_t i = 0; i != max_reader_yields; ++i)
+    {
+        if (shared_acquisitions.load(std::memory_order_relaxed) != 0 &&
+            upgrade_acquisitions.load(std::memory_order_relaxed) != 0 &&
+            shared_to_exclusive_acquisitions.load(std::memory_order_relaxed) !=
+                0)
+        {
+            break;
+        }
+        hpx::this_thread::yield();
+    }
+
     done.store(true, std::memory_order_relaxed);
     for (auto& t : readers)
     {
         t.join();
     }
 
+    HPX_TEST_LT(std::uint64_t{0},
+        shared_acquisitions.load(std::memory_order_relaxed));
+    HPX_TEST_LT(std::uint64_t{0},
+        upgrade_acquisitions.load(std::memory_order_relaxed));
+    HPX_TEST_LT(std::uint64_t{0},
+        shared_to_exclusive_acquisitions.load(std::memory_order_relaxed));
+
     std::uint64_t const expected =
         static_cast<std::uint64_t>(num_writers * iterations) +
-        extra_writes.load(std::memory_order_relaxed);
+        shared_to_exclusive_acquisitions.load(std::memory_order_relaxed);
     HPX_TEST_EQ(value_a, expected);
     HPX_TEST_EQ(value_b, expected);
 }
