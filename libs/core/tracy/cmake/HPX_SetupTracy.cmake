@@ -64,10 +64,26 @@ if(NOT TARGET tracy::tracy)
     )
   endif()
   # Serialise Tracy's DbgHelp calls against HPX's own via the wrappers in
-  # hpx_debugging (dbghelp_lock.cpp). TracyClient is static (forced above), so
-  # HpxDbgHelp* resolves when hpx_tracy links.
+  # hpx_debugging (dbghelp_lock.cpp). TracyClient is static (forced above).
   if(WIN32)
     target_compile_definitions(TracyClient PUBLIC TRACY_DBGHELP_LOCK=HpxDbgHelp)
+  endif()
+  # MinGW scans hpx_core before TracyClient. Force extraction of these wrappers
+  # while scanning hpx_core, before TracyClient references them. Link options
+  # propagate to installed consumers without introducing a target-level cycle.
+  if(MINGW AND HPX_WITH_STATIC_LINKING)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+      set(hpx_tracy_dbghelp_prefix "_")
+    else()
+      set(hpx_tracy_dbghelp_prefix "")
+    endif()
+    target_link_options(
+      TracyClient
+      INTERFACE
+      "LINKER:--undefined=${hpx_tracy_dbghelp_prefix}HpxDbgHelpInit"
+      "LINKER:--undefined=${hpx_tracy_dbghelp_prefix}HpxDbgHelpLock"
+      "LINKER:--undefined=${hpx_tracy_dbghelp_prefix}HpxDbgHelpUnlock"
+    )
   endif()
   target_compile_features(TracyClient PRIVATE cxx_std_${HPX_CXX_STANDARD})
 
