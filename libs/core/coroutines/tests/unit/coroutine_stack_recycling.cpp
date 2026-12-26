@@ -219,11 +219,8 @@ namespace {
             write_stack(levels - 1);
         HPX_TEST_EQ(data[0], static_cast<unsigned char>(levels));
     }
-#endif
 
-#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
-    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
-    !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
     // Run one coroutine that touches at least the given number of bytes of
     // its stack (2 KB per level of write_stack) and return whether its stack
     // was advised when it was recycled.
@@ -283,7 +280,6 @@ namespace {
     }
 #endif
 
-#if defined(HPX_HAVE_THREAD_STACK_MMAP) && !defined(HPX_HAVE_ADDRESS_SANITIZER)
     // hpx.stacks.unbind_on_reset=3: when a thread that went below the
     // resident part ends, its stack is only marked as dirty, and its
     // watermark restored. release_stack advises it later, once; a thread
@@ -430,9 +426,8 @@ int main()
                     fresh.impl()->get_stack_unbind_count(false), unbinds);
             }
 #endif
-#if defined(HPX_HAVE_COROUTINE_COUNTERS) &&                                    \
-    defined(HPX_HAVE_THREAD_STACK_MMAP) &&                                     \
-    !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(HPX_HAVE_THREAD_STACK_MMAP) && !defined(HPX_HAVE_ADDRESS_SANITIZER)
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
 #if defined(MADV_FREE)
             if (mode == 1 || mode == 2)
 #else
@@ -440,7 +435,6 @@ int main()
 #endif
                 test_keep_resident();
 #endif
-#if defined(HPX_HAVE_THREAD_STACK_MMAP) && !defined(HPX_HAVE_ADDRESS_SANITIZER)
             if (mode == 3)
                 test_release_dirty_stack();
 #endif

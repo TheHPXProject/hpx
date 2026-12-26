@@ -23,6 +23,7 @@
 #include <atomic>
 #include <exception>
 #include <functional>
+#include <initializer_list>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -457,30 +458,30 @@ namespace hpx::threads::policies {
             if (!may_have_dirty_stacks_)
                 return 0;
 
-            std::size_t found = 0;
+            std::size_t handled = 0;
             for (thread_heap_type* heap :
                 {&thread_heap_small_, &thread_heap_medium_, &thread_heap_large_,
                     &thread_heap_huge_})
             {
                 for (auto it = heap->rbegin();
-                    it != heap->rend() && found < max_count; ++it)
+                    it != heap->rend() && handled < max_count; ++it)
                 {
                     thread_data* thrd = get_thread_id_data(*it);
                     if (thrd->stack_dirty())
                     {
                         // release_stack cleans the stack even if madvise
                         // fails, so it counts as handled either way
-                        ++found;
                         thrd->release_stack();
+                        ++handled;
                     }
                 }
             }
 
             // the scan reached the end of all free lists: no dirty stack is
             // left
-            if (found < max_count)
+            if (handled < max_count)
                 may_have_dirty_stacks_ = false;
-            return found;
+            return handled;
 #else
             // ASAN builds don't reuse thread objects
             return 0;

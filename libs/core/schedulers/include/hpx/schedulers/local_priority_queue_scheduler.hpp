@@ -29,6 +29,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <exception>
+#include <initializer_list>
 #include <mutex>
 #include <string_view>
 #include <type_traits>
@@ -845,30 +846,24 @@ namespace hpx::threads::policies {
             return empty;
         }
 
+        // Release up to max_count dirty stacks of this worker's pooled thread
+        // objects (hpx.stacks.unbind_on_reset=3), one queue after the other.
+        // The low priority queue is shared by all workers: the last one, which
+        // starts it (on_start_thread), releases its stacks.
         std::size_t release_dirty_stacks(
             std::size_t num_thread, std::size_t max_count) override
         {
-            std::size_t handled =
-                queues_[num_thread].queue_->release_dirty_stacks(max_count);
-            if (handled < max_count)
+            auto& q = queues_[num_thread];
+            std::size_t handled = 0;
+            for (thread_queue_type* queue : {q.queue_, q.bound_queue_,
+                     num_thread < num_high_priority_queues_ ?
+                         q.high_priority_queue_ :
+                         nullptr,
+                     num_thread == num_queues_ - 1 ? &low_priority_queue_ :
+                                                     nullptr})
             {
-                handled +=
-                    queues_[num_thread].bound_queue_->release_dirty_stacks(
-                        max_count - handled);
-            }
-            if (num_thread < num_high_priority_queues_ && handled < max_count)
-            {
-                handled += queues_[num_thread]
-                               .high_priority_queue_->release_dirty_stacks(
-                                   max_count - handled);
-            }
-
-            // the low priority queue is shared by all workers: the last one,
-            // which starts it (on_start_thread), releases its stacks
-            if (num_thread == num_queues_ - 1 && handled < max_count)
-            {
-                handled += low_priority_queue_.release_dirty_stacks(
-                    max_count - handled);
+                if (queue != nullptr && handled < max_count)
+                    handled += queue->release_dirty_stacks(max_count - handled);
             }
             return handled;
         }

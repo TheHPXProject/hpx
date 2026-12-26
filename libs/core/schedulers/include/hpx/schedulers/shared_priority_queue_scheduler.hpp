@@ -279,11 +279,11 @@ namespace hpx::threads::policies {
             std::size_t local_num = local_thread_number();
             HPX_ASSERT(local_num < num_workers_);
 
-            std::size_t domain_num = d_lookup_[local_num];
+            std::size_t const domain_num = d_lookup_[local_num];
             std::size_t const q_index = q_lookup_[local_num];
 
             return numa_holder_[domain_num]
-                .thread_queue(static_cast<std::size_t>(q_index))
+                .thread_queue(q_index)
                 ->release_dirty_stacks(local_num, max_count);
         }
 

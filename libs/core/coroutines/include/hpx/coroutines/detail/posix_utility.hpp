@@ -199,6 +199,17 @@ namespace hpx::threads::coroutines::detail::posix {
         return size > keep ? (size - keep) / sizeof(void*) * sizeof(void*) : 0;
     }
 
+    // The number of bytes at the low end of the stack that may be advised:
+    // the part below the resident part, rounded down to whole pages. madvise
+    // rounds the length up to whole pages, which would reach into the
+    // resident part for a stack size that is not a multiple of the page size.
+    // 0 when the whole stack is kept.
+    inline std::size_t advise_size(std::size_t size) noexcept
+    {
+        std::size_t const page = hpx::util::hardware::page_size();
+        return resident_offset(size) / page * page;
+    }
+
     inline void* const* watermark_address(
         void* stack, std::size_t size) noexcept
     {
@@ -218,28 +229,14 @@ namespace hpx::threads::coroutines::detail::posix {
             reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
     }
 
-    // Release a stack that reset_stack marked as dirty (mode 3): advise the
-    // part below the resident part with MADV_FREE. Called by the scheduler
-    // for a pooled thread object, never for a running one.
-    inline bool release_stack(void* stack, std::size_t size) noexcept
-    {
-        std::size_t const page = hpx::util::hardware::page_size();
-        std::size_t const advise_size = resident_offset(size) / page * page;
-        if (advise_size == 0)
-            return false;
-#if defined(MADV_FREE)
-        return ::madvise(stack, advise_size, MADV_FREE) == 0;
-#else
-        return false;
-#endif
-    }
-
-    inline bool reset_stack(void* stack, std::size_t size) noexcept
+    // Called when a thread on the stack has ended. In mode 3 a stack whose
+    // thread went below the resident part is only marked as dirty (and its
+    // watermark restored); release_stack advises it later. dirty is the mark,
+    // kept by the context that owns the stack.
+    inline bool reset_stack(void* stack, std::size_t size, bool& dirty) noexcept
     {
         // The coroutine must have exited; advice and watermark restoration
         // must run on its caller's stack, after all destructor-induced yields.
-        std::size_t const page = hpx::util::hardware::page_size();
-        std::size_t const offset = resident_offset(size);
         void** watermark = const_cast<void**>(watermark_address(stack, size));
 
         // If the watermark has been overwritten, then we've gone past the
@@ -264,15 +261,20 @@ namespace hpx::threads::coroutines::detail::posix {
             // mode 2 excludes the resident part (keep_resident, at least the
             // top page), skips clean watermarks, and can
             // fail. Do not rely on any recycling mode to scrub secrets.
-            //
-            // madvise rounds the length up to whole pages, which would reach
-            // into the resident part for a stack size that is not a multiple
-            // of the page size, so it is rounded down here.
-            std::size_t const advise_size = offset / page * page;
+            std::size_t const length = advise_size(size);
             bool advised = false;
-            if (advise_size == 0)
+            if (length == 0)
             {
-                // The whole stack is kept (keep_resident >= its size).
+                // The whole stack is kept (keep_resident >= its size), so
+                // there is nothing to advise, now or (mode 3) later.
+                *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
+            }
+            else if (unbind_on_reset == 3)
+            {
+                // Mark the stack for release_stack, which an idle worker
+                // calls; restore the watermark so that the next thread's
+                // exit can tell again whether it went deep.
+                dirty = true;
                 *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
             }
             else if (unbind_on_reset == 2)
@@ -282,7 +284,7 @@ namespace hpx::threads::coroutines::detail::posix {
                 // locked pages), leave the watermark dirty so a later
                 // reset_stack can retry; restoring it here would
                 // permanently skip a successful scrub where available.
-                if (::madvise(stack, advise_size, MADV_DONTNEED) == 0)
+                if (::madvise(stack, length, MADV_DONTNEED) == 0)
                 {
                     advised = true;
                     *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
@@ -291,7 +293,7 @@ namespace hpx::threads::coroutines::detail::posix {
 #if defined(MADV_FREE)
             else if (unbind_on_reset == 1)
             {
-                if (::madvise(stack, advise_size, MADV_FREE) == 0)
+                if (::madvise(stack, length, MADV_FREE) == 0)
                 {
                     advised = true;
                 }
@@ -312,26 +314,28 @@ namespace hpx::threads::coroutines::detail::posix {
         return false;
     }
 
-    // As reset_stack, but in mode 3 a stack whose thread went below the
-    // resident part is only marked as dirty (and its watermark restored);
-    // release_stack advises it later.
-    inline bool reset_stack(void* stack, std::size_t size, bool& dirty) noexcept
+    // Release a stack that reset_stack marked as dirty (mode 3): clear the
+    // mark and advise the part below the resident part with MADV_FREE.
+    // Returns whether it was advised; the mark is cleared even if madvise
+    // fails, so that a stack that can't be advised isn't tried again and
+    // again. Called by the scheduler for a pooled thread object, never for a
+    // running one (rebind_dirty_stack clears the mark of a reused stack).
+    inline bool release_stack(
+        void* stack, std::size_t size, bool& dirty) noexcept
     {
-        if (unbind_on_reset != 3)
-            return reset_stack(stack, size);
+        if (!dirty)
+            return false;
+        dirty = false;
 
-        void** watermark = const_cast<void**>(watermark_address(stack, size));
-        if ((reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull)) != *watermark)
-        {
-            *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
-
-            // nothing to release where the whole stack is kept (the part
-            // release_stack would advise is empty): don't queue it
-            std::size_t const page = hpx::util::hardware::page_size();
-            if (resident_offset(size) / page != 0)
-                dirty = true;
-        }
+        // keep_resident may have grown since the stack was marked
+        std::size_t const length = advise_size(size);
+        if (length == 0)
+            return false;
+#if defined(MADV_FREE)
+        return ::madvise(stack, length, MADV_FREE) == 0;
+#else
         return false;
+#endif
     }
 
     // A stack marked as dirty (mode 3) goes to a new thread before it was
@@ -397,22 +401,17 @@ namespace hpx::threads::coroutines::detail::posix {
 
     constexpr void watermark_stack(void*, std::size_t) noexcept {}    // no-op
 
-    constexpr bool reset_stack(void*, std::size_t) noexcept
-    {
-        return false;
-    }
-
+    // stacks are never advised, nor marked as dirty, here
     constexpr bool reset_stack(void*, std::size_t, bool&) noexcept
     {
         return false;
     }
 
-    constexpr bool release_stack(void*, std::size_t) noexcept
+    constexpr bool release_stack(void*, std::size_t, bool&) noexcept
     {
         return false;
     }
 
-    // stacks are never marked as dirty here
     constexpr void rebind_dirty_stack(void*, std::size_t, bool&) noexcept {}
 
     inline void free_stack(void* stack, std::size_t /* size */) noexcept

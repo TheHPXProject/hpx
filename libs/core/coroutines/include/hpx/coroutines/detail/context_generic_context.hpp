@@ -291,18 +291,16 @@ namespace hpx::threads::coroutines {
             // clears the mark, so a suspended coroutine is never dirty)
             bool release_stack() noexcept
             {
-                if (!stack_dirty_ || !ctx_)
-                    return false;
-                stack_dirty_ = false;
-                void* limit = static_cast<char*>(stack_pointer_) - stack_size_;
-                if (posix::release_stack(limit, stack_size_))
+                if (!posix::release_stack(
+                        static_cast<char*>(stack_pointer_) - stack_size_,
+                        stack_size_, stack_dirty_))
                 {
-#if defined(HPX_HAVE_COROUTINE_COUNTERS)
-                    increment_stack_unbind_count();
-#endif
-                    return true;
+                    return false;
                 }
-                return false;
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+                increment_stack_unbind_count();
+#endif
+                return true;
             }
 #else
             // stacks without the POSIX stack utilities are never advised
