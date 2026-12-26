@@ -248,6 +248,16 @@ namespace hpx::components::server {
             call_shutdown_functions(false);
         }
 
+        // A locality that is removed tells the remover as soon as its
+        // (pre-)shutdown functions have run, see remove_locality(): the
+        // remover doesn't need to wait for the threads to end in stop(), nor
+        // for the suspended threads to be aborted below.
+        bool const acknowledged = force_disconnect && respond_to;
+        if (acknowledged)
+        {
+            hpx::trigger_lco_event(respond_to, false);
+        }
+
         // The application has failed, see shutdown_all(): threads may wait
         // for the failed locality, stop() would wait for them forever
         if (abort_suspended_threads)
@@ -255,18 +265,9 @@ namespace hpx::components::server {
             abort_suspended_threads_and_wait(timeout);
         }
 
-        // A locality that is removed tells the remover as soon as its
-        // (pre-)shutdown functions have run, see remove_locality(): the
-        // remover doesn't need to wait for the threads to end in stop().
-        if (force_disconnect && respond_to)
-        {
-            hpx::trigger_lco_event(respond_to, false);
-            stop(timeout, hpx::invalid_id, false, force_disconnect);
-            return;
-        }
-
         // initiate system shutdown
-        stop(timeout, respond_to, false, force_disconnect);
+        stop(timeout, acknowledged ? hpx::invalid_id : respond_to, false,
+            force_disconnect);
     }
 
     // function to be called to terminate this locality immediately
