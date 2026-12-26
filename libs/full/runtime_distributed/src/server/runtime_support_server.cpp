@@ -1695,9 +1695,9 @@ namespace hpx::components::server {
         {
             if (naming::get_locality_id_from_id(id) != here)
             {
-                aborted.emplace_back(hpx::async([id, timeout] {
+                aborted.emplace_back(hpx::async([id, timeout, here] {
                     return hpx::async<abort_suspended_threads_action>(
-                        id, timeout);
+                        id, timeout, here);
                 }));
             }
         }
@@ -1728,6 +1728,29 @@ namespace hpx::components::server {
                 "runtime_support::abort_suspended_threads_on_all_localities: "
                 "a locality failed to abort its threads, ignoring");
         }
+    }
+
+    void runtime_support::abort_suspended_threads(
+        double const timeout, std::uint32_t const requested_by)
+    {
+        // Only the root locality asks for this, from the shutdown after an
+        // error (see abort_suspended_threads_on_all_localities()), which
+        // shuts this locality down next. Aborting this locality's threads at
+        // any other time would leave it running with its suspended work
+        // cancelled. A request of another locality is ignored.
+        std::uint32_t const root =
+            naming::get_locality_id_from_id(hpx::find_root_locality());
+        if (requested_by != root)
+        {
+            LRT_(warning).format(
+                "runtime_support::abort_suspended_threads: ignoring the "
+                "request of locality {}, only the root locality ({}) may ask "
+                "for this",
+                requested_by, root);
+            return;
+        }
+
+        abort_suspended_threads_and_wait(timeout, true);
     }
 
     // How long abort_suspended_threads_and_wait() gives the threads it has

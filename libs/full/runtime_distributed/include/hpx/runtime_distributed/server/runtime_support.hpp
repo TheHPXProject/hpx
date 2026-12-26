@@ -211,10 +211,14 @@ namespace hpx::components::server {
         /// shutdown_all(). The root waits for this for a limited time only:
         /// the aborting stops once the (pre-)shutdown functions start on this
         /// locality, it must not abort them.
-        void abort_suspended_threads(double timeout)
-        {
-            abort_suspended_threads_and_wait(timeout, true);
-        }
+        ///
+        /// \param timeout [in] The shutdown timeout in seconds, see
+        ///        abort_suspended_threads_and_wait().
+        /// \param requested_by [in] The id of the locality that asks for this.
+        ///        Only the root locality asks for it, from the shutdown after
+        ///        an error; a request of any other locality is ignored.
+        void abort_suspended_threads(
+            double timeout, std::uint32_t requested_by);
 
         /// \brief Abort the threads of this locality that are suspended, and
         ///        wait for all threads to end (after the application has
