@@ -119,7 +119,10 @@ namespace hpx::parcelset::policies::mailbox {
             // sending is lost (always reachable without dynamic membership).
             // A message that is complete and only waits for its credit to be
             // returned is kept: no credit is returned to a source that is
-            // gone (flush_credits), so it finishes right away.
+            // gone (flush_credits), so it finishes right away. A credit that
+            // was issued before is waited for (reaping_credit): the source
+            // stays reserved until then, so the pair isn't reset while the
+            // credit is still in flight (see reset_gone_peers).
             if ((state_ == connection_state::initialized ||
                     state_ == connection_state::collecting ||
                     state_ == connection_state::draining_malformed) &&
@@ -129,8 +132,7 @@ namespace hpx::parcelset::policies::mailbox {
                 parcels_.clear();
                 buffer_ = buffer_type{};
                 chunk_buffers_.clear();
-                state_ = connection_state::failed;
-                return true;
+                return finish(connection_state::failed);
             }
 
             switch (state_)
