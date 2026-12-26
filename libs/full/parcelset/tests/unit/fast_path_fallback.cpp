@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -176,11 +177,12 @@ HPX_PLAIN_ACTION(call_through)
 static_assert(!hpx::traits::needs_preprocessing_v<hpx::naming::gid_type>);
 static_assert(hpx::traits::needs_preprocessing_v<hpx::id_type>);
 
-// asks as the parcel does, through base_action
-template <typename Action>
-bool action_needs_preprocessing()
+// asks as the parcel does, through base_action, for an action with the
+// given arguments
+template <typename Action, typename... Ts>
+bool action_needs_preprocessing(Ts&&... vs)
 {
-    hpx::actions::transfer_action<Action> action;
+    hpx::actions::transfer_action<Action> action(std::forward<Ts>(vs)...);
     hpx::actions::base_action const& base = action;
     return base.needs_preprocessing();
 }
@@ -190,8 +192,15 @@ void test_action_needs_preprocessing()
     HPX_TEST(!action_needs_preprocessing<add_action>());
     HPX_TEST(!action_needs_preprocessing<add_counted_plain_action>());
     HPX_TEST(action_needs_preprocessing<add_counted_action>());
-    HPX_TEST(action_needs_preprocessing<call_through_action>());
     HPX_TEST(action_needs_preprocessing<add_future_action>());
+
+    // the answer depends on the id: an empty or unmanaged one is saved as it
+    // is, a managed one splits its credit in the preprocessing pass
+    HPX_TEST(!action_needs_preprocessing<call_through_action>());
+    HPX_TEST(
+        !action_needs_preprocessing<call_through_action>(hpx::find_here()));
+    HPX_TEST(action_needs_preprocessing<call_through_action>(
+        hpx::components::new_<value_server>(hpx::find_here()).get()));
 }
 
 ///////////////////////////////////////////////////////////////////////////////

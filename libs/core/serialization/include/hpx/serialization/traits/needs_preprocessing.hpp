@@ -166,4 +166,51 @@ namespace hpx::traits {
       : std::bool_constant<detail::needs_preprocessing_by_default<T>()>
     {
     };
+
+    namespace detail {
+
+        // whether the specialization for T answers for a value as well
+        // (a static call(T const&)), beyond its answer for the type
+        template <typename T, typename Enable = void>
+        struct has_needs_preprocessing_call : std::false_type
+        {
+        };
+
+        template <typename T>
+        struct has_needs_preprocessing_call<T,
+            std::void_t<decltype(needs_preprocessing<T>::call(
+                std::declval<T const&>()))>> : std::true_type
+        {
+        };
+
+        template <typename T>
+        inline constexpr bool has_needs_preprocessing_call_v =
+            has_needs_preprocessing_call<
+                std::remove_cv_t<std::remove_reference_t<T>>>::value;
+    }    // namespace detail
+
+    /// Whether saving the given value may need the preprocessing pass: false
+    /// if its type never does (needs_preprocessing_v). Otherwise the
+    /// specialization for the type answers for the value if it has a
+    /// static call(T const&) (an id_type needs the pass only if it is
+    /// managed, a container only if one of its elements does); a
+    /// specialization without one answers for its type only, so no
+    /// specialization has to add the run-time side.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    [[nodiscard]] constexpr bool needs_preprocessing_for(T const& t) noexcept
+    {
+        using type = std::remove_cv_t<std::remove_reference_t<T>>;
+        if constexpr (!needs_preprocessing_v<type>)
+        {
+            return false;
+        }
+        else if constexpr (detail::has_needs_preprocessing_call_v<type>)
+        {
+            return needs_preprocessing<type>::call(t);
+        }
+        else
+        {
+            return true;
+        }
+    }
 }    // namespace hpx::traits

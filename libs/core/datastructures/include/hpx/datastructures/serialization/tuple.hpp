@@ -173,9 +173,16 @@ namespace hpx::serialization {
 
 namespace hpx::traits {
 
+    // the arguments of an action: as their values answer
     template <typename... Ts>
     struct needs_preprocessing<hpx::tuple<Ts...>>
       : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
     {
+        static constexpr bool call(hpx::tuple<Ts...> const& t) noexcept
+        {
+            return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+                return (needs_preprocessing_for(hpx::get<Is>(t)) || ...);
+            }(std::index_sequence_for<Ts...>{});
+        }
     };
 }    // namespace hpx::traits

@@ -179,5 +179,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::pair<T1, T2>>
       : std::bool_constant<detail::any_needs_preprocessing_v<T1, T2>>
     {
+        static constexpr bool call(std::pair<T1, T2> const& p) noexcept
+        {
+            return needs_preprocessing_for(p.first) ||
+                needs_preprocessing_for(p.second);
+        }
     };
 }    // namespace hpx::traits

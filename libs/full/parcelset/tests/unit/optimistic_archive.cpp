@@ -22,7 +22,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -279,6 +281,41 @@ void test_ids()
     HPX_TEST(moved != 0);
     HPX_TEST(defers(move_credit));
     HPX_TEST_EQ(get_credit(move_credit), moved);
+
+    // the answer for a value: only ids that aren't unmanaged need the
+    // preprocessing pass, and the containers ask their elements
+    using hpx::traits::needs_preprocessing_for;
+    HPX_TEST(!needs_preprocessing_for(here));
+    HPX_TEST(needs_preprocessing_for(managed));
+    HPX_TEST(needs_preprocessing_for(move_credit));
+    HPX_TEST(!needs_preprocessing_for(hpx::id_type()));
+
+    std::vector<hpx::id_type> ids{here, here};
+    HPX_TEST(!needs_preprocessing_for(ids));
+    ids.push_back(managed);
+    HPX_TEST(needs_preprocessing_for(ids));
+
+    HPX_TEST(!needs_preprocessing_for(hpx::tuple<int, hpx::id_type>(1, here)));
+    HPX_TEST(
+        needs_preprocessing_for(hpx::tuple<int, hpx::id_type>(1, managed)));
+    HPX_TEST(
+        !needs_preprocessing_for(std::pair<bool, hpx::id_type>(true, here)));
+    HPX_TEST(needs_preprocessing_for(
+        std::tuple<std::string, hpx::id_type>(std::string("x"), managed)));
+    HPX_TEST(!needs_preprocessing_for(hpx::optional<hpx::id_type>()));
+    HPX_TEST(!needs_preprocessing_for(hpx::optional<hpx::id_type>(here)));
+    HPX_TEST(needs_preprocessing_for(hpx::optional<hpx::id_type>(managed)));
+    HPX_TEST(
+        !needs_preprocessing_for(hpx::tuple<std::vector<hpx::id_type>, int>(
+            std::vector<hpx::id_type>{here}, 2)));
+
+    // a specialization without a call answers for its type
+    std::map<int, hpx::id_type> const by_number{{1, here}};
+    HPX_TEST(needs_preprocessing_for(by_number));
+
+    // types that never need the pass, at compile time too
+    static_assert(!needs_preprocessing_for(42));
+    static_assert(!needs_preprocessing_for(std::pair<int, double>(1, 2.0)));
 }
 
 // The data a device conduit would move: its transport would start the
