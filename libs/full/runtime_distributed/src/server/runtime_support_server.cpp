@@ -1684,31 +1684,47 @@ namespace hpx::components::server {
         // disconnect): sending may connect to the locality first, which the
         // TCP parcelport does on the sending thread, and a locality that is
         // slow to answer or doesn't answer at all would hold up the requests
-        // to the others and the aborting of this locality's threads. The
-        // returned future becomes ready with the locality's answer. If one
-        // of these threads is suspended while this locality aborts its
-        // threads below, it is aborted as well: that locality is treated
-        // like one that doesn't answer (it still aborts its threads before
-        // it stops, see shutdown()).
-        std::vector<hpx::future<void>> aborted;
+        // to the others. The future of such a thread becomes ready once it
+        // has handed the request on (or failed to), with the future of the
+        // locality's answer.
+        std::vector<hpx::future<hpx::future<void>>> dispatched;
         for (hpx::id_type const& id : find_all_localities())
         {
             if (naming::get_locality_id_from_id(id) != here)
             {
-                aborted.emplace_back(hpx::async([id, timeout, here] {
+                dispatched.emplace_back(hpx::async([id, timeout, here] {
                     return hpx::async<abort_suspended_threads_action>(
                         id, timeout, here);
                 }));
             }
         }
 
+        // Wait for the requests to have been handed on before this locality
+        // aborts its own threads: a thread sending a request may be
+        // suspended (e.g. while it connects), and aborting it would drop the
+        // request. Simpler than keeping these threads from being aborted,
+        // and it costs the time of the sends only, which the threads would
+        // take anyway. Limited by the deadline: a request that hasn't been
+        // handed on by then is given up on, as a locality that doesn't
+        // answer (it still aborts its threads before it stops, see
+        // shutdown()).
+        std::vector<hpx::future<void>> aborted;
+        aborted.reserve(dispatched.size());
+        for (auto& f : dispatched)
+        {
+            if (f.wait_until(deadline) == hpx::future_status::ready)
+            {
+                aborted.emplace_back(HPX_MOVE(f));
+            }
+        }
+
         // The other localities abort their threads while this one does, it
         // waits for their answers afterwards: this thread is running, so it
-        // isn't aborted (the threads that wait for the answers would be).
-        // Like the other localities, this one stops aborting threads once
-        // its (pre-)shutdown functions have started: a concurrent
-        // hpx::disconnect() of this locality may run them already, which
-        // must not be aborted.
+        // isn't aborted (nor are the futures of the answers, they aren't
+        // threads). Like the other localities, this one stops aborting
+        // threads once its (pre-)shutdown functions have started: a
+        // concurrent hpx::disconnect() of this locality may run them
+        // already, which must not be aborted.
         abort_suspended_threads_and_wait(timeout, true);
 
         // what is left of the deadline, nothing if it has passed (the
