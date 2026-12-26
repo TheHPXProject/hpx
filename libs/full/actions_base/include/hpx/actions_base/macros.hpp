@@ -801,13 +801,14 @@
 ///   HPX_ACTION(app::compute, compute_action);
 ///
 /// This replaces the three-step macro sequence:
-///   HPX_PLAIN_ACTION(app::compute, compute_action)
+///   HPX_DEFINE_PLAIN_ACTION(app::compute, compute_action)
 ///   HPX_REGISTER_ACTION_DECLARATION(compute_action)
 ///   HPX_REGISTER_ACTION(compute_action)
 ///
 /// The action name is extracted automatically from the function reflection.
-/// No manual registration is required if the executable also sends the
-/// action. An executable that only receives it needs HPX_REGISTER_ACTION.
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 ///
 /// \note Requires HPX_WITH_CXX26_REFLECTION=ON
 #define HPX_ACTION(func, name)                                                 \
