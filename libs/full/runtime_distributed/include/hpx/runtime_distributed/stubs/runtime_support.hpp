@@ -233,26 +233,16 @@ namespace hpx::components::stubs {
             hpx::id_type const& gid, bool pre_startup);
 
         /// \brief Shutdown the given runtime system
-        ///
-        /// With \a abort_suspended_threads, the locality aborts the threads
-        /// that are still suspended when it stops right away, see
-        /// server::runtime_support::shutdown_all().
         static hpx::future<void> shutdown_async(hpx::id_type const& targetid,
-            double timeout = -1, bool force_disconnect = false,
-            bool abort_suspended_threads = false);
+            double timeout = -1, bool force_disconnect = false);
         static void shutdown(hpx::id_type const& targetgid, double timeout = -1,
-            bool force_disconnect = false,
-            bool abort_suspended_threads = false);
+            bool force_disconnect = false);
 
         /// \brief Shutdown the runtime systems of all localities
-        ///
-        /// \a abort_suspended_threads: the application has failed, see
-        /// server::runtime_support::shutdown_all().
-        static void shutdown_all(hpx::id_type const& targetgid,
-            double timeout = -1, bool abort_suspended_threads = false);
-
         static void shutdown_all(
-            double timeout = -1, bool abort_suspended_threads = false);
+            hpx::id_type const& targetgid, double timeout = -1);
+
+        static void shutdown_all(double timeout = -1);
 
         ///////////////////////////////////////////////////////////////////////
         /// \brief Retrieve configuration information

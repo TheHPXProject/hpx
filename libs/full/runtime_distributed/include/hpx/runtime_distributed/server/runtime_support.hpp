@@ -185,70 +185,25 @@ namespace hpx::components::server {
             hpx::id_type const& target, Ts... vs);
 
         /// \brief Gracefully shutdown this runtime system instance
-        ///
-        /// \param abort_suspended_threads [in] Abort the threads that are
-        ///        suspended before this locality stops, instead of waiting for
-        ///        them (see shutdown_all()).
         void shutdown(double timeout, hpx::id_type const& respond_to,
-            bool force_disconnect, bool abort_suspended_threads);
+            bool force_disconnect);
 
         /// \brief Gracefully shutdown runtime system instances on all localities
         ///
-        /// \param abort_suspended_threads [in] The application has failed
-        ///        (hpx_main has thrown on some locality, see
-        ///        runtime::finalize_after_error()): don't wait for its work to
-        ///        end (no termination detection), and make every locality
-        ///        abort its suspended threads before it stops. Some of them
-        ///        may wait for the failed locality and would never end.
-        void shutdown_all(double timeout, bool abort_suspended_threads);
+        /// \param after_error [in] hpx_main has thrown on some locality (see
+        ///        runtime::finalize_after_error()): shut down without waiting
+        ///        for the application's work to end, see
+        ///        shutdown_all_after_error().
+        void shutdown_all(double timeout, bool after_error);
 
-        /// \brief Action: abort the threads of this locality that are
-        ///        suspended, and wait for all threads to end, see
-        ///        abort_suspended_threads_and_wait()
+        /// \brief Action: abort the suspended threads of this locality and
+        ///        wait for its threads to end, after the application has
+        ///        failed (see shutdown_all_after_error())
         ///
-        /// The root locality has all localities do this after the application
-        /// has failed, before it runs the (pre-)shutdown functions, see
-        /// shutdown_all(). The root waits for this for a limited time only:
-        /// the aborting stops once the (pre-)shutdown functions start on this
-        /// locality, it must not abort them.
-        ///
-        /// \param timeout [in] The shutdown timeout in seconds, see
-        ///        abort_suspended_threads_and_wait().
-        /// \param requested_by [in] The id of the locality that asks for this.
-        ///        Only the root locality asks for it, from the shutdown after
-        ///        an error; a request of any other locality is ignored.
+        /// \param requested_by [in] The id of the requesting locality, only
+        ///        a request of the root locality is accepted.
         void abort_suspended_threads(
             double timeout, std::uint32_t requested_by);
-
-        /// \brief Abort the threads of this locality that are suspended, and
-        ///        wait for all threads to end (after the application has
-        ///        failed, see shutdown_all())
-        ///
-        /// \param timeout [in] The shutdown timeout in seconds, which limits
-        ///        the wait; no limit if it isn't positive.
-        /// \param stop_at_shutdown_functions [in] Stop aborting threads once
-        ///        the (pre-)shutdown functions have started on this locality
-        ///        (see call_shutdown_functions()).
-        void abort_suspended_threads_and_wait(
-            double timeout, bool stop_at_shutdown_functions = false);
-
-        /// \brief Like abort_suspended_threads_and_wait(), limited by a
-        ///        deadline if \a use_timeout is set. If it has passed
-        ///        already, the suspended threads are aborted once still,
-        ///        without waiting for them.
-        void abort_suspended_threads_until(bool use_timeout,
-            std::chrono::steady_clock::time_point deadline,
-            bool stop_at_shutdown_functions);
-
-        /// \brief Send the changes of reference counts AGAS still batches for
-        ///        this locality, waiting for them at most \a limit
-        void flush_agas_reference_counts(
-            std::chrono::steady_clock::duration limit);
-
-        /// \brief Have all localities abort their suspended threads and wait
-        ///        for their threads to end (on the root locality, after the
-        ///        application has failed, see shutdown_all())
-        void abort_suspended_threads_on_all_localities(double timeout);
 
         /// \brief Shutdown this runtime system instance
         [[noreturn]] void terminate(hpx::id_type const& respond_to);
@@ -286,13 +241,10 @@ namespace hpx::components::server {
         /// again, so that it never continues tearing down the runtime
         /// underneath callbacks that still run.
         ///
-        /// \param after_error_requested_by [in] The application has failed
-        ///        (see shutdown_all()), and the root locality, whose id this
-        ///        is, asks for this: abort the suspended threads once before
-        ///        the shutdown functions start, unless that has been done
-        ///        already or they have started already. A request of another
-        ///        locality is ignored. naming::invalid_locality_id (the
-        ///        default) if the application hasn't failed.
+        /// \param after_error_requested_by [in] The id of the root locality
+        ///        if the application has failed (see
+        ///        shutdown_all_after_error()), naming::invalid_locality_id
+        ///        otherwise.
         void call_shutdown_functions(bool pre_shutdown,
             std::uint32_t after_error_requested_by =
                 naming::invalid_locality_id);
@@ -584,30 +536,42 @@ namespace hpx::components::server {
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
 
-        // Set (on the root locality) once hpx_main has thrown on some
-        // locality, i.e. once shutdown_all() was asked to shut down after an
-        // error (see runtime::finalize_after_error()). Kept apart from
-        // shutdown_all_invoked_: the error may be reported while a normal
-        // shutdown is in progress already, which then switches to the
-        // shutdown after an error (see shutdown_all()).
-        std::atomic<bool> application_failed_;
+        // The shutdown after an error (see shutdown_all_after_error()), as
+        // far as this locality knows it. Guarded by error_shutdown_mtx_,
+        // which is held while threads are aborted (that doesn't suspend), so
+        // that no early abort round runs once the shutdown functions have
+        // started.
+        struct error_shutdown_state
+        {
+            bool failed = false;     // the application has failed
+            bool aborted = false;    // suspended threads have been aborted
+            bool shutdown_functions_started = false;
+        };
 
-        // Set once the (pre-)shutdown functions start on this locality (see
-        // call_shutdown_functions()). The rounds of aborting suspended threads
-        // the root locality asked for (see abort_suspended_threads()) stop
-        // then: the root goes on with the shutdown functions once it has
-        // waited for them for a while, and these rounds would abort the
-        // shutdown functions that suspend. Guarded by abort_rounds_mtx_,
-        // which is held while a round aborts threads, so that no round
-        // aborts threads once the flag is set.
-        using abort_rounds_mtx_type = hpx::spinlock;
-        abort_rounds_mtx_type abort_rounds_mtx_;
-        bool abort_rounds_stopped_ = false;
+        hpx::spinlock error_shutdown_mtx_;
+        error_shutdown_state error_shutdown_;
 
-        // Set once a round of aborting suspended threads has run on this
-        // locality, see call_shutdown_functions(). Guarded by
-        // abort_rounds_mtx_ as well.
-        bool abort_round_done_ = false;
+        // Record the failure of the application, if \a requested_by is the
+        // root locality (otherwise ignore it and return false).
+        bool enter_error_shutdown(std::uint32_t requested_by);
+        bool application_failed();
+
+        // The steps of shutdown_all() after an error.
+        void shutdown_all_after_error(
+            double timeout, bool shutdown_functions_done);
+        void shutdown_other_localities(double timeout);
+
+        // Abort the suspended threads of this locality in rounds until all
+        // threads have ended or the deadline (if \a use_timeout) has passed,
+        // at least once. \a before_shutdown_functions: only as long as the
+        // shutdown functions haven't started on this locality.
+        void abort_suspended_threads_until(bool use_timeout,
+            std::chrono::steady_clock::time_point deadline,
+            bool before_shutdown_functions);
+        void abort_suspended_threads_and_wait(double timeout);
+        bool abort_suspended_threads_once(bool before_shutdown_functions);
+        void flush_agas_reference_counts(
+            std::chrono::steady_clock::duration limit);
 
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;

@@ -90,8 +90,7 @@ namespace hpx::components::stubs {
     hpx::future<void> runtime_support::shutdown_async(
         [[maybe_unused]] hpx::id_type const& targetid,
         [[maybe_unused]] double timeout,
-        [[maybe_unused]] bool const force_disconnect,
-        [[maybe_unused]] bool const abort_suspended_threads)
+        [[maybe_unused]] bool const force_disconnect)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         // Create a promise directly and execute the required action.
@@ -125,10 +124,10 @@ namespace hpx::components::stubs {
         };
 
         hpx::post_cb<action_type>(targetid, HPX_MOVE(callback), timeout,
-            HPX_MOVE(gid), force_disconnect, abort_suspended_threads);
+            HPX_MOVE(gid), force_disconnect);
 #else
-        hpx::post<action_type>(targetid, timeout, HPX_MOVE(gid),
-            force_disconnect, abort_suspended_threads);
+        hpx::post<action_type>(
+            targetid, timeout, HPX_MOVE(gid), force_disconnect);
 #endif
 
         return f;
@@ -138,39 +137,35 @@ namespace hpx::components::stubs {
 #endif
     }
 
-    void runtime_support::shutdown(hpx::id_type const& targetgid,
-        double timeout, bool force_disconnect, bool abort_suspended_threads)
+    void runtime_support::shutdown(
+        hpx::id_type const& targetgid, double timeout, bool force_disconnect)
     {
         // The following get yields control while the action above
         // is executed and the result is returned to the future
-        shutdown_async(
-            targetgid, timeout, force_disconnect, abort_suspended_threads)
-            .get();
+        shutdown_async(targetgid, timeout, force_disconnect).get();
     }
 
     /// \brief Shutdown the runtime systems of all localities
     void runtime_support::shutdown_all(
         [[maybe_unused]] hpx::id_type const& targetgid,
-        [[maybe_unused]] double timeout,
-        [[maybe_unused]] bool const abort_suspended_threads)
+        [[maybe_unused]] double timeout)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         hpx::post<server::runtime_support::shutdown_all_action>(
-            targetgid, timeout, abort_suspended_threads);
+            targetgid, timeout, false);
 #else
         HPX_ASSERT(false);
 #endif
     }
 
-    void runtime_support::shutdown_all([[maybe_unused]] double timeout,
-        [[maybe_unused]] bool const abort_suspended_threads)
+    void runtime_support::shutdown_all([[maybe_unused]] double timeout)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         hpx::post<server::runtime_support::shutdown_all_action>(
             hpx::id_type(
                 hpx::applier::get_applier().get_runtime_support_raw_gid(),
                 hpx::id_type::management_type::unmanaged),
-            timeout, abort_suspended_threads);
+            timeout, false);
 #else
         HPX_ASSERT(false);
 #endif
