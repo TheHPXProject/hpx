@@ -1664,13 +1664,26 @@ namespace hpx::components::server {
     {
         std::uint32_t const here = get_locality_id();
 
+        // Each request is sent from a thread of its own (as
+        // post_notification() does for the notifications of a forced
+        // disconnect): sending may connect to the locality first, which the
+        // TCP parcelport does on the sending thread, and a locality that is
+        // slow to answer or doesn't answer at all would hold up the requests
+        // to the others and the aborting of this locality's threads. The
+        // returned future becomes ready with the locality's answer. If one
+        // of these threads is suspended while this locality aborts its
+        // threads below, it is aborted as well: that locality is treated
+        // like one that doesn't answer (it still aborts its threads before
+        // it stops, see shutdown()).
         std::vector<hpx::future<void>> aborted;
         for (hpx::id_type const& id : find_all_localities())
         {
             if (naming::get_locality_id_from_id(id) != here)
             {
-                aborted.emplace_back(
-                    hpx::async<abort_suspended_threads_action>(id, timeout));
+                aborted.emplace_back(hpx::async([id, timeout] {
+                    return hpx::async<abort_suspended_threads_action>(
+                        id, timeout);
+                }));
             }
         }
 
