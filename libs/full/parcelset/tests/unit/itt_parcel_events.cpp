@@ -24,7 +24,6 @@
 
 #include "itt_test_collector.hpp"
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -341,10 +340,21 @@ std::string check_action_done(std::vector<std::uint64_t> const& ids)
     }
 
     // The MPI parcelport handles parcels on HPX threads, which run direct
-    // actions themselves.
-    if (hpx::get_config_entry("hpx.parcel.bootstrap", "") == "mpi" &&
-        std::count(num_done.begin(), num_done.end(), std::size_t(1)) == 0)
-        errors += "parcel_action_done was not reported\n";
+    // actions themselves. The parcels were sent alternately without and with
+    // zero-copy data. These two kinds are scheduled on different paths, so
+    // each of them has to report the marker at least once.
+    if (hpx::get_config_entry("hpx.parcel.bootstrap", "") == "mpi")
+    {
+        std::size_t num_done_kind[2] = {0, 0};
+        for (std::size_t i = 0; i != num_done.size(); ++i)
+            num_done_kind[i % 2] += num_done[i];
+
+        if (num_done_kind[0] == 0)
+            errors += "parcel_action_done was not reported for small parcels\n";
+        if (num_done_kind[1] == 0)
+            errors += "parcel_action_done was not reported for parcels with "
+                      "zero-copy data\n";
+    }
     return errors;
 }
 HPX_PLAIN_ACTION(check_action_done)
