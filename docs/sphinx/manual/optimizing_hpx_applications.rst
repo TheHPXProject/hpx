@@ -412,6 +412,14 @@ it to be used for both live monitoring and post-mortem analysis of log files.
 Like ``hpx-top.py``, it is installed into the ``bin`` directory of the |hpx|
 installation; the examples below use the path inside the source tree.
 
+Two kinds of output can't be read, use the default format for these:
+
+* ``csv-short`` with a counter that expands to several ones, for instance
+  ``/threads{locality#0/total}/count/cumulative``, as the header has only one name
+  for all of them. The viewer skips these rows and prints a warning.
+* ``csv`` or ``csv-short`` with both scalar and array counters (e.g. histograms),
+  as |hpx| prints their values in two separate rows below a single header.
+
 To monitor a live application with smart filtering:
 
 .. code-block:: shell-session

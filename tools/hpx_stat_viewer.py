@@ -134,17 +134,23 @@ def is_value(field):
 
 def read_counters(stream):
     """
-    Yields (sequence number, counter name, value) from the output of an HPX
-    application run with --hpx:print-counter. Reads all of its formats:
+    Reads the output of an HPX application run with --hpx:print-counter, in
+    any of its formats:
 
       (default)       <name>,<count>,<time>,[s],<value>[,[<unit>]] per counter
       csv, csv-short  a header with the names, then a row of values each time
 
+    Yields (sequence number, [(counter name, value), ...], complete), where
+    complete tells that no other counters follow for this sequence number.
+    Yields None if the values so far were no counters and have to be dropped.
+
     Other lines are the application's own output and are skipped, as are
     values that aren't a (finite) number.
     """
-    header = []     # the names of the csv columns
-    last_text = []  # the last line that isn't a row, the header may be next
+    header = []      # the names of the csv columns
+    guessed = False  # header has no full names, it may be other output
+    is_text = False  # the counters are printed in the default format
+    last_text = []   # the last line that isn't a row, the header may be next
     row_num = 0
     warned = False
 
@@ -157,39 +163,60 @@ def read_counters(stream):
         if not fields:
             continue
 
+        complete = False
         if len(fields) >= 5 and fields[0].startswith('/') and fields[3] == '[s]':
-            counters = [(fields[0], fields[4])]
             try:
                 seq_num = int(fields[1])
             except ValueError:
                 continue
+            is_text = True
+            if guessed:
+                guessed = False
+                yield None
+            counters = [(fields[0], fields[4])]
         elif all(is_value(field) for field in fields):
+            if is_text:
+                continue
             if len(fields) != len(header):
-                if len(fields) != len(last_text):
+                # Keep a header that matched several values, HPX prints it only
+                # once. A single number may have been anything.
+                is_final = header and not (guessed and len(header) == 1)
+                if is_final or len(fields) != len(last_text):
                     if len(fields) > 1 and not warned:
                         print(f"hpx_stat_viewer: skipping rows of {len(fields)} "
                               f"values, the header has {len(header or last_text)} "
                               "names", file=sys.stderr)
                         warned = True
                     continue
+                if guessed:
+                    row_num = 0
+                    yield None
                 header = last_text
+                guessed = True
             row_num += 1
             seq_num = row_num
             counters = zip(header, fields)
+            complete = True
         else:
             last_text = fields
             # full counter names can't be anything else than a new header
             if all(f.startswith('/') and '{' in f for f in fields):
+                if guessed:
+                    guessed = False
+                    row_num = 0
+                    yield None
                 header = fields
             continue
 
+        values = []
         for name, text in counters:
             try:
                 value = float(text)
             except ValueError:
                 continue
             if math.isfinite(value):
-                yield seq_num, name, value
+                values.append((name, value))
+        yield seq_num, values, complete
 
 def main():
     parser = argparse.ArgumentParser(description="HPX Advanced Dashboard CLI")
@@ -216,27 +243,47 @@ def main():
     time.sleep(1)
 
     try:
-        for seq_num, counter_name, value in read_counters(stream):
-            if not filter_regex.search(counter_name):
+        drawn = True  # whether the values of current_sequence are on screen
+        for sample in read_counters(stream):
+            if sample is None:
+                history_dict.clear()
+                ema_dict.clear()
+                current_sequence = -1
+                drawn = True
                 continue
 
-            if seq_num > current_sequence and current_sequence != -1:
+            seq_num, counters, complete = sample
+            counters = [c for c in counters if filter_regex.search(c[0])]
+            if not counters:
+                continue
+
+            if seq_num > current_sequence and not drawn:
                 render_dashboard(history_dict, ema_dict, current_sequence)
                 if args.replay:
                     time.sleep(args.speed)
 
             current_sequence = seq_num
-            history_dict[counter_name].append(value)
+            drawn = False
 
-            # Update the Exponential Moving Average (EMA)
-            if counter_name not in ema_dict:
-                ema_dict[counter_name] = value
-            else:
-                ema_dict[counter_name] = (value * ALPHA) + (ema_dict[counter_name] * (1 - ALPHA))
+            for counter_name, value in counters:
+                history_dict[counter_name].append(value)
+
+                # Update the Exponential Moving Average (EMA)
+                if counter_name not in ema_dict:
+                    ema_dict[counter_name] = value
+                else:
+                    ema_dict[counter_name] = (value * ALPHA) + (ema_dict[counter_name] * (1 - ALPHA))
+
+            if complete:
+                render_dashboard(history_dict, ema_dict, current_sequence)
+                drawn = True
+                if args.replay:
+                    time.sleep(args.speed)
 
         # Final render when stream closes
-        if current_sequence != -1:
+        if not drawn:
             render_dashboard(history_dict, ema_dict, current_sequence)
+        if current_sequence != -1:
             print("\n\033[92m[DONE] Replay or Live Stream completed.\033[0m")
         else:
             print("No counter values found that match the filter.")

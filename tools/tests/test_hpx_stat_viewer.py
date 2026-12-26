@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 VIEWER = os.path.join(
@@ -71,6 +72,42 @@ class TestStatViewer(unittest.TestCase):
     def test_csv_single_counter_after_other_numbers(self):
         screen, _ = run_viewer(f"starting\n17\n{UPTIME}\n0.5\n")
         self.assert_shows(screen, UPTIME, 0.5)
+        self.assertNotIn("starting", screen)
+
+    def test_other_numbers_keep_csv_header(self):
+        screen, _ = run_viewer(
+            "tasks,up\n14,0.5\nElapsed time\n1.23\n36,0.85\n")
+        self.assert_shows(screen, "tasks", 36)
+        self.assert_shows(screen, "up", 0.85)
+        self.assertNotIn("Elapsed", screen)
+
+    def test_full_names_replace_csv_header(self):
+        screen, _ = run_viewer(
+            f"a,b\n1,2\n{TOTAL},{UPTIME}\n42,0.25\n")
+        self.assert_shows(screen, TOTAL, 42)
+        self.assert_shows(screen, UPTIME, 0.25)
+        self.assertNotIn("\nb  ", screen)
+
+    def test_other_numbers_in_text(self):
+        for text in (f"{TOTAL},1,0.1,[s],39\nElapsed time\n1.23\n",
+                     f"Elapsed time\n1.23\n{TOTAL},1,0.1,[s],39\n"):
+            screen, _ = run_viewer(text)
+            self.assert_shows(screen, TOTAL, 39)
+            self.assertNotIn("Elapsed", screen)
+
+    def test_live_csv_is_drawn_right_away(self):
+        with subprocess.Popen(
+                [sys.executable, "-u", VIEWER], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, encoding="utf-8",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"}) as viewer:
+            timer = threading.Timer(20, viewer.kill)
+            timer.start()
+            viewer.stdin.write("tasks,up\n14,0.5\n")
+            viewer.stdin.flush()  # the pipe stays open
+            shown = any(line.startswith("up ") for line in viewer.stdout)
+            timer.cancel()
+            viewer.kill()
+        self.assertTrue(shown)
 
     def test_very_long_line(self):
         screen, _ = run_viewer("x" * 140000 + "\ntasks,up\n14,0.5\n")
