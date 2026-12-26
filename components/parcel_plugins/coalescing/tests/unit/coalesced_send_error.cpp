@@ -27,8 +27,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <exception>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -91,65 +91,67 @@ hpx::parcelset::parcel make_parcel(hpx::id_type const& there, bool fail)
     return p;
 }
 
+// Waits up to 10 s until the locality there has received count parcels.
+// There is no event to wait for.
+void wait_for_received(hpx::id_type const& there, int const count)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (hpx::sync<get_received_action>(there) < count &&
+        std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    HPX_TEST_EQ(hpx::sync<get_received_action>(there), count);
+}
+
 void test_buffered_parcel_fails(hpx::id_type const& there)
 {
     hpx::parcelset::parcelhandler& ph =
         hpx::get_runtime_distributed().get_parcel_handler();
 
-    // The first parcel of the action goes out right away: the buffer is
-    // empty, and the last parcel (or the start of the message handler) is
-    // longer ago than the coalescing interval.
+    // The first parcel of the action creates the coalescing message handler,
+    // which starts its interval then: this parcel may be buffered, so it only
+    // warms the handler up.
+    ph.put_parcel(make_parcel(there, false),
+        [](std::error_code const&, hpx::parcelset::parcel const&) {});
+    wait_for_received(there, 1);
+
+    // The next parcel goes out right away: the buffer is empty, and the last
+    // parcel is longer ago than the coalescing interval.
     hpx::this_thread::sleep_for(std::chrono::milliseconds(1500));
     ph.put_parcel(make_parcel(there, false),
         [](std::error_code const&, hpx::parcelset::parcel const&) {});
 
     // The next one follows right away, within the interval: it is buffered
-    // and sent by the timer. Preprocessing it fails then.
-    hpx::future<void> f = hpx::async(
-        [&ph, &there]() { ph.sync_put_parcel(make_parcel(there, true)); });
+    // and sent by the timer. Preprocessing it fails then, and its write
+    // handler must get the error. The handler is an hpx::function, which is
+    // copyable, so the promise it sets is shared.
+    auto const handled = std::make_shared<hpx::promise<std::error_code>>();
+    hpx::future<std::error_code> f = handled->get_future();
+    ph.put_parcel(make_parcel(there, true),
+        [handled](std::error_code const& ec, hpx::parcelset::parcel const&) {
+            handled->set_value(ec);
+        });
 
     if (f.wait_for(std::chrono::seconds(10)) != hpx::future_status::ready)
     {
-        // The thread waiting in sync_put_parcel would keep the runtime from
+        // Without its write handler called, a thread waiting for the parcel
+        // (as in parcelhandler::sync_put_parcel) would keep the runtime from
         // stopping: report the failure and leave.
-        HPX_TEST_MSG(false, "sync_put_parcel didn't return");
+        HPX_TEST_MSG(false, "the write handler wasn't called");
         hpx::util::report_errors();
         std::exit(1);
     }
+    HPX_TEST_MSG(static_cast<bool>(f.get()),
+        "the write handler of the failing parcel got no error");
 
-    // The write handler of sync_put_parcel ignores the error code, it may
-    // also come as an exception
-    try
-    {
-        f.get();
-    }
-    catch (std::exception const& e)
-    {
-        HPX_TEST(std::string(e.what()).find("failing_argument") !=
-            std::string::npos);
-    }
-
-    // Only the first parcel arrived. Give it time, there is no event to wait
-    // for.
-    auto const deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (hpx::sync<get_received_action>(there) == 0 &&
-        std::chrono::steady_clock::now() < deadline)
-    {
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    HPX_TEST_EQ(hpx::sync<get_received_action>(there), 1);
+    // Only the parcels before it arrived.
+    wait_for_received(there, 2);
 
     // Sending works on after the failure.
     ph.sync_put_parcel(make_parcel(there, false));
-    auto const deadline2 =
-        std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (hpx::sync<get_received_action>(there) == 1 &&
-        std::chrono::steady_clock::now() < deadline2)
-    {
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    HPX_TEST_EQ(hpx::sync<get_received_action>(there), 2);
+    wait_for_received(there, 3);
 }
 
 int hpx_main()
@@ -168,7 +170,7 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    // Coalesce up to 50 parcels for up to 1 s: the second parcel of the test
+    // Coalesce up to 50 parcels for up to 1 s: the failing parcel of the test
     // is buffered, and its buffer is sent by the timer.
     hpx::init_params init_args;
     init_args.cfg = {"hpx.parcel.message_handlers=1",
