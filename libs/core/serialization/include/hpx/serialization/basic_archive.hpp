@@ -480,6 +480,13 @@ namespace hpx::serialization {
     {
         return ar.current_pos();
     }
+
+    HPX_CXX_CORE_EXPORT template <typename Archive>
+    void check_bytes_left(Archive const& ar, std::size_t const count,
+        std::size_t const element_size)
+    {
+        ar.check_bytes_left(count, element_size);
+    }
 }    // namespace hpx::serialization
 
 #include <hpx/config/warnings_suffix.hpp>

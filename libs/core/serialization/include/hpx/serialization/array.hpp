@@ -213,6 +213,11 @@ namespace hpx::traits {
     struct needs_preprocessing<std::array<T, N>>
       : std::bool_constant<needs_preprocessing_v<T>>
     {
+        static constexpr bool call(std::array<T, N> const& a) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                a.begin(), a.end());
+        }
     };
 
     // the elements make_array refers to, saved as one block if they are
@@ -221,6 +226,11 @@ namespace hpx::traits {
     struct needs_preprocessing<serialization::array<T>>
       : std::bool_constant<needs_preprocessing_v<T>>
     {
+        static constexpr bool call(serialization::array<T> const& a) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                a.address(), a.address() + a.count());
+        }
     };
 
     // C arrays (saved through make_array)
@@ -228,5 +238,9 @@ namespace hpx::traits {
     struct needs_preprocessing<T[N]>
       : std::bool_constant<needs_preprocessing_v<T>>
     {
+        static constexpr bool call(T const (&a)[N]) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(a, a + N);
+        }
     };
 }    // namespace hpx::traits

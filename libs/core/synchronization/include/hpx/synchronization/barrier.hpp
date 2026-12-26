@@ -14,6 +14,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/contracts.hpp>
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -171,6 +172,10 @@ namespace hpx {
         ///                 constructor.
         constexpr explicit barrier(
             std::ptrdiff_t expected, OnCompletion completion = OnCompletion())
+            // different versions of clang-format disagree
+            // clang-format off
+            HPX_PRE(expected >= 0 && expected <= (max)())
+          // clang-format on
           : mtx_(new detail::barrier_data(), false)
           , expected_(expected)
           , arrived_(expected)
@@ -179,7 +184,7 @@ namespace hpx {
         {
             // different versions of clang-format disagree
             // clang-format off
-            HPX_ASSERT(expected >= 0 && expected <= (max)());
+            HPX_CONTRACT_ASSERT(expected >= 0 && expected <= (max)());
             // clang-format on
         }
 
@@ -197,9 +202,20 @@ namespace hpx {
             std::unique_lock<mutex_type>& l, std::ptrdiff_t update = 1)
         {
             HPX_ASSERT_OWNS_LOCK(l);
-            HPX_ASSERT_LOCKED(l, arrived_ >= update);
 
             std::size_t const old_phase = phase_;
+            std::ptrdiff_t const old_arrived = arrived_;
+            if (update > old_arrived)
+            {
+                // Leave the barrier unchanged and report without holding the
+                // lock, the violation handler may re-enter the barrier. There
+                // is nothing to wait for, so return the token of the previous
+                // phase, for which wait returns immediately.
+                l.unlock();
+                HPX_CONTRACT_ASSERT(update <= old_arrived);
+                return {old_phase - 1, true};
+            }
+
             std::ptrdiff_t const result = (arrived_ -= update);
             std::ptrdiff_t const new_expected = expected_;
             bool const done = (result == 0);
@@ -237,7 +253,10 @@ namespace hpx {
         /// [Note: This call can cause the completion step for the current phase
         ///        to start.- end note]
         [[nodiscard]] arrival_token arrive(std::ptrdiff_t update = 1)
+            HPX_PRE(update > 0)
         {
+            HPX_CONTRACT_ASSERT(update > 0);
+
             auto const mtx = mtx_;    // keep alive
             std::unique_lock<mutex_type> l(mtx->mtx_);
             return arrive_locked(l, update).old_phase;
@@ -305,7 +324,16 @@ namespace hpx {
         {
             auto const mtx = mtx_;    // keep alive
             std::unique_lock<mutex_type> l(mtx->mtx_);
-            HPX_ASSERT_LOCKED(l, expected_ > 0);
+
+            std::ptrdiff_t const old_expected = expected_;
+            if (old_expected <= 0)
+            {
+                // The handler may re-enter the barrier.
+                l.unlock();
+                HPX_CONTRACT_ASSERT(old_expected > 0);
+                return;
+            }
+
             --expected_;
             [[maybe_unused]] auto res = arrive_locked(l, 1);
         }

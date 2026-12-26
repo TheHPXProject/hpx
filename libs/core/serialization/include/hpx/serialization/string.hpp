@@ -33,6 +33,9 @@ namespace hpx::serialization {
 
         std::size_t const count = detail::to_size(size);
 
+        // the characters are never sent as a zero-copy chunk
+        check_bytes_left(ar, count, sizeof(Char));
+
         s.clear();
         if (s.size() < count)
             s.resize(count);

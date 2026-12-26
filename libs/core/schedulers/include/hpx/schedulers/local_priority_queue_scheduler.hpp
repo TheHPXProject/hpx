@@ -80,7 +80,12 @@
 //    - hint mode thread: the given worker (modulo the number of workers),
 //    - hint mode numa: the next worker in round-robin order on the given NUMA
 //      domain (create_thread only, schedule_thread ignores NUMA hints),
-//    - no hint: the next worker in round-robin order (curr_queue_).
+//    - no hint: the next worker in round-robin order (curr_queue_). A
+//      normal priority thread created right away (run_now, e.g. the
+//      continuation of a future) goes to the creating worker instead if the
+//      queue picked holds cached_threads_count threads or more and the
+//      creating worker's queue fewer (see avoid_full_queue). With
+//      cached_threads_count 0 the round-robin choice is kept.
 //    With elasticity enabled, select_active_pu moves the thread to a worker
 //    that is not suspended.
 //
@@ -724,6 +729,55 @@ namespace hpx::threads::policies {
         }
 #endif
 
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_allocations(reset);
+            });
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_cache_overflows(reset);
+            });
+        }
+
+    private:
+        // A worker's count covers the same queues as get_num_pending_misses:
+        // its own queues, its high priority queue if it has one, and the
+        // shared low priority queue for the last worker. -1 means all queues.
+        template <typename F>
+        std::int64_t sum_queue_counts(std::size_t num_thread, F&& f)
+        {
+            std::int64_t result = 0;
+            if (num_thread == static_cast<std::size_t>(-1))
+            {
+                for (std::size_t i = 0; i != num_high_priority_queues_; ++i)
+                    result += f(*queues_[i].high_priority_queue_);
+                for (std::size_t i = 0; i != num_queues_; ++i)
+                {
+                    result += f(*queues_[i].bound_queue_);
+                    result += f(*queues_[i].queue_);
+                }
+                return result + f(low_priority_queue_);
+            }
+
+            result += f(*queues_[num_thread].bound_queue_);
+            result += f(*queues_[num_thread].queue_);
+            if (num_thread < num_high_priority_queues_)
+                result += f(*queues_[num_thread].high_priority_queue_);
+            if (num_thread == num_queues_ - 1)
+                result += f(low_priority_queue_);
+            return result;
+        }
+
+    public:
+#endif
+
         ///////////////////////////////////////////////////////////////////////
         void abort_all_suspended_threads() override
         {
@@ -792,6 +846,47 @@ namespace hpx::threads::policies {
         }
 
         ///////////////////////////////////////////////////////////////////////
+        // Threads created right away are not limited by max_thread_count. A
+        // queue holding as many as it can cache may belong to a worker busy
+        // with one long thread; the threads piling up there would be freed,
+        // not recycled. Use the creating worker's queue then, unless fuller.
+        std::size_t avoid_full_queue(std::size_t const target) const noexcept
+        {
+            // a queue is created when its worker starts
+            thread_queue_type const* target_queue = queues_[target].queue_;
+            if (target_queue == nullptr || !target_queue->holds_cache_size())
+            {
+                return target;
+            }
+
+            // with no cache every stack is freed, so moving saves none
+            if (thread_queue_init_.cached_threads_count_ == 0)
+            {
+                return target;
+            }
+
+            std::size_t const self = calling_worker();
+            if (self >= num_queues_ || self == target)
+            {
+                return target;
+            }
+            thread_queue_type const* self_queue = queues_[self].queue_;
+            if (self_queue == nullptr)
+            {
+                return target;
+            }
+
+            std::int64_t const held = target_queue->get_thread_map_count();
+            if (held < static_cast<std::int64_t>(
+                           thread_queue_init_.cached_threads_count_) ||
+                self_queue->get_thread_map_count() >= held)
+            {
+                return target;
+            }
+            return self;
+        }
+
+        ///////////////////////////////////////////////////////////////////////
         // create a new thread and schedule it if the initial state is equal to
         // pending
         void create_thread(thread_init_data& data, thread_id_ref_type* id,
@@ -801,6 +896,8 @@ namespace hpx::threads::policies {
             thread_priority priority = data.priority;
             [[maybe_unused]] threads::task_size const size =
                 data.schedulehint.task_size();
+            bool const no_hint =
+                data.schedulehint.mode() == thread_schedule_hint_mode::none;
             // the caller chose the worker (as opposed to round-robin or NUMA
             // placement), see wake_up_for_small
             [[maybe_unused]] bool const placed_by_caller =
@@ -857,6 +954,14 @@ namespace hpx::threads::policies {
                 num_thread =
                     curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
                     num_queues_;
+                // avoid_full_queue counts the normal queues only, so other
+                // priorities keep plain round-robin placement
+                if (no_hint && data.run_now &&
+                    (priority == thread_priority::default_ ||
+                        priority == thread_priority::normal))
+                {
+                    num_thread = avoid_full_queue(num_thread);
+                }
             }
             else if (num_thread >= num_queues_)
             {
