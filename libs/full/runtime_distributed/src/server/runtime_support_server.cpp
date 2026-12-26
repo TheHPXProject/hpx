@@ -1664,6 +1664,20 @@ namespace hpx::components::server {
     {
         std::uint32_t const here = get_locality_id();
 
+        // One deadline for this whole step: the requests to the other
+        // localities, aborting this locality's threads, and waiting for the
+        // answers. The shutdown timeout limits it, or
+        // abort_on_all_localities_limit if there is none (aborting this
+        // locality's threads isn't limited then, the wait for the answers
+        // gets what is left of it, if anything).
+        auto const deadline = std::chrono::steady_clock::now() +
+            (timeout > 0.0 ? std::chrono::duration_cast<
+                                 std::chrono::steady_clock::duration>(
+                                 std::chrono::duration<double>(timeout)) :
+                             std::chrono::duration_cast<
+                                 std::chrono::steady_clock::duration>(
+                                 abort_on_all_localities_limit));
+
         // Each request is sent from a thread of its own (as
         // post_notification() does for the notifications of a forced
         // disconnect): sending may connect to the locality first, which the
@@ -1692,11 +1706,11 @@ namespace hpx::components::server {
         // isn't aborted (the threads that wait for the answers would be).
         abort_suspended_threads_and_wait(timeout);
 
-        auto const limit = timeout > 0.0 ?
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(timeout)) :
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                abort_on_all_localities_limit);
+        // what is left of the deadline, nothing if it has passed (the
+        // answers that have arrived by now are taken into account still)
+        auto const limit =
+            (std::max) (deadline - std::chrono::steady_clock::now(),
+                std::chrono::steady_clock::duration::zero());
         try
         {
             [[maybe_unused]] auto const unanswered =
