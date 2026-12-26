@@ -883,9 +883,8 @@ namespace hpx::parcelset {
         // kept either (see find_appropriate_destination).
         auto const forget = [this](auto&& matches) {
             std::lock_guard<mutex_type> l(destinations_mtx_);
-            destinations_.erase([&](auto const& entry) {
-                return matches(*entry.second);
-            });
+            destinations_.erase(
+                [&](auto const& entry) { return matches(*entry.second); });
             ++destinations_removed_;
         };
 

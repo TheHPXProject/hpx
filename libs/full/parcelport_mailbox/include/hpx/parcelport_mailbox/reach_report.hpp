@@ -17,10 +17,11 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 
-#include <atomic>
+#include <hpx/parcelport_mailbox/membership.hpp>
+#include <hpx/parcelport_mailbox/version_gate.hpp>
+
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <vector>
 
 namespace hpx::parcelset::policies::mailbox {
@@ -62,56 +63,43 @@ namespace hpx::parcelset::policies::mailbox {
         void run(
             Membership const& members, std::size_t const my_pe, Tell&& tell)
         {
-            std::uint64_t const version = members.version();
-            if (version == told_version_.load(std::memory_order_relaxed))
-            {
-                return;
-            }
-
-            std::unique_lock l(mtx_, std::try_to_lock);
-            if (!l.owns_lock())
-            {
-                return;
-            }
-
-            // Before looking: a state that changes while this looks changes
-            // the version again, and is looked at next time.
-            told_version_.store(version, std::memory_order_relaxed);
-
-            for (std::size_t pe = 0; pe != told_generation_.size(); ++pe)
-            {
-                if (pe == my_pe)
+            gate_.run(members.version(), [&] {
+                for (std::size_t pe = 0; pe != told_generation_.size(); ++pe)
                 {
-                    continue;
+                    if (pe == my_pe)
+                    {
+                        continue;
+                    }
+                    // the state and the generation of the same run (see
+                    // membership::snapshot)
+                    run_state const now = members.snapshot(pe);
+                    std::uint64_t const generation =
+                        now.state == member_state::member ? now.generation : 0;
+                    std::uint64_t const told = told_generation_[pe];
+                    if (generation == told)
+                    {
+                        continue;
+                    }
+                    told_generation_[pe] = generation;
+                    if (told != 0)
+                    {
+                        tell(pe, told, false);
+                    }
+                    if (generation != 0)
+                    {
+                        tell(pe, generation, true);
+                    }
                 }
-                // The generation of a member is that of its run: it is
-                // stored before the run joins (see membership::join) and
-                // doesn't change while the run is a member.
-                std::uint64_t const generation =
-                    members.is_member(pe) ? members.generation(pe) : 0;
-                std::uint64_t const told = told_generation_[pe];
-                if (generation == told)
-                {
-                    continue;
-                }
-                told_generation_[pe] = generation;
-                if (told != 0)
-                {
-                    tell(pe, told, false);
-                }
-                if (generation != 0)
-                {
-                    tell(pe, generation, true);
-                }
-            }
+                return true;    // all told as of the version read before
+            });
         }
 
     private:
-        std::mutex mtx_;
-        std::atomic<std::uint64_t> told_version_{0};
+        // looks only when the states have changed, one thread at a time
+        version_gate gate_;
 
         // for each peer, the generation of the run that was told to be a
-        // member, 0 if none (a generation is never 0): guarded by mtx_
+        // member, 0 if none (a generation is never 0): guarded by gate_
         std::vector<std::uint64_t> told_generation_;
     };
 }    // namespace hpx::parcelset::policies::mailbox
