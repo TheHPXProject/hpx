@@ -90,8 +90,8 @@ namespace hpx::parcelset {
 #endif
         }
 
-        /// Record a failed write after the archive may have reached a TCP
-        /// receiver. The receiver can decode the archive before its chunks.
+        /// Record whether a TCP write reached the end of the archive.
+        /// The receiver can decode the archive before its chunks.
         /// Once it can decode, the sender cannot know whether the receiver
         /// owns the IDs. Conservatively leave their cleanup to the receiver
         /// to avoid returning the same credits twice.
