@@ -17,9 +17,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
+#include <map>
 #endif
 
 namespace hpx::supervision::server {

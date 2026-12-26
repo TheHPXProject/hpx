@@ -29,7 +29,6 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/supervision.hpp>
-#include <hpx/supervision/server/agent.hpp>
 
 #include "supervision_test_helpers.hpp"
 
