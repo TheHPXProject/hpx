@@ -1,6 +1,6 @@
 //  Copyright (c) 2015 Anton Bikineev
 //  Copyright (c) 2014 Thomas Heller
-//  Copyright (c) 2022-2025 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0.
@@ -13,6 +13,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/preprocessor.hpp>
+#include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/serialization/detail/polymorphic_intrusive_factory.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
@@ -31,6 +32,23 @@
 
 namespace hpx::serialization::detail {
 
+    // Maps the names of the types serialized with an id to their ids and the
+    // ids to the functions that create them.
+    //
+    // As the registry of the actions (see action_registry), it is read while
+    // parcels are received and sent, on the threads of the parcelports, and
+    // written while other localities may already send parcels: by a locality
+    // that connects to a running application, when it learns the ids
+    // assigned to it, by the AGAS root, when it assigns them, and when a
+    // runtime ends. It is therefore guarded by a spinlock, as the registry of
+    // the actions. That one uses an hpx::util::spinlock, which this module
+    // can't: the concurrency module that provides it depends on this one
+    // (through datastructures and hashing). The plain spinlock it is built on
+    // (hpx::util::detail::spinlock, thread_support) serves the same purpose,
+    // only without the lock registration and tracing: it works on threads
+    // that are no HPX threads and during static initialization, and a writer
+    // can't be starved by a stream of readers. The lock is held only to look
+    // up or change the tables, never across a suspension.
     HPX_CXX_CORE_EXPORT class id_registry
     {
     public:
@@ -45,6 +63,7 @@ namespace hpx::serialization::detail {
         using typename_to_ctor_t = std::map<std::string, ctor_t>;
         using typename_to_id_t = std::map<std::string, std::uint32_t>;
         using cache_t = std::vector<ctor_t>;
+        using registry_mutex_type = hpx::util::detail::spinlock;
 
         static constexpr std::uint32_t invalid_id = ~0u;
 
@@ -67,11 +86,8 @@ namespace hpx::serialization::detail {
         [[nodiscard]] HPX_CORE_EXPORT std::uint32_t try_get_id(
             std::string const& type_name) const;
 
-        [[nodiscard]] constexpr std::uint32_t get_max_registered_id()
-            const noexcept
-        {
-            return max_id;
-        }
+        [[nodiscard]] HPX_CORE_EXPORT std::uint32_t get_max_registered_id()
+            const;
 
         [[nodiscard]] HPX_CORE_EXPORT std::vector<std::string>
         get_unassigned_typenames() const;
@@ -87,8 +103,22 @@ namespace hpx::serialization::detail {
         friend struct ::hpx::util::static_<id_registry>;
         friend class polymorphic_id_factory;
 
+        // These expect the caller to hold the lock. They don't throw: the
+        // ones that can fail return false (a name already registered) or the
+        // name that failed, and the caller throws after releasing the lock
+        // (see throw_duplicate_typename).
+        [[nodiscard]] bool register_typename_locked(
+            std::string const& type_name, std::uint32_t id);
+        [[nodiscard]] bool assign_id_locked(
+            std::string const& type_name, std::uint32_t id);
+        [[nodiscard]] std::string fill_missing_typenames_locked();
+        [[noreturn]] static void throw_duplicate_typename(
+            std::string const& type_name);
+        [[nodiscard]] std::vector<std::string> get_unassigned_typenames_locked()
+            const;
         HPX_CORE_EXPORT void cache_id(std::uint32_t id, ctor_t ctor);
 
+        mutable registry_mutex_type mtx;
         std::uint32_t max_id;
         typename_to_ctor_t typename_to_ctor;
         typename_to_id_t typename_to_id;
