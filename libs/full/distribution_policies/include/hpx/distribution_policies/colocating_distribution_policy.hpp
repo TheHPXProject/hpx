@@ -33,6 +33,11 @@ namespace hpx::components {
     /// This class specifies the parameters for a distribution policy to use
     /// for creating a given number of items on the locality where a given
     /// object is currently placed.
+    ///
+    /// With force-disconnect tracking enabled, an asynchronous colocated
+    /// action pins a migratable anchor until its result is ready. Waiting
+    /// inside the action for migration of the same anchor can deadlock.
+    /// This also applies to a nested lookup held back by that migration.
     HPX_CXX_EXPORT struct colocating_distribution_policy
     {
         /// Default-construct a new instance of a \a colocating_distribution_policy.

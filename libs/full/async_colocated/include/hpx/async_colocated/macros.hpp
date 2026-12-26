@@ -36,16 +36,27 @@
     HPX_REGISTER_ACTION_DECLARATION(                                           \
         ::hpx::detail::pinned_colocated_action<Action>,                        \
         HPX_PP_CAT(pinned_action_, Name))                                      \
-    HPX_DETAIL_REGISTER_COLOCATED_CONTINUATION_DECLARATION(                    \
-        ::hpx::detail::pinned_colocated_action<Action>,                        \
+    HPX_UTIL_REGISTER_UNIQUE_FUNCTION_DECLARATION(                             \
+        void(::hpx::id_type, ::hpx::id_type),                                  \
+        (::hpx::detail::pinned_colocated_continuation<Action,                  \
+            ::hpx::util::unused_type>),                                        \
         HPX_PP_CAT(pinned_continuation_, Name))                                \
+    HPX_UTIL_REGISTER_UNIQUE_FUNCTION_DECLARATION(                             \
+        typename ::hpx::detail::pinned_colocated_reply<Action>::signature,     \
+        (::hpx::detail::pinned_colocated_reply<Action>),                       \
+        HPX_PP_CAT(pinned_reply_, Name))                                       \
     /**/
 #define HPX_DETAIL_REGISTER_PINNED_COLOCATED(Action, Name)                     \
     HPX_REGISTER_ACTION(::hpx::detail::pinned_colocated_action<Action>,        \
         HPX_PP_CAT(pinned_action_, Name))                                      \
-    HPX_DETAIL_REGISTER_COLOCATED_CONTINUATION(                                \
-        ::hpx::detail::pinned_colocated_action<Action>,                        \
+    HPX_UTIL_REGISTER_UNIQUE_FUNCTION(void(::hpx::id_type, ::hpx::id_type),    \
+        (::hpx::detail::pinned_colocated_continuation<Action,                  \
+            ::hpx::util::unused_type>),                                        \
         HPX_PP_CAT(pinned_continuation_, Name))                                \
+    HPX_UTIL_REGISTER_UNIQUE_FUNCTION(                                         \
+        typename ::hpx::detail::pinned_colocated_reply<Action>::signature,     \
+        (::hpx::detail::pinned_colocated_reply<Action>),                       \
+        HPX_PP_CAT(pinned_reply_, Name))                                       \
     /**/
 #else
 #define HPX_DETAIL_REGISTER_PINNED_COLOCATED_DECLARATION(Action, Name)
