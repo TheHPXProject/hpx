@@ -120,6 +120,14 @@ if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
   )
 endif()
 
+# One busy worker and one yielding worker, with no idle thief (#8837).
+add_hpx_unit_test(
+  "modules.schedulers" steal_staged_early_yield
+  EXECUTABLE steal_staged_early
+  PSEUDO_DEPS_NAME steal_staged_early
+  THREADS_PER_LOCALITY 2
+)
+
 # the same tests in fast idle mode
 add_hpx_unit_test(
   "modules.schedulers" steal_staged_early_fast_idle
