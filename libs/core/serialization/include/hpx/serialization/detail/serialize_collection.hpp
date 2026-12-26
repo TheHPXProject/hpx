@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -82,7 +83,12 @@ namespace hpx::serialization::detail {
         using value_type = typename Collection::value_type;
 
         collection.clear();
-        reserve_if_container(collection, size);
+
+        // The size comes from the message and may be wrong: don't reserve more
+        // than what is left to read. The elements may need no data at all, so
+        // a larger size is not an error.
+        reserve_if_container(
+            collection, (std::min) (std::size_t(size), ar.bytes_left()));
 
         if constexpr (std::is_default_constructible_v<value_type>)
         {

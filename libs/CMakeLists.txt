@@ -657,5 +657,7 @@ endif()
 if(("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU") OR ("${CMAKE_CXX_COMPILER_ID}"
                                                    STREQUAL "Clang")
 )
-  target_compile_definitions(hpx_core PUBLIC _GLIBCXX_USE_TBB_PAR_BACKEND=0)
+  target_compile_definitions(
+    hpx_public_flags INTERFACE _GLIBCXX_USE_TBB_PAR_BACKEND=0
+  )
 endif()

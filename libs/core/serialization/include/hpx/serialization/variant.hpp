@@ -115,5 +115,13 @@ namespace hpx::traits {
     struct needs_preprocessing<std::variant<Ts...>>
       : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
     {
+        // the alternative it holds
+        static constexpr bool call(std::variant<Ts...> const& v) noexcept
+        {
+            return !v.valueless_by_exception() &&
+                std::visit(
+                    [](auto const& t) { return needs_preprocessing_for(t); },
+                    v);
+        }
     };
 }    // namespace hpx::traits
