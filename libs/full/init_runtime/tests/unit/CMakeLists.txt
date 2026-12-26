@@ -11,6 +11,16 @@ set(tests runtime_type parcel_pool shutdown_suspended_thread
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME)
   set(tests ${tests} handled_exception unhandled_exception)
+
+  # An exception from hpx_main while a normal shutdown waits for a suspended
+  # thread on a single locality: the application has to end with an error.
+  # Without the fix the test hangs: the timeout ends it well before CI's
+  # default.
+  set(tests ${tests} hpx_main_exception_during_local_shutdown)
+
+  set(hpx_main_exception_during_local_shutdown_PARAMETERS FAILURE_EXPECTED
+                                                          TIMEOUT 120
+  )
 endif()
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
@@ -23,6 +33,43 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
       LOCALITIES
       2
       FAILURE_EXPECTED
+      NO_PARCELPORT_MPI
+      NO_PARCELPORT_LCI
+      NO_PARCELPORT_LCW
+      NO_PARCELPORT_GASNET
+      NO_PARCELPORT_OPENSHMEM
+  )
+
+  # An exception from hpx_main on one locality must end all of them, also one
+  # waiting in a barrier (#8967). As for remote_test_failure, all localities
+  # have to return an error. Without the fix the test hangs: the timeout ends it
+  # well before CI's default.
+  set(tests ${tests} hpx_main_exception_in_barrier)
+
+  set(hpx_main_exception_in_barrier_PARAMETERS
+      LOCALITIES
+      2
+      FAILURE_EXPECTED
+      TIMEOUT
+      120
+      NO_PARCELPORT_MPI
+      NO_PARCELPORT_LCI
+      NO_PARCELPORT_LCW
+      NO_PARCELPORT_GASNET
+      NO_PARCELPORT_OPENSHMEM
+  )
+
+  # The same while a normal shutdown is in progress already: one locality has
+  # asked for it, another waits in a barrier when the root locality throws from
+  # hpx_main (see the test).
+  set(tests ${tests} hpx_main_exception_during_shutdown)
+
+  set(hpx_main_exception_during_shutdown_PARAMETERS
+      LOCALITIES
+      3
+      FAILURE_EXPECTED
+      TIMEOUT
+      120
       NO_PARCELPORT_MPI
       NO_PARCELPORT_LCI
       NO_PARCELPORT_LCW
@@ -164,20 +211,37 @@ foreach(test ${tests})
   add_hpx_unit_test("modules.init_runtime" ${test} ${${test}_PARAMETERS})
 endforeach()
 
-# hpxrun.py sees the exit code of each locality only if it starts them itself.
-# CI may choose a launcher (HPXRUN_RUNWRAPPER=srun, etc.) that reports a single
-# exit code, which would let remote_test_failure pass even without the fix. With
-# HPXRUN_NODES, the localities would be started over ssh, whose failures the
-# test would take for the expected ones.
-set(_remote_test_failure_name
-    tests.unit.modules.init_runtime.distributed.tcp.remote_test_failure
-)
-if(TEST ${_remote_test_failure_name})
-  set_tests_properties(
-    ${_remote_test_failure_name}
-    PROPERTIES ENVIRONMENT "HPXRUN_RUNWRAPPER=none;HPXRUN_NODES="
+if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
+  # the same with the root locality throwing from hpx_main (see the test)
+  set(hpx_main_exception_in_barrier_root_PARAMETERS
+      ${hpx_main_exception_in_barrier_PARAMETERS} --throwing-locality=0
+  )
+
+  add_hpx_unit_test(
+    "modules.init_runtime" hpx_main_exception_in_barrier_root
+    ${hpx_main_exception_in_barrier_root_PARAMETERS}
+    EXECUTABLE hpx_main_exception_in_barrier
+    PSEUDO_DEPS_NAME hpx_main_exception_in_barrier
   )
 endif()
+
+# hpxrun.py sees the exit code of each locality only if it starts them itself.
+# CI may choose a launcher (HPXRUN_RUNWRAPPER=srun, etc.) that reports a single
+# exit code, which would let remote_test_failure and the hpx_main_exception_*
+# tests pass even without the fix. With HPXRUN_NODES, the localities would be
+# started over ssh, whose failures the tests would take for the expected ones.
+foreach(_test
+        remote_test_failure hpx_main_exception_in_barrier
+        hpx_main_exception_in_barrier_root hpx_main_exception_during_shutdown
+)
+  set(_test_name tests.unit.modules.init_runtime.distributed.tcp.${_test})
+  if(TEST ${_test_name})
+    set_tests_properties(
+      ${_test_name} PROPERTIES ENVIRONMENT
+                               "HPXRUN_RUNWRAPPER=none;HPXRUN_NODES="
+    )
+  endif()
+endforeach()
 
 if(HPX_WITH_SUPERVISION
    AND HPX_WITH_NETWORKING

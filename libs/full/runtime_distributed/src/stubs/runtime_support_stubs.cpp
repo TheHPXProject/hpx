@@ -152,7 +152,7 @@ namespace hpx::components::stubs {
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         hpx::post<server::runtime_support::shutdown_all_action>(
-            targetgid, timeout);
+            targetgid, timeout, false);
 #else
         HPX_ASSERT(false);
 #endif
@@ -165,7 +165,7 @@ namespace hpx::components::stubs {
             hpx::id_type(
                 hpx::applier::get_applier().get_runtime_support_raw_gid(),
                 hpx::id_type::management_type::unmanaged),
-            timeout);
+            timeout, false);
 #else
         HPX_ASSERT(false);
 #endif

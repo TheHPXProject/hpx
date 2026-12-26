@@ -53,6 +53,15 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(thread_mapper_parcel_pools_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
 endif()
 
+# A request of a locality other than the root locality to abort the suspended
+# threads is ignored
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} abort_request_from_other_locality)
+  set(abort_request_from_other_locality_PARAMETERS LOCALITIES 2
+                                                   THREADS_PER_LOCALITY 2
+  )
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 
