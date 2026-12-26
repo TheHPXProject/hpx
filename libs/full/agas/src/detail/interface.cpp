@@ -760,7 +760,9 @@ namespace hpx::agas {
             // A lost locality can't release its explicit name, a replacement
             // could never take it (see hpx::find_locality).
             parcelset::detail::add_locality_lost_handler(
-                &detail::impl::release_name_of_locality);
+                [](std::uint32_t locality, std::uint64_t) {
+                    detail::impl::release_name_of_locality(locality);
+                });
 
             // The calls to objects that can be migrated are abandoned if the
             // locality their object lives on is lost.
