@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <exception>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -165,6 +166,18 @@ int main()
         HPX_TEST_LTE(hpx::get_error_line_number(e), last);
         HPX_TEST(hpx::get_error_file_name(e).find("exception.cpp") !=
             std::string::npos);
+    }
+
+    // The last line of the multi-line exception must be indented
+    // even if we have no trailing new-line
+    {
+        hpx::exception_list errors;
+        errors.add(std::make_exception_ptr(
+            std::runtime_error("first\nsecond\nthird")));
+        errors.add(std::make_exception_ptr(std::runtime_error("fourth")));
+
+        HPX_TEST_EQ(
+            errors.get_message(), "\n  first\n  second\n  third\n  fourth\n");
     }
 
     return hpx::util::report_errors();
