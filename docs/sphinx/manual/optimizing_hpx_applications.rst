@@ -2193,12 +2193,18 @@ system and application performance.
        the application using the option :option:`--hpx:threads`. If no pool-name
        is specified the counter refers to the 'default' pool.
    * * Description
-     * Returns the average idle rate for the given worker thread(s) on the given
-       :term:`locality`. The idle rate is defined as the ratio of the time spent
-       on scheduling and management tasks and the overall time spent executing
-       work since the application started. This counter is available only if the
-       configuration time constant ``HPX_WITH_THREAD_IDLE_RATES`` is set to ``ON``
-       (default: ``OFF``).
+     * Returns the idle rate for the given worker thread(s) on the given
+       :term:`locality`, in units of 0.01 percent. The idle rate is one minus
+       the ratio of the time spent executing threads and the time spent in the
+       scheduling loop, since the counter was last reset. For the worker
+       threads of a pool, their times are added up before the ratio is taken.
+       A worker thread's times change when one of its threads returns and,
+       while it is idle, after each step of its idle backoff, so an idle
+       worker thread goes to 10000. If no time passed since the last reset,
+       the counter keeps its last value (10000 before any value). For
+       ``locality#*/total``, the values of all thread pools are added up. This
+       counter is available only if the configuration time constant
+       ``HPX_WITH_THREAD_IDLE_RATES`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/creation-idle-rate``
    :widths: 20 80
@@ -2342,6 +2348,96 @@ system and application performance.
        based) number identifying the :term:`locality`.
    * * Description
      * Returns the total number of |hpx|-thread recycling operations performed.
+
+.. list-table:: Thread manager performance counter ``/threads/count/stack-allocations``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/threads/count/stack-allocations``
+   * * Counter instance formatting
+     * ``locality#*/total`` or
+
+       ``locality#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/total``
+
+       where:
+
+       ``locality#*`` is defining the :term:`locality` for which the number of
+       new thread objects of all (or one) worker threads should be queried for.
+       The :term:`locality` id (given by the ``*``) is a (zero based) number
+       identifying the :term:`locality`.
+
+       ``pool#*`` is defining the pool for which the number of new thread
+       objects should be queried for. ``total`` refers to all worker threads
+       of the pool.
+
+       ``worker-thread#*`` is defining the worker thread for which the number of
+       new thread objects should be queried for. The worker thread number
+       (given by the ``*``) is a (zero based) number identifying the worker
+       thread. If no pool-name is specified the counter refers to the
+       'default' pool.
+   * * Description
+     * Returns the number of |hpx|-thread objects with their own stack that the
+       queues of the referenced worker thread(s) created, because no cached
+       thread object of the requested stack size could be reused. This
+       includes the objects created when a worker thread starts
+       (``hpx.thread_queue.init_threads_count`` per queue). Stackless threads
+       are not counted. All schedulers of |hpx| count these except
+       ``shared-priority``, which reports 0, as do schedulers defined by the
+       user. The counts are kept per queue, and a reset sets the counts of all
+       queues of the instance to 0, also for the other instances that include
+       them: a worker thread's queues are part of its pool's and the
+       locality's ``total``, and in the schedulers with priority queues the
+       instance of a pool's last worker thread includes the pool's one low
+       priority queue. This counter is available only if the configuration
+       time constant ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON``
+       (default: ``ON``).
+
+.. list-table:: Thread manager performance counter ``/threads/count/stack-cache-overflows``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/threads/count/stack-cache-overflows``
+   * * Counter instance formatting
+     * ``locality#*/total`` or
+
+       ``locality#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/total``
+
+       where:
+
+       ``locality#*`` is defining the :term:`locality` for which the number of
+       thread objects freed by all (or one) worker threads should be queried
+       for. The :term:`locality` id (given by the ``*``) is a (zero based)
+       number identifying the :term:`locality`.
+
+       ``pool#*`` is defining the pool for which the number of freed thread
+       objects should be queried for. ``total`` refers to all worker threads
+       of the pool.
+
+       ``worker-thread#*`` is defining the worker thread for which the number of
+       freed thread objects should be queried for. The worker thread number
+       (given by the ``*``) is a (zero based) number identifying the worker
+       thread. If no pool-name is specified the counter refers to the
+       'default' pool.
+   * * Description
+     * Returns the number of terminated |hpx|-thread objects with their own
+       stack that the queues of the referenced worker thread(s) freed, together
+       with their stack, because the cache for their stack size already held
+       ``hpx.thread_queue.cached_threads_count`` objects (default: 1000, per
+       queue and stack size). The cached objects that are freed when the
+       runtime shuts down are not counted. A large value means that more
+       threads end at once than the cache holds, and the stacks of the others
+       have to be created again. The same schedulers count these as
+       ``/threads/count/stack-allocations``, a reset affects the same queues,
+       and it is available only if ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set
+       to ``ON`` (default: ``ON``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-from-pending``
    :widths: 20 80

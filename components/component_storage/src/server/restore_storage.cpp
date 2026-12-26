@@ -179,6 +179,8 @@ namespace hpx::components::server {
         restored_external_ = std::exchange(rhs.restored_external_, {});
         pending_ = std::exchange(rhs.pending_, {});
         last_generation_ = rhs.last_generation_;
+        failed_ = std::exchange(rhs.failed_, {});
+        abandoned_ = std::exchange(rhs.abandoned_, {});
         owns_credits_ = std::exchange(rhs.owns_credits_, true);
     }
 
