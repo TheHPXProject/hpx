@@ -539,9 +539,13 @@ namespace hpx::threads::detail {
                             if (!steal && enable_stealing &&
                                 ++yields_without_work > steal_staged_threshold)
                             {
-                                // With another pending thread we cannot
-                                // take staged work. Avoid scanning victims
-                                // and counting unsuccessful looks at them.
+                                // Avoid scanning victims when a pending
+                                // thread in our own queue prevents stealing
+                                // staged work. has_work_for also sees pending
+                                // threads in the shared low priority queue.
+                                // They do not prevent stealing, but a polling
+                                // worker never gets to them and skips this
+                                // probe while they remain pending.
                                 yields_without_work = 0;
                                 steal =
                                     !scheduler.has_work_for(num_thread, false);
