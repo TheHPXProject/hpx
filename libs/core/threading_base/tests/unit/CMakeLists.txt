@@ -18,6 +18,7 @@ set(tests
     task_size_annotations
     task_size_hint
     thread_description_address
+    thread_description_concurrent
     thread_exit_callbacks
     thread_data_is_background
     timed_function
@@ -33,6 +34,8 @@ endif()
 if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)
   set(tests ${tests} suspended_thread_backtrace)
 endif()
+
+set(thread_description_concurrent_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

@@ -30,6 +30,11 @@ namespace hpx::detail {
 namespace hpx::threads {
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
+    namespace detail {
+
+        HPX_CXX_CORE_EXPORT class atomic_thread_description;
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT struct thread_description
     {
@@ -64,6 +69,8 @@ namespace hpx::threads {
 
         data data_;
         hpx::tracing::annotation_handle desc_tracing_{};
+
+        friend class detail::atomic_thread_description;
 
         void init_from_alternative_name(char const* altname);
 
@@ -308,6 +315,13 @@ namespace hpx::threads {
     ///                   of hpx#exception.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT threads::thread_description
     get_thread_description(thread_id_type const& id, error_code& ec = throws);
+
+    /// The functions set_thread_description and set_thread_lco_description
+    /// change the description of a thread and return the one it had before.
+    ///
+    /// \note             The descriptions are read without a lock: only the
+    ///                   thread referenced by \a id may change them while it
+    ///                   runs (for instance with \a hpx::threads::get_self_id()).
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT threads::thread_description
     set_thread_description(thread_id_type const& id,
         threads::thread_description const& desc = threads::thread_description(),

@@ -11,6 +11,7 @@ set(threading_base_headers
     hpx/threading_base/callback_notifier.hpp
     hpx/threading_base/create_thread.hpp
     hpx/threading_base/create_work.hpp
+    hpx/threading_base/detail/atomic_thread_description.hpp
     hpx/threading_base/detail/reset_backtrace.hpp
     hpx/threading_base/detail/reset_lco_description.hpp
     hpx/threading_base/detail/get_default_pool.hpp
