@@ -804,27 +804,11 @@ namespace hpx::parallel {
             (hpx::get<Is>(args).exit_iteration(size), ...);
         }
 
-        // Number of times the loop body is invoked while covering the given
-        // distance with the given stride. The induction and reduction objects
-        // need this count, not the distance, to produce their live-out values.
-        HPX_CXX_CORE_EXPORT template <typename Size, typename S>
-        HPX_HOST_DEVICE constexpr std::size_t iteration_count(
-            Size size, S stride) noexcept
-        {
-            HPX_ASSERT(stride > 0);
-
-            auto const count = static_cast<std::size_t>(size);
-            auto const step = static_cast<std::size_t>(stride);
-
-            // rounding up by adding the stride first would wrap for a stride
-            // close to the largest value a std::size_t can hold
-            return count / step + (count % step != 0 ? 1 : 0);
-        }
-
         // Distance covered by the given number of iterations taken with the
-        // given stride. This is the inverse of iteration_count() and is what
-        // turns the iteration count the for_loop_n algorithms are given into
-        // the distance the underlying implementation works on.
+        // given stride. This is the inverse of
+        // util::detail::iteration_count() and is what turns the iteration
+        // count the for_loop_n algorithms are given into the distance the
+        // underlying implementation works on.
         HPX_CXX_CORE_EXPORT template <typename Size, typename S>
         HPX_HOST_DEVICE constexpr std::size_t iteration_distance(
             Size size, S stride) noexcept
@@ -843,7 +827,8 @@ namespace hpx::parallel {
             // the last iteration starts at (count - 1) * stride, so a stride
             // large enough to put it past the end of the address space cannot
             // be expressed as a distance at all
-            HPX_ASSERT(iteration_count(distance, stride) == count);
+            HPX_ASSERT(
+                util::detail::iteration_count(distance, stride) == count);
 
             return distance;
         }
@@ -1434,7 +1419,7 @@ namespace hpx::parallel {
 
                 // make sure live-out variables are properly set on return
                 std::size_t const iterations =
-                    detail::iteration_count(size, stride);
+                    util::detail::iteration_count(size, stride);
                 arg.exit_iteration(iterations);
                 (args.exit_iteration(iterations), ...);
 
@@ -1515,7 +1500,7 @@ namespace hpx::parallel {
                         hpx::forward_as_tuple(HPX_FORWARD(Ts, ts)...);
 
                     std::size_t const iterations =
-                        detail::iteration_count(size, stride);
+                        util::detail::iteration_count(size, stride);
 
                     return util::detail::algorithm_result<policy_type>::get(
                         util::partitioner<policy_type>::call_with_index(
