@@ -223,15 +223,31 @@ namespace hpx::supervision::server {
     // manager calls observers with its own lock released, so neither section
     // nests the two locks.
     std::pair<hpx::id_type, hpx::id_type> registry::register_observers(
-        hpx::id_type const& peer_locality, std::uint64_t const generation)
+        hpx::id_type const& peer_locality, std::uint64_t const generation,
+        std::optional<std::uint64_t> const seed_epoch)
     {
         // Register for lifecycle-event notifications published for the
         // peer's locality. Terminal notifications are re-published onto
         // peer_locality's local supervision state (see below).
         auto observer =
-            [peer_locality, generation, this, keep_alive = get_id()](
+            [peer_locality, generation, seed_epoch, this,
+                keep_alive = get_id()](
                 hpx::supervision::lifecycle_event_notification const&
                     notification) {
+                // join() installs this exact started state before exposing its
+                // entry. Waiting for its own mirror during publication would
+                // make two joining peers depend on their observer callbacks.
+                if (notification.event == hpx::supervision::event::started &&
+                    seed_epoch == notification.epoch)
+                {
+                    std::scoped_lock l(mtx_);
+                    auto const entry = peers_.find(peer_locality);
+                    if (entry != peers_.end() &&
+                        entry->second.generation == generation &&
+                        !entry->second.ready)
+                        return true;
+                }
+
                 lifecycle_observer_hook.run();
 
                 // Announce the mirroring below, unless the entry this observer
@@ -629,7 +645,9 @@ namespace hpx::supervision::server {
                 // the join_epoch recorded in `peers_` above (see
                 // register_observers()).
                 std::tie(lifecycle_observer, activity_observer) =
-                    register_observers(peer_locality, generation);
+                    register_observers(peer_locality, generation,
+                        need_publish_started ? std::optional{seed_epoch} :
+                                               std::nullopt);
 
                 // A peer may refuse new observers during shutdown. Only seed
                 // its lifecycle once both registrations have succeeded.
