@@ -202,7 +202,15 @@ void test_leave_with_stuck_mirror_observer(hpx::id_type const& peer)
     // The peer was removed from the registry of this locality. (The registry
     // retained here is asked: testing::local_snapshot_peers() returns
     // nothing once this locality left, whether the peer was removed or not.)
-    HPX_TEST(!lists_peer());
+    // lists_peer() is false also when the snapshot fails, so the snapshot is
+    // checked here first.
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const peers = local_registry.snapshot_peers(hpx::launch::sync, ec);
+        HPX_TEST(!ec);
+        HPX_TEST(std::ranges::none_of(
+            peers, [&](auto const& p) { return p.peer_locality == peer; }));
+    }
 
     hub_released.store(true, std::memory_order_relaxed);
     releaser.get();
