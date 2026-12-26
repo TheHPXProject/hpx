@@ -6,6 +6,7 @@
 
 set(tests
     bound_thread_yield
+    busy_poll_time
     create_background_thread
     fast_idle_cap
     scheduler_utilization
