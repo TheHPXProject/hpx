@@ -73,8 +73,9 @@ namespace hpx::util::detail {
         }
 
         [[nodiscard]] std::size_t get_function_address() const;
-        // runs for every continuation, so the check is inline
-        [[nodiscard]] char const* get_function_annotation() const noexcept
+        // runs for every continuation, so the check is inline (not noexcept:
+        // a custom get_function_annotation may throw)
+        [[nodiscard]] char const* get_function_annotation() const
         {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
             auto const get = vptr->get_function_annotation;
