@@ -15,6 +15,7 @@
 #include <hpx/execution/executors/task_size_chunk_size.hpp>
 #endif
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 
 #include <cstddef>
@@ -109,3 +110,15 @@ namespace hpx::execution::experimental {
     };
     /// \endcond
 }    // namespace hpx::execution::experimental
+
+/// \cond NOINTERNAL
+namespace hpx::traits {
+
+    // nothing to save, or what task_size_chunk_size saves
+    template <>
+    struct needs_preprocessing<hpx::execution::experimental::default_parameters>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+/// \endcond
