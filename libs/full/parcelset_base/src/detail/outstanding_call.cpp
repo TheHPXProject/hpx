@@ -13,6 +13,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/synchronization.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <hpx/parcelset_base/detail/outstanding_call.hpp>
 #include <hpx/parcelset_base/locality_lost_error.hpp>
@@ -20,21 +21,40 @@
 #include <atomic>
 #include <cstdint>
 #include <exception>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace hpx::parcelset::detail {
 
     namespace {
 
+        struct peer_lifecycle
+        {
+            std::uint64_t epoch = 0;
+            bool lost = false;
+            bool disconnected = false;
+        };
+
+        using peer_lifecycles =
+            std::unordered_map<std::uint32_t, peer_lifecycle>;
+
+        struct call_list
+        {
+            outstanding_call* head = nullptr;
+            std::shared_ptr<peer_lifecycles const> peers;
+            std::uint64_t generation = 1;
+        };
+
         // The calls are spread over several lists, as every remote call is
         // added to and removed from one. The address of a call selects its
         // list, the data of an entry is the first call of the list.
         using call_lists = hpx::spinlock_pool<outstanding_call,
-            HPX_HAVE_SPINLOCK_POOL_NUM, outstanding_call*>;
+            HPX_HAVE_SPINLOCK_POOL_NUM, call_list>;
 
         // Set by abandon_all_outstanding_calls(): this locality left the
         // others, no reply can arrive anymore, so every call tracked from then
@@ -78,6 +98,43 @@ namespace hpx::parcelset::detail {
         }
     }    // namespace
 
+    namespace {
+        hpx::spinlock probes_mtx;
+        scoped_peer_probe* probes = nullptr;
+    }    // namespace
+
+    scoped_peer_probe::scoped_peer_probe(std::uint32_t locality)
+      : thread_(threads::get_self_ptr())
+      , locality_(locality)
+    {
+        std::lock_guard l(probes_mtx);
+        next_ = probes;
+        probes = this;
+    }
+
+    scoped_peer_probe::~scoped_peer_probe()
+    {
+        std::lock_guard l(probes_mtx);
+        auto** link = &probes;
+        while (*link != this)
+            link = &(*link)->next_;
+        *link = next_;
+    }
+
+    bool scoped_peer_probe::active(std::uint32_t locality)
+    {
+        auto const* self = threads::get_self_ptr();
+        if (self == nullptr)
+            return false;
+        std::lock_guard l(probes_mtx);
+        for (auto* probe = probes; probe != nullptr; probe = probe->next_)
+        {
+            if (probe->thread_ == self && probe->locality_ == locality)
+                return true;
+        }
+        return false;
+    }
+
     // Completes the calls pred selects with the exception make_exception
     // returns for their locality.
     template <typename Pred, typename MakeException>
@@ -89,12 +146,12 @@ namespace hpx::parcelset::detail {
         outstanding_call* abandoned = nullptr;
         call_lists::for_each_entry([&](auto& list) {
             std::lock_guard<hpx::spinlock> l(list.mtx);
-            for (outstanding_call* call = list.data; call != nullptr; /**/)
+            for (outstanding_call* call = list.data.head; call != nullptr; /**/)
             {
                 outstanding_call* const next = call->next_;
                 if (pred(call))
                 {
-                    call->unlink(list.data);
+                    call->unlink(list.data.head);
                     call->abandoned_ = true;
                     call->next_ = abandoned;
                     abandoned = call;
@@ -202,12 +259,32 @@ namespace hpx::parcelset::detail {
 
         auto& list = call_lists::entry_for(this);
         std::unique_lock<hpx::spinlock> l(list.mtx);
-        next_ = list.data;
+        bool fenced = false;
+        if (object_)
+            registration_epoch_ = list.data.generation;
+        else if (list.data.peers)
+        {
+            auto const it = list.data.peers->find(locality_id_);
+            if (it != list.data.peers->end())
+            {
+                registration_epoch_ = it->second.epoch;
+                fenced = it->second.lost;
+                if (fenced && !it->second.disconnected &&
+                    registration_epoch_ !=
+                        (std::numeric_limits<std::uint64_t>::max)() &&
+                    scoped_peer_probe::active(locality_id_))
+                {
+                    ++registration_epoch_;
+                    fenced = false;
+                }
+            }
+        }
+        next_ = list.data.head;
         if (next_ != nullptr)
         {
             next_->prev_ = this;
         }
-        list.data = this;
+        list.data.head = this;
         linked_ = true;
         l.unlock();
 
@@ -221,6 +298,12 @@ namespace hpx::parcelset::detail {
             abandon(
                 [this](outstanding_call const* call) { return call == this; },
                 &make_left_exception);
+        }
+        else if (fenced)
+        {
+            abandon(
+                [this](outstanding_call const* call) { return call == this; },
+                &make_abandoned_exception);
         }
     }
 
@@ -259,7 +342,7 @@ namespace hpx::parcelset::detail {
             {
                 return false;
             }
-            unlink(list.data);
+            unlink(list.data.head);
         }
 
         // the caller holds a reference of its own
@@ -275,7 +358,7 @@ namespace hpx::parcelset::detail {
         {
             return false;
         }
-        unlink(list.data);
+        unlink(list.data.head);
         abandoned_ = true;
         return true;
     }
@@ -364,7 +447,14 @@ namespace hpx::parcelset::detail {
         call->release_call_reference();
     }
 
-    void abandon_outstanding_calls(std::uint32_t const locality_id)
+    struct outstanding_call_fence
+    {
+        static void abandon(std::uint32_t locality_id, std::uint64_t epoch,
+            std::uint64_t object_generation);
+    };
+
+    void outstanding_call_fence::abandon(std::uint32_t const locality_id,
+        std::uint64_t const epoch, std::uint64_t const object_generation)
     {
         // The calls to objects that can migrate (see track_object) are not
         // bound to a locality, the locality their objects live on has to be
@@ -376,10 +466,11 @@ namespace hpx::parcelset::detail {
         {
             call_lists::for_each_entry([&](auto& list) {
                 std::lock_guard<hpx::spinlock> l(list.mtx);
-                for (outstanding_call* call = list.data; call != nullptr;
+                for (outstanding_call* call = list.data.head; call != nullptr;
                     call = call->next_)
                 {
-                    if (call->object_)
+                    if (call->object_ &&
+                        call->registration_epoch_ <= object_generation)
                     {
                         // the reference is taken only once the call is
                         // listed, so that a failed push_back leaves none
@@ -401,8 +492,9 @@ namespace hpx::parcelset::detail {
                 call->release_call_reference();
             }
             outstanding_call::abandon(
-                [locality_id](outstanding_call const* call) {
-                    return call->locality_id_ == locality_id;
+                [locality_id, epoch](outstanding_call const* call) {
+                    return call->locality_id_ == locality_id &&
+                        call->registration_epoch_ <= epoch;
                 },
                 &make_abandoned_exception);
             throw;
@@ -410,8 +502,9 @@ namespace hpx::parcelset::detail {
 
         // The calls bound to the lost locality are completed right away.
         outstanding_call::abandon(
-            [locality_id](outstanding_call const* call) {
-                return call->locality_id_ == locality_id;
+            [locality_id, epoch](outstanding_call const* call) {
+                return call->locality_id_ == locality_id &&
+                    call->registration_epoch_ <= epoch;
             },
             &make_abandoned_exception);
 
@@ -455,6 +548,12 @@ namespace hpx::parcelset::detail {
         }
     }
 
+    void abandon_outstanding_calls(std::uint32_t const locality_id)
+    {
+        constexpr auto all = (std::numeric_limits<std::uint64_t>::max)();
+        outstanding_call_fence::abandon(locality_id, all, all);
+    }
+
     void abandon_all_outstanding_calls()
     {
         // Set the flag first: a call tracked concurrently is either found
@@ -466,12 +565,6 @@ namespace hpx::parcelset::detail {
             [](outstanding_call const*) { return true; }, &make_left_exception);
     }
 
-    void resume_outstanding_calls() noexcept
-    {
-        // Publishes nothing: it only stops abandoning calls tracked later.
-        abandon_new_calls.store(false, std::memory_order_relaxed);
-    }
-
     namespace {
 
         // The localities that were lost and the functions to invoke for
@@ -481,12 +574,28 @@ namespace hpx::parcelset::detail {
         struct lost_localities
         {
             hpx::spinlock mtx;
-            std::unordered_set<std::uint32_t> ids;
+            std::shared_ptr<peer_lifecycles const> peers;
+            std::uint64_t generation = 1;
 
-            // the latest epoch each fenced locality has joined again in (one
-            // entry per locality that has joined again after a fence), see
-            // locality_lost
-            std::unordered_map<std::uint32_t, std::uint64_t> rejoined_epochs;
+            // Changes are rare. Publish one immutable table to each list.
+            // A call reads it under its existing list lock, without a global
+            // lock or an allocation on the registration path.
+            void publish(std::shared_ptr<peer_lifecycles const> updated)
+            {
+                ++generation;
+                call_lists::for_each_entry([&](auto& list) {
+                    std::lock_guard<hpx::spinlock> lock(list.mtx);
+                    list.data.peers = updated;
+                    list.data.generation = generation;
+                });
+                peers = HPX_MOVE(updated);
+            }
+
+            std::shared_ptr<peer_lifecycles> copy_peers() const
+            {
+                return peers ? std::make_shared<peer_lifecycles>(*peers) :
+                               std::make_shared<peer_lifecycles>();
+            }
 
             std::vector<void (*)(std::uint32_t)> handlers;
         };
@@ -503,20 +612,42 @@ namespace hpx::parcelset::detail {
             std::optional<std::uint64_t> const epoch)
         {
             std::vector<void (*)(std::uint32_t)> handlers;
+            std::uint64_t object_generation = 0;
+            std::uint64_t fence_epoch = epoch.value_or(0);
+            bool stale = false;
             {
                 auto& lost = get_lost_localities();
                 std::lock_guard<hpx::spinlock> l(lost.mtx);
-                if (epoch)
+                if (epoch && lost.peers)
                 {
-                    // a later epoch has started since the one fenced
-                    auto const it = lost.rejoined_epochs.find(locality_id);
-                    if (it != lost.rejoined_epochs.end() && it->second > *epoch)
-                    {
-                        return false;
-                    }
+                    auto const it = lost.peers->find(locality_id);
+                    stale =
+                        it != lost.peers->end() && it->second.epoch > *epoch;
                 }
-                lost.ids.insert(locality_id);
-                handlers = lost.handlers;
+                if (!stale)
+                {
+                    handlers = lost.handlers;
+                    auto updated = lost.copy_peers();
+                    auto& peer = (*updated)[locality_id];
+                    if (epoch)
+                        peer.epoch = *epoch;
+                    peer.lost = true;
+                    peer.disconnected |= !epoch;
+                    fence_epoch = peer.disconnected ?
+                        (std::numeric_limits<std::uint64_t>::max)() :
+                        peer.epoch;
+                    object_generation = lost.generation;
+                    lost.publish(HPX_MOVE(updated));
+                }
+            }
+
+            // A delayed fence can still finish calls bound to its epoch.
+            // It cannot declare the current incarnation lost or infer the
+            // old destination of a migratable object.
+            if (stale)
+            {
+                outstanding_call_fence::abandon(locality_id, *epoch, 0);
+                return false;
             }
 
             // the handlers are invoked without holding the lock, they may wait
@@ -525,10 +656,35 @@ namespace hpx::parcelset::detail {
                 handler(locality_id);
             }
 
-            abandon_outstanding_calls(locality_id);
+            // Include object calls made by the handlers while this peer was
+            // still lost. A rejoin in the meantime protects later calls.
+            {
+                auto& lost = get_lost_localities();
+                std::lock_guard l(lost.mtx);
+                if (lost.peers)
+                {
+                    auto const peer = lost.peers->find(locality_id);
+                    if (peer != lost.peers->end() && peer->second.lost &&
+                        (!epoch || peer->second.epoch == *epoch))
+                        object_generation = lost.generation;
+                }
+            }
+
+            outstanding_call_fence::abandon(
+                locality_id, fence_epoch, object_generation);
             return true;
         }
     }    // namespace
+
+    void resume_outstanding_calls() noexcept
+    {
+        // A new runtime can reuse the locality ids of the previous run.
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> lock(lost.mtx);
+        if (lost.peers)
+            lost.publish({});
+        abandon_new_calls.store(false, std::memory_order_relaxed);
+    }
 
     void locality_lost(std::uint32_t const locality_id)
     {
@@ -552,7 +708,10 @@ namespace hpx::parcelset::detail {
     {
         auto& lost = get_lost_localities();
         std::lock_guard<hpx::spinlock> l(lost.mtx);
-        return lost.ids.contains(locality_id);
+        if (!lost.peers)
+            return false;
+        auto const peer = lost.peers->find(locality_id);
+        return peer != lost.peers->end() && peer->second.lost;
     }
 
     void locality_rejoined(
@@ -564,12 +723,15 @@ namespace hpx::parcelset::detail {
         // that a loss of an earlier epoch can't bring the record back.
         auto& lost = get_lost_localities();
         std::lock_guard<hpx::spinlock> l(lost.mtx);
-        lost.ids.erase(locality_id);
-        auto& latest = lost.rejoined_epochs[locality_id];
-        if (latest < epoch)
+        if (lost.peers)
         {
-            latest = epoch;
+            auto const it = lost.peers->find(locality_id);
+            if (it != lost.peers->end() && it->second.epoch >= epoch)
+                return;
         }
+        auto updated = lost.copy_peers();
+        (*updated)[locality_id] = {epoch, false};
+        lost.publish(HPX_MOVE(updated));
     }
 }    // namespace hpx::parcelset::detail
 

@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Hartmut Kaiser
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -29,6 +30,8 @@
 #include <hpx/modules/collectives.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
@@ -36,6 +39,7 @@
 #include <hpx/supervision_dispatch.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -46,6 +50,41 @@ int probe()
     return 1;
 }
 HPX_PLAIN_ACTION(probe, probe_action);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+std::atomic<bool> release_pending_calls{false};
+std::atomic<int> active_pending_calls{0};
+
+int wait_for_pending_release()
+{
+    ++active_pending_calls;
+    while (!release_pending_calls.load(std::memory_order_acquire))
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    --active_pending_calls;
+    return 42;
+}
+HPX_PLAIN_ACTION(wait_for_pending_release, wait_for_pending_release_action);
+
+int count_pending_calls()
+{
+    return active_pending_calls.load(std::memory_order_acquire);
+}
+HPX_PLAIN_ACTION(count_pending_calls, count_pending_calls_action);
+
+void release_pending()
+{
+    release_pending_calls.store(true, std::memory_order_release);
+}
+HPX_PLAIN_ACTION(release_pending, release_pending_action);
+
+void reset_pending()
+{
+    release_pending_calls.store(false, std::memory_order_release);
+}
+HPX_PLAIN_ACTION(reset_pending, reset_pending_action);
+#endif
 
 namespace {
 
@@ -72,6 +111,83 @@ namespace {
             hpx::supervision::dispatch_outcome::rejected_fenced;
     }
 }    // namespace
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+void test_calls_survive_in_place_lifecycle_recovery(
+    hpx::id_type const& peer_locality)
+{
+    hpx::supervision::registry const r(hpx::find_here());
+    hpx::supervision::joined_peer const peer =
+        r.join(hpx::launch::sync, peer_locality);
+    std::uint64_t const old_epoch = peer.join_epoch + 1;
+    hpx::supervision::publish_event(hpx::launch::sync, peer_locality,
+        peer_locality, hpx::supervision::event::started, old_epoch);
+
+    hpx::future<int> old_call =
+        hpx::async<wait_for_pending_release_action>(peer_locality);
+    auto const pending_deadline =
+        std::chrono::steady_clock::now() + test_state_deadline;
+    while (hpx::async<count_pending_calls_action>(peer_locality).get() < 1 &&
+        std::chrono::steady_clock::now() < pending_deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    HPX_TEST(hpx::async<count_pending_calls_action>(peer_locality).get() >= 1);
+
+    std::uint32_t const peer_id =
+        hpx::naming::get_locality_id_from_id(peer_locality);
+
+    // Keep the same registry entry and observer. A new lifecycle arrives
+    // without another registry::join, so the observer must advance the call
+    // epoch before new work is admitted.
+    std::uint64_t const new_epoch = old_epoch + 1;
+    hpx::supervision::publish_event(hpx::launch::sync, peer_locality,
+        peer_locality, hpx::supervision::event::started, new_epoch);
+    auto const mirror_deadline =
+        std::chrono::steady_clock::now() + test_state_deadline;
+    while (hpx::supervision::query_state(peer_locality).epoch < new_epoch &&
+        std::chrono::steady_clock::now() < mirror_deadline)
+    {
+        hpx::this_thread::yield();
+    }
+    HPX_TEST_EQ(hpx::supervision::query_state(peer_locality).epoch, new_epoch);
+
+    hpx::future<int> new_call =
+        hpx::async<wait_for_pending_release_action>(peer_locality);
+    auto const new_pending_deadline =
+        std::chrono::steady_clock::now() + test_state_deadline;
+    while (hpx::async<count_pending_calls_action>(peer_locality).get() < 2 &&
+        std::chrono::steady_clock::now() < new_pending_deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    HPX_TEST(hpx::async<count_pending_calls_action>(peer_locality).get() >= 2);
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(peer_id, old_epoch));
+
+    bool old_disconnected = false;
+    try
+    {
+        old_call.get();
+    }
+    catch (hpx::exception const& e)
+    {
+        old_disconnected =
+            e.get_error() == hpx::error::locality_was_disconnected;
+    }
+    HPX_TEST(old_disconnected);
+    hpx::async<release_pending_action>(peer_locality).get();
+    HPX_TEST_EQ(new_call.get(), 42);
+    auto const completion_deadline =
+        std::chrono::steady_clock::now() + test_state_deadline;
+    while (hpx::async<count_pending_calls_action>(peer_locality).get() != 0 &&
+        std::chrono::steady_clock::now() < completion_deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    HPX_TEST_EQ(hpx::async<count_pending_calls_action>(peer_locality).get(), 0);
+    hpx::async<reset_pending_action>(peer_locality).get();
+}
+#endif
 
 // Regression check for register_observers()'s epoch-sensitive guard (see
 // registry_server.cpp's "notification.epoch > join_epoch" handling): a fix that
@@ -138,6 +254,16 @@ test_mirroring_survives_epoch_rollover(hpx::id_type const& peer_locality)
         previous = state.event_sequence_number;
     }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // Keep a call from this peer incarnation pending while it is evicted and
+    // joins again. The earlier fence must not abandon a call to the new entry.
+    hpx::future<int> old_call =
+        hpx::async<wait_for_pending_release_action>(peer_locality);
+    std::uint32_t const peer_id =
+        hpx::naming::get_locality_id_from_id(peer_locality);
+
+#endif
+
     // Drive the peer to a terminal event so the registry's own lifecycle
     // observer (registered by the join() above) evicts this entry from its
     // internal peers_ map (see registry::evict_peer() in registry_server.cpp) -
@@ -146,6 +272,12 @@ test_mirroring_survives_epoch_rollover(hpx::id_type const& peer_locality)
     // mint a fresh epoch instead of returning this same, now-terminal entry.
     hpx::supervision::publish_event(hpx::launch::sync, peer_locality,
         peer_locality, hpx::supervision::event::failed, epoch_n);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // Failure detection records the loss as well as publishing failed.
+    // The live peer must answer the join while ordinary calls remain fenced.
+    HPX_TEST(hpx::parcelset::detail::locality_lost(peer_id, epoch_n));
+#endif
 
     // Eviction is dispatched asynchronously (via hpx::post(), see
     // register_observers()); poll re-joining via the very same registry `r`
@@ -173,12 +305,35 @@ test_mirroring_survives_epoch_rollover(hpx::id_type const& peer_locality)
     HPX_TEST(epoch_n1 > epoch_n);
     if (epoch_n1 <= epoch_n)
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        hpx::async<release_pending_action>(peer_locality).get();
+        old_call.wait();
+#endif
         // The rejoin never minted a fresh epoch. Publishing the second
         // sequence under the stale one would wait for state that can no
         // longer arrive, so stop here and let the caller skip the fencing
         // test too, leaving the single failure above.
         return std::nullopt;
     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    hpx::future<int> new_call =
+        hpx::async<wait_for_pending_release_action>(peer_locality);
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(peer_id, epoch_n));
+    bool old_disconnected = false;
+    try
+    {
+        old_call.get();
+    }
+    catch (hpx::exception const& e)
+    {
+        old_disconnected =
+            e.get_error() == hpx::error::locality_was_disconnected;
+    }
+    HPX_TEST(old_disconnected);
+    hpx::async<release_pending_action>(peer_locality).get();
+    HPX_TEST_EQ(new_call.get(), 42);
+#endif
 
     // --- Simulated rejoin: epoch N+1 ---
     //
@@ -324,6 +479,9 @@ int hpx_main()
 
     if (is_observer)
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        test_calls_survive_in_place_lifecycle_recovery(peer_locality);
+#endif
         std::optional<hpx::supervision::joined_peer> const peer =
             test_mirroring_survives_epoch_rollover(peer_locality);
         if (peer)

@@ -108,6 +108,44 @@ void test_waiting_continuations(hpx::id_type const& target)
     }
 }
 
+// A call tracked after the abandon scan must still be completed when it
+// belongs to the failed peer incarnation.
+constexpr std::uint64_t test_epoch = std::uint64_t{1} << 32;
+
+void test_late_tracked_old_call(hpx::id_type const& target)
+{
+    std::uint32_t const locality_id =
+        hpx::naming::get_locality_id_from_id(target);
+    hpx::parcelset::detail::locality_rejoined(locality_id, test_epoch);
+    HPX_TEST(hpx::parcelset::detail::locality_lost(locality_id, test_epoch));
+
+    hpx::future<int> late_call = hpx::async<wait_for_release_action>(target);
+    HPX_TEST_EQ(get_error_of(late_call), hpx::error::locality_was_disconnected);
+    hpx::parcelset::detail::locality_rejoined(locality_id, test_epoch + 1);
+}
+
+// Calls admitted after the fence begins but before failure publication still
+// belong to the old peer. A call registered after its new join keeps its reply.
+void test_rejoined_peer_call(hpx::id_type const& target)
+{
+    hpx::future<int> old_call = hpx::async<wait_for_release_action>(target);
+    std::uint32_t const locality_id =
+        hpx::naming::get_locality_id_from_id(target);
+    constexpr std::uint64_t fence_epoch = test_epoch + 1;
+    hpx::future<int> still_old_call =
+        hpx::async<wait_for_release_action>(target);
+    hpx::parcelset::detail::locality_rejoined(locality_id, fence_epoch + 1);
+    hpx::future<int> new_call = hpx::async<wait_for_release_action>(target);
+
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(locality_id, fence_epoch));
+
+    HPX_TEST_EQ(get_error_of(old_call), hpx::error::locality_was_disconnected);
+    HPX_TEST_EQ(
+        get_error_of(still_old_call), hpx::error::locality_was_disconnected);
+    hpx::async<release_action>(target).get();
+    HPX_TEST_EQ(new_call.get(), 42);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // A locality that left all others (hpx::disconnect) gets no reply anymore: all
 // calls still waiting for one are completed, and so is every call made
@@ -247,9 +285,10 @@ int hpx_main()
         test_failing_post(target);
         test_waiting_continuations(target);
         test_abandon_all(target);
+        test_late_tracked_old_call(target);
+        test_rejoined_peer_call(target);
 
         // the late results are dropped
-        hpx::async<release_action>(target).get();
         HPX_TEST_EQ(hpx::async<wait_for_release_action>(target).get(), 42);
     }
     return hpx::finalize();
