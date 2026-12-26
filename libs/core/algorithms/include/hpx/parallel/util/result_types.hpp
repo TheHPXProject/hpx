@@ -227,6 +227,16 @@ namespace hpx::parallel::util {
             });
     }
 
+    HPX_CXX_CORE_EXPORT template <typename Sender>
+        requires(hpx::execution::experimental::is_sender_v<Sender>)
+    decltype(auto) get_subrange(Sender&& sender)
+    {
+        return hpx::execution::experimental::then(
+            HPX_FORWARD(Sender, sender), [](auto&& result) {
+                return get_subrange(HPX_FORWARD(decltype(result), result));
+            });
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T>
     struct min_max_result

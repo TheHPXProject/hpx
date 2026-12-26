@@ -42,12 +42,12 @@ namespace hpx { namespace ranges {
     ///       of \a MoveAssignable and \a MoveConstructible.
     ///
     /// \returns  The \a rotate algorithm returns a \a
-    ///           subrange_t<FwdIter, Sent>.
+    ///           subrange_t<FwdIter>.
     ///           The \a rotate algorithm returns the iterator equal to
     ///           pair(first + (last - middle), last).
     ///
     template <typename FwdIter, typename Sent>
-    subrange_t<FwdIter, Sent> rotate(FwdIter first, FwdIter middle, Sent last);
+    subrange_t<FwdIter> rotate(FwdIter first, FwdIter middle, Sent last);
 
     ///////////////////////////////////////////////////////////////////////////
     /// Performs a left rotation on a range of elements. Specifically,
@@ -90,17 +90,17 @@ namespace hpx { namespace ranges {
     ///       of \a MoveAssignable and \a MoveConstructible.
     ///
     /// \returns  The \a rotate algorithm returns a
-    ///           \a hpx::future<subrange_t<FwdIter, Sent>>
+    ///           \a hpx::future<subrange_t<FwdIter>>
     ///           if the execution policy is of type
     ///           \a parallel_task_policy and
-    ///           returns a \a subrange_t<FwdIter, Sent>
+    ///           returns a \a subrange_t<FwdIter>
     ///           otherwise.
     ///           The \a rotate algorithm returns the iterator equal to
     ///           pair(first + (last - middle), last).
     ///
     template <typename ExPolicy, typename FwdIter, typename Sent>
     typename parallel::util::detail::algorithm_result<ExPolicy,
-        subrange_t<FwdIter, Sent>>::type
+        subrange_t<FwdIter>>::type
     rotate(ExPolicy&& policy, FwdIter first, FwdIter middle, Sent last);
 
     ///////////////////////////////////////////////////////////////////////////
@@ -129,14 +129,13 @@ namespace hpx { namespace ranges {
     ///       of \a MoveAssignable and \a MoveConstructible.
     ///
     /// \returns  The \a rotate algorithm returns a
-    ///           \a subrange_t<std::ranges::iterator_t<Rng>,
-    ///           std::ranges::iterator_t<Rng>>.
+    ///           \a subrange_t<std::ranges::iterator_t<Rng>>.
     ///           The \a rotate algorithm returns the iterator equal to
     ///           pair(first + (last - middle), last).
     ///
     template <typename Rng>
-    subrange_t<std::ranges::iterator_t<Rng>, std::ranges::iterator_t<Rng>>
-    rotate(Rng&& rng, std::ranges::iterator_t<Rng> middle);
+    subrange_t<std::ranges::iterator_t<Rng>> rotate(
+        Rng&& rng, std::ranges::iterator_t<Rng> middle);
 
     ///////////////////////////////////////////////////////////////////////////
     /// Uses \a rng as the source range, as if using \a util::begin(rng) as
@@ -177,19 +176,17 @@ namespace hpx { namespace ranges {
     ///       of \a MoveAssignable and \a MoveConstructible.
     ///
     /// \returns  The \a rotate algorithm returns a \a hpx::future
-    ///           <subrange_t<std::ranges::iterator_t<Rng>,
-    ///           std::ranges::iterator_t<Rng>>>
+    ///           <subrange_t<std::ranges::iterator_t<Rng>>>
     ///           if the execution policy is of type \a sequenced_task_policy
     ///           or \a parallel_task_policy and returns
-    ///           \a subrange_t<std::ranges::iterator_t<Rng>,
-    ///           std::ranges::iterator_t<Rng>>.
+    ///           \a subrange_t<std::ranges::iterator_t<Rng>>.
     ///           otherwise.
     ///           The \a rotate algorithm returns the iterator equal to
     ///           pair(first + (last - middle), last).
     ///
     template <typename ExPolicy, typename Rng>
     typename parallel::util::detail::algorithm_result<ExPolicy,
-        subrange_t<std::ranges::iterator_t<Rng>, std::ranges::iterator_t<Rng>>>
+        subrange_t<std::ranges::iterator_t<Rng>>>
     rotate(ExPolicy&& policy, Rng&& rng, std::ranges::iterator_t<Rng> middle);
 
     ///////////////////////////////////////////////////////////////////////////
@@ -426,15 +423,15 @@ namespace hpx::ranges {
                 std::sentinel_for<Sent, FwdIter>
             )
         // clang-format on
-        static subrange_t<FwdIter, Sent> invoke_default(
+        static subrange_t<FwdIter> invoke_default(
             FwdIter first, FwdIter middle, Sent last)
         {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            return hpx::parallel::util::get_subrange<FwdIter, Sent>(
+            return hpx::parallel::util::get_subrange(
                 hpx::parallel::detail::rotate<
-                    parallel::util::in_out_result<FwdIter, Sent>>()
+                    parallel::util::in_out_result<FwdIter, FwdIter>>()
                     .call(hpx::execution::seq, first, middle, last));
         }
 
@@ -446,9 +443,7 @@ namespace hpx::ranges {
                 std::sentinel_for<Sent, FwdIter>
             )
         // clang-format on
-        static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter, Sent>>::type
-        invoke_default(
+        static auto invoke_default(
             ExPolicy&& policy, FwdIter first, FwdIter middle, Sent last)
         {
             static_assert(std::forward_iterator<FwdIter>,
@@ -458,26 +453,25 @@ namespace hpx::ranges {
                 hpx::is_sequenced_execution_policy_v<ExPolicy> ||
                     !std::bidirectional_iterator<FwdIter>>;
 
-            return hpx::parallel::util::get_subrange<FwdIter, Sent>(
+            return hpx::parallel::util::get_subrange(
                 hpx::parallel::detail::rotate<
-                    parallel::util::in_out_result<FwdIter, Sent>>()
+                    parallel::util::in_out_result<FwdIter, FwdIter>>()
                     .call2(HPX_FORWARD(ExPolicy, policy), is_seq(), first,
                         middle, last));
         }
 
         template <typename Rng>
             requires(std::ranges::range<Rng>)
-        static subrange_t<std::ranges::iterator_t<Rng>,
-            std::ranges::sentinel_t<Rng>>
-        invoke_default(Rng&& rng, std::ranges::iterator_t<Rng> middle)
+        static subrange_t<std::ranges::iterator_t<Rng>> invoke_default(
+            Rng&& rng, std::ranges::iterator_t<Rng> middle)
         {
-            return hpx::parallel::util::get_subrange<
-                std::ranges::iterator_t<Rng>, std::ranges::sentinel_t<Rng>>(
-                hpx::parallel::detail::rotate<
-                    parallel::util::in_out_result<std::ranges::iterator_t<Rng>,
-                        std::ranges::sentinel_t<Rng>>>()
-                    .call(hpx::execution::seq, hpx::util::begin(rng), middle,
-                        hpx::util::end(rng)));
+            auto first = hpx::util::begin(rng);
+            auto sent = hpx::util::end(rng);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::rotate<parallel::util::in_out_result<
+                    iterator_type, iterator_type>>()
+                    .call(hpx::execution::seq, first, middle, sent));
         }
 
         template <typename ExPolicy, typename Rng>
@@ -487,23 +481,21 @@ namespace hpx::ranges {
                 std::ranges::range<Rng>
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>,
-                std::ranges::sentinel_t<Rng>>>
-        invoke_default(
+        static auto invoke_default(
             ExPolicy&& policy, Rng&& rng, std::ranges::iterator_t<Rng> middle)
         {
             using is_seq = std::integral_constant<bool,
                 hpx::is_sequenced_execution_policy_v<ExPolicy> ||
                     !std::bidirectional_iterator<std::ranges::iterator_t<Rng>>>;
 
-            return hpx::parallel::util::get_subrange<
-                std::ranges::iterator_t<Rng>, std::ranges::sentinel_t<Rng>>(
-                hpx::parallel::detail::rotate<
-                    parallel::util::in_out_result<std::ranges::iterator_t<Rng>,
-                        std::ranges::sentinel_t<Rng>>>()
-                    .call2(HPX_FORWARD(ExPolicy, policy), is_seq(),
-                        hpx::util::begin(rng), middle, hpx::util::end(rng)));
+            auto first = hpx::util::begin(rng);
+            auto sent = hpx::util::end(rng);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::rotate<parallel::util::in_out_result<
+                    iterator_type, iterator_type>>()
+                    .call2(HPX_FORWARD(ExPolicy, policy), is_seq(), first,
+                        middle, sent));
         }
     } rotate{};
 
