@@ -14,7 +14,6 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/threading_base.hpp>
-#include <hpx/parcelset/detail/parcel_await.hpp>
 
 #include <cstddef>
 #include <cstdint>
