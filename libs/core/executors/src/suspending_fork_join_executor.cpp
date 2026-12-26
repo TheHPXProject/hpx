@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -738,6 +739,11 @@ namespace hpx::execution::experimental::detail {
         }
 
         num_levels_ = kept.size();
+        coarsest_.clear();
+        if (num_levels_ != 0)
+        {
+            coarsest_ = kept.front().second;
+        }
         contiguous_.assign(num_levels_, 0);
         all_contiguous_ = true;
         per_slot_.assign(num_levels_ * n, 0);
@@ -1897,6 +1903,28 @@ namespace hpx::execution::experimental::detail {
         return true;
     }
 
+    bool suspending_fork_join_shared_data::spans_domains(
+        region const& r) const noexcept
+    {
+        if (domains_.num_levels() == 0)
+        {
+            return false;
+        }
+
+        // the slots of a region claimed by claim_range that doesn't wrap
+        // around
+        if (r.slots.empty() && r.first_slot + r.shares() <= r.num_slots)
+        {
+            return domains_.domains(0, r.first_slot, r.shares()) > 1;
+        }
+
+        std::size_t const first = domains_.coarsest_domain(r.slot(0));
+        return std::ranges::any_of(std::views::iota(std::size_t(1), r.shares()),
+            [&](std::size_t const share) {
+                return domains_.coarsest_domain(r.slot(share)) != first;
+            });
+    }
+
     // Run a region whose slots were claimed.
     void suspending_fork_join_shared_data::run_claimed_region(region& r)
     {
@@ -1932,6 +1960,9 @@ namespace hpx::execution::experimental::detail {
             {
                 fill_queue(r, share);
             }
+            // With at most one item per queue the first pop of each share
+            // empties its queue: all would change the counter at once.
+            r.count_emptied = size > n && spans_domains(r);
             r.filled.store(true, std::memory_order_release);
             drained_mark(reinterpret_cast<offer_word>(&r) | dynamic_tag)
                 .store(0, std::memory_order_relaxed);
