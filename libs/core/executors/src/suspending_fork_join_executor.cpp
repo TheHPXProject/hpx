@@ -1134,6 +1134,22 @@ namespace hpx::execution::experimental::detail {
             r.caller_share = static_cast<std::size_t>(place - first) - 1;
         }
         r.num_shares = r.slots.size();
+
+        // consecutive slots (cyclically, as region_start gives them when
+        // they are free) become a range, as claim_range's: the shares find
+        // their slots from first_slot and num_slots, on the region's line
+        // they read anyway, instead of all reading the list the calling
+        // thread just wrote
+        if (std::adjacent_find(r.slots.begin(), r.slots.end(),
+                [n = num_threads_](
+                    std::uint32_t const a, std::uint32_t const b) {
+                    return b != (a + 1 == n ? 0 : a + 1);
+                }) == r.slots.end())
+        {
+            r.first_slot = r.slots[0];
+            r.num_slots = static_cast<std::uint32_t>(num_threads_);
+            r.slots.clear();
+        }
         return true;
     }
 

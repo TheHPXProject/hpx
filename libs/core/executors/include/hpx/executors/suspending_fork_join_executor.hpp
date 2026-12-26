@@ -208,13 +208,18 @@ namespace hpx::execution::experimental {
             // One parallel region. It lives on the stack of the thread that
             // runs it, and its slots refer to it while it runs (see
             // slot_state). Its address is a slot word: the low four bits are
-            // free for the other words.
-            struct alignas(16) region
+            // free for the other words. It is aligned to cache lines and
+            // padded on both sides: on the stack it would otherwise share
+            // lines with the frames of the calling thread, which keeps
+            // writing them while the worker threads read the region.
+            struct alignas(threads::get_cache_line_size()) region
             {
                 explicit region(region_body const body) noexcept
                   : body(body)
                 {
                 }
+
+                char head_padding[threads::get_cache_line_size()];
 
                 region_body body;
                 std::size_t size = 0;
@@ -227,7 +232,8 @@ namespace hpx::execution::experimental {
 
                 // The slots of the shares (see slot): num_shares of them
                 // from first_slot on, wrapping around at num_slots (a region
-                // claimed by claim_range), or those in slots (claim_any).
+                // claimed by claim_range, or by claim_any if its slots are
+                // consecutive), or those in slots (claim_any otherwise).
                 // The share of the calling thread (or none), and whether the
                 // indices are taken from queues.
                 std::size_t num_shares = 0;
@@ -240,8 +246,7 @@ namespace hpx::execution::experimental {
                 // The fields above are only read while the region runs, by
                 // all of its threads, and the one below is changed by all of
                 // them: it gets a cache line of its own, so that the reads
-                // don't wait for the changes. (The region lives on the
-                // stack: it is padded, not aligned to cache lines.)
+                // don't wait for the changes.
                 char remaining_padding[threads::get_cache_line_size()];
 
                 // What is left of a region. Its count (count_mask): the
@@ -282,6 +287,8 @@ namespace hpx::execution::experimental {
                 hpx::lcos::local::detail::condition_variable caller_cv;
                 bool caller_notified = false;
                 std::atomic<bool> caller_released = false;
+
+                char tail_padding[threads::get_cache_line_size()];
 
                 std::size_t shares() const noexcept
                 {
