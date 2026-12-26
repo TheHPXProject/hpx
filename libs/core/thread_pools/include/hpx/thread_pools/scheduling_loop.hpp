@@ -225,6 +225,67 @@ namespace hpx::threads::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // A worker that took over (see scheduling_loop) calls this whenever it
+    // finds no thread to run, instead of idling and of the checks for exiting
+    // that the other workers do. Returns true if the worker has to leave the
+    // scheduling loop, false if it has to go on: work is left, or was moved
+    // to this worker, or a step of the background work was done.
+    template <typename SchedulingPolicy, typename Leave>
+    bool take_over_step(SchedulingPolicy& scheduler,
+        std::size_t const num_thread, std::atomic<hpx::state> const& state,
+        background_work& background, thread_id_ref_type& next_thrd,
+        hpx::execution_base::this_thread::detail::agent_storage*
+            context_storage,
+        Leave& leave)
+    {
+        // the check for terminating in the scheduling loop is skipped
+        if (state.load(std::memory_order_relaxed) == hpx::state::terminating)
+        {
+            return true;
+        }
+
+        // A scheduler with work stealing can't reach (e.g. queues only the
+        // worker that has left runs) moves it to this worker's queues in
+        // take_over_work.
+        if constexpr (requires { scheduler.take_over_work(num_thread); })
+        {
+            if (scheduler.take_over_work(num_thread))
+                return false;
+        }
+
+        // The work left may wait for the background work: a thread suspended
+        // until a parcel has been sent (e.g. a termination detection token,
+        // see runtime_support) resumes only when a parcelport that is
+        // progressed by the background work reports it, or when its wait
+        // times out. No other worker is left to do it, so this one goes on
+        // with it while threads other than background threads are left
+        // (leave_scheduling_loop doesn't count those either). The background
+        // thread is stopped before leaving, as in the idle path of the
+        // scheduling loop: it may create threads, and nobody would run them
+        // once the last worker has left.
+        if (background.enabled() &&
+            scheduler.SchedulingPolicy::get_thread_count() >
+                scheduler.SchedulingPolicy::get_background_thread_count())
+        {
+            // it was stopped before leave() was tried
+            if (!background.has_thread())
+            {
+                background.start();
+            }
+            background.step(next_thrd, context_storage);
+            return false;
+        }
+
+        if (background.has_thread())
+        {
+            background.stop(next_thrd, context_storage);
+            return false;
+        }
+
+        return leave();
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     template <typename SchedulingPolicy>
     void scheduling_loop(std::size_t num_thread, SchedulingPolicy& scheduler,
         scheduling_counters& counters, scheduling_callbacks& params)
@@ -243,8 +304,6 @@ namespace hpx::threads::detail {
         };
         auto publish_on_exit =
             hpx::experimental::scope_exit(publish_loop_counts);
-
-        background_work_exec_time bg_work_exec_time_init(counters);
 
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);
@@ -302,20 +361,10 @@ namespace hpx::threads::detail {
             }
         };
 
-        std::shared_ptr<bool> background_running;
-        thread_id_ref_type background_thread;
-        bool const do_background_work =
-            scheduler.has_scheduler_mode(
-                policies::scheduler_mode::do_background_work, num_thread) &&
-            num_thread < params.max_background_threads_ &&
-            !params.background_.empty();
-
-        if (do_background_work)
-        {
-            // do background work in parcel layer and in agas
-            create_background_thread(background_thread, scheduler, num_thread,
-                params, background_running, idle_loop_count);
-        }
+        // do background work in parcel layer and in agas
+        background_work background(
+            scheduler, num_thread, params, counters, idle_loop_count);
+        background.start();
 
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage =
@@ -682,12 +731,9 @@ namespace hpx::threads::detail {
                             {
                                 // If this is an inner scheduler, try to exit
                                 // immediately
-                                if (background_thread != nullptr)
+                                if (background.has_thread())
                                 {
-                                    stop_background_thread(background_thread,
-                                        next_thrd, scheduler, num_thread,
-                                        bg_work_exec_time_init, context_storage,
-                                        background_running);
+                                    background.stop(next_thrd, context_storage);
                                 }
                                 else
                                 {
@@ -726,82 +772,15 @@ namespace hpx::threads::detail {
                 // a worker that took over leaves once all work is done
                 if (take_over)
                 {
-                    // the check for terminating below is skipped
-                    if (this_state.load(std::memory_order_relaxed) ==
-                        hpx::state::terminating)
+                    if (take_over_step(scheduler, num_thread, this_state,
+                            background, next_thrd, context_storage, leave))
                     {
                         break;
                     }
-
-                    // A scheduler with work stealing can't reach (e.g. queues
-                    // only the worker that has left runs) moves it to this
-                    // worker's queues in take_over_work.
-                    if constexpr (requires {
-                                      scheduler.take_over_work(num_thread);
-                                  })
-                    {
-                        if (scheduler.take_over_work(num_thread))
-                            continue;
-                    }
-
-                    // The work left may wait for the background work: a
-                    // thread suspended until a parcel has been sent (e.g. a
-                    // termination detection token, see runtime_support)
-                    // resumes only when a parcelport that is progressed by
-                    // the background work reports it, or when its wait times
-                    // out. No other worker is left to do it, so this one
-                    // goes on with it while threads other than background
-                    // threads are left (leave_scheduling_loop doesn't count
-                    // those either). The background thread is stopped
-                    // before leaving, as in the idle path above: it may
-                    // create threads, and nobody would run them once the
-                    // last worker has left.
-                    if (do_background_work)
-                    {
-                        if (scheduler.SchedulingPolicy::get_thread_count() >
-                            scheduler.SchedulingPolicy::
-                                get_background_thread_count())
-                        {
-                            // it was stopped before leave() was tried
-                            if (background_thread == nullptr)
-                            {
-                                create_background_thread(background_thread,
-                                    scheduler, num_thread, params,
-                                    background_running, idle_loop_count);
-                            }
-
-                            [[maybe_unused]] hpx::tracing::
-                                background_work_region bg_zone(num_thread);
-                            call_and_create_background_thread(background_thread,
-                                next_thrd, scheduler, num_thread,
-                                bg_work_exec_time_init, context_storage, params,
-                                background_running, idle_loop_count);
-                            continue;
-                        }
-
-                        if (background_thread != nullptr)
-                        {
-                            stop_background_thread(background_thread, next_thrd,
-                                scheduler, num_thread, bg_work_exec_time_init,
-                                context_storage, background_running);
-                            continue;
-                        }
-                    }
-
-                    if (leave())
-                        break;
                     continue;
                 }
 
-                if (do_background_work)
-                {
-                    [[maybe_unused]] hpx::tracing::background_work_region
-                        bg_zone(num_thread);
-                    call_and_create_background_thread(background_thread,
-                        next_thrd, scheduler, num_thread,
-                        bg_work_exec_time_init, context_storage, params,
-                        background_running, idle_loop_count);
-                }
+                background.step(next_thrd, context_storage);
 
                 // call back into invoking context
                 if (!params.inner_.empty())
@@ -823,15 +802,7 @@ namespace hpx::threads::detail {
             {
                 busy_loop_count = 0;
 
-                if (do_background_work)
-                {
-                    [[maybe_unused]] hpx::tracing::background_work_region
-                        bg_zone(num_thread);
-                    call_and_create_background_thread(background_thread,
-                        next_thrd, scheduler, num_thread,
-                        bg_work_exec_time_init, context_storage, params,
-                        background_running, idle_loop_count);
-                }
+                background.step(next_thrd, context_storage);
             }
             // fast idle mode takes the next backoff step sooner (see
             // scheduler_base::idle_round_limit), but not while the worker is
@@ -871,11 +842,9 @@ namespace hpx::threads::detail {
                 HPX_ASSERT(this_state.load(std::memory_order_relaxed) !=
                     hpx::state::pre_sleep);
 
-                if (background_thread)
+                if (background.has_thread())
                 {
-                    stop_background_thread(background_thread, next_thrd,
-                        scheduler, num_thread, bg_work_exec_time_init,
-                        context_storage, background_running);
+                    background.stop(next_thrd, context_storage);
                 }
                 else
                 {
