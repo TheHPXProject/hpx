@@ -141,6 +141,12 @@ namespace hpx::components {
                 components::set_component_type<type_holder>(type);
             }
             components::enabled(type) = enabled;
+            if constexpr (traits::component_supports_migration<
+                              type_holder>::call())
+            {
+                components::pinner(type) =
+                    &components::pinned_ptr::create<type_holder>;
+            }
             components::deleter(type) = &server::template destroy<Component>;
 
             // Components are serialized as the type the user has written. A

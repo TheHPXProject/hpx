@@ -42,7 +42,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <string>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -90,6 +92,26 @@ HPX_PLAIN_ACTION(worker_is_running, worker_is_running_action)
 std::atomic<bool> released(false);
 
 ///////////////////////////////////////////////////////////////////////////////
+int wait_for_forwarded_release()
+{
+    calls_started.fetch_add(1, std::memory_order_relaxed);
+    while (!released.load(std::memory_order_relaxed))
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return 47;
+}
+HPX_PLAIN_ACTION(wait_for_forwarded_release, forwarded_action)
+
+hpx::future<int> hold_colocated()
+{
+    calls_started.fetch_add(1, std::memory_order_relaxed);
+    return hpx::async([] {
+        while (!released.load(std::memory_order_relaxed))
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return 45;
+    });
+}
+HPX_PLAIN_ACTION(hold_colocated, hold_colocated_action)
+
 struct test_server
   : hpx::components::migration_support<
         hpx::components::component_base<test_server>>
@@ -239,6 +261,29 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
     hpx::id_type const local =
         hpx::new_<test_server>(here, 43).get();    // NOLINT
 
+    // The outer action returns a pending future. The anchor must stay
+    // pinned until that future is ready.
+    auto anchor = hpx::new_<test_server>(here, 45).get();
+    auto local_anchor = hpx::get_ptr<test_server>(hpx::launch::sync, anchor);
+    auto const initial_pins = local_anchor->pin_count();
+    auto colocated_result =
+        hpx::async<hold_colocated_action>(hpx::colocated(anchor));
+    HPX_TEST(wait_until([] { return calls_started.load() == 1; }));
+    auto const status = colocated_result.wait_for(step_timeout);
+    HPX_TEST(status == hpx::future_status::ready);
+    if (status != hpx::future_status::ready)
+        released.store(true);
+    auto inner = colocated_result.get();
+    HPX_TEST(!inner.is_ready());
+    HPX_TEST(local_anchor->pin_count() > initial_pins);
+    local_anchor.reset();
+    auto migration = hpx::components::migrate<test_server>(anchor, target);
+    released.store(true);
+    HPX_TEST_EQ(inner.get(), 45);
+    HPX_TEST(migration.get() == anchor);
+    released.store(false);
+    calls_started.store(0);
+
     // the calls waiting for the worker, and one waiting for this locality
     hpx::future<int> called = hpx::async<block_action>(remote);
     hpx::future<int> colocated =
@@ -252,9 +297,42 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
             calls_started.load(std::memory_order_relaxed) == 1;
     }));
 
+    // Deliver the pin request to the old host, as if its placement lookup
+    // completed immediately before the anchor migrated back to the console.
+    HPX_TEST(
+        hpx::components::migrate<test_server>(anchor, here).get() == anchor);
+    hpx::distributed::promise<int> forwarded_reply;
+    auto forwarded = forwarded_reply.get_future();
+    using forward_action =
+        hpx::detail::pinned_colocated_action<forwarded_action>;
+    hpx::post<forward_action>(target, anchor,
+        forwarded_action::arguments_type{},
+        forwarded_action::continuation_type(forwarded_reply.get_id()));
+    HPX_TEST(wait_until([] { return calls_started.load() == 2; }));
+
+    // This anchor's AGAS service is on the worker.
+    auto const worker_anchor = hpx::new_<test_server>(target, 46).get();
+    HPX_TEST_EQ(hpx::naming::get_locality_id_from_id(worker_anchor),
+        hpx::naming::get_locality_id_from_id(target));
+
     // lose the worker
     worker.terminate(hpx::launch::sync);
     HPX_TEST_EQ(hpx::force_disconnect(target), 0);
+
+    auto reply = std::make_shared<hpx::promise<std::error_code>>();
+    auto callback = reply->get_future();
+    auto refused =
+        hpx::async_cb<get_calls_started_action>(hpx::colocated(worker_anchor),
+            [reply](std::error_code const& ec, auto const&) {
+                reply->set_value(ec);
+            });
+    HPX_TEST(callback.wait_for(step_timeout) == hpx::future_status::ready);
+    if (callback.is_ready())
+        HPX_TEST(callback.get() ==
+            make_system_error_code(hpx::error::locality_was_disconnected));
+    HPX_TEST(refused.wait_for(step_timeout) == hpx::future_status::ready);
+    if (refused.is_ready())
+        HPX_TEST_EQ(get_error(refused), hpx::error::locality_was_disconnected);
 
     // the calls to the worker fail
     for (hpx::future<int>* f : {&called, &colocated})
@@ -270,7 +348,11 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
 
     // the call to the object living here is not affected
     HPX_TEST(!called_here.is_ready());
+    HPX_TEST(!forwarded.is_ready());
     released.store(true, std::memory_order_relaxed);
+    HPX_TEST(forwarded.wait_for(step_timeout) == hpx::future_status::ready);
+    if (forwarded.is_ready())
+        HPX_TEST_EQ(forwarded.get(), 47);
     HPX_TEST(called_here.wait_for(step_timeout) == hpx::future_status::ready);
     if (called_here.is_ready())
     {

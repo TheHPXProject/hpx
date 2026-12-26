@@ -45,7 +45,8 @@ namespace hpx::detail {
     }
 
     /// \copydoc locality_is_disconnected(std::uint32_t)
-    HPX_FORCEINLINE bool locality_is_disconnected(hpx::id_type const& id)
+    HPX_CXX_EXPORT HPX_FORCEINLINE bool locality_is_disconnected(
+        hpx::id_type const& id)
     {
         return locality_is_disconnected(naming::get_locality_id_from_id(id));
     }

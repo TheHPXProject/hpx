@@ -38,6 +38,14 @@ namespace hpx::detail {
         using continuation_result_type =
             hpx::traits::extract_action<Action>::remote_result_type;
 
+        if (locality_is_disconnected(service_target))
+        {
+            invoke_callback(HPX_FORWARD(Callback, cb),
+                make_system_error_code(hpx::error::locality_was_disconnected));
+            return hpx::make_exceptional_future<result_type>(
+                get_locality_disconnected_exception(service_target));
+        }
+
         colocated_promise<result_type, RemoteResult> p;
         auto f = p.get_future();
 
@@ -67,12 +75,14 @@ namespace hpx::detail {
             hpx::traits::extract_action<Action>::remote_result_type;
         using action_type = agas::server::primary_namespace::colocate_action;
 
-        using placeholders::_2;
-        return detail::async_colocated_r_cb<action_type, remote_result_type>(
-            util::functional::async_continuation(hpx::bind<Action>(
-                hpx::bind(util::functional::extract_locality(), _2, id),
-                HPX_FORWARD(Ts, vs)...)),
-            service_target, HPX_FORWARD(Callback, cb), id.get_gid());
+        return dispatch_colocated_action<Action>(
+            id,
+            [&](auto&& next) {
+                return detail::async_colocated_r_cb<action_type,
+                    remote_result_type>(HPX_MOVE(next), service_target,
+                    HPX_FORWARD(Callback, cb), id.get_gid());
+            },
+            util::unused, HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Component, typename Signature,
@@ -105,14 +115,14 @@ namespace hpx::detail {
             hpx::traits::extract_action<Action>::remote_result_type;
         using action_type = agas::server::primary_namespace::colocate_action;
 
-        using placeholders::_2;
-        return detail::async_colocated_r_cb<action_type, remote_result_type>(
-            util::functional::async_continuation(
-                hpx::bind<Action>(
-                    hpx::bind(util::functional::extract_locality(), _2, id),
-                    HPX_FORWARD(Ts, vs)...),
-                HPX_FORWARD(Continuation, cont)),
-            service_target, HPX_FORWARD(Callback, cb), id.get_gid());
+        return dispatch_colocated_action<Action>(
+            id,
+            [&](auto&& next) {
+                return detail::async_colocated_r_cb<action_type,
+                    remote_result_type>(HPX_MOVE(next), service_target,
+                    HPX_FORWARD(Callback, cb), id.get_gid());
+            },
+            HPX_FORWARD(Continuation, cont), HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Continuation, typename Component,

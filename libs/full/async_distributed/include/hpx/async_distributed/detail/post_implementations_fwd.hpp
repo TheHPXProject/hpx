@@ -101,7 +101,7 @@ namespace hpx::detail {
 #endif
     }
 
-    template <typename Callback>
+    HPX_CXX_EXPORT template <typename Callback>
     void invoke_callback(
         Callback&& cb, [[maybe_unused]] std::error_code const& ec)
     {

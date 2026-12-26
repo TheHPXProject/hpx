@@ -57,7 +57,8 @@ namespace hpx::components {
 #if defined(HPX_HAVE_NETWORKING)
         using action_type =
             server::perform_migrate_component_action<Component, DistPolicy>;
-        return hpx::detail::async_colocated<action_type>(
+        // Migration waits for outstanding pins on this very anchor.
+        return hpx::detail::async_colocated_impl<action_type, false>(
             to_migrate, to_migrate, policy);
 #else
         return hpx::make_ready_future(to_migrate);

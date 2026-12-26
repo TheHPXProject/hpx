@@ -172,6 +172,10 @@ namespace hpx::components {
     HPX_CXX_EXPORT HPX_EXPORT util::atomic_count& instance_count(
         component_type type);
 
+    using component_pinner_type = pinned_ptr (*)(naming::address_type);
+    HPX_CXX_EXPORT HPX_EXPORT component_pinner_type& pinner(
+        component_type type);
+
     using component_deleter_type = void (*)(
         hpx::naming::gid_type const&, hpx::naming::address const&);
     HPX_CXX_EXPORT HPX_EXPORT component_deleter_type& deleter(
