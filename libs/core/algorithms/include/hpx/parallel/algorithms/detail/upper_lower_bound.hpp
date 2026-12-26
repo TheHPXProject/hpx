@@ -12,8 +12,10 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
+#endif
 
 namespace hpx::parallel::detail {
 

@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace experimental {
@@ -133,15 +135,19 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 /// \cond NOINTERNAL
 #ifdef EXTRA_DEBUG
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iostream>
 #include <iterator>
+#endif
 #define DEBUG_REDUCE_BY_KEY(a) std::cout << a
 #else
 #define DEBUG_REDUCE_BY_KEY(a)

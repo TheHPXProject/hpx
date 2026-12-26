@@ -11,7 +11,9 @@
 #include <hpx/config.hpp>
 
 /// See N4310: 1.3/3
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#endif
 
 // Parallelism TS V1
 #include <hpx/parallel/algorithms/adjacent_find.hpp>

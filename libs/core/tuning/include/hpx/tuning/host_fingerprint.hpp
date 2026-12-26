@@ -16,9 +16,11 @@
 #include <hpx/modules/topology.hpp>
 #include <hpx/tuning/ini_file.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <string_view>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

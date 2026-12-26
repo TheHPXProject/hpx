@@ -9,8 +9,10 @@
 #include <hpx/config.hpp>
 #include <hpx/algorithms/traits/projected.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ranges>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::traits {
 
