@@ -5,21 +5,26 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // An action that runs with a continuation delivers its result to the LCO of
-// the continuation (hpx::actions::trigger). If sending that value throws after
-// the parcel carrying it was handed on (a message handler or a parcelport that
-// throws after it took the parcel), the value still arrives. The LCO must not
-// get an error on top of it: the first message completes the LCO, and an LCO
+// the continuation (hpx::actions::trigger), or the exception it threw. Once the
+// parcel layer has accepted a parcel (see parcel::set_accepted), sending it
+// doesn't throw anymore: the parcel may be delivered regardless, and an error
+// is reported through its write handler. Otherwise an LCO could get the value
+// and an error on top of it: the first message completes the LCO, and an LCO
 // may be gone by then (a promise deletes itself once it has its value), so a
 // second message would reach a deleted object.
 //
 // This test installs a message handler for the action that sets the value of
-// the LCO used here. The handler passes the parcel on to the parcelport and
-// throws afterwards. The LCO counts the values and the errors it receives: it
-// must see the value only.
+// the LCO used here. The handler passes the parcel on to the parcelport (which
+// accepts it) and throws afterwards. The LCO counts the values and the errors
+// it receives: it must see the value only.
 //
-// An exception that comes before anything was sent must still reach the LCO:
-// a continuation callback that throws completes the future of
-// hpx::async_continue with that exception.
+// An exception that comes before the parcel was accepted must still reach the
+// LCO:
+//  - a continuation callback that throws completes the future of
+//    hpx::async_continue with that exception,
+//  - a result that fails to serialize completes the future with that error,
+//  - an action that fails after it sent an unrelated parcel (which went
+//    through the throwing message handler) delivers its own exception.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
@@ -41,6 +46,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -150,9 +156,14 @@ public:
 
     void set_exception(std::exception_ptr const& e) override
     {
-        errors_.fetch_add(1, std::memory_order_relaxed);
-        std::cerr << "counting_lco: unexpected error received: "
-                  << hpx::get_error_what(e) << "\n";
+        std::string what = hpx::get_error_what(e);
+        std::cerr << "counting_lco: error received: " << what << "\n";
+
+        // keep the message of the first error, for wait_for_error
+        if (errors_.fetch_add(1, std::memory_order_relaxed) == 0)
+        {
+            error_received_.set_value(HPX_MOVE(what));
+        }
     }
 
     test_value get_value() override
@@ -172,6 +183,25 @@ public:
         return value_.get();
     }
 
+    // Wait for an error and return its message. Return an empty string if
+    // none arrives in time.
+    std::string wait_for_error()
+    {
+        if (error_.wait_for(std::chrono::seconds(10)) !=
+            hpx::future_status::ready)
+        {
+            return {};
+        }
+        return error_.get();
+    }
+
+    // Give a message that isn't expected time to arrive: there is no event
+    // to wait for.
+    void settle() const
+    {
+        hpx::this_thread::sleep_for(std::chrono::seconds(2));
+    }
+
     int values() const noexcept
     {
         return values_.load(std::memory_order_relaxed);
@@ -185,6 +215,8 @@ public:
 private:
     hpx::promise<int> value_received_;
     hpx::shared_future<int> value_ = value_received_.get_future();
+    hpx::promise<std::string> error_received_;
+    hpx::shared_future<std::string> error_ = error_received_.get_future();
     std::atomic<int> values_{0};
     std::atomic<int> errors_{0};
 };
@@ -223,14 +255,8 @@ void test_value_handed_on(hpx::id_type const& there, int value)
     // the value arrives, although sending it threw on the other locality
     HPX_TEST_EQ(ptr->wait_for_value(), value);
 
-    // Before the fix, the error followed the value right away. Give it time to
-    // arrive: nothing is expected, there is no event to wait for.
-    auto const deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (ptr->errors() == 0 && std::chrono::steady_clock::now() < deadline)
-    {
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    // Before the fix, the error followed the value right away
+    ptr->settle();
 
     HPX_TEST_EQ(ptr->values(), 1);
     HPX_TEST_EQ(ptr->errors(), 0);
@@ -283,6 +309,114 @@ void test_forwarding_error_throws()
     catch (hpx::exception const& e)
     {
         caught = e.get_error() == hpx::error::invalid_status;
+    }
+    HPX_TEST(caught);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Actions that send an unrelated parcel, whose message handler throws after the
+// parcel was accepted, and fail afterwards. Their own exception must reach
+// their continuation: sending the unrelated parcel doesn't throw, and nothing
+// that happened to it may be taken for the fate of the result.
+test_value produce_failing(hpx::id_type const& other, int value)
+{
+    hpx::post<set_value_action>(
+        other, test_value{hpx::get_locality_id(), value});
+    throw std::runtime_error("produce_failing");
+}
+HPX_PLAIN_ACTION(produce_failing, produce_failing_action)
+
+test_value produce_failing_direct(hpx::id_type const& other, int value)
+{
+    hpx::post<set_value_action>(
+        other, test_value{hpx::get_locality_id(), value});
+    throw std::runtime_error("produce_failing");
+}
+HPX_PLAIN_DIRECT_ACTION(produce_failing_direct, produce_failing_direct_action)
+
+template <typename Action>
+void test_unrelated_send_then_failure(hpx::id_type const& there, int value)
+{
+    hpx::id_type const lco = hpx::new_<counting_lco>(hpx::find_here()).get();
+    std::shared_ptr<counting_lco> const ptr =
+        hpx::get_ptr<counting_lco>(hpx::launch::sync, lco);
+
+    hpx::id_type const other = hpx::new_<counting_lco>(hpx::find_here()).get();
+    std::shared_ptr<counting_lco> const other_ptr =
+        hpx::get_ptr<counting_lco>(hpx::launch::sync, other);
+
+    hpx::post_c<Action>(lco, there, other, value);
+
+    // the unrelated parcel arrives, the continuation gets the exception of
+    // the action
+    HPX_TEST_EQ(other_ptr->wait_for_value(), value);
+    HPX_TEST(
+        ptr->wait_for_error().find("produce_failing") != std::string::npos);
+
+    ptr->settle();
+    HPX_TEST_EQ(ptr->values(), 0);
+    HPX_TEST_EQ(ptr->errors(), 1);
+    HPX_TEST_EQ(other_ptr->values(), 1);
+    HPX_TEST_EQ(other_ptr->errors(), 0);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// A result that fails to serialize. The parcel carrying it is never accepted
+// (serializing it throws while the parcel is prepared), so the error must reach
+// the future instead.
+struct failing_value
+{
+    int value = 0;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        if constexpr (std::is_same_v<Archive,
+                          hpx::serialization::output_archive>)
+        {
+            throw std::runtime_error("failing_value");
+        }
+        ar & value;
+    }
+};
+
+HPX_REGISTER_BASE_LCO_WITH_VALUE_DECLARATION(failing_value, failing_value_lco)
+HPX_REGISTER_BASE_LCO_WITH_VALUE(failing_value, failing_value_lco)
+
+failing_value produce_unserializable()
+{
+    return failing_value{};
+}
+HPX_PLAIN_ACTION(produce_unserializable, produce_unserializable_action)
+
+failing_value produce_unserializable_direct()
+{
+    return failing_value{};
+}
+HPX_PLAIN_DIRECT_ACTION(
+    produce_unserializable_direct, produce_unserializable_direct_action)
+
+template <typename Action>
+void test_result_serialization_fails(hpx::id_type const& there)
+{
+    hpx::future<failing_value> f = hpx::async<Action>(there);
+
+    // without the error the future is never completed: don't wait forever
+    HPX_TEST(f.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    if (!f.is_ready())
+    {
+        return;
+    }
+
+    bool caught = false;
+    try
+    {
+        f.get();
+    }
+    catch (std::exception const& e)
+    {
+        caught =
+            std::string(e.what()).find("failing_value") != std::string::npos;
     }
     HPX_TEST(caught);
 }
@@ -388,6 +522,18 @@ int hpx_main()
 
     // both values went through the throwing message handler
     HPX_TEST_EQ(hpx::sync<get_parcels_handed_on_action>(there), 2);
+
+    // an unrelated send that is accepted doesn't hide the action's exception
+    test_unrelated_send_then_failure<produce_failing_action>(there, 46);
+    test_unrelated_send_then_failure<produce_failing_direct_action>(there, 47);
+
+    // the unrelated parcels went through the throwing message handler as well
+    HPX_TEST_EQ(hpx::sync<get_parcels_handed_on_action>(there), 4);
+
+    // a result that fails to serialize completes the future with the error
+    test_result_serialization_fails<produce_unserializable_action>(there);
+    test_result_serialization_fails<produce_unserializable_direct_action>(
+        there);
 
     // a continuation of a derived type, for a direct action run here
     test_derived_continuation(45);
