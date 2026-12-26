@@ -233,12 +233,14 @@ namespace hpx::parcelset {
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
 
         // A parcel is accepted once the parcel layer has taken over its
-        // delivery: a parcelport has queued or sent it, a message handler has
-        // buffered it, or AGAS routes it. Sending a parcel throws only before
-        // that point, the parcel is neither sent nor its write handler called
-        // then. Once a parcel is accepted, any error is reported through its
-        // write handler, and sending it doesn't throw anymore: the parcel may
-        // be delivered regardless (see parcelhandler::put_parcel).
+        // delivery, that is, once something holds the parcel together with
+        // its write handler: a parcelport has queued it or handed it to a
+        // sender, a message handler has buffered it, or AGAS routes it.
+        // Sending a parcel throws only before that point, the parcel is
+        // neither sent nor its write handler called then. Once a parcel is
+        // accepted, any error is reported through its write handler, exactly
+        // once, and sending it doesn't throw anymore: the parcel may be
+        // delivered regardless (see parcelhandler::put_parcel).
         //
         // set_accepted marks the point of acceptance. It is called by the
         // component that takes the parcel over, right when it does.

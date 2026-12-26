@@ -371,6 +371,17 @@ namespace hpx::parcelset {
                 return;
             }
 
+            // The parcel is accepted (see parcel::set_accepted) only once
+            // something holds it together with its write handler: put_parcel
+            // throws only if nothing does, the caller may then react to the
+            // failure (preprocessing or encoding the parcel failed, for
+            // instance). If put_parcel returns, the parcel is queued or
+            // handed to a sender, or it waits for futures it refers to (the
+            // object waiting for them holds it), or its handler was called
+            // with an error: it is marked as accepted then. This copy shares
+            // the parcel's state with the one passed on.
+            parcel const held = p;
+
             if constexpr (connection_handler_traits<
                               ConnectionHandler>::is_connectionless::value &&
                 connection_handler_traits<
@@ -384,6 +395,7 @@ namespace hpx::parcelset {
                         (fast_path_ < 0 && !p.needs_preprocessing())) &&
                     try_send_fast(dest, p, f))
                 {
+                    held.set_accepted();
                     return;
                 }
             }
@@ -393,31 +405,34 @@ namespace hpx::parcelset {
             // or GIDs to be split. This is necessary to preserve the identity
             // of the 'this' pointer.
             // the same flags as for the real serialization (encode_parcels)
-            //
-            // An error while the parcel is preprocessed (serializing one of
-            // its arguments fails, for instance) is thrown: the parcel isn't
-            // accepted yet. It is accepted once it is queued or sent.
             std::uint32_t const flags = archive_flags_ |
                 detail::device_conduit_flags(
                     *this, p.destination_locality_id());
             detail::parcel_await_apply(
                 HPX_MOVE(p), HPX_MOVE(f), flags,
                 [this, dest](parcel&& p, write_handler_type&& f) {
-                    p.set_accepted();
                     if (connection_handler_traits<
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))
                     {
+                        // throws only while nothing holds the parcel
+                        // (encoding it failed, for instance)
                         send_immediate_impl(dest, &f, &p, 1);
+                        return;
                     }
-                    else
-                    {
-                        // enqueue the outgoing parcel ...
-                        enqueue_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
-                        get_connection_and_send_parcels(dest);
-                    }
+
+                    // enqueue the outgoing parcel (this either stores the
+                    // parcel and its handler or throws, leaving both here)
+                    enqueue_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
+
+                    // The queue holds the parcel now and sends it with the
+                    // next connection. An error from here on must not reach
+                    // the caller, it would take the parcel as not sent (see
+                    // send_queued_parcels).
+                    send_queued_parcels(dest);
                 },
                 this->get_zero_copy_serialization_threshold());
+            held.set_accepted();
         }
 
         void put_parcels(locality const& dest, std::vector<parcel> parcels,
@@ -452,8 +467,6 @@ namespace hpx::parcelset {
                     hpx::error::locality_was_disconnected));
                 for (std::size_t i = 0; i != parcels.size(); ++i)
                 {
-                    // completed here, through the write handler
-                    parcels[i].set_accepted();
                     handlers[i](e, parcels[i]);
                 }
                 return;
@@ -464,6 +477,13 @@ namespace hpx::parcelset {
             // or GIDs to be split. This is necessary to preserve the identity
             // of the 'this' pointer.
             // the same flags as for the real serialization (encode_parcels)
+            //
+            // Unlike put_parcel, put_parcels reports a failure through the
+            // write handlers of the parcels it concerns, it doesn't throw:
+            // its callers (a message handler flushing its buffer, for
+            // instance) hold the parcels on behalf of the code that sent them
+            // and can't pass an exception on (see parcels_await_apply for a
+            // failure while the parcels are preprocessed).
             std::uint32_t const flags = archive_flags_ |
                 detail::device_conduit_flags(
                     *this, parcels[0].destination_locality_id());
@@ -471,24 +491,36 @@ namespace hpx::parcelset {
                 HPX_MOVE(parcels), HPX_MOVE(handlers), flags,
                 [this, dest](std::vector<parcel>&& parcels,
                     std::vector<write_handler_type>&& handlers) {
-                    // the parcels are accepted once they are queued or sent
-                    for (parcel const& p : parcels)
-                    {
-                        p.set_accepted();
-                    }
                     if (connection_handler_traits<
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))
                     {
-                        send_immediate_impl(dest, handlers.data(),
-                            parcels.data(), parcels.size());
+                        // Encoding the parcels or handing them to the sender
+                        // may fail. The handlers the sender didn't take are
+                        // still here then: complete them with the error.
+                        hpx::detail::try_catch_exception_ptr(
+                            [&] {
+                                send_immediate_impl(dest, handlers.data(),
+                                    parcels.data(), parcels.size());
+                            },
+                            [&](std::exception_ptr const& ep) {
+                                detail::complete_with_error(
+                                    parcels, handlers, ep);
+                            });
+                        return;
                     }
-                    else
-                    {
-                        enqueue_parcels(
-                            dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
-                        get_connection_and_send_parcels(dest);
-                    }
+
+                    // enqueue_parcels either stores all parcels and their
+                    // handlers or throws, leaving them here
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            enqueue_parcels(
+                                dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
+                        },
+                        [&](std::exception_ptr const& ep) {
+                            detail::complete_with_error(parcels, handlers, ep);
+                        });
+                    send_queued_parcels(dest);
                 },
                 this->get_zero_copy_serialization_threshold());
         }
@@ -814,22 +846,13 @@ namespace hpx::parcelset {
                         std::make_move_iterator(ps + encoded_parcels)),
                     HPX_MOVE(buffer.conduit_sends_));
 
-            if (connection_handler().send_immediate(
-                    this, dest_, HPX_MOVE(buffer), HPX_MOVE(callback_fn)))
-            {
-                // we don't propagate errors for now
-            }
+            hand_to_sender(dest_, HPX_MOVE(buffer), callback_fn);
 
             if (num_parcels != encoded_parcels && fs != nullptr)
             {
-                std::vector<parcel> overflow_parcels(
-                    std::make_move_iterator(ps + encoded_parcels),
-                    std::make_move_iterator(ps + num_parcels));
-                std::vector<write_handler_type> overflow_handlers(
-                    std::make_move_iterator(fs + encoded_parcels),
-                    std::make_move_iterator(fs + num_parcels));
-                enqueue_parcels(dest_, HPX_MOVE(overflow_parcels),
-                    HPX_MOVE(overflow_handlers));
+                enqueue_overflow(dest_, ps + encoded_parcels,
+                    fs + encoded_parcels, num_parcels - encoded_parcels,
+                    encoded_parcels != 0);
             }
         }
 
@@ -896,15 +919,99 @@ namespace hpx::parcelset {
             }
             if (num_parcels != encoded_parcels && fs != nullptr)
             {
-                std::vector<parcel> overflow_parcels(
-                    std::make_move_iterator(ps + encoded_parcels),
-                    std::make_move_iterator(ps + num_parcels));
-                std::vector<write_handler_type> overflow_handlers(
-                    std::make_move_iterator(fs + encoded_parcels),
-                    std::make_move_iterator(fs + num_parcels));
-                enqueue_parcels(dest_, HPX_MOVE(overflow_parcels),
-                    HPX_MOVE(overflow_handlers));
+                enqueue_overflow(dest_, ps + encoded_parcels,
+                    fs + encoded_parcels, num_parcels - encoded_parcels,
+                    encoded_parcels != 0);
             }
+        }
+
+        // Hand encoded parcels to the sender. Every sender takes the callback
+        // by rvalue reference, so if it throws before it took it, the
+        // callback (holding the parcels' write handlers) is still here: call
+        // it with the error, the handlers are completed exactly once either
+        // way. Nothing is thrown, the handlers report the failure.
+        template <typename Buffer, typename Callback>
+        void hand_to_sender(
+            locality const& dest, Buffer&& buffer, Callback& callback_fn)
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    if (connection_handler().send_immediate(this, dest,
+                            HPX_FORWARD(Buffer, buffer), HPX_MOVE(callback_fn)))
+                    {
+                        // we don't propagate errors for now
+                    }
+                },
+                [&](std::exception_ptr const& ep) {
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            if (callback_fn)
+                            {
+                                // moved out first, so it can't run twice
+                                Callback cb = HPX_MOVE(callback_fn);
+                                error_code const ec = make_error_code(ep);
+                                cb(ec);
+                            }
+                            else
+                            {
+                                // the sender took the parcels and threw
+                                // anyway: their handlers belong to it now
+                                LPT_(error).format("parcelport: the sender "
+                                                   "threw after it took the "
+                                                   "parcels: {}",
+                                    hpx::get_error_what(ep));
+                            }
+                        },
+                        [](std::exception_ptr const& e) {
+                            hpx::detail::report_exception_and_continue(e);
+                        });
+                });
+        }
+
+        // Queue the parcels that didn't fit into the message just sent. If
+        // nothing was sent (some_sent is false), a failure is thrown and the
+        // caller still holds all parcels and handlers. Otherwise the caller
+        // must not take the parcels as not sent: the handlers of the parcels
+        // that couldn't be queued get the error instead.
+        void enqueue_overflow(locality const& dest, parcel* ps,
+            write_handler_type* fs, std::size_t count, bool some_sent)
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    std::vector<parcel> overflow_parcels;
+                    std::vector<write_handler_type> overflow_handlers;
+                    overflow_parcels.reserve(count);
+                    overflow_handlers.reserve(count);
+                    std::move(
+                        ps, ps + count, std::back_inserter(overflow_parcels));
+                    std::move(
+                        fs, fs + count, std::back_inserter(overflow_handlers));
+
+                    // enqueue_parcels throws only before it took them
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            enqueue_parcels(dest, HPX_MOVE(overflow_parcels),
+                                HPX_MOVE(overflow_handlers));
+                        },
+                        [&](std::exception_ptr const& ep) {
+                            // give them back to the caller
+                            std::move(overflow_parcels.begin(),
+                                overflow_parcels.end(), ps);
+                            std::move(overflow_handlers.begin(),
+                                overflow_handlers.end(), fs);
+                            std::rethrow_exception(ep);
+                        });
+                },
+                [&](std::exception_ptr const& ep) {
+                    if (!some_sent)
+                    {
+                        std::rethrow_exception(ep);
+                    }
+                    for (std::size_t i = 0; i != count; ++i)
+                    {
+                        detail::complete_with_error(ps[i], fs[i], ep);
+                    }
+                });
         }
 
         void send_immediate_impl([[maybe_unused]] locality const& dest_,
@@ -994,14 +1101,22 @@ namespace hpx::parcelset {
 
             [[maybe_unused]] util::ignore_while_checking il(&l);
 
+            // Everything that may throw comes before the parcel and its
+            // handler are moved in: if this throws, the caller still holds
+            // both (see put_parcel).
             mapped_type& e = pending_parcels_[locality_id];
+            hpx::get<0>(e).reserve(hpx::get<0>(e).size() + 1);
+            hpx::get<1>(e).reserve(hpx::get<1>(e).size() + 1);
+            bool const inserted =
+                parcel_destinations_.insert(locality_id).second;
+
             hpx::get<0>(e).push_back(HPX_MOVE(p));
             hpx::get<1>(e).push_back(HPX_MOVE(f));
 
-            ++num_parcel_destinations_;
-            if (!parcel_destinations_.insert(locality_id).second)
+            if (inserted)
             {
-                --num_parcel_destinations_;
+                num_parcel_destinations_.fetch_add(
+                    1, std::memory_order_relaxed);
             }
         }
 
@@ -1017,31 +1132,38 @@ namespace hpx::parcelset {
 
             HPX_ASSERT(parcels.size() == handlers.size());
 
+            // Everything that may throw comes before the parcels and their
+            // handlers are moved in: if this throws, the caller still holds
+            // all of them (see put_parcels).
             mapped_type& e = pending_parcels_[locality_id];
+            HPX_ASSERT(hpx::get<0>(e).size() == hpx::get<1>(e).size());
+            if (!hpx::get<0>(e).empty())
+            {
+                std::size_t const new_size =
+                    hpx::get<0>(e).size() + parcels.size();
+                hpx::get<0>(e).reserve(new_size);
+                hpx::get<1>(e).reserve(new_size);
+            }
+            bool const inserted =
+                parcel_destinations_.insert(locality_id).second;
+
             if (hpx::get<0>(e).empty())
             {
-                HPX_ASSERT(hpx::get<1>(e).empty());
                 std::swap(hpx::get<0>(e), parcels);
                 std::swap(hpx::get<1>(e), handlers);
             }
             else
             {
-                HPX_ASSERT(hpx::get<0>(e).size() == hpx::get<1>(e).size());
-                std::size_t const new_size =
-                    hpx::get<0>(e).size() + parcels.size();
-                hpx::get<0>(e).reserve(new_size);
-
                 std::move(parcels.begin(), parcels.end(),
                     std::back_inserter(hpx::get<0>(e)));
-                hpx::get<1>(e).reserve(new_size);
                 std::move(handlers.begin(), handlers.end(),
                     std::back_inserter(hpx::get<1>(e)));
             }
 
-            ++num_parcel_destinations_;
-            if (!parcel_destinations_.insert(locality_id).second)
+            if (inserted)
             {
-                --num_parcel_destinations_;
+                num_parcel_destinations_.fetch_add(
+                    1, std::memory_order_relaxed);
             }
         }
 
@@ -1205,10 +1327,6 @@ namespace hpx::parcelset {
             detail::call_for_each::parcels_type parcels;
             handlers.reserve(1);
             parcels.reserve(1);
-            // The parcel is encoded: from here on it is sent, an error is
-            // reported through its write handler (an error while encoding it
-            // was thrown, the parcel wasn't accepted then).
-            p.set_accepted();
             handlers.push_back(HPX_MOVE(f));
             parcels.push_back(HPX_MOVE(p));
 
@@ -1216,9 +1334,29 @@ namespace hpx::parcelset {
                 callback_fn = detail::call_for_each(
                     HPX_MOVE(handlers), HPX_MOVE(parcels));
 
-            connection_handler().send_immediate(
-                this, dest, HPX_MOVE(buffer), HPX_MOVE(callback_fn));
+            hand_to_sender(dest, HPX_MOVE(buffer), callback_fn);
             return true;
+        }
+
+        ///////////////////////////////////////////////////////////////////////
+        // Start sending the parcels queued for dest. They are queued already,
+        // so an error here must not reach the code that queued them, it would
+        // take them as not sent: report it. The parcels stay queued, the next
+        // attempt (background work, the next parcel for dest) sends them.
+        void send_queued_parcels(locality const& dest) noexcept
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] { get_connection_and_send_parcels(dest); },
+                [&](std::exception_ptr const& ep) {
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            LPT_(error).format(
+                                "parcelport: sending queued parcels failed, "
+                                "they stay queued: {}",
+                                hpx::get_error_what(ep));
+                        },
+                        [](std::exception_ptr const&) {});
+                });
         }
 
         ///////////////////////////////////////////////////////////////////////

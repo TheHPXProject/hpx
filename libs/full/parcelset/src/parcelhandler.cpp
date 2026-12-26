@@ -1101,12 +1101,17 @@ namespace hpx::parcelset {
         // accepted, it may be delivered regardless: an exception must not
         // reach the caller then, it would complete that LCO a second time.
         //
-        // A component that accepted a parcel reports any later error through
-        // the parcel's write handler. One that throws instead breaks that
-        // contract. The exception can't be passed to the write handler, which
-        // belongs to that component now and may still be called by it, so it
-        // is reported here, as invoke_if_not_default_handler does for an
-        // error nobody handles.
+        // A parcel is accepted only once something holds it together with its
+        // write handler (a queue, a sender, a message handler's buffer): that
+        // one completes the handler, exactly once, also with an error if
+        // sending fails later (a buffer whose send fails completes the
+        // handlers of all its parcels, see parcelport::put_parcels). So an
+        // exception that comes after acceptance doesn't leave the handler
+        // without an owner. It comes from a component that throws although
+        // the parcel was taken, breaking that contract. Calling the handler
+        // here would run it a second time (and dispatching moved it away), so
+        // the exception is reported, as invoke_if_not_default_handler does for
+        // an error nobody handles.
         template <typename F>
         void hand_on_parcel(parcel const held, F&& f)
         {

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2013 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,9 +14,12 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/parcelset/detail/parcel_await.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -88,38 +91,71 @@ namespace hpx::plugins::parcel::detail {
             return *this;
         }
 
+        // Send the buffered parcels. They were accepted when they were
+        // buffered, so this doesn't throw: if sending them fails, their write
+        // handlers get the error (parcelport::put_parcels does the same for
+        // the parcels it can't send).
         void operator()(parcelset::parcelport* pp)
         {
-            if (!messages_.empty())
+            if (messages_.empty())
             {
-                if (nullptr == threads::get_self_ptr())
-                {
-                    // reschedule this call on a new HPX thread
-                    using parcelset::parcelport;
-                    void (parcelport::*put_parcel_ptr)(
-                        parcelset::locality const&,
-                        std::vector<parcelset::parcel>,
-                        std::vector<parcelset::write_handler_type>) =
-                        &parcelport::put_parcels;
+                return;
+            }
 
+            if (nullptr == threads::get_self_ptr())
+            {
+                hpx::detail::try_catch_exception_ptr([&] { reschedule(pp); },
+                    [&](std::exception_ptr const& ep) {
+                        parcelset::detail::complete_with_error(
+                            messages_, handlers_, ep);
+                    });
+                return;
+            }
+
+            pp->put_parcels(dest_, HPX_MOVE(messages_), HPX_MOVE(handlers_));
+        }
+
+    private:
+        struct pending_parcels
+        {
+            parcelset::locality dest;
+            std::vector<parcelset::parcel> parcels;
+            std::vector<parcelset::write_handler_type> handlers;
+        };
+
+        // Run put_parcels on a new HPX thread. If that fails, the parcels and
+        // their handlers are back in this buffer.
+        void reschedule(parcelset::parcelport* pp)
+        {
+            auto const pending = std::make_shared<pending_parcels>(
+                pending_parcels{dest_, {}, {}});
+            std::swap(pending->parcels, messages_);
+            std::swap(pending->handlers, handlers_);
+
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
                     threads::thread_init_data data(
-                        threads::make_thread_function_nullary(put_parcel_ptr,
-                            pp, dest_, HPX_MOVE(messages_),
-                            HPX_MOVE(handlers_)),
+                        threads::make_thread_function_nullary([pp, pending]() {
+                            pp->put_parcels(pending->dest,
+                                HPX_MOVE(pending->parcels),
+                                HPX_MOVE(pending->handlers));
+                        }),
                         "parcelhandler::put_parcel",
                         threads::thread_priority::boost,
                         threads::thread_schedule_hint(),
                         threads::thread_stacksize::default_,
                         threads::thread_schedule_state::pending, true);
                     threads::register_thread(data);
-                    return;
-                }
-
-                pp->put_parcels(
-                    dest_, HPX_MOVE(messages_), HPX_MOVE(handlers_));
-            }
+                },
+                [&](std::exception_ptr const& ep) {
+                    // the thread wasn't created, nothing took the parcels
+                    std::swap(pending->parcels, messages_);
+                    std::swap(pending->handlers, handlers_);
+                    std::rethrow_exception(ep);
+                });
         }
 
+    public:
         message_buffer_append_state append(parcelset::locality const& dest,
             parcelset::parcel p, parcelset::write_handler_type f)
         {
