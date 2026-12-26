@@ -9,6 +9,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(parcelset_base_headers
     hpx/parcelset_base/detail/data_point.hpp
     hpx/parcelset_base/detail/gatherer.hpp
+    hpx/parcelset_base/detail/handed_on_error.hpp
     hpx/parcelset_base/detail/locality_interface_functions.hpp
     hpx/parcelset_base/detail/outstanding_call.hpp
     hpx/parcelset_base/detail/parcel_route_handler.hpp
@@ -39,6 +40,7 @@ set(parcelset_base_compat_headers
 # cmake-format: on
 
 set(parcelset_base_sources
+    detail/handed_on_error.cpp
     detail/locality_interface_functions.cpp
     detail/outstanding_call.cpp
     detail/per_action_data_counter.cpp
@@ -67,6 +69,7 @@ add_hpx_module(
   ADD_TO_GLOBAL_HEADER
     "hpx/parcelset_base/detail/data_point.hpp"
     "hpx/parcelset_base/detail/gatherer.hpp"
+    "hpx/parcelset_base/detail/handed_on_error.hpp"
     "hpx/parcelset_base/detail/locality_interface_functions.hpp"
     "hpx/parcelset_base/detail/outstanding_call.hpp"
     "hpx/parcelset_base/detail/parcel_route_handler.hpp"

@@ -16,11 +16,16 @@
 // the LCO used here. The handler passes the parcel on to the parcelport and
 // throws afterwards. The LCO counts the values and the errors it receives: it
 // must see the value only.
+//
+// An exception that comes before anything was sent must still reach the LCO:
+// a continuation callback that throws completes the future of
+// hpx::async_continue with that exception.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/actions.hpp>
+#include <hpx/include/async.hpp>
 #include <hpx/include/components.hpp>
 #include <hpx/include/lcos.hpp>
 #include <hpx/include/parcelset.hpp>
@@ -34,6 +39,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -219,6 +225,84 @@ void test_value_handed_on(hpx::id_type const& there, int value)
     HPX_TEST_EQ(ptr->errors(), 0);
 }
 
+#if defined(HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION)
+///////////////////////////////////////////////////////////////////////////////
+// Actions without a result, for the continuation that only signals completion.
+void touch() {}
+HPX_PLAIN_ACTION(touch, touch_action)
+
+void touch_direct() {}
+HPX_PLAIN_DIRECT_ACTION(touch_direct, touch_direct_action)
+
+// A continuation callback that fails before it sends anything. It is sent
+// along with the continuation, so it has to be serializable (it has nothing
+// to serialize).
+struct throwing_callback
+{
+    int operator()(hpx::id_type const&, test_value const&) const
+    {
+        throw std::runtime_error("throwing_callback");
+    }
+
+    void operator()(hpx::id_type const&) const
+    {
+        throw std::runtime_error("throwing_callback");
+    }
+
+    template <typename Archive>
+    void serialize(Archive&, unsigned)
+    {
+    }
+};
+
+// The future must hold the exception of the callback.
+template <typename Future>
+void check_callback_exception(Future& f)
+{
+    // without the exception the future is never completed: don't wait forever
+    HPX_TEST(f.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
+    if (!f.is_ready())
+    {
+        return;
+    }
+
+    bool caught = false;
+    try
+    {
+        f.get();
+    }
+    catch (std::exception const& e)
+    {
+        caught = std::string(e.what()).find("throwing_callback") !=
+            std::string::npos;
+    }
+    HPX_TEST(caught);
+}
+
+// a continuation that delivers a value, with a callback
+template <typename Action>
+void test_callback_throws(hpx::id_type const& target)
+{
+    hpx::future<int> f =
+        hpx::async_continue<Action>(throwing_callback{}, target, 44);
+    check_callback_exception(f);
+}
+
+// a continuation that signals completion, with a callback
+template <typename Action>
+void test_void_callback_throws(hpx::id_type const& target)
+{
+    hpx::distributed::promise<void> p;
+    hpx::future<void> f = p.get_future();
+
+    hpx::post<Action>(
+        hpx::actions::typed_continuation<void, hpx::util::unused_type>(
+            p.get_id(), throwing_callback{}),
+        target);
+    check_callback_exception(f);
+}
+#endif
+
 // The number of parcels the message handler on a locality has handed on.
 int get_parcels_handed_on()
 {
@@ -242,6 +326,17 @@ int hpx_main()
 
     // both values went through the throwing message handler
     HPX_TEST_EQ(hpx::sync<get_parcels_handed_on_action>(there), 2);
+
+#if defined(HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION)
+    // a callback that throws before anything was sent, here and there
+    for (hpx::id_type const& target : {hpx::find_here(), there})
+    {
+        test_callback_throws<produce_action>(target);
+        test_callback_throws<produce_direct_action>(target);
+        test_void_callback_throws<touch_action>(target);
+        test_void_callback_throws<touch_direct_action>(target);
+    }
+#endif
 
     return hpx::finalize();
 }

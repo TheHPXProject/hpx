@@ -10,8 +10,8 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
-#include <hpx/modules/logging.hpp>
-#include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/type_support.hpp>
 
@@ -47,49 +47,38 @@ namespace hpx::actions {
                 });
         }
 
-        // Deliver the result (or the completion) of an action to the
-        // destination of the continuation by invoking \a send.
+        // Forward the exception \a ep, thrown while running an action or
+        // while delivering its result, to the destination of \a cont.
         //
-        // An exception thrown while delivering isn't sent to the destination
-        // of the continuation as an error. Sending the value may have failed
-        // after the parcel carrying it was handed on (a message handler or a
-        // parcelport that throws after it took the parcel): the value still
-        // arrives then, and an error sent after it would complete the LCO a
-        // second time. The first message completes it, and an LCO may be gone
-        // by then (a promise deletes itself once it has its value, see
-        // promise_base.hpp), so the second message would reach a deleted
-        // object. The sender can't tell whether the value went out.
+        // Delivering the value may have thrown after the parcel carrying it
+        // was handed on (a message handler or a parcelport that throws after
+        // it took the parcel): the value still arrives then, and an error
+        // sent after it would complete the LCO a second time. The first
+        // message completes it, and an LCO may be gone by then (a promise
+        // deletes itself once it has its value, see promise_base.hpp), so the
+        // second message would reach a deleted object. The parcel layer tells
+        // such an exception apart (see parcelset/detail/handed_on_error.hpp).
+        // It is reported here instead, as the parcel layer does for a parcel
+        // that fails later (its error reaches the parcel's write handler,
+        // never the destination either).
         //
-        // Instead, the error is reported locally, as the parcel layer does
-        // for a parcel that fails after it was handed on (its error reaches
-        // the parcel's write handler, never the destination either). If
-        // the value didn't go out, the destination doesn't learn about the
-        // failure, just as it doesn't when the parcel is lost later.
-        HPX_CXX_EXPORT template <typename Continuation, typename F>
-        void deliver(Continuation const& cont, F&& send) noexcept
+        // Any other exception still goes to the destination: one thrown by
+        // the action, or by a continuation callback before it sent anything.
+        HPX_CXX_EXPORT template <typename Result, typename RemoteResult>
+        void forward_error(typed_continuation<Result, RemoteResult> const& cont,
+            std::exception_ptr const& ep) noexcept
         {
-            hpx::detail::try_catch_exception_ptr(
-                HPX_FORWARD(F, send), [&](std::exception_ptr const& ep) {
-                    if (hpx::detail::locality_is_disconnected(cont.get_id()))
-                    {
-                        // ignore any errors as locality is now unreachable
-                        return;
-                    }
-
-                    // Reporting must not throw either: this runs in a
-                    // noexcept function, and the action has completed
-                    // already. If writing the report fails, there is nothing
-                    // left to do.
-                    hpx::detail::try_catch_exception_ptr(
-                        [&] {
-                            LLCO_(error).format(
-                                "actions::trigger: delivering the result to "
-                                "{} failed: {}",
-                                cont.get_id(), hpx::get_error_what(ep));
-                            hpx::detail::report_exception_and_continue(ep);
-                        },
-                        [](std::exception_ptr const&) {});
-                });
+#if defined(HPX_HAVE_NETWORKING)
+            hpx::id_type const& id = cont.get_id();
+            if (parcelset::detail::report_if_handed_on(ep,
+                    id ? naming::get_locality_id_from_id(id) :
+                         naming::invalid_locality_id))
+            {
+                return;
+            }
+#endif
+            // make sure hpx::exceptions are propagated back to the client
+            trigger_error(cont, ep);
         }
     }    // namespace detail
 
@@ -103,10 +92,10 @@ namespace hpx::actions {
     /// \a cont.trigger_error() so that hpx::exceptions are propagated back
     /// to the client.
     ///
-    /// An exception thrown by \a cont.trigger_value() itself, while the
-    /// result is being delivered, is reported locally and not forwarded to
-    /// the destination: the value may have been sent already, and the
-    /// destination must not be completed twice.
+    /// An exception that left the parcel layer after the parcel carrying
+    /// the value was handed on is reported locally and not forwarded to the
+    /// destination: the value may arrive anyway, and the destination must
+    /// not be completed twice.
     ///
     /// \param cont The continuation that either the result or an exception
     ///             is delivered to.
@@ -119,20 +108,11 @@ namespace hpx::actions {
     {
         hpx::detail::try_catch_exception_ptr(
             [&] {
-                // An exception thrown while computing the result (or while
-                // converting it to the type sent to the destination) is the
-                // action's error: nothing was sent yet, the destination gets
-                // the error instead of the value.
-                RemoteResult result =
-                    HPX_INVOKE(HPX_FORWARD(F, f), HPX_FORWARD(Ts, vs)...);
-
-                // Delivering the value doesn't throw, see detail::deliver.
-                detail::deliver(
-                    cont, [&] { cont.trigger_value(HPX_MOVE(result)); });
+                cont.trigger_value(
+                    HPX_INVOKE(HPX_FORWARD(F, f), HPX_FORWARD(Ts, vs)...));
             },
             [&](std::exception_ptr const& ep) {
-                // make sure hpx::exceptions are propagated back to the client
-                detail::trigger_error(cont, ep);
+                detail::forward_error(cont, ep);
             });
     }
 
@@ -145,9 +125,10 @@ namespace hpx::actions {
     /// instead by calling \a cont.trigger_error() so that hpx::exceptions are
     /// propagated back to the client.
     ///
-    /// An exception thrown by \a cont.trigger() itself is reported locally
-    /// and not forwarded to the destination: the notification may have been
-    /// sent already, and the destination must not be completed twice.
+    /// An exception that left the parcel layer after the parcel carrying
+    /// the notification was handed on is reported locally and not forwarded
+    /// to the destination: the notification may arrive anyway, and the
+    /// destination must not be completed twice.
     ///
     /// \param cont The continuation that completion or an exception is
     ///             delivered to.
@@ -159,16 +140,11 @@ namespace hpx::actions {
     {
         hpx::detail::try_catch_exception_ptr(
             [&] {
-                // an exception from the action itself goes to the destination
                 HPX_INVOKE(HPX_FORWARD(F, f), HPX_FORWARD(Ts, vs)...);
-
-                // Signaling the completion doesn't throw, see
-                // detail::deliver.
-                detail::deliver(cont, [&] { cont.trigger(); });
+                cont.trigger();
             },
             [&](std::exception_ptr const& ep) {
-                // make sure hpx::exceptions are propagated back to the client
-                detail::trigger_error(cont, ep);
+                detail::forward_error(cont, ep);
             });
     }
 }    // namespace hpx::actions
