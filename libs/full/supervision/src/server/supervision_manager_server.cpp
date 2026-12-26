@@ -2116,7 +2116,16 @@ namespace hpx::supervision::server {
                     auto const pending = *owner->second.pending_fence;
                     owner->second.pending_fence.reset();
                     l.unlock();
-                    fail_exclusive_registry_target(target, pending);
+                    try
+                    {
+                        fail_exclusive_registry_target(target, pending);
+                    }
+                    catch (...)
+                    {
+                        // Even a failed delivery must release our reservation.
+                        remove_target_impl(target, mode);
+                        throw;
+                    }
                     l.lock();
                 }
                 auto const state = states_.find(target);
