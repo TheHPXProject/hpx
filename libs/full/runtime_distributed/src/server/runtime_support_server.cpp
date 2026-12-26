@@ -526,7 +526,8 @@ namespace hpx::components::server {
     // initiate system shutdown for all localities
     static void invoke_shutdown_functions(
         [[maybe_unused]] std::vector<hpx::id_type> const& localities,
-        [[maybe_unused]] bool pre_shutdown, [[maybe_unused]] bool after_error)
+        [[maybe_unused]] bool pre_shutdown,
+        [[maybe_unused]] std::uint32_t after_error_requested_by)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         std::vector<hpx::future<void>> results;
@@ -537,7 +538,7 @@ namespace hpx::components::server {
             using call_shutdown_functions_action = hpx::components::server::
                 runtime_support::call_shutdown_functions_action;
             results.push_back(hpx::async(call_shutdown_functions_action(), l,
-                pre_shutdown, after_error));
+                pre_shutdown, after_error_requested_by));
         }
 
         wait_all_ignore_disconnected_localities(results);
@@ -1479,10 +1480,13 @@ namespace hpx::components::server {
         // functions start (see call_shutdown_functions()): a locality may
         // not have done so yet if its answer to the request above didn't
         // arrive in time.
+        std::uint32_t const after_error_requested_by =
+            failed_before_shutdown_functions ? get_locality_id() :
+                                               naming::invalid_locality_id;
         invoke_shutdown_functions(
-            find_all_localities(), true, failed_before_shutdown_functions);
+            find_all_localities(), true, after_error_requested_by);
         invoke_shutdown_functions(
-            find_all_localities(), false, failed_before_shutdown_functions);
+            find_all_localities(), false, after_error_requested_by);
 
         LRT_(info).format(
             "runtime_support::shutdown_all: invoked shutdown functions");
@@ -2437,8 +2441,29 @@ namespace hpx::components::server {
     }
 
     void runtime_support::call_shutdown_functions(
-        bool const pre_shutdown, bool const after_error)
+        bool const pre_shutdown, std::uint32_t const after_error_requested_by)
     {
+        // Only the root locality asks for the abort below, from the shutdown
+        // after an error (as for abort_suspended_threads()). The request of
+        // another locality is ignored, the shutdown functions run in any
+        // case.
+        bool after_error =
+            after_error_requested_by != naming::invalid_locality_id;
+        if (after_error)
+        {
+            std::uint32_t const root =
+                naming::get_locality_id_from_id(hpx::find_root_locality());
+            if (after_error_requested_by != root)
+            {
+                LRT_(warning).format(
+                    "runtime_support::call_shutdown_functions: ignoring the "
+                    "request of locality {} to abort suspended threads, only "
+                    "the root locality ({}) may ask for this",
+                    after_error_requested_by, root);
+                after_error = false;
+            }
+        }
+
         // Rounds of aborting suspended threads the root locality asked for
         // after the application has failed must not abort the functions that
         // run now, see abort_rounds_stopped_.

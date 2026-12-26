@@ -286,12 +286,16 @@ namespace hpx::components::server {
         /// again, so that it never continues tearing down the runtime
         /// underneath callbacks that still run.
         ///
-        /// \param after_error [in] The application has failed (see
-        ///        shutdown_all()): abort the suspended threads once before
+        /// \param after_error_requested_by [in] The application has failed
+        ///        (see shutdown_all()), and the root locality, whose id this
+        ///        is, asks for this: abort the suspended threads once before
         ///        the shutdown functions start, unless that has been done
-        ///        already or they have started already.
-        void call_shutdown_functions(
-            bool pre_shutdown, bool after_error = false);
+        ///        already or they have started already. A request of another
+        ///        locality is ignored. naming::invalid_locality_id (the
+        ///        default) if the application hasn't failed.
+        void call_shutdown_functions(bool pre_shutdown,
+            std::uint32_t after_error_requested_by =
+                naming::invalid_locality_id);
 
         /// \brief Force a garbage collection operation in the AGAS layer.
         void garbage_collect();
