@@ -35,6 +35,10 @@ namespace hpx::experimental::iteration_factors {
     // after it, an unaligned load, and tests the mask.
     HPX_CXX_CORE_EXPORT using adjacent_find_kernel = std::ratio<7, 2>;
 
+    // 3: the is_sorted (is_sorted_until) kernel compares a pack with the pack
+    // one element after it, an unaligned load, and tests the mask.
+    HPX_CXX_CORE_EXPORT using is_sorted_kernel = std::ratio<3>;
+
     // 11/2: the is_heap kernel compares a pack of children with their
     // parents, loaded as one pack and each doubled by interleaving it with
     // itself.
