@@ -7,10 +7,12 @@
 // scoped_annotation sets the description of the calling task for its scope
 // and restores the one from before afterwards.
 
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <optional>
 #include <string>
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
@@ -55,6 +57,22 @@ namespace {
         HPX_TEST_EQ(current_name(), std::string("outer"));
 #endif
     }
+
+    void test_destroyed_on_another_thread()
+    {
+        // a guard created by one task and destroyed by another (as in a
+        // coroutine frame resumed elsewhere) leaves the description of the
+        // destroying task alone: the creating task has ended
+        std::optional<hpx::scoped_annotation> ann;
+        hpx::async(hpx::launch::async, [&ann] {
+            ann.emplace("other task");
+        }).get();
+
+        hpx::threads::set_thread_description(
+            hpx::threads::get_self_id(), "outer");
+        ann.reset();
+        HPX_TEST_EQ(current_name(), std::string("outer"));
+    }
 }    // namespace
 #endif
 
@@ -62,6 +80,7 @@ int hpx_main()
 {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
     test_scoped_annotation();
+    test_destroyed_on_another_thread();
 #endif
     return hpx::local::finalize();
 }

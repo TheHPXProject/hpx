@@ -148,7 +148,18 @@ namespace hpx {
 
         ~scoped_annotation()
         {
-            if (thrd_ != nullptr)
+            // the description is given back only on the thread it was taken
+            // from: a guard can be destroyed on another thread (in a coroutine
+            // frame resumed elsewhere), when the thread that created it may
+            // have ended and its data may have been reused
+            if (thrd_ == nullptr)
+            {
+                return;
+            }
+
+            auto const* self = hpx::threads::get_self_ptr();
+            if (self != nullptr &&
+                threads::get_thread_id_data(self->get_thread_id()) == thrd_)
             {
                 thrd_->set_description(desc_);
 
@@ -172,7 +183,8 @@ namespace hpx {
             }
         }
 
-        // the thread whose description was changed, if any
+        // the thread whose description was changed, if any (only compared,
+        // the destructor writes to the current thread)
         threads::thread_data* thrd_ = nullptr;
         hpx::threads::thread_description desc_;
     };
