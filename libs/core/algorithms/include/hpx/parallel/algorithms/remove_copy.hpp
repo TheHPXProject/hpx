@@ -273,6 +273,7 @@ namespace hpx {
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -315,6 +316,19 @@ namespace hpx::parallel {
                 ExPolicy, InIter first, Sent last, OutIter dest, T const& val,
                 Proj&& proj)
             {
+#if defined(HPX_HAVE_DATAPAR)
+                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+                    std::is_integral_v<T> &&
+                    std::is_same_v<T, std::iter_value_t<InIter>> &&
+                    std::is_same_v<std::decay_t<Proj>, hpx::identity>)
+                {
+                    auto keep = [&val]<typename U>(U const& x)
+                        requires requires { !(x == val); }
+                    { return !(x == val); };
+                    return sequential_copy_if<ExPolicy>(
+                        first, last, dest, keep, HPX_FORWARD(Proj, proj));
+                }
+#endif
                 return sequential_remove_copy(
                     first, last, dest, val, HPX_FORWARD(Proj, proj));
             }
@@ -324,10 +338,25 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter1 first,
                 Sent last, FwdIter2 dest, T const& val, Proj&& proj)
             {
-                return copy_if<IterPair>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                    [val](T const& a) -> bool { return !(a == val); },
-                    HPX_FORWARD(Proj, proj));
+#if defined(HPX_HAVE_DATAPAR)
+                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+                    std::is_integral_v<T> &&
+                    std::is_same_v<T, std::iter_value_t<FwdIter1>> &&
+                    std::is_same_v<std::decay_t<Proj>, hpx::identity>)
+                {
+                    auto keep = [val]<typename U>(U const& x)
+                        requires requires { !(x == std::declval<T const&>()); }
+                    { return !(x == val); };
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        HPX_MOVE(keep), HPX_FORWARD(Proj, proj));
+                }
+                else
+#endif
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        [val](T const& a) -> bool { return !(a == val); },
+                        HPX_FORWARD(Proj, proj));
             }
         };
         /// \endcond
@@ -370,8 +399,17 @@ namespace hpx::parallel {
                 ExPolicy, InIter first, Sent last, OutIter dest, F&& f,
                 Proj&& proj)
             {
-                return sequential_remove_copy_if(first, last, dest,
-                    HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
+#if defined(HPX_HAVE_DATAPAR)
+                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+                {
+                    return sequential_copy_if<ExPolicy>(first, last, dest,
+                        std::not_fn(HPX_FORWARD(F, f)),
+                        HPX_FORWARD(Proj, proj));
+                }
+                else
+#endif
+                    return sequential_remove_copy_if(first, last, dest,
+                        HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent,
@@ -379,12 +417,22 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter1 first,
                 Sent last, FwdIter2 dest, F&& f, Proj&& proj)
             {
-                return copy_if<IterPair>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                    [f = HPX_FORWARD(F, f)](auto&& a) -> bool {
-                        return !HPX_INVOKE(f, HPX_FORWARD(decltype(a), a));
-                    },
-                    HPX_FORWARD(Proj, proj));
+#if defined(HPX_HAVE_DATAPAR)
+                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+                {
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        std::not_fn(HPX_FORWARD(F, f)),
+                        HPX_FORWARD(Proj, proj));
+                }
+                else
+#endif
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        [f = HPX_FORWARD(F, f)](auto&& a) -> bool {
+                            return !HPX_INVOKE(f, HPX_FORWARD(decltype(a), a));
+                        },
+                        HPX_FORWARD(Proj, proj));
             }
         };
         /// \endcond

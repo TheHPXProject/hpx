@@ -757,6 +757,47 @@ void test_copy_if_automatic_dispatch()
     check(par.with(hpx::execution::experimental::static_chunk_size(127)));
 }
 
+void test_simd_remove_copy_family()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    std::vector<int> input(4097, -1);
+    input[1] = 1;
+    input.back() = 2;
+
+    auto const check = [&](auto const& policy) {
+        std::vector<int> output(4, -99);
+        auto const dest = output.begin() + 1;
+        auto end =
+            hpx::remove_copy(policy, input.begin(), input.end(), dest, -1);
+        HPX_TEST(end == dest + 2);
+        HPX_TEST((output == std::vector<int>{-99, 1, 2, -99}));
+
+        std::fill(output.begin(), output.end(), -99);
+        std::atomic<unsigned> pack_calls{0};
+        end = hpx::remove_copy_if(
+            policy, input.begin(), input.end(), dest, [&](auto const& x) {
+                if constexpr (traits::is_vector_pack_v<
+                                  std::decay_t<decltype(x)>>)
+                {
+                    ++pack_calls;
+                }
+                return x < 0;
+            });
+        HPX_TEST(end == dest + 2);
+        HPX_TEST((output == std::vector<int>{-99, 1, 2, -99}));
+        using pack = traits::vector_pack_type_t<int>;
+        if constexpr (traits::vector_pack_size_v<pack> > 1)
+        {
+            HPX_TEST(pack_calls.load() != 0);
+        }
+    };
+
+    check(simd);
+    check(par_simd);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -787,6 +828,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     test_copy_if_bounded_stores();
     test_copy_if_automatic_dispatch();
+    test_simd_remove_copy_family();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();
