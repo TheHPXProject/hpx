@@ -233,6 +233,9 @@ namespace hpx::actions {
 /// Usage: HPX_COMPONENT_ACTION(component, func, action_name)
 /// The action is passed as Derived, so that its derived_type is the action
 /// and macros like HPX_ACTION_HAS_PRIORITY apply.
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 #define HPX_COMPONENT_ACTION(component, func, name)                            \
     struct name                                                                \
       : ::hpx::actions::reflect_component_action<^^component::func,            \
@@ -243,6 +246,9 @@ namespace hpx::actions {
     } /**/
 /// \brief Convenience macro for direct component actions.
 /// Usage: HPX_COMPONENT_DIRECT_ACTION(component, func, action_name)
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 #define HPX_COMPONENT_DIRECT_ACTION(component, func, name)                     \
     struct name                                                                \
       : ::hpx::actions::reflect_component_direct_action<^^component::func,     \
@@ -253,6 +259,9 @@ namespace hpx::actions {
     } /**/
 /// \brief Convenience macro for direct plain actions.
 /// Usage: HPX_DIRECT_ACTION(func, action_name)
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 #define HPX_DIRECT_ACTION(func, name)                                          \
     using name = ::hpx::actions::reflect_direct_action<^^func>; /**/
 
@@ -261,8 +270,10 @@ namespace hpx::actions {
     /// reflect_action<F> integrates with HPX's action system by inheriting
     /// from basic_action<detail::plain_function, R(Ps...), reflect_action<F>>.
     /// All properties are derived automatically from the reflected function F.
-    /// Invocation count registration is automatic via a static member --
-    /// no HPX_REGISTER_ACTION call is needed for reflection-based actions.
+    /// The invocation counts are registered by a static member. The factory
+    /// of the action is registered by the code that sends it. An executable
+    /// that only receives the action needs HPX_REGISTER_ACTION, or
+    /// HPX_REGISTER_ACTION_ID instead, but never both.
     ///
     /// \tparam F  A std::meta::info reflection of a free function.
     /// \tparam Derived  Derived type for CRTP extensibility (default: void).
@@ -323,8 +334,7 @@ namespace hpx::actions {
             return func_ptr(HPX_FORWARD(Ts, vs)...);
         }
 
-        /// Automatic invocation count registration, so that the counts of
-        /// reflection-based plain actions don't need HPX_REGISTER_ACTION.
+        /// Registers the invocation counts of the action.
         static detail::register_action_invocation_count<
             detail::action_type_t<reflect_action, Derived>>
             invocation_count_registrar_;
