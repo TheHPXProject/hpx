@@ -140,6 +140,9 @@ namespace hpx::agas {
             std::uint32_t target_locality_id, parcelset::locality dest,
             parcelset::write_handler_type handler, Action act, Args&&... args);
 
+        // same as apply_cb, for the response to a locality that registers
+        // after the startup: a failure to send it is handled by the policy
+        // of the parcel handler instead of being fatal
         template <typename Action, typename... Args>
         void apply_late(std::uint32_t source_locality_id,
             std::uint32_t target_locality_id, parcelset::locality const& dest,

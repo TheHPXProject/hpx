@@ -64,6 +64,23 @@ namespace hpx::parcelset::policies::mailbox {
             return pending_.load(std::memory_order_acquire) > 0;
         }
 
+        // Reserve a source without receiving from it, as a connection does
+        // while it receives: nothing is received from it until release().
+        // Returns false if it is reserved already. Used to reset the
+        // counters of a peer that is gone (reset_gone_peers() in
+        // peer_reset.hpp).
+        bool try_reserve(int const src)
+        {
+            std::unique_lock l(active_mtx_);
+            return active_connections_.insert(src).second;
+        }
+
+        void release(int const src)
+        {
+            std::unique_lock l(active_mtx_);
+            active_connections_.erase(src);
+        }
+
         // Diagnostic: print the state of the queues.
         void dump_state(std::size_t my_pe) noexcept
         {
