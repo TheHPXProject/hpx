@@ -13,6 +13,7 @@ set(tests
     min_tasks_to_steal_staged
     numa_stealing_domains
     queue_length_all_threads
+    run_now_placement
     schedule_last
     schedule_hint_none_stale_queue_6978
     scheduler_mode_overrides
@@ -59,6 +60,7 @@ set(idle_tuning_table_PARAMETERS THREADS_PER_LOCALITY 2)
 set(shared_priority_queue_external_cleanup_PARAMETERS THREADS_PER_LOCALITY 1)
 set(shared_priority_queue_thread_creation_PARAMETERS THREADS_PER_LOCALITY 2)
 
+set(run_now_placement_PARAMETERS THREADS_PER_LOCALITY 2)
 set(steal_staged_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(steal_pending_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(wake_by_task_size_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -97,6 +99,23 @@ add_hpx_unit_test(
   PSEUDO_DEPS_NAME shared_priority_queue_thread_creation
   THREADS_PER_LOCALITY 2
   ARGS --shared-high-queue --hpx:ini=hpx.thread_queue.cached_threads_count=8
+)
+
+add_hpx_unit_test(
+  "modules.schedulers" run_now_placement_tuned
+  EXECUTABLE run_now_placement
+  PSEUDO_DEPS_NAME run_now_placement
+  THREADS_PER_LOCALITY 2
+  ARGS --scheduler=tuned
+)
+
+# with no thread cache the normal priority threads keep round-robin placement
+add_hpx_unit_test(
+  "modules.schedulers" run_now_placement_no_cache
+  EXECUTABLE run_now_placement
+  PSEUDO_DEPS_NAME run_now_placement
+  THREADS_PER_LOCALITY 2
+  ARGS --hpx:ini=hpx.thread_queue.cached_threads_count=0
 )
 
 # with a single worker nobody else could convert the staged tasks
