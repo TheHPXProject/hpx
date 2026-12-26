@@ -431,21 +431,25 @@ namespace hpx::parcelset::policies::mailbox {
                 // Only for the run that HPX has disconnected: the
                 // notification may come late, or be retried, after the
                 // transport has learned that the run is over and a new run
-                // has joined on the same rank, which it mustn't drop.
-                // Generation 0 names no run here.
+                // has joined on the same rank, which it mustn't drop. The
+                // membership checks the generation in the same step as it
+                // changes the state, so a new run that joins meanwhile isn't
+                // changed either. Generation 0 names no run here (for the
+                // membership it would mean whichever run is there).
                 locality_type const& l = loc.template get<locality_type>();
                 std::int32_t const rank = l.rank();
-                if (l.generation() != 0 && is_current_run(l) &&
+                if (l.generation() != 0 && rank >= 0 &&
                     static_cast<std::size_t>(rank) != mailboxes_.my_pe())
                 {
                     auto& members = mailboxes_.get_membership();
+                    auto const pe = static_cast<std::size_t>(rank);
                     if (forced)
                     {
-                        members.make_gone(static_cast<std::size_t>(rank));
+                        members.make_gone(pe, l.generation());
                     }
                     else
                     {
-                        members.make_leaving(static_cast<std::size_t>(rank));
+                        members.make_leaving(pe, l.generation());
                     }
                 }
             }
