@@ -201,14 +201,15 @@ namespace hpx::components {
             return d;
         }
 
-        /// Initialize all dispatchers in a generated client.
-        template <typename Client, std::size_t N>
-        Client reflect_make_client(
-            hpx::id_type id, std::array<fn_pair, N> const& pairs)
+        /// Initialize all dispatchers in a generated client. The pairs hold
+        /// reflections, which may only be used at compile time, so they are
+        /// passed as a template argument, not a function argument.
+        template <typename Client, auto Pairs>
+        Client reflect_make_client(hpx::id_type id)
         {
             Client c;
             c.id_ = id;
-            template for (constexpr auto p : pairs)
+            template for (constexpr auto p : Pairs)
                 c.[:p.client_dm:] = reflect_dispatch<p.server_fn, p.client_dm>(
                                       id);
             return c;
@@ -245,7 +246,7 @@ namespace hpx::components {
         hpx::id_type id =
             hpx::new_<Server>(locality, std::forward<CtorArgs>(ctor_args)...)
                 .get();
-        return detail::reflect_make_client<reflect_client<Server>>(id, pairs);
+        return detail::reflect_make_client<reflect_client<Server>, pairs>(id);
     }
 
 }    // namespace hpx::components
