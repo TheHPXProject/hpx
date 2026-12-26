@@ -300,8 +300,13 @@ Breaking changes
   events were recorded, separately for each locality of observers. Callers
   that relied on the returned future to wait for the observers must use the
   synchronous overload (``hpx::launch::sync``) or the local
-  ``publish_event(target, ev, epoch)`` instead, both of which still wait
-  (:hpx-pr:`8982`).
+  ``publish_event(target, ev, epoch)`` instead, both of which still wait,
+  with one exception: an event that opens a new epoch while events of an
+  earlier epoch are still being delivered in the background is delivered
+  after them, in the background as well, and the call returns without waiting
+  for its observers. Code that needs an observer's reaction before it goes on
+  must have that observer acknowledge it rather than rely on the publication
+  returning (:hpx-pr:`8982`).
 - ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
   ``std::any_cast`` does, instead of a reference into the ``any``, which
   dangled once a temporary ``any`` was destroyed. Use
