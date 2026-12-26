@@ -108,9 +108,11 @@ namespace hpx {
 #if !defined(HPX_HAVE_THREAD_DESCRIPTION_FULL)
             // A function without a name of its own would be described by the
             // current description: nothing would change. Done for every
-            // continuation, so it's skipped.
+            // continuation, so it's skipped. An explicit description and an
+            // action (named by its own overload) are set.
             if constexpr (!std::is_same_v<std::decay_t<F>,
-                              hpx::threads::thread_description>)
+                              hpx::threads::thread_description> &&
+                !traits::is_action_v<std::decay_t<F>>)
             {
                 if (traits::get_function_annotation<std::decay_t<F>>::call(f) ==
                     nullptr)

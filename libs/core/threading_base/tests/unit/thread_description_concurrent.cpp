@@ -43,6 +43,9 @@ namespace {
     void test_concurrent_reads(std::size_t const num_readers)
     {
         std::atomic<hpx::threads::thread_data*> writer{nullptr};
+
+        // keeps the first writer's data alive until the second writer is done
+        hpx::threads::thread_id_ref_type writer_ref;
         std::atomic<std::size_t> readers_done{0};
         std::atomic<std::size_t> unexpected{0};
 
@@ -66,6 +69,7 @@ namespace {
             auto const self = hpx::threads::get_self_id();
             hpx::threads::set_thread_description(self, first);
             hpx::threads::set_thread_lco_description(self, first);
+            writer_ref = hpx::threads::thread_id_ref_type(self);
             writer.store(hpx::threads::get_thread_id_data(self));
 
             bool flip = false;
