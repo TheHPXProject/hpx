@@ -16,6 +16,8 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <cstddef>
+#include <iostream>
 #include <mutex>
 #include <string>
 
@@ -47,10 +49,20 @@ int hpx_main()
     HPX_TEST_EQ(errors_reported, 1);
 
 #if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE)
-    // where the lock was taken, with the symbols resolved for the report
-    HPX_TEST_NEQ(where_taken.find("a lock that is held was taken at:"),
-        std::string::npos);
-    HPX_TEST_NEQ(where_taken.find("register_lock"), std::string::npos);
+    // Where the lock was taken, resolved for the report: a backtrace follows
+    // the header. Which frames it shows, and how they are named, depends on
+    // the platform (and on inlining), so only that there is one is checked.
+    // The report is printed if this fails, to see what the platform gives.
+    std::string const header = "a lock that is held was taken at:";
+    std::size_t const at = where_taken.find(header);
+    bool const has_trace = at != std::string::npos &&
+        where_taken.find_first_not_of(" \t\r\n", at + header.size()) !=
+            std::string::npos;
+    HPX_TEST(has_trace);
+    if (!has_trace)
+    {
+        std::cerr << "the report of the held lock:" << where_taken << "\n";
+    }
 #else
     HPX_TEST(where_taken.empty());
 #endif
