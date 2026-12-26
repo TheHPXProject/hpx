@@ -181,6 +181,27 @@ worker thread. Some synchronization in the |hpx| scheduler (its lock-free queues
 and fences) is not visible to ThreadSanitizer yet, so programs that start the
 |hpx| runtime still get reports from |hpx| itself.
 
+Fuzzing the serialization library
+=================================
+
+``HPX_WITH_FUZZING`` builds the libFuzzer targets (Clang only). Each target
+reads arbitrary bytes the way |hpx| reads a message from another locality, so
+combine it with AddressSanitizer and UndefinedBehaviorSanitizer as described
+above, for instance with
+``-fsanitize=address,undefined -fno-sanitize-recover=undefined
+-fno-omit-frame-pointer`` in ``CMAKE_CXX_FLAGS`` and
+``-fsanitize=address,undefined`` in ``CMAKE_EXE_LINKER_FLAGS`` and
+``CMAKE_SHARED_LINKER_FLAGS``. Without ``-fno-sanitize-recover=undefined``,
+UndefinedBehaviorSanitizer only prints its reports and the fuzzer doesn't stop at
+them. The tests only run the seed inputs once. To fuzz, let a target write its
+seeds, then run it with a new directory for the inputs it finds and the seeds:
+
+.. code-block:: shell-session
+
+   $ ./bin/input_archive_fuzzer --write-seeds seeds
+   $ mkdir new_inputs
+   $ ./bin/input_archive_fuzzer new_inputs seeds
+
 .. _debugging_core:
 
 Debugging applications using core files

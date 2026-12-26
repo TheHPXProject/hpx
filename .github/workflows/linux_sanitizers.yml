@@ -109,3 +109,44 @@ jobs:
           ctest \
             --output-on-failure \
             --tests-regex tests.unit.modules.coroutines
+
+  # Builds the fuzz targets, runs their seeds and fuzzes for a short time. The
+  # fixed seed makes that repeatable, so that a failure comes from the change.
+  fuzzing:
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:17
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Configure
+      shell: bash
+      run: |
+          cmake \
+              . \
+              -Bbuild \
+              -GNinja \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DHPX_WITH_MALLOC=system \
+              -DHPX_WITH_FETCH_ASIO=ON \
+              -DHPX_WITH_DISTRIBUTED_RUNTIME=OFF \
+              -DHPX_WITH_NETWORKING=OFF \
+              -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_FUZZING=ON \
+              -DHPX_WITH_SANITIZERS=On \
+              -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
+              -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" \
+              -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined" \
+              -DHPX_WITH_STACKOVERFLOW_DETECTION=Off
+    - name: Build
+      shell: bash
+      run: |
+          cmake --build build --target tests.fuzz.modules.serialization
+    - name: Test
+      shell: bash
+      run: |
+          export UBSAN_OPTIONS=print_stacktrace=1
+          cd build
+          ctest --output-on-failure --tests-regex tests.fuzz
+          mkdir new_inputs
+          ./bin/input_archive_fuzzer -seed=1 -runs=200000 new_inputs \
+            libs/core/serialization/tests/fuzz/seeds/input_archive
