@@ -13,7 +13,6 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/naming_base.hpp>
-#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/threading_base.hpp>
 
@@ -97,9 +96,6 @@ namespace hpx::detail {
         naming::address::address_type lva,
         naming::address::component_type comptype, Ts&&... vs)
     {
-        // The continuation is used as given: it may be of a type derived
-        // from the action's continuation type (hpx::post accepts such a
-        // continuation, and hpx::async_continue uses one).
         try
         {
             cont.trigger_value(Action::execute_function(
@@ -107,26 +103,9 @@ namespace hpx::detail {
         }
         catch (...)
         {
-            std::exception_ptr ep = std::current_exception();
-
-#if defined(HPX_HAVE_NETWORKING)
-            // Delivering the value may have thrown after the parcel carrying
-            // it was handed on, the value may arrive anyway. It isn't
-            // followed by the error then, which would complete the
-            // destination a second time (see hpx::actions::trigger).
-            hpx::id_type const& id = cont.get_id();
-            if (parcelset::detail::report_if_handed_on(ep,
-                    id ? naming::get_locality_id_from_id(id) :
-                         naming::invalid_locality_id))
-            {
-                return;
-            }
-#endif
-            // Make sure hpx::exceptions are propagated back to the client.
-            // Unlike a scheduled action, which has nobody to pass it to (see
-            // hpx::actions::trigger), this runs on behalf of a caller: an
-            // exception from forwarding the error propagates to it.
-            cont.trigger_error(HPX_MOVE(ep));
+            // make sure hpx::exceptions are propagated back to the
+            // client
+            cont.trigger_error(std::current_exception());
         }
     }
 
