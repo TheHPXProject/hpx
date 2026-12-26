@@ -627,11 +627,8 @@ void test_broadcast_hierarchical(int arity, int lpn, std::size_t iterations,
         if (i >= warmup_iterations && i < warmup_iterations + iterations)
             result[i - warmup_iterations] = elapsed;
 
-        // Check for correctness
-        if (this_locality == 0)
-        {
-            HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
-        }
+        // Check for correctness on every site, the receivers included
+        HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1268,11 +1265,8 @@ void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
         if (i >= warmup_iterations && i < warmup_iterations + iterations)
             result[i - warmup_iterations] = elapsed;
 
-        // Check for correctness
-        if (this_locality == 0)
-        {
-            HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
-        }
+        // Check for correctness on every site, the receivers included
+        HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
@@ -1616,11 +1610,8 @@ void test_multiple_use_with_generation_broadcast(int lpn,
         if (i >= warmup_iterations && i < warmup_iterations + iterations)
             result[i - warmup_iterations] = elapsed;
 
-        // Check for correctness
-        if (this_locality == 0)
-        {
-            HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
-        }
+        // Check for correctness on every site, the receivers included
+        HPX_TEST(payload_holds(recv_data, test_size, static_cast<int>(i)));
     }
 
     // Aggregate per-iteration maxima once, off the measured path.
