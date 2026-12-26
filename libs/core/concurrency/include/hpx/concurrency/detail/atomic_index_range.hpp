@@ -230,6 +230,25 @@ namespace hpx::concurrency::detail {
         ///          range is empty.
         hpx::optional<std::pair<T, T>> pop_left_chunk(T const divisor) noexcept
         {
+            bool emptied = false;
+            return pop_left_chunk(divisor, emptied);
+        }
+
+        /// \brief Attempt to take a range of items from the left, and tell
+        ///        whether they were the last ones.
+        ///
+        /// As pop_left_chunk(divisor); emptied is set to whether the range
+        /// is empty after the items were taken. Exactly one successful call
+        /// takes the last items, so a range is counted as emptied once.
+        ///
+        /// \param divisor The fraction of the items to take, larger than zero.
+        /// \param emptied Set if the call took the last items (unchanged if
+        ///        it took none).
+        /// \returns The range taken, [first, last), or hpx::nullopt if the
+        ///          range is empty.
+        hpx::optional<std::pair<T, T>> pop_left_chunk(
+            T const divisor, bool& emptied) noexcept
+        {
             HPX_ASSERT(divisor > 0);
 
             range expected_range =
@@ -250,6 +269,7 @@ namespace hpx::concurrency::detail {
                 if (current_range.compare_exchange_weak(
                         expected_range, desired_range))
                 {
+                    emptied = desired_range.empty();
                     return hpx::optional<std::pair<T, T>>(std::pair<T, T>(
                         expected_range.first, desired_range.first));
                 }
@@ -270,6 +290,25 @@ namespace hpx::concurrency::detail {
         ///          range is empty.
         hpx::optional<std::pair<T, T>> pop_right_chunk(T const divisor) noexcept
         {
+            bool emptied = false;
+            return pop_right_chunk(divisor, emptied);
+        }
+
+        /// \brief Attempt to take a range of items from the right, and tell
+        ///        whether they were the last ones.
+        ///
+        /// As pop_right_chunk(divisor); emptied is set to whether the range
+        /// is empty after the items were taken. Exactly one successful call
+        /// takes the last items, so a range is counted as emptied once.
+        ///
+        /// \param divisor The fraction of the items to take, larger than zero.
+        /// \param emptied Set if the call took the last items (unchanged if
+        ///        it took none).
+        /// \returns The range taken, [first, last), or hpx::nullopt if the
+        ///          range is empty.
+        hpx::optional<std::pair<T, T>> pop_right_chunk(
+            T const divisor, bool& emptied) noexcept
+        {
             HPX_ASSERT(divisor > 0);
 
             range expected_range =
@@ -289,6 +328,7 @@ namespace hpx::concurrency::detail {
                 if (current_range.compare_exchange_weak(
                         expected_range, desired_range))
                 {
+                    emptied = desired_range.empty();
                     return hpx::optional<std::pair<T, T>>(std::pair<T, T>(
                         desired_range.last, expected_range.last));
                 }

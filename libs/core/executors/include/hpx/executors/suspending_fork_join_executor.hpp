@@ -102,12 +102,21 @@ namespace hpx::execution::experimental {
                 return num_levels_;
             }
 
+            // The domain of the given slot at the coarsest level kept, 0
+            // without levels.
+            std::size_t coarsest_domain(std::size_t const slot) const noexcept
+            {
+                return coarsest_.empty() ? 0 : coarsest_[slot];
+            }
+
             // sockets, NUMA nodes and the levels of shared caches
             static constexpr std::size_t max_levels = 8;
 
         private:
             std::size_t n_ = 0;
             std::size_t num_levels_ = 0;
+            // per slot: its domain at the coarsest level kept
+            std::vector<std::size_t> coarsest_;
             // per level: whether its domains are next to each other in slot
             // order; and whether all are
             std::vector<char> contiguous_;
@@ -236,10 +245,13 @@ namespace hpx::execution::experimental {
                 hpx::detail::small_vector<std::uint32_t, 64> slots;
                 std::size_t caller_share = static_cast<std::size_t>(-1);
                 bool dynamic = false;
+                // with dynamic scheduling: whether the queues whose last
+                // items were taken are counted (see queues_emptied)
+                bool count_emptied = false;
 
                 // The fields above are only read while the region runs, by
-                // all of its threads, and the one below is changed by all of
-                // them: it gets a cache line of its own, so that the reads
+                // all of its threads, and the two below are changed by all of
+                // them: they get a cache line of their own, so that the reads
                 // don't wait for the changes. (The region lives on the
                 // stack: it is padded, not aligned to cache lines.)
                 char remaining_padding[threads::get_cache_line_size()];
@@ -259,14 +271,30 @@ namespace hpx::execution::experimental {
                 static constexpr std::uint64_t caller_parked_bit =
                     std::uint64_t(1) << 63;
 
-                char remaining_end_padding[threads::get_cache_line_size()];
+                // With dynamic scheduling, for a region whose slots span more
+                // than one domain at the coarsest level (sockets, say) and
+                // that has more items than shares (see run_claimed_region): the
+                // queues whose last items were taken, counted by the share
+                // that took them (see region_ranges). The share that counts
+                // the last queue marks the region drained, so that the others
+                // don't look at all queues, most of them remote, before they
+                // stop. Within one domain that costs less than the counter.
+                // On the cache line of remaining, which is also changed as
+                // the region ends; the shares read the fields below whenever
+                // they go on to the next queue.
+                std::atomic<std::size_t> queues_emptied = 0;
+
+                char remaining_end_padding[threads::get_cache_line_size() -
+                    sizeof(std::atomic<std::size_t>)];
 
                 // With dynamic scheduling: filled once the calling thread
-                // filled all queues of the region, drained once a share took
-                // the items of all queues after that, or once the work is
-                // done (see region_ranges), so that no items are left to
-                // run. Then the worker threads that have not taken their
-                // offer yet are left out (see revoke_children).
+                // filled all queues of the region, drained once a share
+                // found all queues empty after that, or took the last items
+                // of the last queue if they are counted (see queues_emptied),
+                // or once the work is done (see region_ranges), so that no
+                // items are left to run. Then the worker threads that have
+                // not taken their offer yet are left out (see
+                // revoke_children).
                 std::atomic<bool> filled = false;
                 std::atomic<bool> drained = false;
 
@@ -445,6 +473,10 @@ namespace hpx::execution::experimental {
             // by cores), for the slots of a region that holds the calling
             // thread's slot (see slot_domains::region_start).
             slot_domains domains_;
+
+            // whether the slots of a region span more than one domain at
+            // the coarsest level
+            bool spans_domains(region const& r) const noexcept;
 
             // fills domains_ from the PUs of the slots
             void init_domains(std::vector<std::size_t> const& slot_pus);
@@ -668,11 +700,25 @@ namespace hpx::execution::experimental {
             auto const divisor = static_cast<std::uint32_t>(shares);
             do
             {
-                // process the own items first, then steal from the other shares
+                // Process the own items first, then steal from the other
+                // shares. The share that takes the last items of the last
+                // queue marks the region drained (see queues_emptied): the
+                // other shares stop at their next queue instead of looking at
+                // all of them, which takes long over several sockets as they
+                // all do it at the end.
+                bool emptied = false;
                 if (auto const chunk = offset == 0 ?
-                        queue->pop_left_chunk(divisor) :
-                        queue->pop_right_chunk(divisor))
+                        queue->pop_left_chunk(divisor, emptied) :
+                        queue->pop_right_chunk(divisor, emptied))
                 {
+                    if (emptied && r.count_emptied &&
+                        r.queues_emptied.fetch_add(
+                            1, std::memory_order_acq_rel) +
+                                1 ==
+                            shares)
+                    {
+                        data.mark_drained(r);
+                    }
                     first = chunk->first;
                     last = chunk->second;
                     return true;
