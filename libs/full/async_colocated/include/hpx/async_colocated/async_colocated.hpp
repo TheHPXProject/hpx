@@ -15,6 +15,7 @@
 #include <hpx/modules/async_local.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -26,6 +27,7 @@
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <type_traits>
 #include <utility>
 #endif
@@ -36,13 +38,70 @@ namespace hpx::detail {
     HPX_CXX_EXPORT template <typename Action>
     struct pinned_colocated_action;
 
+    // The local completion keeps the pin until the action (including a nested
+    // future result) is done. Forward the original wire value directly, so
+    // the destination performs the usual remote-to-local result conversion.
+    HPX_CXX_EXPORT template <typename Action>
+    struct pinned_colocated_reply
+    {
+        using remote_result = typename Action::remote_result_type;
+        using signature =
+            std::conditional_t<std::is_same_v<remote_result, util::unused_type>,
+                void(hpx::id_type), void(hpx::id_type, remote_result)>;
+
+        typename Action::continuation_type reply;
+
+        void operator()(hpx::id_type done)
+        {
+            reply.trigger();
+            hpx::trigger_lco_event(done);
+        }
+
+        void operator()(hpx::id_type done, remote_result result)
+        {
+            if constexpr (traits::is_future_v<remote_result> ||
+                traits::is_client_v<remote_result>)
+            {
+                if (result.valid())
+                {
+                    auto state = traits::detail::get_shared_state(result);
+                    reply.trigger_value(HPX_MOVE(result));
+                    state->set_on_completed([done = HPX_MOVE(done)] {
+                        hpx::trigger_lco_event(done);
+                    });
+                    return;
+                }
+            }
+            reply.trigger_value(HPX_MOVE(result));
+            hpx::trigger_lco_event(done);
+        }
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned int)
+        {
+            ar & reply;
+        }
+    };
+
     template <typename Action>
     struct pinned_colocated_invocation
     {
-        using result_type = typename Action::local_result_type;
         using arguments_type = typename Action::arguments_type;
 
-        static result_type call(hpx::id_type anchor, arguments_type arguments)
+        static void call(hpx::id_type anchor, arguments_type arguments,
+            typename Action::continuation_type reply)
+        {
+            // Forwarding may move the continuation before a send throws.
+            auto const destination = reply.get_id();
+            hpx::detail::try_catch_exception_ptr(
+                [&] { dispatch(anchor, arguments, reply); },
+                [&](std::exception_ptr const& ep) {
+                    hpx::set_lco_error(destination, ep);
+                });
+        }
+
+        static void dispatch(hpx::id_type& anchor, arguments_type& arguments,
+            typename Action::continuation_type& reply)
         {
             auto const here =
                 naming::get_id_from_locality_id(agas::get_locality_id());
@@ -82,9 +141,14 @@ namespace hpx::detail {
                     hpx::id_type host(
                         owner, hpx::id_type::management_type::unmanaged);
                     if (host != here)
-                        return hpx::async<pinned_colocated_action<Action>>(
-                            host, HPX_MOVE(anchor), HPX_MOVE(arguments))
-                            .get();
+                    {
+                        // The final host replies directly. Losing this host
+                        // after it forwards the call cannot strand the caller.
+                        hpx::post<pinned_colocated_action<Action>>(host,
+                            HPX_MOVE(anchor), HPX_MOVE(arguments),
+                            HPX_MOVE(reply));
+                        return;
+                    }
                     auto const gva =
                         hpx::get<1>(resolution)
                             .resolve(anchor.get_gid(), hpx::get<0>(resolution));
@@ -93,23 +157,17 @@ namespace hpx::detail {
                 } while (state.first);
             }
 
-            auto work = hpx::invoke_fused(
-                [&here](auto&&... args) {
-                    return hpx::async<Action>(
-                        here, HPX_FORWARD(decltype(args), args)...);
+            hpx::distributed::promise<void> completed;
+            auto done = completed.get_future();
+            typename Action::continuation_type local_reply(completed.get_id(),
+                pinned_colocated_reply<Action>{HPX_MOVE(reply)});
+            hpx::invoke_fused(
+                [&](auto&&... args) {
+                    hpx::post<Action>(HPX_MOVE(local_reply), here,
+                        HPX_FORWARD(decltype(args), args)...);
                 },
                 HPX_MOVE(arguments));
-            if constexpr (traits::is_future_v<result_type> ||
-                traits::is_client_v<result_type>)
-            {
-                auto result = work.get();
-                if (result.valid())
-                    traits::detail::get_shared_state(result)->set_on_completed(
-                        [pin = HPX_MOVE(state.second)] {});
-                return result;
-            }
-            else
-                return work.get();
+            done.get();
         }
     };
 
@@ -120,6 +178,37 @@ namespace hpx::detail {
             &pinned_colocated_invocation<Action>::call,
             pinned_colocated_action<Action>>::type
     {
+    };
+
+    // Runs on the AGAS home with the result of its colocation lookup. The
+    // original continuation travels with the action through any later move.
+    HPX_CXX_EXPORT template <typename Action, typename Continuation>
+    struct pinned_colocated_continuation
+    {
+        hpx::id_type anchor;
+        typename Action::arguments_type arguments;
+        Continuation continuation;
+
+        typename Action::local_result_type operator()(
+            hpx::id_type lco, hpx::id_type host)
+        {
+            host = util::functional::extract_locality{}(host, anchor);
+            if constexpr (std::is_same_v<Continuation, util::unused_type>)
+                hpx::post<pinned_colocated_action<Action>>(host,
+                    HPX_MOVE(anchor), HPX_MOVE(arguments),
+                    typename Action::continuation_type(HPX_MOVE(lco)));
+            else
+                hpx::post<pinned_colocated_action<Action>>(host,
+                    HPX_MOVE(anchor), HPX_MOVE(arguments),
+                    HPX_MOVE(continuation));
+            return typename Action::local_result_type();
+        }
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned int)
+        {
+            ar & anchor & arguments & continuation;
+        }
     };
 #endif
 
@@ -139,9 +228,10 @@ namespace hpx::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    template <typename Action, bool Pin = true, typename F, typename... Ts>
-    auto dispatch_colocated_action(
-        hpx::id_type const& id, F&& dispatch, Ts&&... vs)
+    template <typename Action, bool Pin = true, typename F,
+        typename Continuation, typename... Ts>
+    auto dispatch_colocated_action(hpx::id_type const& id, F&& dispatch,
+        Continuation&& continuation, Ts&&... vs)
     {
         auto host = hpx::bind(
             util::functional::extract_locality(), placeholders::_2, id);
@@ -150,14 +240,21 @@ namespace hpx::detail {
         {
             if (naming::detail::is_migratable(id.get_gid()))
             {
-                return dispatch(hpx::bind<pinned_colocated_action<Action>>(
-                    HPX_MOVE(host), id,
-                    typename Action::arguments_type(HPX_FORWARD(Ts, vs)...)));
+                return dispatch(pinned_colocated_continuation<Action,
+                    std::decay_t<Continuation>>{id,
+                    typename Action::arguments_type(HPX_FORWARD(Ts, vs)...),
+                    HPX_FORWARD(Continuation, continuation)});
             }
         }
 #endif
-        return dispatch(
-            hpx::bind<Action>(HPX_MOVE(host), HPX_FORWARD(Ts, vs)...));
+        auto bound = hpx::bind<Action>(HPX_MOVE(host), HPX_FORWARD(Ts, vs)...);
+        if constexpr (std::is_same_v<std::decay_t<Continuation>,
+                          util::unused_type>)
+            return dispatch(
+                util::functional::async_continuation(HPX_MOVE(bound)));
+        else
+            return dispatch(util::functional::async_continuation(
+                HPX_MOVE(bound), HPX_FORWARD(Continuation, continuation)));
     }
 
     // The promise of a call colocated with an object: the call is executed on
@@ -256,13 +353,12 @@ namespace hpx::detail {
 
         return dispatch_colocated_action<Action, Pin>(
             id,
-            [&](auto&& bound) {
+            [&](auto&& next) {
                 return detail::async_colocated_r<action_type,
                     remote_result_type>(
-                    util::functional::async_continuation(HPX_MOVE(bound)),
-                    service_target, id.get_gid());
+                    HPX_MOVE(next), service_target, id.get_gid());
             },
-            HPX_FORWARD(Ts, vs)...);
+            util::unused, HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Action, typename... Ts>
@@ -304,14 +400,12 @@ namespace hpx::detail {
 
         return dispatch_colocated_action<Action>(
             id,
-            [&](auto&& bound) {
+            [&](auto&& next) {
                 return detail::async_colocated_r<action_type,
                     remote_result_type>(
-                    util::functional::async_continuation(
-                        HPX_MOVE(bound), HPX_FORWARD(Continuation, cont)),
-                    service_target, id.get_gid());
+                    HPX_MOVE(next), service_target, id.get_gid());
             },
-            HPX_FORWARD(Ts, vs)...);
+            HPX_FORWARD(Continuation, cont), HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Continuation, typename Component,

@@ -77,13 +77,12 @@ namespace hpx::detail {
 
         return dispatch_colocated_action<Action>(
             id,
-            [&](auto&& bound) {
+            [&](auto&& next) {
                 return detail::async_colocated_r_cb<action_type,
-                    remote_result_type>(
-                    util::functional::async_continuation(HPX_MOVE(bound)),
-                    service_target, HPX_FORWARD(Callback, cb), id.get_gid());
+                    remote_result_type>(HPX_MOVE(next), service_target,
+                    HPX_FORWARD(Callback, cb), id.get_gid());
             },
-            HPX_FORWARD(Ts, vs)...);
+            util::unused, HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Component, typename Signature,
@@ -118,14 +117,12 @@ namespace hpx::detail {
 
         return dispatch_colocated_action<Action>(
             id,
-            [&](auto&& bound) {
+            [&](auto&& next) {
                 return detail::async_colocated_r_cb<action_type,
-                    remote_result_type>(
-                    util::functional::async_continuation(
-                        HPX_MOVE(bound), HPX_FORWARD(Continuation, cont)),
-                    service_target, HPX_FORWARD(Callback, cb), id.get_gid());
+                    remote_result_type>(HPX_MOVE(next), service_target,
+                    HPX_FORWARD(Callback, cb), id.get_gid());
             },
-            HPX_FORWARD(Ts, vs)...);
+            HPX_FORWARD(Continuation, cont), HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Continuation, typename Component,
