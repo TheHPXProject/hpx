@@ -156,6 +156,19 @@ namespace hpx::threads::coroutines::detail::posix {
             throw std::runtime_error(error_message);
         }
 
+#if defined(MADV_NOHUGEPAGE)
+        // Keep transparent huge pages off thread stacks. A thread touches a
+        // few KB at the top of its stack, a huge page makes 2 MB resident.
+        // Without guard pages the stacks of a process merge into a few large
+        // mappings, and with THP set to 'always' the kernel then backs them
+        // with huge pages: at the first fault for large and huge stacks, and
+        // through khugepaged later for small ones, which can also make the
+        // released part of a recycled stack resident again. The flag is the
+        // same on every stack, so the mappings still merge. If the call fails
+        // the stack just stays eligible for huge pages, as before.
+        ::madvise(real_stack, size, MADV_NOHUGEPAGE);
+#endif
+
 #if defined(HPX_HAVE_THREAD_GUARD_PAGE)
         if (use_guard_pages)
         {
