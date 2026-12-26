@@ -45,8 +45,8 @@ namespace {
         std::atomic<bool> stop{false};
         std::atomic<int> readers{0};
         auto const read = [&] {
-            ++readers;
-            while (!stop.load(std::memory_order_relaxed))
+            for (bool first = true; !stop.load(std::memory_order_relaxed);
+                first = false)
             {
                 for (std::size_t w = 0; w != (per_worker ? workers : 1); ++w)
                 {
@@ -55,6 +55,8 @@ namespace {
                     HPX_TEST_LTE(std::int64_t(0), n);
                     reported += n;
                 }
+                if (first)
+                    ++readers;
             }
         };
 
