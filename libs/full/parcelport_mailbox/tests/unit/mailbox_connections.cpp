@@ -1070,9 +1070,15 @@ void test_receiver_starts_again(std::size_t slots)
     restart_fixture<Policy> f(slots);
     run run0(f.net, 0, slots);
 
-    // the peers that locality 0 has started over (see reset_gone_peers)
+    // the peers that locality 0 has started over (see reset_gone_peers). A
+    // peer is still gone while what was queued for it is completed: a new
+    // run of it can't have joined yet.
     std::vector<std::size_t> reset_pes;
-    auto const record_reset = [&](std::size_t pe) { reset_pes.push_back(pe); };
+    auto const record_reset = [&](std::size_t pe) {
+        HPX_TEST(
+            run0.mailboxes.get_membership().state(pe) == member_state::gone);
+        reset_pes.push_back(pe);
+    };
 
     // A locality that hasn't joined isn't reached: a message to it fails at
     // once, and nothing is written to it.

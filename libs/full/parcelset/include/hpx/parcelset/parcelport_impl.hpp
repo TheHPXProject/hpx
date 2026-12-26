@@ -20,6 +20,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/io_service.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -575,12 +576,48 @@ namespace hpx::parcelset {
                 }
             }
 
+            // A write handler runs arbitrary code, which may throw. This is
+            // called from paths that must not throw (the mailbox parcelports
+            // call it from a noexcept reset of a peer, see
+            // mailbox::reset_gone_peers), and one handler that throws mustn't
+            // keep the others from running: their callers would wait
+            // forever. The exception is reported instead, as
+            // parcelhandler::put_parcel does for a disconnected destination.
             HPX_ASSERT(handlers.size() == parcels.size());
             for (std::size_t i = 0; i != parcels.size(); ++i)
             {
-                handlers[i](std::error_code(make_system_error_code(
-                                hpx::error::locality_was_disconnected)),
-                    parcels[i]);
+                try
+                {
+                    handlers[i](std::error_code(make_system_error_code(
+                                    hpx::error::locality_was_disconnected)),
+                        parcels[i]);
+                }
+                catch (...)
+                {
+                    report_handler_error(std::current_exception());
+                }
+            }
+        }
+
+        // Reports the exception of a write handler (see fail_pending_parcels)
+        // through the runtime's error reporting. The reporting itself (the
+        // on_error callback of the runtime) may throw as well: that exception
+        // is logged, it mustn't leave either.
+        static void report_handler_error(
+            std::exception_ptr const& handler_error) noexcept
+        {
+            try
+            {
+                hpx::report_error(handler_error);
+            }
+            catch (...)
+            {
+                LPT_(error).format(
+                    "parcelport_impl::fail_pending_parcels: reporting the "
+                    "exception of a write handler failed: {} (the exception "
+                    "was {})",
+                    hpx::get_error_what(std::current_exception()),
+                    hpx::get_error_what(handler_error));
             }
         }
 

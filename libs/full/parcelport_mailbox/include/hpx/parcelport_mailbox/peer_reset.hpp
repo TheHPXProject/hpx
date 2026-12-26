@@ -78,10 +78,10 @@ namespace hpx::parcelset::policies::mailbox {
     // no sender or receiver uses its counters. Returns false if a peer is
     // left whose messages haven't stopped yet: it is to be tried again.
     //
-    // on_reset(pe) is called for each peer that was started over, after its
-    // reservations are released: its run is over, and what still waits to
-    // be sent to it never will be (the parcelport completes it, see
-    // parcelport_base::fail_parcels_to).
+    // on_reset(pe) is called for each peer that is started over, after its
+    // reservations are released and before it is absent: its run is over,
+    // and what still waits to be sent to it never will be (the parcelport
+    // completes it, see parcelport_base::fail_parcels_to).
     template <typename Mailboxes, typename Sender, typename Receiver,
         typename OnReset>
     bool reset_gone_peers(Mailboxes& mailboxes, Sender& sender,
@@ -110,12 +110,21 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             mailboxes.reset_pair(pe);
-            members.change(pe, member_state::gone, member_state::absent);
 
             receiver.release(p);
             sender.release(p);
 
+            // What the old run left queued is completed while the peer is
+            // still gone, before the transport may answer a new run of it
+            // (absent, below): the queue of a peer is found by its rank, so
+            // a parcel to a new run, put once that run has joined, would be
+            // failed with the old run's. Nothing is queued for the old run
+            // meanwhile that would stay: the peer isn't reachable, a parcel
+            // to it fails when it looks for a connection. Its counters stay
+            // untouched until then: no sender or receiver uses the counters
+            // of a peer that isn't reachable.
             on_reset(pe);
+            members.change(pe, member_state::gone, member_state::absent);
         }
         return settled;
     }
