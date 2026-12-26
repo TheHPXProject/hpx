@@ -9,7 +9,9 @@
 // keeps the time (get_task_size, get_task_time), forwards its arguments, and
 // the wrappers that forward sizes (the binders, deferred_call, one_shot,
 // annotated_function, function_with_size) forward the time as well. The
-// wrappers of a loop body also forward what each core costs the loop.
+// wrappers of a loop body also forward what each core costs the loop. A
+// function can give its time for the types of its arguments instead
+// (get_task_timing_for), which the wrappers forward for the call they make.
 
 #include <hpx/functional.hpp>
 #include <hpx/modules/functional.hpp>
@@ -19,6 +21,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 using hpx::chrono::picoseconds;
@@ -61,6 +64,33 @@ struct hpx::traits::get_task_time<cleared_by_move>
     static constexpr picoseconds call(cleared_by_move const& f) noexcept
     {
         return f.time;
+    }
+};
+
+namespace {
+
+    // a function whose run time depends on the types of its arguments
+    struct timed_by_arguments
+    {
+        template <typename... Ts>
+        void operator()(Ts&&...) const
+        {
+        }
+    };
+}    // namespace
+
+// 0.2 ns for each double, 0.1 ns for each other argument
+template <typename... Args>
+    requires(sizeof...(Args) != 0)
+struct hpx::traits::get_task_timing_for<timed_by_arguments, Args...>
+{
+    static constexpr task_size_and_time call(timed_by_arguments const&) noexcept
+    {
+        return {task_size::nano,
+            picoseconds(
+                ((std::is_same_v<std::remove_cvref_t<Args>, double> ? 200 :
+                                                                      100) +
+                    ...))};
     }
 };
 
@@ -216,6 +246,46 @@ namespace {
         check_core_cost(hpx::annotated_function(f, "core cost"), cost);
         check_core_cost(hpx::threads::large_stack(f), cost);
     }
+
+    template <typename... Args, typename F>
+    void check_timing_for(F const& f, std::int64_t const time)
+    {
+        auto const timing =
+            hpx::traits::get_task_timing_for<F, Args...>::call(f);
+        HPX_TEST(
+            timing.size == (time != 0 ? task_size::nano : task_size::unknown));
+        HPX_TEST_EQ(timing.time.count(), time);
+    }
+
+    // a function that gives its run time for the types of its arguments
+    void test_timing_for_arguments()
+    {
+        timed_by_arguments const f;
+        check_timing_for<int>(f, 100);
+        check_timing_for<double>(f, 200);
+        check_timing_for<int, double>(f, 300);
+        check_timing_for<>(f, 0);
+
+        // the wrappers have the timing of the call they make
+        check_timing_for<double>(hpx::annotated_function(f, "timed"), 200);
+        check_timing_for<double>(hpx::simd_safe(f), 200);
+        check_timing_for<double>(hpx::threads::large_stack(f), 200);
+        check_timing_for<double>(hpx::bind_front(f, 1), 300);
+        check_timing_for<int>(hpx::bind_back(f, 1.0), 300);
+        check_timing_for<int>(
+            hpx::annotated_function(hpx::bind_back(f, 1.0), "bound"), 300);
+
+        // a time given to the function wins
+        check_timing_for<double>(hpx::timed_task(f, picoseconds(750)), 750);
+
+        // read from a function for the types of the arguments it is called
+        // with, not without them
+        auto const g = [] {};
+        check_timed(hpx::threads::detail::with_task_size_of<double>(g, f),
+            task_size::nano, 200);
+        check_timed(hpx::threads::detail::with_task_size_of(g, f),
+            task_size::unknown, 0);
+    }
 }    // namespace
 
 int main()
@@ -224,6 +294,7 @@ int main()
     test_timed_task();
     test_wrappers();
     test_core_cost();
+    test_timing_for_arguments();
 
     return hpx::util::report_errors();
 }

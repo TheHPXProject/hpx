@@ -293,21 +293,26 @@ namespace hpx::threads::detail {
     };
 
     // Returns f with the size of sized, called with arguments of the types
-    // Args if they are given (see traits::get_task_size_for). The size is
-    // read before f is moved, so sized may be a part of f.
+    // Args if they are given (see traits::get_task_timing_for). Without them
+    // nothing is known about the call, sized may run a whole chunk of a loop:
+    // it then has the size it gives for all arguments. The size is read before
+    // f is moved, so sized may be a part of f.
     HPX_CXX_CORE_EXPORT template <typename... Args, typename F, typename Sized>
     constexpr function_with_size<std::decay_t<F>> with_task_size_of(
         F&& f, Sized const& sized)
     {
-        task_size_and_time const timing{
-            traits::get_task_size_for<Sized, Args...>::call(sized),
-            traits::get_task_time<Sized>::call(sized),
-            traits::get_task_bytes<Sized>::call(sized),
-            traits::get_task_bytes_factor<Sized>::call(sized),
-            traits::get_task_footprint<Sized>::call(sized),
-            traits::get_task_operations_time<Sized>::call(sized),
-            traits::get_task_core_cost<Sized>::call(sized)};
-        return {HPX_FORWARD(F, f), timing};
+        if constexpr (sizeof...(Args) == 0)
+        {
+            task_size_and_time const timing =
+                traits::detail::task_timing_of<Sized>(sized);
+            return {HPX_FORWARD(F, f), timing};
+        }
+        else
+        {
+            task_size_and_time const timing =
+                traits::get_task_timing_for<Sized, Args...>::call(sized);
+            return {HPX_FORWARD(F, f), timing};
+        }
     }
 
     // Returns f with the given size, for instance a size read from a

@@ -522,7 +522,7 @@ namespace hpx::parallel {
                 auto iteration =
                     transform_iteration<ExPolicy, F, std::decay_t<Proj>>(
                         HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-                auto size = task_size_of_iteration_writing<FwdIter2,
+                auto size = task_size_of_iteration_writing<ExPolicy, FwdIter2,
                     task_size_argument_t<FwdIter1B, Proj>>(iteration.f_, first);
                 if (task_size_writes_input(dest, first, first != last))
                 {
@@ -778,7 +778,7 @@ namespace hpx::parallel {
                 auto iteration = transform_binary_iteration<ExPolicy, F,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>(HPX_FORWARD(F, f),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                auto size = task_size_of_iteration_writing<FwdIter3,
+                auto size = task_size_of_iteration_writing<ExPolicy, FwdIter3,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
                     iteration.f_, first1, first2);
@@ -872,7 +872,7 @@ namespace hpx::parallel {
                 auto iteration = transform_binary_iteration<ExPolicy, F,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>(HPX_FORWARD(F, f),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                auto size = task_size_of_iteration_writing<FwdIter3,
+                auto size = task_size_of_iteration_writing<ExPolicy, FwdIter3,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2B, Proj2>>(
                     iteration.f_, first1, first2);

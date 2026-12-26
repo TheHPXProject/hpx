@@ -583,7 +583,7 @@ namespace hpx::parallel {
 
                 // an iteration of step 1 has the size of the predicate called
                 // with an element, step 3 only copies the selected elements
-                auto const size1 = task_size_of_iteration<
+                auto const size1 = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1, Proj>>(pred, first);
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](

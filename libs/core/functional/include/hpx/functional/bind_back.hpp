@@ -182,6 +182,14 @@ namespace hpx::detail {
                 _f);
         }
 
+        template <typename... Args>
+        [[nodiscard]] constexpr threads::task_size_and_time
+        get_task_timing_for() const noexcept
+        {
+            return traits::get_task_timing_for<F, Args..., Ts const&...>::call(
+                _f);
+        }
+
         [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
             const noexcept
         {
@@ -306,6 +314,20 @@ namespace hpx::traits {
                 Ts...> const& f) noexcept
         {
             return f.template get_task_size_for<Args...>();
+        }
+    };
+
+    template <typename F, std::size_t... Is, typename... Ts, typename... Args>
+        requires(sizeof...(Args) != 0)
+    struct get_task_timing_for<
+        hpx::detail::bound_back<F, hpx::util::index_pack<Is...>, Ts...>,
+        Args...>
+    {
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
+            hpx::detail::bound_back<F, hpx::util::index_pack<Is...>,
+                Ts...> const& f) noexcept
+        {
+            return f.template get_task_timing_for<Args...>();
         }
     };
 
