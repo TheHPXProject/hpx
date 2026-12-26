@@ -14,8 +14,10 @@
 #include <hpx/modules/errors.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {
@@ -44,7 +46,8 @@ namespace hpx::components::server {
         }
         catch (...)
         {
-            component_heap<Component>().free(c, 1);
+            // (c isn't set if the constructor threw)
+            component_heap<Component>().free(storage, 1);
             throw;
         }
 
@@ -63,6 +66,10 @@ namespace hpx::components::server {
         return gid;
     }
 
+    /// Create the new instance of a migrated object, which is assigned the
+    /// object's global id. The id is not rebound to the new instance here:
+    /// the locality managing the id does that once the migration is
+    /// committed (see trigger_migrate_component).
     HPX_CXX_EXPORT template <typename Component, typename... Ts>
     naming::gid_type create_migrated(
         naming::gid_type const& gid, void** p, Ts&&... ts)
@@ -86,7 +93,8 @@ namespace hpx::components::server {
         }
         catch (...)
         {
-            component_heap<Component>().free(c, 1);
+            // (c isn't set if the constructor threw)
+            component_heap<Component>().free(storage, 1);
             throw;
         }
 

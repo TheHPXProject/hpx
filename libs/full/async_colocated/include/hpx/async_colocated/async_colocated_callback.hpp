@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2015 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/agas_base.hpp>
@@ -16,9 +17,39 @@
 #include <hpx/async_colocated/async_colocated.hpp>
 #include <hpx/async_colocated/async_colocated_callback_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <utility>
+#endif
 
 namespace hpx::detail {
+
+    // As async_continue_r_cb, for a call colocated with the given object (see
+    // async_colocated_r).
+    HPX_CXX_EXPORT template <typename Action, typename RemoteResult,
+        typename Cont, typename Callback>
+    hpx::future<typename traits::promise_local_result<
+        typename result_of_async_continue<Action, Cont>::type>::type>
+    async_colocated_r_cb(Cont&& cont, hpx::id_type const& service_target,
+        Callback&& cb, naming::gid_type const& object)
+    {
+        using result_type = traits::promise_local_result<
+            typename result_of_async_continue<Action, Cont>::type>::type;
+
+        using continuation_result_type =
+            hpx::traits::extract_action<Action>::remote_result_type;
+
+        colocated_promise<result_type, RemoteResult> p;
+        auto f = p.get_future();
+
+        p.send(object, [&]() {
+            hpx::post_cb<Action>(hpx::actions::typed_continuation<result_type,
+                                     continuation_result_type>(
+                                     p.get_id(), HPX_FORWARD(Cont, cont)),
+                service_target, HPX_FORWARD(Callback, cb), object);
+        });
+
+        return f;
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT template <typename Action, typename Callback, typename... Ts>
@@ -37,7 +68,7 @@ namespace hpx::detail {
         using action_type = agas::server::primary_namespace::colocate_action;
 
         using placeholders::_2;
-        return detail::async_continue_r_cb<action_type, remote_result_type>(
+        return detail::async_colocated_r_cb<action_type, remote_result_type>(
             util::functional::async_continuation(hpx::bind<Action>(
                 hpx::bind(util::functional::extract_locality(), _2, id),
                 HPX_FORWARD(Ts, vs)...)),
@@ -75,7 +106,7 @@ namespace hpx::detail {
         using action_type = agas::server::primary_namespace::colocate_action;
 
         using placeholders::_2;
-        return detail::async_continue_r_cb<action_type, remote_result_type>(
+        return detail::async_colocated_r_cb<action_type, remote_result_type>(
             util::functional::async_continuation(
                 hpx::bind<Action>(
                     hpx::bind(util::functional::extract_locality(), _2, id),

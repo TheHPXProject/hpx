@@ -18,7 +18,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: lukka/get-cmake@v4.5.1
+    - uses: lukka/get-cmake@v4.5.2
 
     - name: Install dependencies
       run: |
@@ -56,6 +56,8 @@ jobs:
               -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
               -DHPX_WITH_EXAMPLES=OFF \
               -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF \
+              -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF \
               -DHPX_WITH_TESTS_UNIT=ON \
               -DHPX_WITH_DEPRECATION_WARNINGS=OFF
     - name: Build

@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Shivansh Singh
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,6 +15,7 @@
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/thread_pools.hpp>
+#include <hpx/modules/topology.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -28,20 +30,30 @@ int main()
 {
     using sched_type = hpx::threads::policies::local_priority_queue_scheduler<>;
 
-    std::size_t const num_threads = (std::min) (std::size_t(2),
-        std::size_t(hpx::threads::hardware_concurrency()));
+    // affinity_data::init accepts only as many workers as there are
+    // processing units in the process mask
+    auto const& topology = hpx::threads::create_topology();
+#if defined(__APPLE__)
+    std::size_t const available_pus = topology.get_number_of_pus();
+#else
+    std::size_t const available_pus =
+        hpx::threads::count(topology.get_cpubind_mask());
+#endif
+    std::size_t const num_threads = (std::min) (std::size_t(2), available_pus);
     hpx::threads::policies::detail::affinity_data ad{};
     ad.init(num_threads, num_threads, 0, 1, 0, "core", "balanced", true);
     hpx::threads::policies::callback_notifier notifier{};
     hpx::threads::policies::thread_queue_init_parameters thread_queue_init{};
     sched_type::init_parameter_type scheduler_init(
         num_threads, ad, num_threads, thread_queue_init, "my_scheduler");
-    hpx::threads::detail::network_background_callback_type network_callback{};
+    // The parameter object must own both temporary constructor arguments.
     hpx::threads::thread_pool_init_parameters thread_pool_init("my_pool", 0,
         hpx::threads::policies::scheduler_mode::default_, num_threads, 0,
-        notifier, ad, network_callback, 0,
-        (std::numeric_limits<std::int64_t>::max)(),
+        notifier, ad, hpx::threads::detail::network_background_callback_type{},
+        0, (std::numeric_limits<std::int64_t>::max)(),
         (std::numeric_limits<std::int64_t>::max)());
+    HPX_TEST_EQ(thread_pool_init.name_, "my_pool");
+    HPX_TEST(thread_pool_init.network_background_callback_.empty());
 
     std::unique_ptr<sched_type> scheduler{new sched_type(scheduler_init)};
     hpx::threads::detail::scheduled_thread_pool<sched_type> pool{

@@ -20,9 +20,11 @@
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::agas::detail {
 
@@ -49,6 +51,9 @@ namespace hpx::agas::detail {
             naming::gid_type const& suggested_prefix) override;
 
         bool free(naming::gid_type const& locality) override;
+
+        void release_name(naming::gid_type const& locality) override;
+        std::string get_name(naming::gid_type const& locality) override;
 
         std::vector<std::uint32_t> localities() override;
 

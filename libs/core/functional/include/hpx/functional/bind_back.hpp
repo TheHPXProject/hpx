@@ -16,6 +16,7 @@
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -353,3 +354,14 @@ namespace hpx::serialization {
         bound.serialize(ar, version);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the callable and the bound arguments
+    template <typename F, std::size_t... Is, typename... Ts>
+    struct needs_preprocessing<
+        hpx::detail::bound_back<F, hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<F, Ts...>>
+    {
+    };
+}    // namespace hpx::traits

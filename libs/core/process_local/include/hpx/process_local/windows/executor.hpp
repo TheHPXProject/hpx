@@ -14,7 +14,11 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_WINDOWS)
-#include <hpx/process_local/windows/child.hpp>
+// (process_handle, and the deprecated aliases that code including this
+// header got before the rename)
+#include <hpx/process_local/child.hpp>
+
+#include <cstdlib>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -94,6 +98,25 @@ namespace hpx::process::windows {
             }
         };
 
+        // after the setup by all initializers, so it doesn't depend on their
+        // order
+        struct call_on_CreateProcess_prepare
+        {
+            executor& e_;
+
+            explicit call_on_CreateProcess_prepare(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <typename Arg>
+            void operator()(Arg& arg) const
+            {
+                if constexpr (requires { arg.on_CreateProcess_prepare(e_); })
+                    arg.on_CreateProcess_prepare(e_);
+            }
+        };
+
         struct call_on_CreateProcess_error
         {
             executor& e_;
@@ -126,10 +149,55 @@ namespace hpx::process::windows {
             }
         };
 
+        // Calls on_launch_error of an initializer that has one (see
+        // initializer_base::on_launch_error)
+        struct call_on_launch_error
+        {
+            executor& e_;
+
+            explicit call_on_launch_error(executor& e)
+              : e_(e)
+            {
+            }
+
+            template <typename Arg>
+            void operator()(Arg& arg) const noexcept
+            {
+                if constexpr (requires { arg.on_launch_error(e_); })
+                    arg.on_launch_error(e_);
+            }
+        };
+
+        // Starts the child. If the launch fails, also by an exception of an
+        // initializer, the initializers get on_launch_error once all other
+        // hooks are done, before the exception (if any) reaches the caller.
         template <typename... Ts>
-        child operator()(Ts&&... ts)
+        process_handle operator()(Ts&&... ts)
+        {
+            bool started = false;
+            try
+            {
+                process_handle h = launch(started, ts...);
+                if (!started)
+                {
+                    // CreateProcess failed, and no initializer threw for it
+                    (call_on_launch_error(*this)(ts), ...);
+                }
+                return h;
+            }
+            catch (...)
+            {
+                (call_on_launch_error(*this)(ts), ...);
+                throw;
+            }
+        }
+
+    private:
+        template <typename... Ts>
+        process_handle launch(bool& started, Ts&... ts)
         {
             (call_on_CreateProcess_setup(*this)(ts), ...);
+            (call_on_CreateProcess_prepare(*this)(ts), ...);
 
             // a failure to give the child this process's standard handles,
             // or to limit what it inherits to them, is reported as a
@@ -144,13 +212,49 @@ namespace hpx::process::windows {
             }
             else
             {
-                (call_on_CreateProcess_success(*this)(ts), ...);
+                started = true;
+                try
+                {
+                    (call_on_CreateProcess_success(*this)(ts), ...);
+                }
+                catch (...)
+                {
+                    // The launch fails, so the caller gets no handle of the
+                    // child: it is ended, and its handles are closed, rather
+                    // than left running out of anybody's control. An
+                    // initializer that waits for the child to start
+                    // (wait_on_latch) relies on it: a child the launch has
+                    // failed for doesn't run anymore.
+                    end_child();
+                    throw;
+                }
             }
 
-            return child(proc_info);
+            return process_handle(proc_info);
         }
 
-    private:
+        // ends the child of a launch that failed after the child was started,
+        // and closes its handles (see operator())
+        void end_child() noexcept
+        {
+            // An initializer that ended the child already closed its handles
+            // and reset them (process_group::started). Don't touch them
+            // again: INVALID_HANDLE_VALUE is also the pseudo handle of this
+            // process, TerminateProcess would end the launching process.
+            if (proc_info.hProcess == INVALID_HANDLE_VALUE ||
+                proc_info.hProcess == nullptr)
+            {
+                return;
+            }
+
+            ::TerminateProcess(proc_info.hProcess, EXIT_FAILURE);
+            ::WaitForSingleObject(proc_info.hProcess, INFINITE);
+            ::CloseHandle(proc_info.hThread);
+            ::CloseHandle(proc_info.hProcess);
+            proc_info.hThread = INVALID_HANDLE_VALUE;
+            proc_info.hProcess = INVALID_HANDLE_VALUE;
+        }
+
         // With STARTF_USESTDHANDLES (set by an initializer that gave the
         // child a standard handle of its own, or closed one) the child gets
         // all three standard handles of the startup info. The ones no

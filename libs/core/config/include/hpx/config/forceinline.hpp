@@ -11,6 +11,16 @@
 #if defined(DOXYGEN)
 /// Marks a function to be forced inline.
 #define HPX_FORCEINLINE
+/// Marks a function to be forced inline, in Debug builds as well (where
+/// HPX_FORCEINLINE only marks it inline): for functions whose inlining a
+/// build needs, not only performance.
+#define HPX_ALWAYS_INLINE
+/// Marks a function whose calls are all inlined into it (where the compiler
+/// can), the ones the functions it inlines make as well: for the functions
+/// that hold a hot loop. Forced inlining of the functions called in the loop
+/// isn't enough, a library may leave its own inner functions to the
+/// compiler's limits, which a large translation unit exhausts.
+#define HPX_FLATTEN
 #else
 
 // clang-format off
@@ -25,6 +35,30 @@
 #       define HPX_FORCEINLINE inline __attribute__ ((__always_inline__))
 #   else
 #       define HPX_FORCEINLINE inline
+#   endif
+#endif
+
+#if !defined(HPX_ALWAYS_INLINE)
+#   if defined(__forceinline__)
+        // CUDA and HIP
+#       define HPX_ALWAYS_INLINE __forceinline__
+#   elif defined(HPX_MSVC)
+#       define HPX_ALWAYS_INLINE __forceinline
+#   elif defined(__GNUC__)
+        // gcc, clang and the compilers based on them
+#       define HPX_ALWAYS_INLINE inline __attribute__ ((__always_inline__))
+#   else
+#       define HPX_ALWAYS_INLINE inline
+#   endif
+#endif
+
+#if !defined(HPX_FLATTEN)
+#   if defined(HPX_DEBUG) || defined(__NVCC__) || defined(__CUDACC__)
+#       define HPX_FLATTEN
+#   elif defined(__GNUC__)
+#       define HPX_FLATTEN __attribute__ ((__flatten__))
+#   else
+#       define HPX_FLATTEN
 #   endif
 #endif
 // clang-format on

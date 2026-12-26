@@ -11,6 +11,7 @@ set(tests
     bulk_completion
     bulk_execute_dependent
     bulk_completion_scheduler
+    bulk_scheduler_context
     created_executor
     execution_policy_mappings
     executor_scheduler
@@ -35,6 +36,7 @@ set(tests
     service_executors
     shared_parallel_executor
     shared_suspending_fork_join_executor
+    slot_domains
     standalone_thread_pool_executor
     suspending_fork_join_executor
     suspending_fork_join_executor_shutdown
@@ -58,6 +60,9 @@ foreach(test ${tests})
   set(sources ${test}.cpp)
 
   set(${test}_PARAMETERS THREADS_PER_LOCALITY 4)
+  if(test STREQUAL "limiting_executor")
+    list(APPEND limiting_executor_PARAMETERS TIMEOUT 45)
+  endif()
 
   source_group("Source Files" FILES ${sources})
 

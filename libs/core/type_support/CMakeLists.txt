@@ -9,6 +9,8 @@ set(type_support_headers
     hpx/type_support/detail/wrap_int.hpp
     hpx/type_support/aligned_storage.hpp
     hpx/type_support/assert_owns_lock.hpp
+    hpx/type_support/atomic_ref.hpp
+    hpx/type_support/atomic_thread_fence.hpp
     hpx/type_support/base_from_member.hpp
     hpx/type_support/bit_cast.hpp
     hpx/type_support/construct_at.hpp
@@ -23,10 +25,12 @@ set(type_support_headers
     hpx/type_support/is_replaceable.hpp
     hpx/type_support/is_trivially_relocatable.hpp
     hpx/type_support/is_contiguous_iterator.hpp
+    hpx/type_support/iterator_customization.hpp
     hpx/type_support/lazy_conditional.hpp
     hpx/type_support/lazy_enable_if.hpp
     hpx/type_support/lazy_shared_ptr.hpp
     hpx/type_support/pack.hpp
+    hpx/type_support/qualified_name_of.hpp
     hpx/type_support/macros.hpp
     hpx/type_support/meta.hpp
     hpx/type_support/relocate_at.hpp

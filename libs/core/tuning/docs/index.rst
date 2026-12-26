@@ -455,7 +455,11 @@ of work ``W`` runs in ``W / c + R(c)``:
     root of ``W`` over it workers, which makes ``W / c + c * core_cost``
     shortest. It is left out if it is not above zero.
 
-An executor and pool size without the times on two workers get neither. The
+An executor and pool size without the times on two workers get neither. An
+executor whose kind has defaults of its own (the suspending fork-join
+executors, ``get_kind_default_chunking_costs``) loses them with the minimal
+run time written for it, so its section for all pool sizes gets those
+defaults for a cost that wasn't measured. The
 costs are measured with the loops back to back, so a suspending executor
 whose workers suspended before a loop pays more.
 

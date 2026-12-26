@@ -28,11 +28,13 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -41,6 +43,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -64,17 +67,23 @@ namespace {
     // another, as the tool also writes the value for the sizes not measured
     constexpr std::size_t pool_size = 2;
 
+    // the given text in double quotes, as one argument of a command
+    std::string quote_text(std::string const& text)
+    {
+        return '"' + text + '"';
+    }
+
     // run hpx_tune with the given arguments, return its exit code
     int run_tool(std::string const& arguments)
     {
-        std::string command =
-            "\"" + std::string(HPX_TUNE_EXECUTABLE) + "\" " + arguments;
+        std::string command = hpx::util::format(
+            "{} {}", quote_text(HPX_TUNE_EXECUTABLE), arguments);
 #if defined(_WIN32)
         // cmd.exe drops the first and the last quote of a command that
         // starts with one
-        command = "\"" + command + "\"";
+        command = quote_text(command);
 #endif
-        std::cout << "running: " << command << std::endl;
+        hpx::util::format_to(std::cout, "running: {}\n", command) << std::flush;
         return std::system(command.c_str());
     }
 
@@ -93,12 +102,12 @@ namespace {
     std::optional<double> reported_continuation_us(
         std::string const& json, std::string const& executor)
     {
-        std::string const row = "{\"executor\": \"" + executor +
-            "\", \"pool_size\": " + std::to_string(pool_size) +
-            ", \"chain_us\": ";
-        std::string const member = "\"continuation_us\": ";
+        std::string const row = R"({"executor": ")" + executor +
+            R"(", "pool_size": )" + std::to_string(pool_size) +
+            R"(, "chain_us": )";
+        std::string const member = R"("continuation_us": )";
         std::size_t const at =
-            json.find(row, json.find("\"continuation_costs\": ["));
+            json.find(row, json.find(R"("continuation_costs": [)"));
         std::size_t const value =
             at == std::string::npos ? at : json.find(member, at);
         if (value == std::string::npos)
@@ -110,8 +119,13 @@ namespace {
 
     std::string key(std::string const& executor, std::string const& size)
     {
-        return "hpx.task_size_chunk_size." + executor +
-            (size.empty() ? "" : "." + size) + ".min_chunk_time_us";
+        if (size.empty())
+        {
+            return hpx::util::format(
+                "hpx.task_size_chunk_size.{}.min_chunk_time_us", executor);
+        }
+        return hpx::util::format(
+            "hpx.task_size_chunk_size.{}.{}.min_chunk_time_us", executor, size);
     }
 
     // the file, read with HPX's ini reader: each executor's section with a
@@ -141,8 +155,8 @@ namespace {
             // every executor gets the cost of a continuation the report
             // fitted for it, if the runtime takes it (1 ns to 1 ms; a noisy
             // fit can be negative)
-            std::string const continuation = "hpx.task_size_chunk_size." +
-                executor + ".continuation_cost_ns";
+            std::string const continuation = hpx::util::format(
+                "hpx.task_size_chunk_size.{}.continuation_cost_ns", executor);
             std::string const cost = file.get_entry(continuation, "");
             std::optional<double> const fitted =
                 reported_continuation_us(json, executor);
@@ -161,8 +175,8 @@ namespace {
             for (char const* const entry : {"min_chunk_time_us",
                      "start_cost_ns", "core_cost_ns", "continuation_cost_ns"})
             {
-                std::string const sized = "hpx.task_size_chunk_size." +
-                    executor + "." + size + "." + entry;
+                std::string const sized = hpx::util::format(
+                    "hpx.task_size_chunk_size.{}.{}.{}", executor, size, entry);
                 HPX_TEST_MSG(!file.has_entry(sized), sized.c_str());
             }
         }
@@ -172,15 +186,15 @@ namespace {
     void check_report()
     {
         std::string const json = read_file(report_file);
-        for (char const* member : {"\"areas\": {\"chunk\": {",
-                 "\"pool_sizes\": [2]", "\"regions\": 50", "\"runs\": 1",
-                 "\"rule\": \"fitted\"", "\"chunks_per_core\": ",
-                 "\"measured_region_times\": [{\"run\": 0, ",
-                 "\"region_times\": [{\"executor\": \"parallel\", ",
-                 "\"costs\": [{\"executor\": \"parallel\", ",
-                 "\"chain_times\": [{\"executor\": \"parallel\", ",
-                 "\"continuation_costs\": [{\"executor\": \"parallel\", ",
-                 "\"settings\": [{\"key\": \"hpx.task_size_chunk_size."})
+        for (char const* member : {R"("areas": {"chunk": {)",
+                 R"("pool_sizes": [2])", R"("regions": 50)", R"("runs": 1)",
+                 R"("rule": "fitted")", R"("chunks_per_core": )",
+                 R"("measured_region_times": [{"run": 0, )",
+                 R"("region_times": [{"executor": "parallel", )",
+                 R"("costs": [{"executor": "parallel", )",
+                 R"("chain_times": [{"executor": "parallel", )",
+                 R"("continuation_costs": [{"executor": "parallel", )",
+                 R"("settings": [{"key": "hpx.task_size_chunk_size.)"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
@@ -208,7 +222,7 @@ namespace {
         std::string const prefix = "hpx.task_size_chunk_size." + executor;
         std::string const size = std::to_string(hpx::get_num_worker_threads());
         std::string value = hpx::get_config_entry(
-            prefix + "." + size + ".continuation_cost_ns", "");
+            hpx::util::format("{}.{}.continuation_cost_ns", prefix, size), "");
         if (value.empty())
             value = hpx::get_config_entry(prefix + ".continuation_cost_ns", "");
         if (value.empty())
@@ -244,16 +258,37 @@ namespace {
             static_cast<std::size_t>(value.count()) * chunks_per_core;
         std::size_t const available = ex::processing_units_count(exec);
 
-        // one core short of two cores' work stays on one, two cores' work
-        // takes two
-        HPX_TEST_EQ_MSG(
-            tscs.processing_units_count(exec, iteration, 2 * per_core - 1),
+        // the loops every rule of task_size_chunk_size agrees on (the rule
+        // itself is checked by task_size_chunk_size_configuration): a loop of
+        // one iteration stays on one core, and one of four times the work
+        // all cores need to break even, by any of the costs, takes them all
+        HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration, 1),
             std::size_t(1), executor.c_str());
-        if (available >= 2)
+        auto const costs = ex::get_chunking_costs(exec);
+        auto const core = static_cast<std::size_t>(costs.core_cost.count());
+        auto const start = static_cast<std::size_t>(costs.start_cost.count());
+        // (in double, as it wraps in std::size_t on 32-bit builds for large
+        // costs; a bound std::size_t can't hold isn't checked)
+        auto const d = [](std::size_t const v) {
+            return static_cast<double>(v);
+        };
+        double const huge = 4.0 *
+            (std::max) ({d(available) * d(available) * d(core),
+                d(available) * d(start), d(available) * d(per_core),
+                1000000.0});
+        // with a table of the cores by work, its last cores (at most the
+        // available ones) take the place of all of them
+        std::size_t expected_huge = available;
+        if (costs.cores_by_work != nullptr && !costs.cores_by_work->empty())
         {
-            HPX_TEST_EQ_MSG(
-                tscs.processing_units_count(exec, iteration, 2 * per_core),
-                std::size_t(2), executor.c_str());
+            expected_huge =
+                (std::min) (costs.cores_by_work->back().cores, available);
+        }
+        if (huge < d((std::numeric_limits<std::size_t>::max)()))
+        {
+            HPX_TEST_EQ_MSG(tscs.processing_units_count(exec, iteration,
+                                static_cast<std::size_t>(huge)),
+                expected_huge, executor.c_str());
         }
 
         // on two cores, a loop of one core's work has chunks of the value
@@ -299,14 +334,30 @@ namespace {
 int main(int argc, char* argv[])
 {
     // the chunk area alone, small enough for a test
-    std::string const options = "--chunk --chunk-pool-size " +
-        std::to_string(pool_size) +
-        " --chunk-runs 1 --chunk-regions 50 --chunk-chains 5 --repeats 3";
-    HPX_TEST_EQ(run_tool(options + " --output \"" + chunk_file +
-                    "\" --report \"" + report_file + "\""),
+    std::string const options = hpx::util::format(
+        "--chunk --chunk-pool-size {} --chunk-runs 1 --chunk-regions 50 "
+        "--chunk-chains 5 --repeats 3",
+        pool_size);
+    HPX_TEST_EQ(run_tool(hpx::util::format("{} --output {} --report {}",
+                    options, quote_text(chunk_file), quote_text(report_file))),
         0);
     check_file();
     check_report();
+
+    // the report has the times of the shapes of loops the tables come from,
+    // for both executors, and every loop has a work estimate (an algorithm
+    // that gives its iterations no run time is left out of the tables)
+    {
+        std::string const json = read_file(report_file);
+        for (char const* member :
+            {R"("table_shape_times": [{)", R"("loops_without_work": [])",
+                R"("executor": "parallel", "pool_size")",
+                R"("executor": "suspending_fork_join", "pool_size")",
+                R"("loop": "copy")", R"("placement": "cold")"})
+        {
+            HPX_TEST_MSG(json.find(member) != std::string::npos, member);
+        }
+    }
 
     // the file through the runtime: accepted with --hpx:config, and its
     // values reach the executors
@@ -320,36 +371,87 @@ int main(int argc, char* argv[])
 
     // the file checked (hpx_tune --check): its children, started with it,
     // read back the values it gives, so the check holds
-    HPX_TEST_EQ(run_tool("--chunk --check \"" + chunk_file + "\" --report \"" +
-                    check_report_file + "\""),
+    HPX_TEST_EQ(run_tool(hpx::util::format("--chunk --check {} --report {}",
+                    quote_text(chunk_file), quote_text(check_report_file))),
         0);
     {
         std::string const json = read_file(check_report_file);
         for (char const* member :
-            {"\"check\": {\"chunk\": {\"checked\": true", "\"failures\": []",
-                "\"executor\": \"fork_join\"", "\"holds\": true"})
+            {R"("check": {"chunk": {"checked": true)", R"("failures": [])",
+                R"("executor": "fork_join")", R"("holds": true)"})
         {
             HPX_TEST_MSG(json.find(member) != std::string::npos, member);
         }
     }
 
+    // a file with a table of the cores by work: the runtime takes it, the
+    // loops at its breakpoints get its cores, the check holds
+    {
+        std::ofstream out(wrong_file);
+        hpx::util::format_to(out,
+            "[hpx.task_size_chunk_size.parallel.{}]\n"
+            "cores_by_work_us = 0.002:2,0.004:{}\n",
+            pool_size, pool_size);
+    }
+    HPX_TEST_EQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
+
+    // breakpoints less than a nanosecond apart: the loops are probed at
+    // whole nanoseconds, where the runtime gives the later breakpoint's
+    // cores, the check holds
+    {
+        std::ofstream out(wrong_file);
+        hpx::util::format_to(out,
+            "[hpx.task_size_chunk_size.parallel.{}]\n"
+            "cores_by_work_us = 0.0011:1,0.0012:2\n",
+            pool_size);
+    }
+    HPX_TEST_EQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
+
+    // an empty table for the pool size: the runtime takes the executor's,
+    // the check holds
+    {
+        std::ofstream out(wrong_file);
+        hpx::util::format_to(out,
+            "[hpx.task_size_chunk_size.parallel]\n"
+            "cores_by_work_us = 0.002:2\n"
+            "[hpx.task_size_chunk_size.parallel.{}]\n"
+            "cores_by_work_us =\n",
+            pool_size);
+    }
+    HPX_TEST_EQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
+
+    // a value that isn't a table (a work above a second): the runtime
+    // ignores it, the check fails
+    {
+        std::ofstream out(wrong_file);
+        hpx::util::format_to(out,
+            "[hpx.task_size_chunk_size.parallel.{}]\n"
+            "cores_by_work_us = 2000000:2\n",
+            pool_size);
+    }
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
+
     // a file whose value the runtime doesn't take (above a second, out of
     // range): the executor keeps the default, the check fails
     {
         std::ofstream out(wrong_file);
-        out << "[hpx.task_size_chunk_size.fork_join." << pool_size << "]\n"
-            << "min_chunk_time_us = 2000000\n";
+        hpx::util::format_to(out,
+            "[hpx.task_size_chunk_size.fork_join.{}]\n"
+            "min_chunk_time_us = 2000000\n",
+            pool_size);
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // the same for the cost of a continuation (above a millisecond): the
     // executor keeps the default, the check fails
     {
         std::ofstream out(wrong_file);
-        out << "[hpx.task_size_chunk_size.fork_join." << pool_size << "]\n"
-            << "continuation_cost_ns = 2000000\n";
+        hpx::util::format_to(out,
+            "[hpx.task_size_chunk_size.fork_join.{}]\n"
+            "continuation_cost_ns = 2000000\n",
+            pool_size);
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // the same as the global value: the runtime keeps the defaults, the
     // check fails
@@ -358,12 +460,13 @@ int main(int argc, char* argv[])
         out << "[hpx.task_size_chunk_size]\n"
             << "continuation_cost_ns = 2000000\n";
     }
-    HPX_TEST_NEQ(run_tool("--chunk --check \"" + wrong_file + "\""), 0);
+    HPX_TEST_NEQ(run_tool("--chunk --check " + quote_text(wrong_file)), 0);
 
     // a rule the tool doesn't know: it fails and writes no file
     std::remove(refused_file.c_str());
-    HPX_TEST_NEQ(run_tool(options + " --chunk-rule no_such_rule --output \"" +
-                     refused_file + "\""),
+    HPX_TEST_NEQ(
+        run_tool(hpx::util::format("{} --chunk-rule no_such_rule --output {}",
+            options, quote_text(refused_file))),
         0);
     HPX_TEST(!std::ifstream(refused_file).good());
 

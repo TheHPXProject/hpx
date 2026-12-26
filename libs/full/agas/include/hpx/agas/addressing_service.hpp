@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Lelbach
-//  Copyright (c) 2011-2025 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Parsa Amini
 //  Copyright (c) 2016 Thomas Heller
 //
@@ -23,9 +23,10 @@
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,6 +34,7 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -42,6 +44,7 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT void destroy_big_boot_barrier();
 #endif
 
+    /// \cond NOINTERNAL
     /// Provides address resolution and registration services for AGAS.
     HPX_CXX_EXPORT struct addressing_service
     {
@@ -127,7 +130,17 @@ namespace hpx::agas {
         /// What this instance knows about one locality.
         struct resolved_locality
         {
-            parcelset::endpoints_type endpoints;
+            /// The endpoints of the locality, if known (null or empty
+            /// otherwise).
+            ///
+            /// They are shared with the callers of resolve_locality(), which
+            /// keep them alive on their own: the entry itself is erased once
+            /// the locality is unregistered or disconnected, which may happen
+            /// concurrently with their use (a reference into the entry would
+            /// dangle). The map they point to is never modified, an entry
+            /// that gets other endpoints gets a new one instead, so they can
+            /// be read without holding resolved_localities_mtx_.
+            std::shared_ptr<parcelset::endpoints_type const> endpoints;
             resolved_locality_state state;
         };
 
@@ -171,7 +184,9 @@ namespace hpx::agas {
         }
 
         void set_local_locality(naming::gid_type const& g);
-        void register_console(parcelset::endpoints_type const& eps);
+        /// Record the endpoints of the console (the root locality). They
+        /// are taken by value and moved into the cache.
+        void register_console(parcelset::endpoints_type eps);
 
         bool is_bootstrap() const
         {
@@ -295,13 +310,27 @@ namespace hpx::agas {
         bool transition_resolved_locality(hpx::naming::gid_type const& locality,
             resolved_locality_state from, resolved_locality_state to);
 
-        /// Assumes that \a refcnt_requests_mtx_ is locked.
+        /// Assumes that \a refcnt_requests_mtx_ is locked. Sends the pending
+        /// requests from a new thread once enough of them have been collected
+        /// (or right away if caching is disabled), as the caller may be
+        /// destroying an id_type while holding locks.
         void send_refcnt_requests(
             std::unique_lock<mutex_type>& l, error_code& ec = throws);
 
-        /// Assumes that \a refcnt_requests_mtx_ is locked.
+        /// Assumes that \a refcnt_requests_mtx_ is locked. Sends the pending
+        /// requests on the calling thread.
         void send_refcnt_requests_non_blocking(
             std::unique_lock<mutex_type>& l, error_code& ec);
+
+        /// Assumes that \a refcnt_requests_mtx_ is locked, unlocks it. Takes
+        /// the pending requests out, returns nullptr if there are none.
+        std::shared_ptr<refcnt_requests_type> take_refcnt_requests(
+            std::unique_lock<mutex_type>& l);
+
+        /// Posts the given requests to the localities managing the ids,
+        /// ignoring errors caused by disconnected localities.
+        static void post_refcnt_requests(
+            refcnt_requests_type const& requests, error_code& ec);
 
         /// Assumes that \a refcnt_requests_mtx_ is locked.
         std::vector<hpx::future<std::vector<std::int64_t>>>
@@ -331,14 +360,42 @@ namespace hpx::agas {
 
     public:
         /// \brief Add a locality to the runtime.
-        bool register_locality(parcelset::endpoints_type const& endpoints,
+        ///
+        /// The endpoints are taken by value and moved into the cache.
+        bool register_locality(parcelset::endpoints_type endpoints,
             naming::gid_type& prefix, std::uint32_t num_threads,
             bool is_connecting, error_code& ec = throws);
 
+        /// \brief Give a registered locality an explicit name (see the
+        ///        configuration setting hpx.locality_name).
+        ///
+        /// Called on the root locality only, while the locality registers.
+        /// Returns false if another locality has the name already.
+        bool assign_locality_name(
+            naming::gid_type const& locality, std::string const& name);
+
+        /// \brief Release the explicit name of the given locality, so that
+        ///        another one can take it.
+        ///
+        /// Called for a locality that is found lost: one that disconnects
+        /// releases its name when it is unregistered. Doesn't wait for the
+        /// root locality, which does nothing if the name is gone already.
+        void release_locality_name(std::uint32_t locality_id) noexcept;
+
+        /// \brief Return the explicit name of the given locality, or an empty
+        ///        string if it has none.
+        std::string get_locality_name(
+            naming::gid_type const& locality, error_code& ec = throws);
+
         /// \brief Resolve a locality to its prefix.
         ///
-        /// \returns Returns an empty vector if the locality is not registered.
-        parcelset::endpoints_type const& resolve_locality(
+        /// \returns Returns the endpoints of the locality, or nullptr if it
+        ///          can't be resolved (the error is reported through \a ec).
+        ///          They are shared with the cache entry, which may be erased
+        ///          concurrently once the locality is disconnected: the
+        ///          returned pointer keeps them alive. The endpoints are never
+        ///          modified once they are returned.
+        std::shared_ptr<parcelset::endpoints_type const> resolve_locality(
             naming::gid_type const& gid, error_code& ec = throws);
 
         bool has_resolved_locality(naming::gid_type const& gid) const;
@@ -1168,6 +1225,11 @@ namespace hpx::agas {
         hpx::future<hpx::id_type> unregister_name_async(
             std::string const& name) const;
 
+        /// Remove a name only if its current binding identifies \p expected.
+        /// The comparison and removal happen atomically in the symbol namespace.
+        hpx::future<bool> unregister_name_async(
+            std::string const& name, hpx::id_type const& expected) const;
+
         /// \brief Unregister a global name (release any existing association)
         ///
         /// This function releases any existing association of the given global
@@ -1287,6 +1349,17 @@ namespace hpx::agas {
             hpx::id_type const& id);
         bool end_migration(hpx::id_type const& id);
 
+        /// Commit the migration of an object: rebind its id to the new
+        /// address and end the migration, atomically. Returns false if the
+        /// id is not being migrated (anymore), if the address' locality is
+        /// known to be lost, or if the address can't be bound. Throws
+        /// hpx::error::bad_parameter for an invalid id or address.
+        bool end_migration(hpx::id_type const& id, naming::address const& addr);
+
+        /// End the migrations started by the given (lost) locality of the
+        /// objects whose ids are managed by this locality.
+        void end_migrations_of_locality(std::uint32_t locality_id);
+
         /// Check whether an object is marked as having migrated away.
         std::pair<bool, components::pinned_ptr> was_object_migrated(
             naming::gid_type const& gid,
@@ -1303,17 +1376,31 @@ namespace hpx::agas {
             hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
             bool expect_to_be_marked_as_migrating);
 
+        /// Mark the given object as migrated away from this locality, if
+        /// \p lva is the address of its current instance here, and if \p f
+        /// returns true. Returns whether the object was marked.
+        ///
+        /// \p f is called while the migration state is locked: it must not
+        /// suspend. It isn't called for any other instance.
+        bool mark_as_migrated(naming::gid_type const& gid,
+            naming::address_type lva, hpx::move_only_function<bool()>&& f);
+
         /// Remove an object's migration record when its LVA is unavailable.
         void unmark_as_migrated(
             naming::gid_type const& gid, hpx::move_only_function<void()>&& f);
 
         /// Record the current LVA of an object which is resident again.
+        ///
+        /// \p f, if not empty, is called while the migration state is
+        /// locked: it must not suspend.
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 
-        // Pre-cache locality endpoints in hosted locality namespace
-        void pre_cache_endpoints(std::vector<parcelset::endpoints_type> const&);
+        // Pre-cache locality endpoints in hosted locality namespace. The
+        // endpoints are taken by value and moved into the cache.
+        void pre_cache_endpoints(std::vector<parcelset::endpoints_type>);
     };
+    /// \endcond
 }    // namespace hpx::agas
 
 #include <hpx/config/warnings_suffix.hpp>

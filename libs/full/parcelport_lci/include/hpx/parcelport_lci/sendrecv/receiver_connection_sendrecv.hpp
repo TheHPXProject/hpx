@@ -14,13 +14,15 @@
 #include <hpx/parcelport_lci/parcelport_lci.hpp>
 #include <hpx/parcelport_lci/receiver_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lci {
     struct receiver_connection_sendrecv
@@ -68,7 +70,7 @@ namespace hpx::parcelset::policies::lci {
         ::lci::tag_t original_tag;
         receiver_base::buffer_type buffer;
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
         parcelport* pp_;
         parcelport::device_t* device_p;
         std::shared_ptr<receiver_connection_sendrecv>* sharedPtr_p;

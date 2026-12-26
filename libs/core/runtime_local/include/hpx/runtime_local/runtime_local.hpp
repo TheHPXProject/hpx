@@ -23,10 +23,11 @@
 #include <hpx/runtime_local/state.hpp>
 #include <hpx/runtime_local/thread_mapper.hpp>
 
-#include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <condition_variable>
 #include <exception>
 #include <list>
 #include <memory>
@@ -35,6 +36,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -80,7 +82,7 @@ namespace hpx {
     protected:
         explicit runtime(hpx::util::runtime_configuration rtcfg);
 
-        /// Check whether the current caller owns the active exit callback batch.
+        /// Check whether the caller owns the active exit callback batch.
         bool is_current_on_exit_functions_owner() const;
 
         void set_notification_policies(notification_policy_type&& notifier,

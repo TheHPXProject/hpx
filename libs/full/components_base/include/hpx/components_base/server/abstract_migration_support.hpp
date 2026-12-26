@@ -16,8 +16,10 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::components {
 
@@ -67,6 +69,12 @@ namespace hpx::components {
         virtual void on_migrated() = 0;
         virtual std::pair<bool, components::pinned_ptr> was_object_migrated_v(
             hpx::naming::gid_type const& id, naming::address_type lva) = 0;
+
+        // see migration_support::was_migrated
+        [[nodiscard]] bool was_migrated() const
+        {
+            return pin_count() == ~0x0u;
+        }
 
         static std::pair<bool, components::pinned_ptr> was_object_migrated(
             hpx::naming::gid_type const& id, naming::address_type lva)
@@ -127,6 +135,12 @@ namespace hpx::components {
 
         using base_type::get_current_address;
 
+        // Base has these functions as well, where they are used for the actions
+        // that are defined by Base. Actions that are defined by Derived need
+        // the ones of the actual implementation.
+        using base_type::decorate_action;
+        using base_type::was_object_migrated;
+
         abstract_migration_support() = default;
 
         template <typename T, typename... Ts,
@@ -175,6 +189,9 @@ namespace hpx::components {
         {
             return this->base_type::pin_count();
         }
+
+        // Both bases have this one
+        using base_type::was_migrated;
 
         bool pin() override
         {

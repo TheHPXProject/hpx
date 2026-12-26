@@ -280,6 +280,17 @@ namespace hpx::threads {
             core_numbers_.push_back(core_number);
         }
 
+        for (int level = 1; level <= max_cache_level; ++level)
+        {
+            auto& numbers = cache_numbers_[static_cast<std::size_t>(level - 1)];
+            numbers.reserve(num_of_pus_);
+            for (std::size_t i = 0; i < num_of_pus_; ++i)
+            {
+                cache_info const info = get_cache_info(i, level);
+                numbers.push_back(info.size != 0 ? info.index : no_cache);
+            }
+        }
+
         machine_affinity_mask_ = init_machine_affinity_mask();
         socket_affinity_masks_.reserve(num_of_pus_);
         numa_node_affinity_masks_.reserve(num_of_pus_);
@@ -1729,16 +1740,17 @@ namespace hpx::threads {
                 static_cast<std::size_t>(cache_obj->attr->cache.size) /
                 cpuset_size;
 #else
-            // traverse up until found the requested cache level
-            int levels = 0;
-            for (hwloc_obj_t obj = pu_obj; obj != nullptr && levels < level;
-                 obj = obj->parent)
+            // traverse up until a cache of the requested level is found (by
+            // its depth, as in get_cache_info: a level may be missing)
+            for (hwloc_obj_t obj = pu_obj; obj != nullptr; obj = obj->parent)
             {
-                if (obj->type != HWLOC_OBJ_CACHE || ++levels != level)
+                if (obj->type != HWLOC_OBJ_CACHE || obj->attr == nullptr ||
+                    obj->attr->cache.depth != static_cast<unsigned>(level))
                     continue;
 
                 cache_size += std::size_t(obj->attr->cache.size) /
                     cpuset_size;
+                break;
             }
 #endif
         });
@@ -1792,11 +1804,13 @@ namespace hpx::threads {
         }
         cache_obj = hwloc_get_ancestor_obj_by_type(topo, type, pu_obj);
 #else
-        // traverse up until the requested cache level is found
-        int levels = 0;
+        // traverse up until a cache of the requested level is found (by its
+        // depth, not by counting caches: a level may be missing, and the
+        // logical index of a cache is unique only among those of its level)
         for (hwloc_obj_t obj = pu_obj; obj != nullptr; obj = obj->parent)
         {
-            if (obj->type == HWLOC_OBJ_CACHE && ++levels == level)
+            if (obj->type == HWLOC_OBJ_CACHE && obj->attr != nullptr &&
+                obj->attr->cache.depth == static_cast<unsigned>(level))
             {
                 cache_obj = obj;
                 break;
@@ -1809,6 +1823,7 @@ namespace hpx::threads {
         }
 
         info.size = static_cast<std::size_t>(cache_obj->attr->cache.size);
+        info.index = static_cast<std::size_t>(cache_obj->logical_index);
         info.line_size =
             static_cast<std::size_t>(cache_obj->attr->cache.linesize);
         if (cache_obj->cpuset != nullptr)
@@ -2039,6 +2054,12 @@ namespace hpx::threads {
         print_vector(os, numa_node_numbers_);
         os << "core                  : \n";
         print_vector(os, core_numbers_);
+        for (int level = 1; level <= max_cache_level; ++level)
+        {
+            os << "L" << level << " cache              : \n";
+            print_vector(
+                os, cache_numbers_[static_cast<std::size_t>(level - 1)]);
+        }
         //os << "PUs (/threads)        : \n";
         //print_vector(os, pu_numbers_);
     }

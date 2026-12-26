@@ -37,6 +37,7 @@ set(function_tests
     nothrow_swap
     protect_test
     scope
+    simd_safe
     stateless_test
     sum_avg
     wrapped_function_annotation

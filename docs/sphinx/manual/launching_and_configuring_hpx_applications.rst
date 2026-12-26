@@ -1,5 +1,5 @@
 ..
-    Copyright (C) 2007-2015 Hartmut Kaiser
+    Copyright (C) 2007-2026 Hartmut Kaiser
     Copyright (C) 2011-2012 Bryce Adelstein-Lelbach
 
     SPDX-License-Identifier: BSL-1.0
@@ -176,6 +176,7 @@ The |hpx| configuration section
    os_threads = 1
    cores = all
    localities = 1
+   locality_name = ${HPX_LOCALITY_NAME}
    program_name =
    cmd_line =
    lock_detection = ${HPX_LOCK_DETECTION:0}
@@ -210,6 +211,7 @@ The |hpx| configuration section
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
    unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}
 
 .. _ini_hpx:
 
@@ -243,6 +245,14 @@ The |hpx| configuration section
    * * ``hpx.localities``
      * This setting reflects the number of localities the application is running
        on. Defaults to ``1``.
+   * * ``hpx.locality_name``
+     * The explicit name of this locality, under which the other localities
+       find it with ``hpx::find_locality(name)``, and which
+       ``hpx::get_locality_name()`` returns. A name belongs to one locality at a
+       time: a locality whose name is taken doesn't start. The name is free
+       again once its locality has disconnected or is found lost. Defaults to
+       the value of the environment variable ``HPX_LOCALITY_NAME``, no name if
+       that isn't set.
    * * ``hpx.program_name``
      * This setting reflects the program name of the application instance.
        Initialized from the command line ``argv[0]``.
@@ -487,10 +497,24 @@ The |hpx| configuration section
        pages on next touch. FreeBSD's ``MADV_DONTNEED`` only lowers page
        priority and does **not** scrub residual stack data; ``MADV_FREE`` is
        not a substitute for that guarantee either. Even on Linux, mode ``2``
-       does not sanitize the entire stack: the top page is excluded, a clean
+       does not sanitize the entire stack: the resident part (see
+       ``hpx.stacks.keep_resident``) is excluded, a clean
        watermark skips advice, and failed advice leaves old contents in place
        for reuse. Do not rely on any stack recycling mode to scrub secrets;
        clear sensitive data explicitly before its lifetime ends.
+   * * ``hpx.stacks.keep_resident``
+     * The number of bytes at the top of a recycled stack that are never
+       advised by ``hpx.stacks.unbind_on_reset``, rounded up to whole pages.
+       The default, ``0``, keeps one page. The check that decides whether a
+       stack is advised at all looks at the bottom of this part: a thread
+       that stays within it costs nothing when it is recycled, and for a
+       deeper thread only the pages below it are advised. Each stack in the
+       thread pools keeps at least this part resident (this value rounded up
+       to whole pages, at least one page); other pages can stay resident as
+       well, for instance with ``MADV_FREE`` until the kernel reclaims them.
+       Negative values are treated as ``0``.
+       Larger values help where ``madvise`` and the page faults after it are
+       expensive (some RISC-V systems, for instance).
 
 The ``hpx.tracing`` configuration section
 .........................................
@@ -1130,6 +1154,15 @@ The entries of this section replace the defaults of the executor parameters
 :ref:`hpx_tune_memory`). They are empty by default, which stands for the
 defaults compiled into |hpx|.
 
+Their numbers are read like all numbers of the configuration, with the
+conversions of the C library, which follow the locale set for numbers
+(``LC_NUMERIC``), the C locale unless the application sets another. A
+fraction is written with a decimal point, as in the C locale (``2.5``). An
+application that sets a locale whose decimal separator is not a point (for
+instance with ``std::setlocale``) before |hpx| reads its configuration has
+the entries with a fraction ignored, as values that are not numbers; it
+should set that locale only after |hpx| has started.
+
 .. code-block:: ini
 
    [hpx.task_size_chunk_size]
@@ -1157,7 +1190,9 @@ defaults compiled into |hpx|.
      * Description
    * * ``hpx.task_size_chunk_size.min_chunk_time_us``
      * The value of this property defines the minimal run time of a chunk, in
-       microseconds, up to ``1000000`` (one second). The default is ``2.5``.
+       microseconds, up to ``1000000`` (one second). The default is ``2.5``,
+       and ``1`` for the suspending fork-join executors (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.chunks_per_core``
      * The value of this property defines the number of chunks each core gets
        for load balancing, from ``1`` up to ``1024``. The default is ``8``.
@@ -1175,8 +1210,13 @@ defaults compiled into |hpx|.
      * The value of each of these properties defines the number of bytes a
        core copies in a nanosecond, from ``1`` up to ``4096``, if the data
        is in the cache of that level. The run time of a loop takes the rate
-       of the last level (the cache above the first processing unit, if more
-       than one core shares it) if the whole loop's data fits that cache.
+       of the last level (the cache above the first processing unit, if at
+       least half of the cores the worker threads run on share it) if the
+       whole loop's data fits that cache. Where each few cores have a last
+       level of their own, as on many AMD processors, most of the data of a
+       larger pool is in the caches of other cores, as slow to reach as
+       memory: there, only loops whose whole data fits the largest cache a
+       core has to itself take the rate of the last level.
        The rates of the levels a core has to itself (``_l1`` and ``_l2`` on
        most machines) are accepted but not used: a loop's data is in them
        only if the same cores touched it last, which a loop doesn't know, and
@@ -1185,8 +1225,8 @@ defaults compiled into |hpx|.
        ``copy_bytes_per_ns``.
    * * ``hpx.task_size_chunk_size.copy_bytes_per_ns_memory``
      * The value of this property defines the number of bytes a core copies in
-       a nanosecond, from ``1`` up to ``4096``, if the whole loop's data
-       doesn't fit the last cache. Empty by default: such data is copied at
+       a nanosecond, from ``1`` up to ``4096``, for loops that don't take the
+       rate of the last level. Empty by default: such data is copied at
        ``copy_bytes_per_ns``. Without this entry and the one of the last
        level, ``copy_bytes_per_ns`` is the rate for all data.
    * * ``hpx.task_size_chunk_size.in_place_bytes_per_ns_l1``,
@@ -1197,8 +1237,8 @@ defaults compiled into |hpx|.
        core changes in place in a nanosecond, from ``1`` up to ``4096``, each
        byte read and written back (counted as for a copy, so that the rates
        compare), if the data is in the cache of that level or, for
-       ``_memory``, doesn't fit the last cache. The run time of a loop that
-       writes the elements it reads (``replace``, ``reverse``,
+       ``_memory``, in memory. The run time of a loop that writes the
+       elements it reads (``replace``, ``reverse``,
        ``swap_ranges``, ``transform`` into its input) takes this rate instead
        of the copy rate: such a loop skips the read for ownership of a
        separate output and runs faster than a copy where the data is in a
@@ -1219,12 +1259,18 @@ defaults compiled into |hpx|.
        on as many cores as the square root of its run time on one core over
        this cost (up to all of them); the minimal run time of a chunk then
        only limits the size of the chunks. Empty by default: a loop gets a
-       core for each ``chunks_per_core`` chunks of the minimal run time.
+       core for each ``chunks_per_core`` chunks of the minimal run time,
+       except on ``parallel_executor``, which uses ``710``, and on the
+       suspending fork-join executors, which use ``230`` (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.start_cost_ns``
      * The value of this property defines what starting the cores of a loop
        costs it (waking the workers, starting the parallel region), in
        nanoseconds, up to ``1000000``. A loop whose run time on one core is
-       shorter runs on the calling thread. Empty by default: no such limit.
+       shorter runs on the calling thread. Empty by default: no such limit,
+       except on ``parallel_executor``, which uses ``12000``, and on the
+       suspending fork-join executors, which use ``3000`` (see
+       ``hpx.task_size_chunk_size.<executor>.core_cost_ns`` below).
    * * ``hpx.task_size_chunk_size.continuation_cost_ns``
      * The value of this property defines what a task that waits for another
        one costs beyond its work, in nanoseconds, up to ``1000000``: the time
@@ -1267,7 +1313,26 @@ defaults compiled into |hpx|.
        ``hpx.task_size_chunk_size.continuation_cost_ns``. They depend on the
        executor, the number of its worker threads and the operating system;
        ``hpx_tune`` measures them (see :ref:`hpx_tune_chunk`). Not set by
-       default.
+       default. Without any entry of ``parallel`` or ``suspending_fork_join``
+       for the minimal run time of a chunk, the cost of a core or the cost
+       of starting the cores, these executors use defaults of their own,
+       measured on Linux, each in place of the general property only while
+       that is not set (the general core and start costs count as not set
+       when they are empty or ``0``; an explicit minimal run time of ``0``
+       counts as set): ``parallel_executor`` a core cost of ``710`` and a
+       start cost of ``12000`` nanoseconds, the suspending fork-join
+       executors a minimal run time of ``1`` microsecond, a core cost of
+       ``230`` and a start cost of ``3000`` nanoseconds. The worker threads
+       of the suspending fork-join executors wait for the next loop, so
+       starting them costs less than starting the tasks of
+       ``parallel_executor``. With one of these entries
+       (as ``hpx_tune`` writes them), the general properties and their
+       defaults apply to the values it doesn't set. Executors of modules
+       outside the core library may register defaults of their own (with
+       ``register_executor_kind_defaults``), which apply in the same way.
+       Those of an executor that runs its chunks on a device (an
+       accelerator) apply instead of the general properties, which describe
+       the host, each where no entry of the executor sets the value.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
@@ -1293,6 +1358,27 @@ defaults compiled into |hpx|.
        are all of one kind, no ``<composition>`` is written: such values
        are given as the entries for ``<pool size>``, and entries for a
        ``<composition>`` are ignored there. Not set by default.
+   * * ``hpx.task_size_chunk_size.<executor>.cores_by_work_us``,
+       ``hpx.task_size_chunk_size.<executor>.<pool size>.cores_by_work_us``,
+       ``hpx.task_size_chunk_size.<executor>.<composition>.cores_by_work_us``
+     * The value of these properties is a table of the number of cores a
+       loop gets on one executor by its work, the run time of the loop on
+       one core: ``<work in us>:<cores>`` breakpoints separated by commas,
+       in strictly increasing work, taken in whole picoseconds. A loop gets
+       the cores of the last breakpoint at or below its work, one core below
+       the first, at most as many as the executor has. For instance, ``2:2,8:4,32:16`` runs a
+       loop of less than 2 us on one core, one of 2 to 8 us on two cores,
+       one of 8 to 32 us on four and longer ones on 16. The table replaces
+       the number of cores computed from the costs above; it is looked up
+       like them, for the executor's composition, else its number of worker
+       threads, else for all numbers. The table describes ordinary loops.
+       ``inclusive_scan`` and ``exclusive_scan`` pay 700 ns more for each
+       core, so they get fewer cores, with a table as well as without one: if
+       the executor has a cost of a core (``core_cost_ns``), their work is
+       multiplied by that cost over the cost plus 700 ns before it is looked
+       up (a table that gives longer loops fewer cores can give them more
+       cores). A value that is not such a table is ignored. Not set by
+       default.
 
 The ``hpx.components`` configuration section
 ............................................
@@ -1368,7 +1454,7 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
-    fast_path = ${HPX_PARCEL_FAST_PATH:0}
+    fast_path = ${HPX_PARCEL_FAST_PATH:-1}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
     device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
     conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
@@ -1387,7 +1473,10 @@ The ``hpx.parcel`` configuration section
        line option). The expected format is any valid IP address or domain name
        format that can be resolved into an IP address. The default depends on
        the compile time preprocessor constant ``HPX_INITIAL_IP_ADDRESS``
-       (``"127.0.0.1"``).
+       (``"127.0.0.1"``). A :term:`locality` that is reachable on several
+       networks can be given a comma separated list of addresses (for instance,
+       ``accel-host,lan-host``) for the TCP parcelport, see
+       :ref:`tcp_multiple_addresses`.
    * * ``hpx.parcel.port``
      * This property defines the default IP port to be used for the :term:`parcel` layer
        to listen to. This IP port will be used as long as no other values are
@@ -1421,7 +1510,10 @@ The ``hpx.parcel`` configuration section
    * * ``hpx.parcel.array_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        array optimizations during serialization of :term:`parcel` data. The default is
-       ``1``.
+       ``1``. If |hpx| was configured with
+       ``HPX_SERIALIZATION_WITH_ALL_TYPES_ARE_BITWISE_SERIALIZABLE=ON``, array
+       optimizations can't be disabled; a value of ``0`` disables the zero copy
+       optimizations only.
    * * ``hpx.parcel.zero_copy_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        zero copy optimizations during serialization of :term:`parcel` data. The default
@@ -1493,11 +1585,13 @@ The ``hpx.parcel`` configuration section
        other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
        a machine (see :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.fast_path``
-     * This property defines whether a parcelport that sends parcels
-       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
-       encodes a :term:`parcel` in one pass, without the preprocessing pass,
-       if the destination can take the parcel now and the parcel has no
-       serialization filter.
+     * This property defines which parcels a parcelport that sends parcels
+       immediately (MPI with ``sendimm=1`` in its section, LCI, LCW, GASNet,
+       OpenSHMEM) encodes in one pass, without the preprocessing pass, if the
+       destination can take the :term:`parcel` now and the parcel has no
+       serialization filter: ``-1`` those whose arguments need no
+       preprocessing pass (``hpx::traits::needs_preprocessing``), ``1``
+       every parcel, ``0`` none (every parcel takes both passes).
        A parcel with a value that needs the preprocessing pass (a managed
        ``id_type``, a future or ``task_group`` that is not ready, data the
        device conduit (``hpx.parcel.device_conduit``) moves to the
@@ -1507,7 +1601,7 @@ The ``hpx.parcel`` configuration section
        save function of a user type that relies on the preprocessing pass
        must call ``ar.defer_to_preprocessing()`` before any side effect and,
        if it returns ``true``, return without saving anything.
-       The default is ``0``.
+       The default is ``-1``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.
@@ -1532,6 +1626,7 @@ The following settings relate to the TCP/IP parcelport.
    max_message_size =  ${HPX_PARCEL_TCP_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_PARCEL_TCP_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_TCP_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}
 
 .. _ini_hpx_parcel_tcp:
 
@@ -1592,6 +1687,13 @@ The following settings relate to the TCP/IP parcelport.
    * * ``hpx.parcel.tcp.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.tcp.connect_timeout``
+     * This property defines the time limit (in milliseconds) of one attempt to
+       connect to a :term:`locality` that has several addresses (see
+       :ref:`tcp_multiple_addresses`): the addresses that have not answered
+       when it expires count as unreachable. ``0`` leaves the time limit to the
+       operating system. It does not apply to localities with a single address,
+       which are connected to as before. The default is ``10000``.
 
 The following settings relate to the MPI parcelport. These settings take effect
 only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` is set (the
@@ -1730,6 +1832,80 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
        memory directly (if ``hpx.parcel.mpi.device_memory`` allows it),
        whatever memory the sender sent the data from. The default is ``1``.
 
+The following settings relate to the OpenSHMEM parcelport. These settings take
+effect only if the compile time constant ``HPX_HAVE_PARCELPORT_OPENSHMEM`` is set
+(the equivalent CMake variable is ``HPX_WITH_PARCELPORT_OPENSHMEM`` and has to be
+set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
+
+.. code-block:: ini
+
+   [hpx.parcel.openshmem]
+   enable = $[hpx.parcel.enable]
+   mtu = ${HPX_HAVE_PARCELPORT_OPENSHMEM_MTU:<hpx_with_parcelport_openshmem_mtu>}
+   slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
+   symmetric_memory_size = 268435456
+   stop_timeout = 30
+   checksum = 1
+   uniform_check = 1
+   scan_window = 8
+   worker_progress = 1
+   sendimm = 1
+   remote_delivery = 0
+   progress_interval = 16
+   io_pool_size = 2
+
+.. _tcp_multiple_addresses:
+
+Localities on several networks
+..............................
+
+A host can be attached to more than one network, for instance to a LAN and to
+a separate network that connects it to accelerator nodes. If the
+:term:`locality` running there is to be reached from localities started on
+machines of either network, it has to be reachable under more than one
+address. For the TCP parcelport, ``hpx.parcel.address`` (and with it
+:option:`--hpx:hpx`), as well as ``hpx.agas.address`` (:option:`--hpx:agas`,
+``HPX_AGAS_SERVER_ADDRESS``), accept a comma separated list of addresses or
+host names. All addresses share one port, which may be given once at the end
+of the list:
+
+.. code-block:: shell-session
+
+   $ ./app --hpx:hpx=accel-host,lan-host:7910 --hpx:expect-connecting-localities
+
+A :term:`locality` that is given a single address behaves exactly as it always
+did: it listens on that address only, and that address is the one it
+advertises.
+
+A :term:`locality` that is given several addresses listens on all network
+interfaces (on the IPv4 wildcard address, or on the IPv6 one, which accepts
+IPv4 connections as well, if one of the addresses is an IPv6 address). It
+advertises the list it was given, so the list must contain only addresses
+under which the host can be reached. Make sure that the port isn't reachable
+from networks it shouldn't be reached from, for instance with a firewall.
+
+Another :term:`locality` that connects to it tries all of its addresses at the
+same time and uses whichever connection is established first. An address that
+can't be reached from there (because it belongs to a network the connecting
+host isn't attached to) doesn't delay the connection. The address that worked
+is tried first, and alone, the next time a connection to the same
+:term:`locality` is made; if that fails, all addresses are tried again. An
+attempt is limited by ``hpx.parcel.tcp.connect_timeout``. As for a single
+address, a refused connection is retried for a while (the destination may
+still be starting); addresses that did not answer within the time limit are
+not tried again in the same attempt. With ``hpx.enable_fault_tolerance``, a
+destination is reported as gone only if none of its addresses could be
+reached.
+
+A :term:`locality` started with
+``hpx::components::process::launch_connecting_locality`` gets the list of the
+launching :term:`locality` in ``HPX_AGAS_SERVER_ADDRESS``, so it can connect to
+it from either network.
+
+Localities that use lists of addresses can't exchange messages with localities
+built with an older version of |hpx|: the serialized form of a TCP
+:term:`locality` address has changed.
+
 The ``hpx.agas`` configuration section
 ......................................
 
@@ -1762,7 +1938,9 @@ The ``hpx.agas`` configuration section
        command line option). The expected format is any valid IP address or
        domain name format that can be resolved into an IP address. The default
        depends on the compile time preprocessor constant
-       ``HPX_INITIAL_IP_ADDRESS`` (``"127.0.0.1"``).
+       ``HPX_INITIAL_IP_ADDRESS`` (``"127.0.0.1"``). If the :term:`AGAS` root
+       server is reachable on several networks, this is a comma separated list
+       of its addresses, see :ref:`tcp_multiple_addresses`.
    * * ``hpx.agas.port``
      * This property defines the default IP port to be used for the :term:`AGAS`
        root server. This IP port will be used as long as no other values are
@@ -1805,6 +1983,83 @@ The ``hpx.agas`` configuration section
        at startup (e.g., ``--hpx:ini=hpx.agas.rpc_timeout=val``), set through
        the ``HPX_AGAS_RPC_TIMEOUT`` environment variable, or updated at
        runtime via the atomic setter ``hpx::agas::set_rpc_timeout()``.
+
+The ``hpx.supervision`` configuration section
+.............................................
+
+This section exists only if |hpx| was built with ``HPX_WITH_SUPERVISION=ON``.
+
+.. code-block:: ini
+
+   [hpx.supervision]
+   failure_detection_timeout = ${HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT:60000}
+
+.. _ini_hpx_supervision:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.supervision.failure_detection_timeout``
+     * This property specifies the poll timeout (in milliseconds) of the
+       supervision failure detector. A locality sends a heartbeat every fourth
+       of it, and a peer that stays silent is fenced after about twice the
+       timeout. It is also the default timeout of
+       ``hpx::supervision::await_terminal()``. All localities should use the
+       same value. Raise it if a locality can be busy for longer than the
+       default, for instance with long computations on |hpx| threads that
+       don't yield. Values that aren't positive integers are ignored, and the
+       default is used instead, and values above a day (``86400000`` ms) are
+       used as a day. Defaults to ``60000`` ms. This property can be
+       configured at startup (e.g.,
+       ``--hpx:ini=hpx.supervision.failure_detection_timeout=val``), set
+       through the ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT`` environment
+       variable, or changed at runtime on the calling locality with
+       ``hpx::supervision::set_failure_detection_timeout()``. See
+       :ref:`supervision_failure_detection_timeout` for details.
+
+The ``hpx.termination_detection`` configuration section
+.......................................................
+
+.. code-block:: ini
+
+   [hpx.termination_detection]
+   send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:}
+
+.. _ini_hpx_termination_detection:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.termination_detection.send_timeout``
+     * This property specifies the time limit (in milliseconds) the
+       distributed termination detection, which runs when the runtime shuts
+       down, starts with for handing its token to another locality. A send
+       that doesn't complete in time counts as failed, and the token is
+       handed to the next locality instead. Not all parcelports report a
+       failed send, so without a limit the termination detection could wait
+       for a locality that is gone. As the locality may only be slow, such a
+       probe is unsuccessful, and termination detection asks the locality
+       again in its next probe. The same holds for a send that fails for any
+       reason other than the locality being gone (disconnected, or no longer
+       known to :term:`AGAS`). After every probe in which a send timed out,
+       the limit doubles for the next probe, up to the value of
+       ``hpx.agas.rpc_timeout`` (a starting value above that is kept as it
+       is), so that termination detection completes also over links that
+       are consistently slower than the starting value. After two probes in
+       a row without a timed-out send, the limit goes back to its starting
+       value.
+       The time the locality that started termination detection waits for its
+       token to come back is derived from the current limit as well. Valid
+       values are ``1`` to ``86400000``, other values are rejected. By
+       default, the property is not set (empty), and the limit starts at the
+       value of ``hpx.agas.rpc_timeout`` divided by ``16`` (``3750`` ms with
+       the default of ``hpx.agas.rpc_timeout``). This property can be
+       configured at startup (e.g.,
+       ``--hpx:ini=hpx.termination_detection.send_timeout=val``) or set
+       through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT`` environment
+       variable.
 
 The ``hpx.commandline`` configuration section
 .............................................
@@ -2467,12 +2722,17 @@ The predefined command line options for any application using
 .. option:: --hpx:hpx arg
 
    The IP address the |hpx| parcelport is listening on, expected format:
-   ``address:port`` (default: ``127.0.0.1:7910``).
+   ``address:port`` (default: ``127.0.0.1:7910``). A :term:`locality` that is
+   reachable on several networks is given a comma separated list of addresses
+   that share one port, ``address1,address2:port`` (see
+   :ref:`tcp_multiple_addresses`).
 
 .. option:: --hpx:agas arg
 
    The IP address the :term:`AGAS` root server is running on, expected format:
-   ``address:port`` (default: ``127.0.0.1:7910``).
+   ``address:port`` (default: ``127.0.0.1:7910``). If it is reachable on
+   several networks, a comma separated list of its addresses that share one
+   port, ``address1,address2:port``.
 
 .. option:: --hpx:run-agas-server-only
 

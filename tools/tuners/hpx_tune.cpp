@@ -20,6 +20,7 @@
 // what it says (area::verify).
 
 #include <hpx/config.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/topology.hpp>
@@ -77,7 +78,8 @@ namespace {
             if (a.name == name && a.child_main != nullptr)
                 return a.child_main(argc, argv);
         }
-        std::cerr << "hpx_tune: no area '" << name << "' starts children\n";
+        hpx::util::format_to(
+            std::cerr, "hpx_tune: no area '{}' starts children\n", name);
         return 1;
     }
 
@@ -95,18 +97,18 @@ namespace {
         }
         catch (std::exception const& e)
         {
-            std::cerr << "hpx_tune: can't read " << file_name << ": "
-                      << e.what() << "\n";
+            hpx::util::format_to(std::cerr, "hpx_tune: can't read {}: {}\n",
+                file_name, e.what());
             return 1;
         }
         // the file's version, and the runtime's warning if this HPX doesn't
         // know it (the check goes on, as the runtime does)
         std::string const version =
             file.get_entry(tuning::file_version_entry, "");
-        std::cout << "file version: "
-                  << (version.empty() ? std::string("none") : version)
-                  << " (this HPX knows the versions up to "
-                  << tuning::file_version << ")\n";
+        hpx::util::format_to(std::cout,
+            "file version: {} (this HPX knows the versions up to {})\n",
+            version.empty() ? std::string("none") : version,
+            tuning::file_version);
         std::cout << tuning::file_version_warning(file);
 
         // the file's fingerprint as the runtime reads it; an area's entries
@@ -114,8 +116,8 @@ namespace {
         tuning::host_fingerprint const profile = tuning::read_fingerprint(file);
         if (profile.entries.empty())
         {
-            std::cout << "fingerprint: " << file_name
-                      << " has none, not compared\n";
+            hpx::util::format_to(std::cout,
+                "fingerprint: {} has none, not compared\n", file_name);
         }
 
         bool failed = false;
@@ -126,7 +128,7 @@ namespace {
         {
             if (a.verify == nullptr)
             {
-                std::cout << a.name << ": no check\n";
+                hpx::util::format_to(std::cout, "{}: no check\n", a.name);
                 area_reports.emplace_back(a.name,
                     tuning::json_object({{"checked", "false"},
                         {"lines", tuning::json_array({})},
@@ -145,9 +147,10 @@ namespace {
                     std::string("the check couldn't run: ") + e.what());
             }
             for (std::string const& line : result.lines)
-                std::cout << a.name << ": " << line << "\n";
+                hpx::util::format_to(std::cout, "{}: {}\n", a.name, line);
             for (std::string const& failure : result.failures)
-                std::cout << a.name << ": FAILED: " << failure << "\n";
+                hpx::util::format_to(
+                    std::cout, "{}: FAILED: {}\n", a.name, failure);
             failed = failed || !result.failures.empty();
 
             std::vector<std::string> lines, failures;
@@ -171,10 +174,11 @@ namespace {
             std::vector<std::string>{} :
             tuning::mismatches_with_host(profile, context.fingerprint);
         for (std::string const& difference : differences)
-            std::cout << "fingerprint: differs: " << difference << "\n";
+            hpx::util::format_to(
+                std::cout, "fingerprint: differs: {}\n", difference);
 
-        std::cout << "check of " << file_name << ": "
-                  << (failed ? "FAILED" : "OK") << "\n";
+        hpx::util::format_to(std::cout, "check of {}: {}\n", file_name,
+            failed ? "FAILED" : "OK");
 
         // the report: {"hpx_tune": <HPX's version>, "checked": <date>,
         // "file": <file>, "file_version": <its version, null if none>,
@@ -186,7 +190,8 @@ namespace {
             std::ofstream json(report);
             if (!json)
             {
-                std::cerr << "hpx_tune: can't write " << report << "\n";
+                hpx::util::format_to(
+                    std::cerr, "hpx_tune: can't write {}\n", report);
                 return 1;
             }
             std::vector<std::string> mismatch_list;
@@ -205,8 +210,8 @@ namespace {
                         {"check", tuning::json_object(area_reports)},
                     })
                  << "\n";
-            std::cout << "wrote " << report << ": " << area_reports.size()
-                      << " areas\n";
+            hpx::util::format_to(
+                std::cout, "wrote {}: {} areas\n", report, area_reports.size());
         }
         return failed ? 1 : 0;
     }
@@ -269,7 +274,8 @@ int main(int argc, char* argv[])
     }
     catch (std::exception const& e)
     {
-        std::cerr << "hpx_tune: " << e.what() << "\n" << desc << "\n";
+        hpx::util::format_to(std::cerr, "hpx_tune: {}\n", e.what());
+        std::cerr << desc << "\n";
         return 1;
     }
     if (vm.count("help"))
@@ -303,7 +309,8 @@ int main(int argc, char* argv[])
 
     std::vector<std::string> comments = {
         "written by hpx_tune on " + current_date(),
-        "HPX " + hpx::full_version_as_string() + ", " + hpx::build_string(),
+        hpx::util::format(
+            "HPX {}, {}", hpx::full_version_as_string(), hpx::build_string()),
         "pass to an HPX application with --hpx:config=<this file>",
     };
     // the areas' comments and sections; the fingerprint, to which the areas
@@ -328,8 +335,10 @@ int main(int argc, char* argv[])
     // therefore runs first; an area that starts processes or a runtime comes
     // after it (area::order). An area that can't measure (an invalid option,
     // a child that fails) throws; the tool then writes no file.
+    // what the areas that ran wrote, for the ones after them
+    std::vector<hpx_tune::earlier_area> earlier;
     hpx_tune::area_context const context{
-        vm, machine, options, verbose, argv[0], fingerprint};
+        vm, machine, options, verbose, argv[0], fingerprint, earlier};
 
     // a written file to check instead of measuring
     if (vm.count("check"))
@@ -347,11 +356,15 @@ int main(int argc, char* argv[])
     try
     {
         for (area const& a : selected)
-            add(a.name, a.tune(context));
+        {
+            area_result result = a.tune(context);
+            earlier.push_back(hpx_tune::earlier_area{a.name, result.sections});
+            add(a.name, HPX_MOVE(result));
+        }
     }
     catch (std::exception const& e)
     {
-        std::cerr << "hpx_tune: " << e.what() << "\n";
+        hpx::util::format_to(std::cerr, "hpx_tune: {}\n", e.what());
         return 1;
     }
 
@@ -370,12 +383,13 @@ int main(int argc, char* argv[])
     std::ofstream out(output);
     if (!out)
     {
-        std::cerr << "hpx_tune: can't write " << output << "\n";
+        hpx::util::format_to(std::cerr, "hpx_tune: can't write {}\n", output);
         return 1;
     }
     out << ini;
 
-    std::cout << "wrote " << output << ": " << sections.size() << " sections\n";
+    hpx::util::format_to(
+        std::cout, "wrote {}: {} sections\n", output, sections.size());
 
     // the report: {"hpx_tune": <HPX's version>, "written": <date>,
     // "fingerprint": {...}, "areas": {"idle": {...}, ...}}
@@ -385,7 +399,8 @@ int main(int argc, char* argv[])
         std::ofstream json(report);
         if (!json)
         {
-            std::cerr << "hpx_tune: can't write " << report << "\n";
+            hpx::util::format_to(
+                std::cerr, "hpx_tune: can't write {}\n", report);
             return 1;
         }
         json << tuning::json_object({
@@ -396,8 +411,8 @@ int main(int argc, char* argv[])
                     {"areas", tuning::json_object(area_reports)},
                 })
              << "\n";
-        std::cout << "wrote " << report << ": " << area_reports.size()
-                  << " areas\n";
+        hpx::util::format_to(
+            std::cout, "wrote {}: {} areas\n", report, area_reports.size());
     }
     return 0;
 }

@@ -19,10 +19,12 @@
 #include <hpx/modules/synchronization.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <mutex>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::collectives::detail {
 
@@ -61,7 +63,7 @@ namespace hpx::collectives::detail {
 
             return f.then(
                 hpx::launch::sync, [](hpx::future<unique_any_nonser>&& f) -> T {
-                    return hpx::any_cast<T const&>(f.get());
+                    return hpx::any_cast<T>(f.get());
                 });
         }
 

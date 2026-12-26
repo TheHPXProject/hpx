@@ -76,6 +76,7 @@ namespace hpx::util::detail::any {
             std::basic_ostream<Char>&, void* const*) = nullptr;
 
         virtual void save_object(void* const*, OArch& ar, unsigned) = 0;
+        virtual void construct_object(void**) = 0;
         virtual void load_object(void**, IArch& ar, unsigned) = 0;
 
         template <typename Arch>
@@ -116,10 +117,14 @@ namespace hpx::util::detail::any {
             ar & Vtable::get(object);
             // clang-format on
         }
+        void construct_object(void** object) override
+        {
+            Vtable::construct(object);
+        }
         void load_object(void** object, IArch& ar, unsigned) override
         {
             // clang-format off
-            ar & Vtable::construct(object);
+            ar & Vtable::get(object);
             // clang-format on
         }
 
@@ -354,11 +359,21 @@ namespace hpx::util {
             }
             else
             {
+                // destroy the value that is currently held before replacing it
+                reset();
+
                 detail::any::fxn_ptr_table<IArch, OArch, Char, std::true_type>*
                     p = nullptr;
                 ar >> hpx::serialization::detail::raw_ptr(p);
-                table = p->get_ptr();    // -V522
+                auto* new_table = p->get_ptr();    // -V522
                 delete p;
+
+                // If constructing the object throws, the any stays empty.
+                new_table->construct_object(&object);
+
+                // The any owns the new object from here on, so it gets
+                // destroyed even if reading its contents throws.
+                table = new_table;
                 table->load_object(&object, ar, version);
             }
         }

@@ -12,7 +12,9 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#endif
 
 #include <sycl/sycl.hpp>
 

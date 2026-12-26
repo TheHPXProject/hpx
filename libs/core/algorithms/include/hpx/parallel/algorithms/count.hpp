@@ -211,6 +211,7 @@ namespace hpx {
 #include <hpx/modules/pack_traversal.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/count.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
@@ -280,18 +281,8 @@ namespace hpx::parallel {
                 Iter>::difference_type
             operator()(Iter part_begin, std::size_t part_size)
             {
-                typename std::iterator_traits<Iter>::difference_type ret = 0;
-                util::const_loop_n<execution_policy_type>(part_begin, part_size,
-                    hpx::bind_back(*this, std::ref(ret)));
-                return ret;
-            }
-
-            template <typename Iter>
-            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void operator()(
-                Iter curr, std::iterator_traits<Iter>::difference_type& ret)
-            {
-                ret += traits::count_bits(
-                    HPX_INVOKE(op_, HPX_INVOKE(proj_, *curr)));
+                return sequential_count<execution_policy_type>(
+                    part_begin, part_size, op_, proj_);
             }
         };
 
@@ -308,19 +299,12 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename InIterB, typename InIterE,
                 typename T, typename Proj>
-            static difference_type sequential(ExPolicy&& policy, InIterB first,
+            static difference_type sequential(ExPolicy&&, InIterB first,
                 InIterE last, T const& value, Proj&& proj)
             {
-                auto f1 =
-                    count_iteration<ExPolicy, detail::compare_to<T>, Proj>(
-                        detail::compare_to<T>(value), HPX_FORWARD(Proj, proj));
-
-                typename std::iterator_traits<InIterB>::difference_type ret = 0;
-
-                util::const_loop(HPX_FORWARD(ExPolicy, policy), first, last,
-                    hpx::bind_back(HPX_MOVE(f1), std::ref(ret)));
-
-                return ret;
+                detail::compare_to<T> op(value);
+                std::decay_t<Proj> projection(HPX_FORWARD(Proj, proj));
+                return sequential_count<ExPolicy>(first, last, op, projection);
             }
 
             template <typename ExPolicy, typename IterB, typename IterE,
@@ -350,9 +334,8 @@ namespace hpx::parallel {
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                        // 1.5 times the run time of the bytes of a builtin
-                        // operation on builtin elements (measured)
-                        task_size_of_iteration_with<void, std::ratio<3, 2>,
+                        task_size_of_iteration_with<void,
+                            iteration_factors::count,
                             task_size_argument_t<IterB, Proj>>(f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),
@@ -381,18 +364,13 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename InIterB, typename InIterE,
                 typename Pred, typename Proj>
-            static constexpr difference_type sequential(ExPolicy&& policy,
-                InIterB first, InIterE last, Pred&& op, Proj&& proj)
+            static constexpr difference_type sequential(
+                ExPolicy&&, InIterB first, InIterE last, Pred&& op, Proj&& proj)
             {
-                auto f1 = count_iteration<ExPolicy, Pred, Proj>(
-                    op, HPX_FORWARD(Proj, proj));
-
-                typename std::iterator_traits<InIterB>::difference_type ret = 0;
-
-                util::const_loop(HPX_FORWARD(ExPolicy, policy), first, last,
-                    hpx::bind_back(HPX_MOVE(f1), std::ref(ret)));
-
-                return ret;
+                std::decay_t<Pred> pred(HPX_FORWARD(Pred, op));
+                std::decay_t<Proj> projection(HPX_FORWARD(Proj, proj));
+                return sequential_count<ExPolicy>(
+                    first, last, pred, projection);
             }
 
             template <typename ExPolicy, typename IterB, typename IterE,
@@ -422,9 +400,8 @@ namespace hpx::parallel {
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                        // 1.5 times the run time of the bytes of a builtin
-                        // operation on builtin elements (measured)
-                        task_size_of_iteration_with<void, std::ratio<3, 2>,
+                        task_size_of_iteration_with<void,
+                            iteration_factors::count,
                             task_size_argument_t<IterB, Proj>>(f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),

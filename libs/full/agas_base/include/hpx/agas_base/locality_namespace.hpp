@@ -16,8 +16,10 @@
 #include <hpx/agas_base/server/locality_namespace.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::agas {
 
@@ -35,6 +37,11 @@ namespace hpx::agas {
             naming::gid_type const& suggested_prefix) = 0;
 
         virtual bool free(naming::gid_type const& locality) = 0;
+
+        // The explicit name of a locality, see
+        // server::locality_namespace::release_name and get_name
+        virtual void release_name(naming::gid_type const& locality) = 0;
+        virtual std::string get_name(naming::gid_type const& locality) = 0;
 
         virtual std::vector<std::uint32_t> localities() = 0;
 

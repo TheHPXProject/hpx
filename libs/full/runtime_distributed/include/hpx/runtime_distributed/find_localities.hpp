@@ -17,7 +17,10 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/runtime_distributed/find_all_localities.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <string>
 #include <vector>
+#endif
 
 namespace hpx {
 
@@ -129,4 +132,27 @@ namespace hpx {
     /// \see      \a hpx::find_here(), \a hpx::find_all_localities()
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type find_locality(
         components::component_type type, error_code& ec = throws);
+
+    /// \brief Return the global id of the locality with the given name.
+    ///
+    /// A locality can be given an explicit name when it is started, with the
+    /// configuration setting hpx.locality_name (e.g. on the command line as
+    /// --hpx:ini=hpx.locality_name=model) or the environment variable
+    /// HPX_LOCALITY_NAME. The name is registered before hpx_main runs. A name
+    /// belongs to one locality at a time: a locality whose name is taken
+    /// already doesn't start. The name is free again once its locality has
+    /// disconnected or is found lost, a locality that replaces it can take it.
+    ///
+    /// \param name [in] The explicit name of the locality.
+    /// \param ec [in,out] this represents the error status on exit, if this
+    ///           is pre-initialized to \a hpx#throws the function will throw
+    ///           on error instead.
+    ///
+    /// \returns  The global id of the locality with the given name. If there
+    ///           is none, this function reports hpx::error::bad_parameter and
+    ///           returns \a hpx::invalid_id.
+    ///
+    /// \see      \a hpx::get_locality_name(), \a hpx::find_here()
+    HPX_CXX_EXPORT HPX_EXPORT hpx::id_type find_locality(
+        std::string const& name, error_code& ec = throws);
 }    // namespace hpx

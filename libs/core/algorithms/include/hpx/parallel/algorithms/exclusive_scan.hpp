@@ -296,6 +296,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/scan.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -321,39 +322,6 @@ namespace hpx::parallel {
         /// \cond NOINTERNAL
 
         ///////////////////////////////////////////////////////////////////////
-        // Our own version of the sequential exclusive_scan.
-        HPX_CXX_CORE_EXPORT template <typename InIter, typename Sent,
-            typename OutIter, typename T, typename Op>
-        constexpr util::in_out_result<InIter, OutIter>
-        sequential_exclusive_scan(
-            InIter first, Sent last, OutIter dest, T init, Op&& op)
-        {
-            T temp = init;
-            for (/* */; first != last; (void) ++first, ++dest)
-            {
-                init = HPX_INVOKE(op, init, *first);
-                *dest = temp;
-                temp = init;
-            }
-            return util::in_out_result<InIter, OutIter>{first, dest};
-        }
-
-        HPX_CXX_CORE_EXPORT template <typename InIter, typename OutIter,
-            typename T, typename Op>
-        constexpr T sequential_exclusive_scan_n(
-            InIter first, std::size_t count, OutIter dest, T init, Op&& op)
-        {
-            T temp = init;
-            for (/* */; count-- != 0; (void) ++first, ++dest)
-            {
-                init = HPX_INVOKE(op, init, *first);
-                *dest = temp;
-                temp = init;
-            }
-            return init;
-        }
-
-        ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct exclusive_scan
           : public algorithm<exclusive_scan<IterPair>, IterPair>
@@ -369,7 +337,7 @@ namespace hpx::parallel {
                 ExPolicy, InIter first, Sent last, OutIter dest, T const& init,
                 Op&& op)
             {
-                return sequential_exclusive_scan(
+                return sequential_exclusive_scan<ExPolicy>(
                     first, last, dest, init, HPX_FORWARD(Op, op));
             }
 
@@ -413,45 +381,53 @@ namespace hpx::parallel {
 
                 // an iteration of steps 1 and 3 has the size of op called with
                 // the result so far and an element; step 1 reads an element
-                // and writes one, step 3 updates an element of dest
-                auto const size1 = task_size_of_iteration_into<FwdIter2,
-                    T const&, task_size_argument_t<FwdIter1>>(
+                // and writes one, each call waiting for the one before it
+                // (iteration_factors::scan_chain), step 3 updates an element
+                // of dest
+                auto size1 = task_size_of_iteration_into_with<FwdIter2,
+                    iteration_factors::scan_chain, T const&,
+                    task_size_argument_t<FwdIter1>>(
                     op, dest, first, count != 0);
+                size1.core_cost = iteration_factors::scan_core_cost;
                 auto const size3 = task_size_of_iteration_updating<T const&,
                     task_size_argument_t<FwdIter2>>(op, dest);
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, last](zip_iterator part_begin,
-                              std::size_t part_size) -> T {
-                    T part_init = get<0>(*part_begin++);
-
-                    auto iters = part_begin.get_iterator_tuple();
-                    if (get<0>(iters) != last)
+                              std::size_t part_size,
+                              auto const&... start) -> T {
+                    // with a start value (a loop of a single chunk, see
+                    // scan_partitioner) the chunk is scanned from it, which
+                    // makes step 3 unnecessary
+                    if constexpr (sizeof...(start) != 0)
                     {
-                        return sequential_exclusive_scan_n(get<0>(iters),
-                            part_size - 1, get<1>(iters), part_init, op);
+                        auto iters = part_begin.get_iterator_tuple();
+                        return sequential_exclusive_scan_n<ExPolicy>(
+                            get<0>(iters), part_size, get<1>(iters),
+                            T(start...), op);
                     }
-                    return part_init;
-                };
+                    else
+                    {
+                        T part_init = get<0>(*part_begin++);
 
-#if defined(HPX_HAVE_DATAPAR)
-                using loop_policy_type =
-                    decltype(hpx::execution::experimental::to_non_simd(
-                        std::declval<ExPolicy>()));
-#else
-                using loop_policy_type = std::decay_t<ExPolicy>;
-#endif
+                        auto iters = part_begin.get_iterator_tuple();
+                        if (get<0>(iters) != last)
+                        {
+                            return sequential_exclusive_scan_n<ExPolicy>(
+                                get<0>(iters), part_size - 1, get<1>(iters),
+                                part_init, op);
+                        }
+                        return part_init;
+                    }
+                };
 
                 auto f3 = [op](zip_iterator part_begin, std::size_t part_size,
                               T val) mutable -> void {
                     FwdIter2 dst = get<1>(part_begin.get_iterator_tuple());
                     *dst++ = val;
 
-                    // MSVC 2015 fails if op is captured by reference
-                    util::const_loop_n<loop_policy_type>(dst, part_size - 1,
-                        [=, &val](FwdIter2 it) mutable -> void {
-                            *it = HPX_INVOKE(op, val, *it);
-                        });
+                    sequential_scan_update_n<ExPolicy>(
+                        dst, part_size - 1, val, op);
                 };
 
                 return util::scan_partitioner<ExPolicy,

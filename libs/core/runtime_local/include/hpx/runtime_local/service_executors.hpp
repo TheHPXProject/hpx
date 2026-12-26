@@ -13,12 +13,15 @@
 #include <hpx/modules/executors.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
 namespace hpx::execution::experimental {
 
+    /// Identifies the service thread pool used by a service executor.
     HPX_CXX_CORE_EXPORT enum class service_executor_type : std::uint8_t {
         io_thread_pool,        ///< Selects creating a service executor using
                                ///< the I/O pool of threads
@@ -56,6 +59,7 @@ namespace hpx::execution::experimental {
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT parcel_pool_executor
       : service_executor
     {
+        /// Constructs an executor for the parcel pool with the given suffix.
         explicit parcel_pool_executor(char const* name_suffix = "-tcp");
     };
 

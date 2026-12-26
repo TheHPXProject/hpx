@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/execution.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/init_runtime_local.hpp>
 #include <hpx/modules/program_options.hpp>
@@ -53,86 +54,6 @@ namespace hpx_tune {
             return os.str();
         }
 
-        // the levels task_size_chunk_size has entries for
-        constexpr int max_level = 3;
-
-        std::string level_name(int const level)
-        {
-            return level == 0 ? "memory" : "l" + std::to_string(level);
-        }
-
-        std::string rate_key(int const level)
-        {
-            return "hpx.task_size_chunk_size.copy_bytes_per_ns_" +
-                level_name(level);
-        }
-
-        std::string in_place_key(int const level)
-        {
-            return "hpx.task_size_chunk_size.in_place_bytes_per_ns_" +
-                level_name(level);
-        }
-
-        // The level whose rate task_size_chunk_size takes for data in a
-        // cache, as the runtime finds it: the last level up to L3 that the
-        // topology describes, if more than one core shares it; 0 (none, all
-        // data at the memory rate) if that level is a core's own.
-        tuning::cache_level shared_level(
-            std::vector<tuning::cache_level> const& caches)
-        {
-            for (int level = max_level; level >= 1; --level)
-            {
-                for (tuning::cache_level const& c : caches)
-                {
-                    if (c.level == level && c.size != 0 && c.cores != 0)
-                        return c.cores > 1 ? c : tuning::cache_level{};
-                }
-            }
-            return {};
-        }
-
-        // What is timed for each level: a copy that reads and writes the
-        // footprint (half of it copied to the other half), and a change of
-        // the footprint in place (each element read and written back), on
-        // one core of an otherwise idle machine: a footprint inside the
-        // level but outside the level below, four times the level below, at
-        // most half of the level. Memory: four times the largest cache. Only
-        // the shared level and memory are written as settings
-        // (task_size_chunk_size takes a loop's rate from the shared level,
-        // for the loop's whole footprint against the level's whole size,
-        // else from memory); the private levels' rates are timed for the
-        // report.
-        struct footprint
-        {
-            int level;            // 0 for memory
-            std::size_t size;     // the size of one cache of the level
-            std::size_t cores;    // the cores that share one
-            std::size_t bytes;    // the bytes the kernels read and write
-        };
-
-        std::vector<footprint> footprints(
-            std::vector<tuning::cache_level> const& caches)
-        {
-            std::vector<footprint> result;
-            std::size_t below = 0;
-            std::size_t largest = 0;
-            for (tuning::cache_level const& c : caches)
-            {
-                largest = (std::max) (largest, c.size);
-                if (c.level > max_level || c.cores == 0)
-                    continue;
-                std::size_t bytes = c.size / 2;
-                if (below != 0)
-                    bytes = (std::min) (bytes, 4 * below);
-                result.push_back({c.level, c.size, c.cores, bytes});
-                below = c.size;
-            }
-            std::size_t const memory =
-                largest == 0 ? std::size_t(512) << 20 : 4 * largest;
-            result.push_back({0, 0, 0, memory});
-            return result;
-        }
-
         // the options a child of the memory area understands besides HPX's
         po::options_description child_options()
         {
@@ -159,161 +80,35 @@ namespace hpx_tune {
             return desc;
         }
 
-        // The rate of a copy of half of the footprint to the other half on
-        // this core, in bytes copied per nanosecond: the median of repeats
-        // samples, each copying at least 64 MB in total.
-        tuning::summary time_copy(
-            std::size_t const footprint_bytes, std::size_t const repeats)
-        {
-            std::size_t const half =
-                (std::max) (footprint_bytes / 2, std::size_t(64));
-            std::vector<char> src(half, 1), dst(half, 0);
-            std::size_t const copies =
-                (std::max) (std::size_t(1), (std::size_t(64) << 20) / half);
-
-            // warm up for 100 ms: touch both buffers, and let the core reach
-            // its clock (after an idle machine the first copies run at a
-            // fraction of the rate)
-            auto const warm_until = std::chrono::steady_clock::now() +
-                std::chrono::milliseconds(100);
-            while (std::chrono::steady_clock::now() < warm_until)
-            {
-                for (std::size_t i = 0; i != copies; ++i)
-                    std::memcpy(dst.data(), src.data(), half);
-            }
-
-            std::vector<double> rates;
-            rates.reserve(repeats);
-            for (std::size_t r = 0; r != repeats; ++r)
-            {
-                auto const start = std::chrono::steady_clock::now();
-                for (std::size_t i = 0; i != copies; ++i)
-                {
-                    std::memcpy(dst.data(), src.data(), half);
-                    // keep the copies from being merged
-                    src[i % half] = static_cast<char>(dst[(i + 1) % half] + 1);
-                }
-                std::chrono::duration<double, std::nano> const elapsed =
-                    std::chrono::steady_clock::now() - start;
-                rates.push_back(static_cast<double>(half) *
-                    static_cast<double>(copies) /
-                    (std::max) (elapsed.count(), 1.0));
-            }
-            return tuning::summarize(HPX_MOVE(rates));
-        }
-
-        // The rate of a change of the footprint in place on this core (each
-        // 8-byte element read, incremented and written back, as replace or
-        // transform into its input do), in bytes changed per nanosecond: as
-        // for a copy, half of the bytes read and written, so that the two
-        // rates compare. A loop that writes the elements it reads skips the
-        // read for ownership of a separate output, so where the data is in
-        // a shared cache or in memory it runs faster than a copy of the same
-        // footprint. The median of repeats samples, each changing at least
-        // 64 MB in total.
-        tuning::summary time_in_place(
-            std::size_t const footprint_bytes, std::size_t const repeats)
-        {
-            std::size_t const elements =
-                (std::max) (footprint_bytes / sizeof(std::uint64_t),
-                    std::size_t(8));
-            std::size_t const bytes = elements * sizeof(std::uint64_t);
-            std::vector<std::uint64_t> data(elements, 1);
-            std::size_t const passes =
-                (std::max) (std::size_t(1), (std::size_t(64) << 20) / bytes);
-            // one range: a transform into its input would make the
-            // vectorizer's overlap check fall back to scalar code
-            auto const change = [&] {
-                std::for_each(
-                    data.begin(), data.end(), [](std::uint64_t& v) { v += 1; });
-            };
-
-            // warm up for 100 ms, as for a copy
-            auto const warm_until = std::chrono::steady_clock::now() +
-                std::chrono::milliseconds(100);
-            while (std::chrono::steady_clock::now() < warm_until)
-            {
-                for (std::size_t i = 0; i != passes; ++i)
-                    change();
-            }
-
-            std::vector<double> rates;
-            rates.reserve(repeats);
-            for (std::size_t r = 0; r != repeats; ++r)
-            {
-                auto const start = std::chrono::steady_clock::now();
-                for (std::size_t i = 0; i != passes; ++i)
-                {
-                    change();
-                    // keep the passes from being merged
-                    data[i % elements] = data[(i + 1) % elements] + 1;
-                }
-                std::chrono::duration<double, std::nano> const elapsed =
-                    std::chrono::steady_clock::now() - start;
-                rates.push_back(static_cast<double>(bytes) *
-                    static_cast<double>(passes) /
-                    (std::max) (elapsed.count(), 1.0));
-            }
-            return tuning::summarize(HPX_MOVE(rates));
-        }
-
         // "<level>:<bytes>"
         std::pair<int, std::size_t> parse_pair(std::string const& text)
         {
             auto const colon = text.find(':');
             if (colon == std::string::npos)
                 throw std::invalid_argument(
-                    "expected <level>:<bytes>: " + text);
+                    hpx::util::format("expected <level>:<bytes>: {}", text));
             return {std::stoi(text.substr(0, colon)),
                 static_cast<std::size_t>(std::stoull(text.substr(colon + 1)))};
         }
 
-        // a child's line: "rate <level> <bytes> <min> <median> <max>" for a
-        // copy, "in_place <level> ..." for a change in place
-        struct child_rate
-        {
-            bool in_place = false;
-            int level = 0;
-            std::size_t bytes = 0;
-            tuning::summary rate;
-        };
-
-        // per level the median of the runs' medians of one kernel
-        std::map<int, double> choose(std::vector<footprint> const& fps,
-            std::vector<std::vector<child_rate>> const& all,
-            bool const in_place)
-        {
-            std::map<int, double> chosen;
-            for (footprint const& f : fps)
-            {
-                std::vector<double> medians;
-                for (std::vector<child_rate> const& run : all)
-                    for (child_rate const& c : run)
-                        if (c.level == f.level && c.in_place == in_place)
-                            medians.push_back(c.rate.median);
-                if (!medians.empty())
-                    chosen[f.level] = tuning::summarize(medians).median;
-            }
-            return chosen;
-        }
-
-        std::string report(std::vector<footprint> const& fps, int const shared,
-            std::size_t const runs, std::vector<std::string> const& orders,
-            std::vector<std::vector<child_rate>> const& all,
+        std::string report(std::vector<tuning::memory_footprint> const& fps,
+            int const shared, std::size_t const runs,
+            std::vector<std::string> const& orders,
+            std::vector<std::vector<tuning::memory_rate>> const& all,
             std::map<int, double> const& chosen,
             std::map<int, double> const& chosen_in_place,
             std::vector<tuning::ini_section> const& sections)
         {
             std::vector<std::string> levels;
-            for (footprint const& f : fps)
+            for (tuning::memory_footprint const& f : fps)
             {
                 // the runs and the median between them of one kernel
                 auto const kernel = [&](bool const in_place) {
                     std::vector<std::string> per_run;
                     std::vector<double> medians;
-                    for (std::vector<child_rate> const& run : all)
+                    for (std::vector<tuning::memory_rate> const& run : all)
                     {
-                        for (child_rate const& c : run)
+                        for (tuning::memory_rate const& c : run)
                         {
                             if (c.level == f.level && c.in_place == in_place)
                             {
@@ -333,7 +128,9 @@ namespace hpx_tune {
                 auto const [copy_runs, copy_medians] = kernel(false);
                 auto const [in_place_runs, in_place_medians] = kernel(true);
                 levels.push_back(tuning::json_object(
-                    {{"level", tuning::json_string(level_name(f.level))},
+                    {{"level",
+                         tuning::json_string(
+                             tuning::memory_level_name(f.level))},
                         {"size_bytes",
                             f.level == 0 ? "null" : std::to_string(f.size)},
                         {"cores_sharing",
@@ -363,8 +160,9 @@ namespace hpx_tune {
             return tuning::json_object({{"runs", std::to_string(runs)},
                 {"run_orders", tuning::json_array(orders)},
                 {"shared_level",
-                    shared == 0 ? "null" :
-                                  tuning::json_string(level_name(shared))},
+                    shared == 0 ?
+                        "null" :
+                        tuning::json_string(tuning::memory_level_name(shared))},
                 {"levels", tuning::json_array(levels)},
                 {"settings", tuning::json_array(settings)}});
         }
@@ -377,9 +175,9 @@ namespace hpx_tune {
             std::size_t line_size = 0;
             for (tuning::cache_level const& c : machine.caches)
             {
-                if (c.level > max_level)
+                if (c.level > 3)
                     continue;
-                fingerprint.add("memory_cache_l" + std::to_string(c.level),
+                fingerprint.add(hpx::util::format("memory_cache_l{}", c.level),
                     std::to_string(c.size));
                 if (line_size == 0)
                     line_size = c.line_size;
@@ -410,20 +208,21 @@ namespace hpx_tune {
 
         // the kernels run on the first processing unit, whose caches HPX
         // takes for the rates
-        int const shared = shared_level(machine.caches).level;
+        int const shared = tuning::shared_cache_level(machine.caches).level;
 
-        std::vector<footprint> const fps = footprints(machine.caches);
+        std::vector<tuning::memory_footprint> const fps =
+            tuning::memory_footprints(machine.caches);
         std::vector<std::string> args = {"--hpx:threads=1", "--hpx:pu-offset=0",
-            "--repeats=" + std::to_string(context.options.repeats)};
-        for (footprint const& f : fps)
+            hpx::util::format("--repeats={}", context.options.repeats)};
+        for (tuning::memory_footprint const& f : fps)
         {
-            args.push_back("--memory-footprint=" + std::to_string(f.level) +
-                ":" + std::to_string(f.bytes));
+            args.push_back(hpx::util::format(
+                "--memory-footprint={}:{}", f.level, f.bytes));
         }
 
         // the runs alternate which kernel each footprint times first, so
         // that the median between runs doesn't favor either by its position
-        std::vector<std::vector<child_rate>> all;
+        std::vector<std::vector<tuning::memory_rate>> all;
         std::vector<std::string> orders;
         for (std::size_t run = 0; run != runs; ++run)
         {
@@ -434,25 +233,19 @@ namespace hpx_tune {
             orders.push_back(tuning::json_string(
                 in_place_first ? "in_place_first" : "copy_first"));
 
-            std::vector<child_rate> rates;
+            std::vector<tuning::memory_rate> rates;
             for (std::string const& line : run_child("memory", run_args))
             {
-                std::istringstream in(line);
-                std::string tag;
-                child_rate c;
-                if (in >> tag >> c.level >> c.bytes >> c.rate.min >>
-                        c.rate.median >> c.rate.max &&
-                    (tag == "rate" || tag == "in_place"))
-                {
-                    c.in_place = tag == "in_place";
-                    rates.push_back(c);
-                }
+                if (auto const rate = tuning::memory_rate_from_line(line))
+                    rates.push_back(*rate);
             }
             all.push_back(HPX_MOVE(rates));
         }
 
-        std::map<int, double> const chosen = choose(fps, all, false);
-        std::map<int, double> const chosen_in_place = choose(fps, all, true);
+        std::map<int, double> const chosen =
+            tuning::median_memory_rates(all, false);
+        std::map<int, double> const chosen_in_place =
+            tuning::median_memory_rates(all, true);
         if (chosen.find(0) == chosen.end() ||
             chosen_in_place.find(0) == chosen_in_place.end())
         {
@@ -461,81 +254,45 @@ namespace hpx_tune {
         }
 
         std::string const on = "on one core";
-        tuning::ini_section section{"hpx.task_size_chunk_size", {}};
+        tuning::memory_settings const derived = tuning::derive_memory_settings(
+            fps, shared, runs, chosen, chosen_in_place);
+        tuning::ini_section section{
+            "hpx.task_size_chunk_size", derived.settings};
         std::vector<std::string> comments;
-        for (footprint const& f : fps)
+        for (tuning::memory_choice const& c : derived.choices)
         {
-            bool const used = f.level == 0 || f.level == shared;
-            std::string const where =
-                (f.level == 0 ? std::string("in memory") :
-                                "in L" + std::to_string(f.level) + " (" +
-                            std::to_string(f.size) + " bytes, " +
-                            (f.cores > 1 ? "shared by " +
-                                        std::to_string(f.cores) + " cores" :
-                                           std::string("a core's own")) +
-                            ")") +
-                ", median of " + std::to_string(runs) + " runs";
-
-            // the copy, then the change in place
-            for (bool const in_place : {false, true})
-            {
-                std::map<int, double> const& m =
-                    in_place ? chosen_in_place : chosen;
-                auto const it = m.find(f.level);
-                if (it == m.end())
-                    continue;
-                auto const rounded =
-                    static_cast<std::size_t>(std::llround(it->second));
-                std::size_t const rate =
-                    (std::clamp) (rounded, std::size_t(1), std::size_t(4096));
-                std::string const reason =
-                    (in_place ? "a change in place of " +
-                                std::to_string(f.bytes) + " bytes " :
-                                "a copy of " + std::to_string(f.bytes / 2) +
-                                " bytes ") +
-                    on + ", " + where;
-                if (used)
-                {
-                    section.settings.push_back(
-                        {in_place ? in_place_key(f.level) : rate_key(f.level),
-                            std::to_string(rate), reason, false});
-                    if (f.level == 0 && !in_place)
-                    {
-                        section.settings.push_back(
-                            {"hpx.task_size_chunk_size.copy_bytes_per_ns",
-                                std::to_string(rate),
-                                "the rate for data in memory, as the default "
-                                "means",
-                                rate == 16});
-                    }
-                }
-                comments.push_back("memory: " + level_name(f.level) +
-                    (in_place ? ", in place: " : ": ") + number(it->second) +
-                    " bytes per ns (" + reason +
-                    (used ? std::string() :
-                            "; not written: task_size_chunk_size takes the "
-                            "rate of the shared last level and of memory "
-                            "only") +
-                    ")");
-            }
+            comments.push_back(
+                hpx::util::format("memory: {}{}{} bytes per ns ({}{})",
+                    tuning::memory_level_name(c.level),
+                    c.in_place ? ", in place: " : ": ", number(c.bytes_per_ns),
+                    c.reason,
+                    c.written ? "" :
+                                "; not written: task_size_chunk_size takes the "
+                                "rate of the shared last level and of memory "
+                                "only"));
         }
         add_fingerprint(machine, context.fingerprint);
 
-        std::cout << "memory: " << section.settings.size() << " settings ("
-                  << runs << " runs, " << on << ")\n";
+        hpx::util::format_to(std::cout, "memory: {} settings ({} runs, {})\n",
+            section.settings.size(), runs, on);
         for (tuning::tuned_setting const& s : section.settings)
-            std::cout << "  " << s.key << " = " << s.value << " (" << s.reason
-                      << ")\n";
+        {
+            hpx::util::format_to(
+                std::cout, "  {} = {} ({})\n", s.key, s.value, s.reason);
+        }
         if (context.verbose)
         {
             for (std::size_t run = 0; run != all.size(); ++run)
-                for (child_rate const& c : all[run])
-                    std::cout
-                        << "memory: run " << run << ", " << level_name(c.level)
-                        << (c.in_place ? " in place, " : ", ") << c.bytes
-                        << " bytes: " << number(c.rate.median)
-                        << " bytes per ns (" << number(c.rate.min) << " to "
-                        << number(c.rate.max) << ")\n";
+                for (tuning::memory_rate const& c : all[run])
+                {
+                    hpx::util::format_to(std::cout,
+                        "memory: run {}, {}{}{} bytes: {} bytes per ns ({} to "
+                        "{})\n",
+                        run, tuning::memory_level_name(c.level),
+                        c.in_place ? " in place, " : ", ", c.bytes,
+                        number(c.rate.median), number(c.rate.min),
+                        number(c.rate.max));
+                }
         }
 
         std::vector<tuning::ini_section> sections;
@@ -564,11 +321,10 @@ namespace hpx_tune {
                         for (std::size_t const bytes :
                             vm["memory-probe"].as<std::vector<std::size_t>>())
                         {
-                            std::cout << prefix << "verify " << bytes << " "
-                                      << exd::get_copy_bytes_per_ns(bytes)
-                                      << " "
-                                      << exd::get_in_place_bytes_per_ns(bytes)
-                                      << "\n";
+                            hpx::util::format_to(std::cout,
+                                "{}verify {} {} {}\n", prefix, bytes,
+                                exd::get_copy_bytes_per_ns(bytes),
+                                exd::get_in_place_bytes_per_ns(bytes));
                         }
                     }
                     std::cout << std::flush;
@@ -579,35 +335,20 @@ namespace hpx_tune {
                 bool const in_place_first = vm.count("memory-in-place-first");
                 if (vm.count("memory-footprint"))
                 {
+                    // the footprints the parent chose, each a level and
+                    // its bytes
+                    std::vector<tuning::memory_footprint> footprints;
                     for (std::string const& s :
                         vm["memory-footprint"].as<std::vector<std::string>>())
                     {
                         auto const [level, bytes] = parse_pair(s);
-                        auto const copy = [&, level = level, bytes = bytes] {
-                            tuning::summary const rate =
-                                time_copy(bytes, repeats);
-                            std::cout << prefix << "rate " << level << " "
-                                      << bytes << " " << rate.min << " "
-                                      << rate.median << " " << rate.max << "\n";
-                        };
-                        auto const in_place = [&, level = level,
-                                                  bytes = bytes] {
-                            tuning::summary const rate =
-                                time_in_place(bytes, repeats);
-                            std::cout << prefix << "in_place " << level << " "
-                                      << bytes << " " << rate.min << " "
-                                      << rate.median << " " << rate.max << "\n";
-                        };
-                        if (in_place_first)
-                        {
-                            in_place();
-                            copy();
-                        }
-                        else
-                        {
-                            copy();
-                            in_place();
-                        }
+                        footprints.push_back({level, 0, 0, bytes});
+                    }
+                    for (tuning::memory_rate const& r :
+                        tuning::measure_memory_rates(
+                            footprints, repeats, in_place_first))
+                    {
+                        std::cout << prefix << tuning::to_line(r) << "\n";
                     }
                 }
                 std::cout << std::flush;
@@ -626,7 +367,8 @@ namespace hpx_tune {
         // last level of the first processing unit gets that level's rates,
         // any other the memory rates; each copy rate falls back to
         // copy_bytes_per_ns, each in-place rate to the copy rate of its level
-        tuning::cache_level const shared = shared_level(machine.caches);
+        tuning::cache_level const shared =
+            tuning::shared_cache_level(machine.caches);
         constexpr std::size_t any_footprint =
             (std::numeric_limits<std::size_t>::max)();
         std::vector<std::size_t> probes{1};
@@ -640,7 +382,7 @@ namespace hpx_tune {
         std::vector<std::string> args = {"--hpx:threads=1", "--hpx:pu-offset=0",
             "--hpx:config=" + context.file, "--memory-verify"};
         for (std::size_t const bytes : probes)
-            args.push_back("--memory-probe=" + std::to_string(bytes));
+            args.push_back(hpx::util::format("--memory-probe={}", bytes));
 
         // a rate the file gives, 0 if none (one the runtime doesn't take,
         // above 4096, fails the check)
@@ -656,12 +398,16 @@ namespace hpx_tune {
                     .copy_bytes_per_ns;
         if (copy_rate == 0)
             copy_rate = 1;
-        std::size_t const shared_rate =
-            shared.level != 0 ? entry(rate_key(shared.level)) : 0;
-        std::size_t const memory_rate = entry(rate_key(0));
-        std::size_t const shared_in_place =
-            shared.level != 0 ? entry(in_place_key(shared.level)) : 0;
-        std::size_t const memory_in_place = entry(in_place_key(0));
+        std::size_t const shared_rate = shared.level != 0 ?
+            entry(tuning::memory_rate_key(shared.level, false)) :
+            0;
+        std::size_t const memory_rate =
+            entry(tuning::memory_rate_key(0, false));
+        std::size_t const shared_in_place = shared.level != 0 ?
+            entry(tuning::memory_rate_key(shared.level, true)) :
+            0;
+        std::size_t const memory_in_place =
+            entry(tuning::memory_rate_key(0, true));
         auto const expected_rate = [&](std::size_t const bytes) {
             if (shared_rate == 0 && memory_rate == 0)
                 return copy_rate;
@@ -697,29 +443,26 @@ namespace hpx_tune {
                 expected == runtime && expected_ip == runtime_in_place;
             std::string const where = bytes == any_footprint ?
                 std::string("any footprint") :
-                "a footprint of " + std::to_string(bytes) + " bytes" +
-                    (shared.level == 0           ? std::string() :
-                            bytes <= shared.size ? " (fits the shared " +
-                                level_name(shared.level) + ")" :
-                                                   " (beyond the shared " +
-                                level_name(shared.level) + ")");
-            result.lines.push_back(where + ": " + std::to_string(runtime) +
-                " bytes per ns, in place " + std::to_string(runtime_in_place) +
-                " (the file: " + std::to_string(expected) + ", in place " +
-                std::to_string(expected_ip) + ")");
+                shared.level == 0 ?
+                hpx::util::format("a footprint of {} bytes", bytes) :
+                hpx::util::format("a footprint of {} bytes ({} the shared {})",
+                    bytes, bytes <= shared.size ? "fits" : "beyond",
+                    tuning::memory_level_name(shared.level));
+            result.lines.push_back(hpx::util::format(
+                "{}: {} bytes per ns, in place {} (the file: {}, in place {})",
+                where, runtime, runtime_in_place, expected, expected_ip));
             if (expected != runtime)
             {
-                result.failures.push_back(where + ": the runtime uses " +
-                    std::to_string(runtime) + " bytes per ns, the file says " +
-                    std::to_string(expected));
+                result.failures.push_back(hpx::util::format(
+                    "{}: the runtime uses {} bytes per ns, the file says {}",
+                    where, runtime, expected));
             }
             if (expected_ip != runtime_in_place)
             {
-                result.failures.push_back(where +
-                    ": the runtime uses in place " +
-                    std::to_string(runtime_in_place) +
-                    " bytes per ns, the file says " +
-                    std::to_string(expected_ip));
+                result.failures.push_back(hpx::util::format(
+                    "{}: the runtime uses in place {} bytes per ns, the file "
+                    "says {}",
+                    where, runtime_in_place, expected_ip));
             }
             items.push_back(tuning::json_object(
                 {{"footprint_bytes",
@@ -736,34 +479,39 @@ namespace hpx_tune {
 
         // the entries of the other levels: accepted, not used
         std::vector<std::string> unused;
-        for (int level = 1; level <= max_level; ++level)
+        for (int level = 1; level <= tuning::max_memory_level; ++level)
         {
             if (level == shared.level)
                 continue;
             bool listed = false;
             for (std::string const& key :
-                {rate_key(level), in_place_key(level)})
+                {tuning::memory_rate_key(level, false),
+                    tuning::memory_rate_key(level, true)})
             {
                 if (!file.has_entry(key))
                     continue;
                 if (!listed)
                 {
-                    unused.push_back(tuning::json_string(level_name(level)));
+                    unused.push_back(
+                        tuning::json_string(tuning::memory_level_name(level)));
                     listed = true;
                 }
-                result.lines.push_back(key + " = " + file.get_entry(key) +
-                    ": not used (task_size_chunk_size takes the rates of " +
-                    (shared.level == 0 ? std::string("memory only") :
-                                         "the shared " +
-                                level_name(shared.level) + " and of memory") +
-                    ")");
+                result.lines.push_back(hpx::util::format(
+                    "{} = {}: not used (task_size_chunk_size takes the rates "
+                    "of {})",
+                    key, file.get_entry(key),
+                    shared.level == 0 ?
+                        std::string("memory only") :
+                        hpx::util::format("the shared {} and of memory",
+                            tuning::memory_level_name(shared.level))));
             }
         }
         result.report = tuning::json_object(
             {{"shared_level",
                  shared.level == 0 ?
                      "null" :
-                     tuning::json_string(level_name(shared.level))},
+                     tuning::json_string(
+                         tuning::memory_level_name(shared.level))},
                 {"probes", tuning::json_array(items)},
                 {"unused_levels", tuning::json_array(unused)}});
         return result;

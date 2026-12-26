@@ -14,13 +14,15 @@
 #include <hpx/parcelport_lcw/parcelport_lcw.hpp>
 #include <hpx/parcelport_lcw/receiver_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lcw {
     struct receiver_connection_sendrecv
@@ -68,7 +70,7 @@ namespace hpx::parcelset::policies::lcw {
         ::lcw::tag_t original_tag;
         receiver_base::buffer_type buffer;
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
         parcelport* pp_;
         parcelport::device_t* device_p;
         std::shared_ptr<receiver_connection_sendrecv>* sharedPtr_p;

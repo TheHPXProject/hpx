@@ -128,10 +128,13 @@ namespace hpx::serialization {
             char16 = 16,
             char32 = 17,
 #endif
+            // 'char' is signed on some platforms and unsigned on others, a
+            // type of its own lets them exchange strings
+            char_ = 18,
             array = 0x80
         };
 
-        constexpr fundamental_types operator|(
+        HPX_CXX_CORE_EXPORT constexpr fundamental_types operator|(
             fundamental_types const lhs, fundamental_types const rhs) noexcept
         {
             return static_cast<fundamental_types>(
@@ -139,7 +142,7 @@ namespace hpx::serialization {
                 static_cast<std::uint8_t>(rhs));
         }
 
-        template <typename T>
+        HPX_CXX_CORE_EXPORT template <typename T>
         inline constexpr auto fundamental_type_v = fundamental_types::unknown;
 
         template <typename T>
@@ -152,8 +155,7 @@ namespace hpx::serialization {
 
         template <>
         inline constexpr auto fundamental_type_v<char> =
-            std::is_signed_v<char> ? fundamental_types::int8 :
-                                     fundamental_types::uint8;
+            fundamental_types::char_;
 
         template <>
         inline constexpr auto fundamental_type_v<signed char> =
@@ -221,7 +223,7 @@ namespace hpx::serialization {
             fundamental_types::char32;
 #endif
 
-        template <typename T>
+        HPX_CXX_CORE_EXPORT template <typename T>
         inline constexpr fundamental_types array_of_fundamental_type_v =
             fundamental_type_v<T> | fundamental_types::array;
     }    // namespace detail

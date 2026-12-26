@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -34,6 +35,7 @@
 
 namespace hpx::threads {
 
+    /// Wraps an hwloc bitmap for HPX topology operations.
     HPX_CXX_CORE_EXPORT struct hpx_hwloc_bitmap_wrapper
     {
         HPX_NON_COPYABLE(hpx_hwloc_bitmap_wrapper);
@@ -118,6 +120,11 @@ namespace hpx::threads {
 
         /// The number of processing units that share the cache.
         std::size_t pus = 0;
+
+        /// The logical index of the cache among the caches of its level
+        /// (with hwloc before 2.0, among all caches): processing units with
+        /// a cache of the level share it if its index is the same.
+        std::size_t index = 0;
     };
 
     /// A kind of core, for processors with cores of more than one kind (for
@@ -142,6 +149,7 @@ namespace hpx::threads {
         std::vector<std::pair<std::string, std::string>> infos;
     };
 
+    /// Provides access to the machine's processing-unit and memory topology.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT topology
     {
         topology();
@@ -178,6 +186,31 @@ namespace hpx::threads {
         {
             return numa_node_numbers_[num_thread % num_of_pus_];
         }
+
+        /// \brief Return the number of the cache of the given level above
+        ///        the given processing unit: processing units share the
+        ///        cache of a level if its number is the same (the logical
+        ///        index of the cache, see cache_info::index).
+        ///
+        /// \param num_pu [in] The processing unit.
+        /// \param level  [in] The level of the cache, 1 to 5 (as for
+        ///               get_cache_info).
+        ///
+        /// \returns no_cache if the processing unit has no cache of the
+        ///          level, or if the level is not 1 to 5.
+        std::size_t get_cache_number(
+            std::size_t num_pu, int level) const noexcept
+        {
+            if (level < 1 || level > max_cache_level)
+            {
+                return no_cache;
+            }
+            return cache_numbers_[static_cast<std::size_t>(level - 1)]
+                                 [num_pu % num_of_pus_];
+        }
+
+        static constexpr std::size_t no_cache = static_cast<std::size_t>(-1);
+        static constexpr int max_cache_level = 5;
 
         /// \brief Return the hardware latency distance between two NUMA nodes.
         ///        Values are sourced from hwloc's distance matrix when
@@ -530,6 +563,9 @@ namespace hpx::threads {
         std::vector<std::size_t> socket_numbers_;
         std::vector<std::size_t> numa_node_numbers_;
         std::vector<std::size_t> core_numbers_;
+        // the number of the cache of each level (1 to 5) above each PU, or
+        // no_cache (see get_cache_number)
+        std::array<std::vector<std::size_t>, max_cache_level> cache_numbers_;
 
         // Affinity masks: vectors of bitmasks
         // - Length of the vector: number of PUs of the machine

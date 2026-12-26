@@ -400,6 +400,24 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::min_element: finds the smallest element
+        // of a part. A named type, so that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename F, typename Proj>
+        struct min_element_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            F f_;
+            Proj proj_;
+
+            FwdIter operator()(FwdIter it, std::size_t part_count) const
+            {
+                return sequential_min_element<ExPolicy>(
+                    it, part_count, f_, proj_);
+            }
+        };
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct min_element : algorithm<min_element<Iter>, Iter>
@@ -505,11 +523,8 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj>,
                         task_size_argument_t<FwdIter, Proj>>(f, first);
-                auto f1 = [f, proj](
-                              FwdIter it, std::size_t part_count) -> FwdIter {
-                    return sequential_min_element<std::decay_t<ExPolicy>>(
-                        it, part_count, f, proj);
-                };
+                auto f1 = min_element_iteration<std::decay_t<ExPolicy>, FwdIter,
+                    std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
                 auto f2 = [policy, first, f = HPX_FORWARD(F, f),
                               proj = HPX_FORWARD(Proj, proj)](
@@ -545,6 +560,24 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::max_element: finds the largest element
+        // of a part.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename F, typename Proj>
+        struct max_element_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            F f_;
+            Proj proj_;
+
+            FwdIter operator()(FwdIter it, std::size_t part_count) const
+            {
+                return sequential_max_element<ExPolicy>(
+                    it, part_count, f_, proj_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct max_element : public algorithm<max_element<Iter>, Iter>
         {
@@ -649,11 +682,8 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj>,
                         task_size_argument_t<FwdIter, Proj>>(f, first);
-                auto f1 = [f, proj](
-                              FwdIter it, std::size_t part_count) -> FwdIter {
-                    return sequential_max_element<std::decay_t<ExPolicy>>(
-                        it, part_count, f, proj);
-                };
+                auto f1 = max_element_iteration<std::decay_t<ExPolicy>, FwdIter,
+                    std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
                 auto f2 = [policy, first, f = HPX_FORWARD(F, f),
                               proj = HPX_FORWARD(Proj, proj)](
@@ -689,6 +719,25 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::minmax_element: finds the smallest and
+        // the largest element of a part.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename F, typename Proj>
+        struct minmax_element_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            F f_;
+            Proj proj_;
+
+            minmax_element_result<FwdIter> operator()(
+                FwdIter it, std::size_t part_count) const
+            {
+                return sequential_minmax_element<ExPolicy>(
+                    it, part_count, f_, proj_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct minmax_element
           : algorithm<minmax_element<Iter>, minmax_element_result<Iter>>
@@ -814,19 +863,17 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the comparison of two
-                // elements, a builtin comparison on builtin elements 8 times
-                // the run time of the element it reads: the comparison of two
-                // elements with each other decides which one is compared with
-                // the minimum and which one with the maximum, a branch that
-                // mispredicts on unordered data
-                auto const size = task_size_of_iteration_with<void,
-                    std::ratio<8>, task_size_argument_t<FwdIter, Proj>,
+                // elements (see iteration_factors::minmax_element), or that
+                // of the loop the parts run (see parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<void,
+                    iteration_factors::minmax_element,
+                    parts_iteration_factor<
+                        sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
+                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
+                    task_size_argument_t<FwdIter, Proj>,
                     task_size_argument_t<FwdIter, Proj>>(f, first);
-                auto f1 = [f, proj](FwdIter it, std::size_t part_count)
-                    -> minmax_element_result<FwdIter> {
-                    return sequential_minmax_element<std::decay_t<ExPolicy>>(
-                        it, part_count, f, proj);
-                };
+                auto f1 = minmax_element_iteration<std::decay_t<ExPolicy>,
+                    FwdIter, std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
                 auto f2 = [policy, first, f = HPX_FORWARD(F, f),
                               proj = HPX_FORWARD(Proj, proj)](

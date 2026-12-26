@@ -11,6 +11,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/executors/detail/dependent_jobs_layout.hpp>
+#include <hpx/executors/detail/index_queue_dependent_state.hpp>
 #include <hpx/executors/executor_scheduler.hpp>
 #include <hpx/executors/fork_join_executor.hpp>
 #include <hpx/executors/parallel_executor.hpp>
@@ -63,6 +64,125 @@ namespace hpx::execution::experimental {
             return share * (size / n) + (share * (size % n)) / n;
         }
 
+        // The domains of the slots of an executor, for the slots of a
+        // region that holds the calling thread's slot (see region_start).
+        // A level is the domain of each slot at one level of the topology
+        // (sockets, NUMA nodes, caches shared by cores); a level whose
+        // domains hold more than one slot but not all of them is kept,
+        // coarsest first. Where the slots of each domain of a level are
+        // next to each other in slot order, the domains a region spans are
+        // counted by the changes of domain between neighbouring slots;
+        // where the slot order comes back to a domain, by the slots whose
+        // domain doesn't occur earlier in the region. At most max_levels
+        // levels are kept, the coarsest.
+        HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT slot_domains
+        {
+        public:
+            slot_domains() = default;
+
+            // levels: per level, the domain of each of the n slots
+            void init(
+                std::vector<std::vector<std::size_t>> levels, std::size_t n);
+
+            // The first of the count slots of a region that holds the slot
+            // caller: of the starts whose regions hold it and don't wrap
+            // around, one whose region spans the fewest domains, level by
+            // level from the coarsest. Without levels, the block of
+            // bit_ceil(count) slots that holds the caller's slot.
+            std::size_t region_start(
+                std::size_t caller, std::size_t count) const noexcept;
+
+            // the domains the count slots from start span at the given
+            // level (as kept by init, coarsest first)
+            std::size_t domains(std::size_t level, std::size_t start,
+                std::size_t count) const noexcept;
+
+            std::size_t num_levels() const noexcept
+            {
+                return num_levels_;
+            }
+
+            // sockets, NUMA nodes and the levels of shared caches
+            static constexpr std::size_t max_levels = 8;
+
+        private:
+            std::size_t n_ = 0;
+            std::size_t num_levels_ = 0;
+            // per level: whether its domains are next to each other in slot
+            // order; and whether all are
+            std::vector<char> contiguous_;
+            bool all_contiguous_ = true;
+            // per level and slot: for a contiguous level, the changes of
+            // domain from slot 0 up to the slot; else the last slot before
+            // it of the same domain, no_previous if none
+            std::vector<std::uint32_t> per_slot_;
+            // per level and slot, for a level that isn't contiguous: the
+            // next slot after it of the same domain, no_next if none
+            std::vector<std::uint32_t> next_slot_;
+            // for each slot, the first slot at or after it where the domain
+            // of any level changes (n + 2 entries, n for none, the last one
+            // past all slots)
+            std::vector<std::uint32_t> next_boundary_;
+
+            static constexpr std::uint32_t no_previous =
+                static_cast<std::uint32_t>(-1);
+            static constexpr std::uint32_t no_next =
+                static_cast<std::uint32_t>(-1);
+        };
+
+        struct region_ranges;
+
+        // Refers to the body of a parallel region, body(first, last) for
+        // ranges of its indices, without depending on its type: what runs
+        // the region is compiled once, not for each call of an algorithm.
+        // The body has to outlive the region.
+        //
+        // Each call works on its own copy of the body (and of the function
+        // it calls), as each task of a parallel_executor does: functions
+        // with state, such as the ones of a for_loop with inductions, can't
+        // be called by several threads at the same time. So a share calls
+        // this once and gets its further ranges from within the call.
+        HPX_CXX_CORE_EXPORT class region_body
+        {
+        public:
+            template <typename Body>
+                requires(!std::is_same_v<Body, region_body>)
+            explicit region_body(Body const& body) noexcept
+              : body_(std::addressof(body))
+              , run_(&run<Body>)
+            {
+            }
+
+            // Run one range of indices.
+            void operator()(
+                std::size_t const first, std::size_t const last) const
+            {
+                run_(body_, first, last, nullptr);
+            }
+
+            // Run all ranges of indices that ranges gives.
+            void operator()(region_ranges& ranges) const
+            {
+                run_(body_, 0, 0, &ranges);
+            }
+
+        private:
+            template <typename Body>
+            static void run(void const* body, std::size_t first,
+                std::size_t last, region_ranges* ranges);
+
+            void const* body_;
+            void (*run_)(void const*, std::size_t, std::size_t, region_ranges*);
+        };
+
+        // Run a region of a suspending_fork_join_executor through its
+        // parallel_executor: one task for each index, or one task for each
+        // of the executor's cores, each with a contiguous range of indices.
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void run_region_independent(
+            parallel_executor const& exec, region_body body, std::size_t size);
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void run_region_on_cores(
+            parallel_executor const& exec, region_body body, std::size_t size);
+
         // The state shared by all copies of an executor and by its worker
         // threads: the PU mask, if one was given, and the worker threads. It
         // is created by the constructor that takes a PU mask, or on first
@@ -74,20 +194,25 @@ namespace hpx::execution::experimental {
             using queue_type =
                 hpx::concurrency::detail::contiguous_index_queue<std::uint32_t>;
 
-            struct region;
-            using region_function_type = void(void*,
-                suspending_fork_join_shared_data&, region&,
-                std::size_t) noexcept;
-
             // One parallel region. It lives on the stack of the thread that
             // runs it, and its slots refer to it while it runs (see
             // slot_state). Its address is a slot word: the low four bits are
             // free for the other words.
             struct alignas(16) region
             {
-                region_function_type* function = nullptr;
-                void* body = nullptr;
+                explicit region(region_body const body) noexcept
+                  : body(body)
+                {
+                }
+
+                region_body body;
                 std::size_t size = 0;
+
+                // The annotation of the executor that runs the region, if it
+                // has one: the worker threads take it as their description
+                // while they run their shares (see worker_main), as the
+                // calling thread does, for debugging and tracing.
+                char const* annotation = nullptr;
 
                 // The slots of the shares (see slot): num_shares of them
                 // from first_slot on, wrapping around at num_slots (a region
@@ -127,7 +252,7 @@ namespace hpx::execution::experimental {
 
                 // With dynamic scheduling: filled once the calling thread
                 // filled all queues of the region, drained once a share took
-                // the items of all queues after that (see take_chunks), so
+                // the items of all queues after that (see region_ranges), so
                 // that all items were taken. Then the worker threads that
                 // have not taken their offer yet are left out (see
                 // revoke_children).
@@ -234,119 +359,39 @@ namespace hpx::execution::experimental {
 
             // Run one parallel region of size indices on count slots,
             // starting at slot first (wrapping around, count == 0 means all
-            // slots): f(body, data, region, index) runs the share with the
-            // given index. The worker threads of the other slots are not
+            // slots), or, if first is caller_first, on the count slots that
+            // hold the slot of the calling thread and span the fewest
+            // sockets, NUMA nodes and shared caches (see region_start; from
+            // slot 0 if it has none), so that it takes part in the region
+            // wherever it runs and the region stays within as few caches as
+            // it can. The worker threads of the other slots are not
             // woken, and other regions may run on them meanwhile. Throws if
             // one of these slots runs another region (or the one this is
             // called from).
-            void execute_region(region_function_type* f, void* body,
-                std::size_t size, std::size_t first, std::size_t count);
+            void execute_region(region_body body, std::size_t size,
+                std::size_t first, std::size_t count,
+                char const* annotation = nullptr);
+            static constexpr std::size_t caller_first =
+                static_cast<std::size_t>(-1);
 
             // Run one parallel region as execute_region does, but on any
-            // count free slots (the slot of the calling thread first, then
-            // from slot first on). Returns false, and does nothing, if fewer
-            // slots are free, or if the worker threads have exited.
-            bool try_execute_region(region_function_type* f, void* body,
-                std::size_t size, std::size_t first, std::size_t count);
+            // count free slots: the slot of the calling thread first, then
+            // from the start region_start gives for it on (from slot first
+            // on if the calling thread has no slot), the shares in the order
+            // of their slots from there (the calling thread's share in its
+            // place). Returns false, and does nothing, if fewer slots are
+            // free, or if the worker threads have exited.
+            bool try_execute_region(region_body body, std::size_t size,
+                std::size_t first, std::size_t count,
+                char const* annotation = nullptr);
 
-            // Run the share with the given index of a region, calling
-            // body(first, last) for ranges of its indices.
-            template <typename Body>
-            void run_share(
-                region& r, std::size_t const index, Body const& body) noexcept
-            {
-                if (r.dynamic)
-                {
-                    // Items are taken in chunks of 1/shares of the items
-                    // left in a queue (but at least one), one atomic
-                    // operation per chunk. The chunks shrink as a queue
-                    // drains, so the other shares can still take a part of an
-                    // unevenly loaded queue. After an exception the share goes
-                    // on taking chunks without running them.
-                    hpx::detail::try_catch_exception_ptr(
-                        [&] {
-                            // Each share works on its own copy of the body
-                            // (and of the function it calls), as each task of
-                            // a parallel_executor does: functions with state,
-                            // such as the ones of a for_loop with inductions,
-                            // can't be called by several threads at the same
-                            // time.
-                            Body share_body(body);
-                            take_chunks(r, index,
-                                [&](std::size_t const first,
-                                    std::size_t const last) {
-                                    share_body(first, last);
-                                });
-                        },
-                        [&](std::exception_ptr&& ep) {
-                            r.store_exception(HPX_MOVE(ep));
-                            take_chunks(r, index,
-                                [](std::size_t, std::size_t) noexcept {});
-                        });
-                    return;
-                }
+            // Run the share with the given index of a region, calling its
+            // body for ranges of its indices.
+            void run_share(region& r, std::size_t index) noexcept;
 
-                hpx::detail::try_catch_exception_ptr(
-                    [&] {
-                        Body share_body(body);
-                        std::size_t const size = r.size;
-                        std::size_t const n = r.shares();
-                        share_body(share_begin(index, size, n),
-                            share_begin(index + 1, size, n));
-                    },
-                    [&](std::exception_ptr&& ep) {
-                        r.store_exception(HPX_MOVE(ep));
-                    });
-            }
-
-            // Take the chunks of the share with the given index, the own
-            // items first, then those of the other shares of the region, and
-            // call f(first, last) for each.
-            template <typename F>
-            void take_chunks(region& r, std::size_t const index, F&& f)
-            {
-                std::size_t const n = r.shares();
-                auto const divisor = static_cast<std::uint32_t>(n);
-                hpx::optional<std::pair<std::uint32_t, std::uint32_t>> chunk;
-                bool const all_filled =
-                    r.filled.load(std::memory_order_acquire);
-
-                // process the own items first
-                queue_type& local_queue = queues_[r.slot(index)].data_;
-                while ((chunk = local_queue.pop_left_chunk(divisor)))
-                {
-                    f(static_cast<std::size_t>(chunk->first),
-                        static_cast<std::size_t>(chunk->second));
-                }
-
-                // then steal from the other shares, until another thread has
-                // found all queues empty (no items are added after that)
-                for (std::size_t offset = 1; offset != n; ++offset)
-                {
-                    if (r.drained.load(std::memory_order_relaxed))
-                    {
-                        return;
-                    }
-
-                    queue_type& queue =
-                        queues_[r.slot((index + offset) % n)].data_;
-                    while ((chunk = queue.pop_right_chunk(divisor)))
-                    {
-                        f(static_cast<std::size_t>(chunk->first),
-                            static_cast<std::size_t>(chunk->second));
-                    }
-                }
-
-                // all queues were filled before they were looked at, and
-                // found empty: all items were taken
-                if (all_filled)
-                {
-                    r.drained.store(true, std::memory_order_release);
-                    offer_word const word =
-                        reinterpret_cast<offer_word>(&r) | dynamic_tag;
-                    drained_mark(word).store(word, std::memory_order_release);
-                }
-            }
+            // All items of a region were taken: its worker threads that have
+            // not taken their offer yet are left out.
+            void mark_drained(region& r) noexcept;
 
             // the main loop of the worker thread of the given slot
             void worker_main(std::size_t slot) noexcept;
@@ -371,6 +416,9 @@ namespace hpx::execution::experimental {
             // Members that are fixed once the worker threads were created
             // (see start).
             threads::thread_pool_base* pool_ = nullptr;
+
+            // the priority of the worker threads, from their creation on,
+            // and of the calling thread while it takes part in a region
             threads::thread_priority priority_;
             threads::thread_stacksize stacksize_;
             loop_schedule schedule_;
@@ -382,10 +430,28 @@ namespace hpx::execution::experimental {
             // the pool), or no_slot if its PU is not in the PU mask
             std::vector<std::uint32_t> worker_slots_;
 
+            // The domains of the slots (sockets, NUMA nodes, caches shared
+            // by cores), for the slots of a region that holds the calling
+            // thread's slot (see slot_domains::region_start).
+            slot_domains domains_;
+
+            // fills domains_ from the PUs of the slots
+            void init_domains(std::vector<std::size_t> const& slot_pus);
+
+            std::size_t region_start(std::size_t const caller,
+                std::size_t const count) const noexcept
+            {
+                return domains_.region_start(caller, count);
+            }
+
             // the given PU mask, or all PUs of the pool once the worker
             // threads were created
             hpx::threads::mask_type pu_mask_;
             bool has_pu_mask_ = false;
+
+            // the costs of the executor once its PU mask is fixed (see
+            // query(get_chunking_costs_t))
+            experimental::detail::chunking_costs_cache costs_cache_;
 
             // set once the worker threads were created
             std::mutex start_mtx_;
@@ -439,6 +505,7 @@ namespace hpx::execution::experimental {
                 hpx::util::cache_aligned_data<std::atomic<std::uint64_t>>[]>
                 free_masks_;
             std::size_t num_masks_ = 0;
+            hpx::util::spinlock slot_claim_mtx_;
 
             // set once the worker threads were asked to stop
             std::atomic<bool> stopped_ = false;
@@ -504,24 +571,22 @@ namespace hpx::execution::experimental {
             // on one of the PUs of this executor
             std::uint32_t caller_slot() const noexcept;
 
-            // Claim the slots of a region in free_masks_ and fill in its
-            // slots and caller_share: claim_range the count slots from slot
-            // start on (wrapping around), all of them or none; claim_any
-            // the slot of the calling thread first, if it is free, and then
-            // any free slots from slot start on. Both return false, and
-            // claim nothing, if they can't claim count slots; claim_any may
-            // throw (bad_alloc) before it claims anything. release frees
-            // the slots of a region again. range_bits gives the bits in word
-            // w of the count slots from slot start on (wrapping around).
+            // Claim the slots of a region in free_masks_ and fill in its slots
+            // and caller_share: claim_range the count slots from slot start on
+            // (wrapping around), all of them or none; claim_any the slot of the
+            // calling thread first, if it is free, and then any free slots from
+            // slot start on, and lists them in the order from slot start on
+            // (the calling thread's in its place). Both return false, and claim
+            // nothing, if they can't claim count slots; claim_any may throw
+            // (bad_alloc) before it claims anything. release frees the slots of
+            // a region again. range_bits gives the bits in word w of the count
+            // slots from slot start on (wrapping around).
             bool claim_range(region& r, std::size_t start, std::size_t count,
                 std::uint32_t caller) noexcept;
             bool claim_any(region& r, std::size_t start, std::size_t count,
                 std::uint32_t caller);
             void release(region const& r) noexcept;
 
-            // how often claim_range tries again after a failed claim on more
-            // than one word of free_masks_
-            static constexpr std::size_t claim_attempts = 6;
             std::uint64_t range_bits(std::size_t w, std::size_t start,
                 std::size_t count) const noexcept;
 
@@ -548,7 +613,289 @@ namespace hpx::execution::experimental {
             void wait_for_workers(region& r) noexcept;
 
             void init_threads(char const* annotation);
+
+            // run a share of a region on a worker thread (see worker_main)
+            void run_annotated(region& r, std::size_t share) noexcept;
             void run_claimed_region(region& r);
+        };
+
+        // The chunks of a share of a region with dynamic scheduling: the own
+        // items of the share first, then those of the other shares.
+        //
+        // next is inlined into region_body::run and touches only this object
+        // and the current queue: many chunks may be small. The region, which
+        // all threads share, is only looked at to go on to another queue.
+        HPX_CXX_CORE_EXPORT struct region_ranges
+        {
+            region_ranges(suspending_fork_join_shared_data& data,
+                suspending_fork_join_shared_data::region& r,
+                std::size_t index) noexcept;
+
+            // Take the next chunk. Returns false if no items are left.
+            bool next(std::size_t& first, std::size_t& last) noexcept;
+
+        private:
+            // Go on to the next queue. Returns false if no items are left.
+            HPX_CORE_EXPORT bool next_queue() noexcept;
+
+            suspending_fork_join_shared_data& data;
+            suspending_fork_join_shared_data::region& r;
+            std::size_t const index;
+            std::size_t const shares;
+
+            // the share whose items are taken, counted from index, and its
+            // queue
+            std::size_t offset = 0;
+            suspending_fork_join_shared_data::queue_type* queue;
+            bool const all_filled;
+        };
+
+        HPX_FORCEINLINE bool region_ranges::next(
+            std::size_t& first, std::size_t& last) noexcept
+        {
+            auto const divisor = static_cast<std::uint32_t>(shares);
+            do
+            {
+                // process the own items first, then steal from the other shares
+                if (auto const chunk = offset == 0 ?
+                        queue->pop_left_chunk(divisor) :
+                        queue->pop_right_chunk(divisor))
+                {
+                    first = chunk->first;
+                    last = chunk->second;
+                    return true;
+                }
+            } while (next_queue());
+            return false;
+        }
+
+        template <typename Body>
+        void region_body::run(void const* body, std::size_t first,
+            std::size_t last, region_ranges* ranges)
+        {
+            Body share_body(*static_cast<Body const*>(body));
+            if (ranges == nullptr)
+            {
+                share_body(first, last);
+                return;
+            }
+
+            while (ranges->next(first, last))
+            {
+                share_body(first, last);
+            }
+        }
+
+        // The state of suspending_fork_join_executor's
+        // bulk_sync_execute_dependent: the jobs of the graph laid out over
+        // the shares of one region (see dependent_jobs_layout). Each share is
+        // a worker of the layout: it takes jobs from its own entries and
+        // steals from the others, and polls until all jobs have run. A job
+        // that throws doesn't end the region: the jobs that haven't started
+        // are counted as done without running, and the first exception is
+        // rethrown on the calling thread.
+        //
+        // It doesn't depend on the type of the function that runs the jobs,
+        // which only the body knows (see graph_body).
+        HPX_CXX_CORE_EXPORT template <typename Graph>
+        struct dependent_region
+        {
+            using job_ranges = hpx::parallel::execution::detail::job_ranges;
+            using layout_type =
+                hpx::parallel::execution::detail::dependent_jobs_layout<Graph>;
+
+            template <typename Body>
+            dependent_region(
+                Graph const& graph, Body& body_, std::uint32_t const shares)
+              : layout(graph)
+              , remaining(graph.jobs())
+            {
+                body.set_body(body_);
+                layout.lay_out(shares);
+            }
+
+            void run_share(std::uint32_t const self) noexcept
+            {
+                typename layout_type::position p;
+                auto next_entry = [&](job_ranges& ranges, std::uint32_t& first,
+                                      std::uint32_t& last) {
+                    if (auto const job = next_job(p, self))
+                    {
+                        ranges.enter(layout, p);
+                        ranges.get_elements(*job, first, last);
+                        return true;
+                    }
+                    return false;
+                };
+                job_ranges ranges(next_entry, skip_jobs);
+
+                // The body copies the function (object), as the tasks of
+                // other executors do. After an exception the share goes on,
+                // without running any jobs, until the region is done.
+                std::uint32_t first = 0;
+                std::uint32_t last = 0;
+                while (ranges.next(first, last))
+                {
+                    try
+                    {
+                        body.run(first, last, ranges);
+                        return;
+                    }
+                    catch (...)
+                    {
+                        store_exception(std::current_exception());
+                    }
+                }
+            }
+
+            // Rethrow the first exception, if any.
+            void rethrow() const
+            {
+                if (exception)
+                {
+                    std::rethrow_exception(exception);
+                }
+            }
+
+        private:
+            // The next job of a share, nothing if all jobs have run. Once an
+            // exception was stored the jobs left are taken without running
+            // them.
+            hpx::optional<std::uint32_t> next_job(
+                typename layout_type::position& p,
+                std::uint32_t const self) noexcept
+            {
+                while (true)
+                {
+                    if (auto const job = layout.pop(p))
+                    {
+                        if (!skip_jobs.load(std::memory_order_relaxed))
+                        {
+                            return job;
+                        }
+                        layout.take_rest(p);
+                    }
+
+                    // the shares poll: nobody needs to be woken
+                    if (std::uint32_t const count =
+                            layout.leave(p, [](std::uint32_t) {}))
+                    {
+                        remaining.fetch_sub(count, std::memory_order_acq_rel);
+                    }
+
+                    auto const found = wait_for_entry(self);
+                    if (!found)
+                    {
+                        return {};
+                    }
+                    layout_type::enter(p, *found);
+                }
+            }
+
+            // Wait for a ready entry. Returns nothing once all jobs have run.
+            //
+            // Nothing ready: wait for a release of another share, or for the
+            // end. The other shares run on cores of their own, so a release
+            // usually comes soon, while this yields. A job may block, though
+            // (a remote read of a segmented iterator waits for its reply),
+            // and the thread it waits for may have a lower priority than this
+            // one and run on the same core: a thread that only yields goes
+            // back into its queue at once and keeps that thread from running.
+            // So this suspends for a short time after a few rounds of
+            // yielding (see hpx::util::yield_while). A yield or a suspension
+            // throws an interruption of the calling thread: it becomes the
+            // region's exception (which skips the jobs that haven't started),
+            // and the share goes on polling until the region is done.
+            hpx::optional<std::pair<std::uint32_t, bool>> wait_for_entry(
+                std::uint32_t const self) noexcept
+            {
+                hpx::optional<std::pair<std::uint32_t, bool>> found;
+                while (true)
+                {
+                    try
+                    {
+                        hpx::util::yield_while(
+                            [&] {
+                                if (remaining.load(std::memory_order_acquire) ==
+                                    0)
+                                {
+                                    return false;
+                                }
+                                found = layout.find_entry(self, true);
+                                return !found;
+                            },
+                            "suspending_fork_join_executor::"
+                            "bulk_sync_execute_dependent");
+                        return found;
+                    }
+                    catch (...)
+                    {
+                        store_exception(std::current_exception());
+                    }
+                }
+            }
+
+            void store_exception(std::exception_ptr e) noexcept
+            {
+                {
+                    std::lock_guard<hpx::spinlock_no_backoff> l(mtx);
+                    if (!exception)
+                    {
+                        exception = HPX_MOVE(e);
+                    }
+                }
+                skip_jobs.store(true, std::memory_order_relaxed);
+            }
+
+            layout_type layout;
+            hpx::parallel::execution::detail::erased_body body;
+
+            // the jobs that haven't been released yet (run or skipped)
+            std::atomic<std::uint32_t> remaining;
+            std::atomic<bool> skip_jobs{false};
+
+            // never yields: a yield could throw an interruption out of the
+            // noexcept store_exception
+            hpx::spinlock_no_backoff mtx;
+            std::exception_ptr exception;
+        };
+
+        // The body of the parallel region that runs a dependent_region: an
+        // index for each share.
+        HPX_CXX_CORE_EXPORT template <typename Graph>
+        struct dependent_region_shares
+        {
+            void operator()(std::size_t first, std::size_t const last) const
+            {
+                for (/**/; first != last; ++first)
+                {
+                    state->run_share(static_cast<std::uint32_t>(first));
+                }
+            }
+
+            dependent_region<Graph>* state;
+        };
+
+        // The body of the parallel region that runs the jobs of one level of
+        // a graph, if each of them needs a task of its own: an index for each
+        // job.
+        HPX_CXX_CORE_EXPORT template <typename Graph>
+        struct dependent_level_jobs
+        {
+            void operator()(std::size_t first, std::size_t const last) const
+            {
+                auto const jobs = order->jobs_of_level(level);
+                for (/**/; first != last; ++first)
+                {
+                    std::uint32_t const job =
+                        jobs[static_cast<std::uint32_t>(first)];
+                    body->run(job, job + 1);
+                }
+            }
+
+            hpx::parallel::execution::detail::erased_body const* body;
+            level_order<Graph> const* order;
+            std::uint32_t level;
         };
 
         // The shared data of a shared_suspending_fork_join_executor: the one
@@ -643,13 +990,6 @@ namespace hpx::execution::experimental {
 
         using shared_data = detail::suspending_fork_join_shared_data;
 
-        template <typename Body>
-        static void call_region(void* body, shared_data& data,
-            shared_data::region& r, std::size_t const index) noexcept
-        {
-            data.run_share(r, index, *static_cast<Body const*>(body));
-        }
-
         template <std::size_t... Is, typename F, typename A, typename Tuple>
         static decltype(auto) invoke_element(
             hpx::util::index_pack<Is...>, F& f, A&& a, Tuple& t)
@@ -720,17 +1060,20 @@ namespace hpx::execution::experimental {
         }
 
         template <typename Body>
-        void run_region(Body& body, std::size_t const size) const
+        void run_region(Body const& body, std::size_t const size) const
         {
-            run_region(body, size,
-                [this, &body, size] { run_fallback_region(body, size); });
+            detail::region_body const erased(body);
+            if (!try_run_region(erased, size))
+            {
+                detail::run_region_on_cores(parallel_exec_, erased, size);
+            }
         }
 
-        // Run a region, and call fallback instead if the shared instance has
-        // too few free slots for it (only a shared executor does).
-        template <typename Body, typename Fallback>
-        void run_region(Body& body, std::size_t const size,
-            [[maybe_unused]] Fallback&& fallback) const
+        // Run a region. Returns false, and does nothing, if the shared
+        // instance has too few free slots for it (only for a shared
+        // executor).
+        [[nodiscard]] bool try_run_region(
+            detail::region_body const body, std::size_t const size) const
         {
             // A hint that tasks must not be combined says that the iterations
             // depend on each other: each one needs a task of its own, which
@@ -738,8 +1081,8 @@ namespace hpx::execution::experimental {
             if (hpx::threads::do_not_combine_tasks(
                     experimental::get_hint(parallel_exec_).sharing_mode()))
             {
-                run_independent_region(body, size);
-                return;
+                detail::run_region_independent(parallel_exec_, body, size);
+                return true;
             }
 
             // A region of a single index, or on a single core, runs on the
@@ -750,27 +1093,31 @@ namespace hpx::execution::experimental {
                 detail::suspending_fork_join_caller_on(
                     query(experimental::get_processing_units_mask_t{})))
             {
-                Body share_body(body);
-                share_body(0, size);
-                return;
+                body(0, size);
+                return true;
             }
 
             if constexpr (Shared)
             {
-                // Use the shared instance if enough of its slots are free,
-                // run the region through a parallel_executor otherwise.
-                if (auto const data = shared_instance(); data &&
-                    data->try_execute_region(&call_region<Body>, &body, size,
-                        region_first_core(), region_num_cores()))
-                {
-                    return;
-                }
-                fallback();
+                // Use the shared instance if enough of its slots are free.
+                auto const data = shared_instance();
+                return data &&
+                    data->try_execute_region(body, size, region_first_core(),
+                        region_num_cores(), annotation());
             }
             else
             {
-                data().execute_region(&call_region<Body>, &body, size,
-                    region_first_core(), region_num_cores());
+                // a first core that was given as a slot (wrapping around),
+                // so that none of them is taken for caller_first
+                shared_data& d = data();
+                std::size_t const first = !first_core_given_ ?
+                    shared_data::caller_first :
+                    (d.num_threads_ == 0 ?
+                            0 :
+                            region_first_core() % d.num_threads_);
+                d.execute_region(
+                    body, size, first, region_num_cores(), annotation());
+                return true;
             }
         }
 
@@ -783,40 +1130,6 @@ namespace hpx::execution::experimental {
         std::size_t region_num_cores() const
         {
             return experimental::processing_units_count(parallel_exec_);
-        }
-
-        // Run a region through the parallel_executor (see parallel_exec_),
-        // one task for each index.
-        template <typename Body>
-        void run_independent_region(Body& body, std::size_t const size) const
-        {
-            hpx::parallel::execution::bulk_sync_execute(
-                hpx::execution::to_hierarchical_spawning(parallel_exec_),
-                [body](std::size_t const i) mutable { body(i, i + 1); },
-                hpx::util::counting_shape(size));
-        }
-
-        // Run a region through the parallel_executor (see parallel_exec_):
-        // one task for each of its cores, each with a contiguous range of
-        // indices.
-        template <typename Body>
-        void run_fallback_region(Body& body, std::size_t const size) const
-        {
-            if (size == 0)
-            {
-                return;
-            }
-
-            std::size_t const num_chunks = (std::min) (size,
-                hpx::execution::experimental::processing_units_count(
-                    parallel_exec_));
-            hpx::parallel::execution::bulk_sync_execute(
-                parallel_exec_,
-                [body, size, num_chunks](std::size_t const chunk) mutable {
-                    body((chunk * size) / num_chunks,
-                        ((chunk + 1) * size) / num_chunks);
-                },
-                hpx::util::counting_shape(num_chunks));
         }
 
         template <typename... Fs>
@@ -838,148 +1151,6 @@ namespace hpx::execution::experimental {
             };
             run_region(body, sizeof...(Fs));
         }
-
-        // The state of bulk_sync_execute_dependent: the jobs of the graph
-        // laid out over the shares of one region (see dependent_jobs_layout).
-        // Each share is a worker of the layout: it takes jobs from its own
-        // entries and steals from the others, and polls until all jobs have
-        // run. A job that throws doesn't end the region: the jobs that
-        // haven't started are counted as done without running, and the first
-        // exception is rethrown on the calling thread.
-        template <typename Graph, typename F, typename Tuple>
-        struct dependent_region
-        {
-            using layout_type =
-                hpx::parallel::execution::detail::dependent_jobs_layout<Graph>;
-
-            dependent_region(Graph const& graph, F& f, Tuple& ts)
-              : layout(graph)
-              , f(f)
-              , ts(ts)
-              , remaining(graph.jobs())
-            {
-            }
-
-            void run_share(std::uint32_t const self) noexcept
-            {
-                // explicitly copy the function (object), as the tasks of
-                // other executors do
-                hpx::optional<std::decay_t<F>> share_f;
-                try
-                {
-                    share_f.emplace(f);
-                }
-                catch (...)
-                {
-                    store_exception(std::current_exception());
-                }
-
-                typename layout_type::position p;
-                while (true)
-                {
-                    if (auto const job = layout.pop(p))
-                    {
-                        run_job(share_f, p, *job);
-                        continue;
-                    }
-
-                    // the shares poll: nobody needs to be woken
-                    if (std::uint32_t const count =
-                            layout.leave(p, [](std::uint32_t) {}))
-                    {
-                        remaining.fetch_sub(count, std::memory_order_acq_rel);
-                    }
-
-                    // Nothing ready: wait for a release of another share,
-                    // or for the end. The other shares run on cores of
-                    // their own, so this spins and yields, but never
-                    // suspends for a time: a timed suspension can take a
-                    // whole timer tick (up to 15.6 ms on Windows). A yield
-                    // throws an interruption of the calling thread: it
-                    // becomes the region's exception (which skips the jobs
-                    // that haven't started), and the share goes on polling
-                    // until the region is done.
-                    hpx::optional<std::pair<std::uint32_t, bool>> found;
-                    while (true)
-                    {
-                        try
-                        {
-                            hpx::util::yield_while<true>(
-                                [&] {
-                                    if (remaining.load(
-                                            std::memory_order_acquire) == 0)
-                                    {
-                                        return false;
-                                    }
-                                    found = layout.find_entry(self, true);
-                                    return !found;
-                                },
-                                "suspending_fork_join_executor::"
-                                "bulk_sync_execute_dependent");
-                            break;
-                        }
-                        catch (...)
-                        {
-                            store_exception(std::current_exception());
-                        }
-                    }
-                    if (!found)
-                    {
-                        return;
-                    }
-                    layout_type::enter(p, *found);
-                }
-            }
-
-            // Run a job, unless an exception was stored before: then take
-            // the rest of the entry as well, without running it.
-            void run_job(hpx::optional<std::decay_t<F>>& share_f,
-                typename layout_type::position& p,
-                std::uint32_t const job) noexcept
-            {
-                if (skip_jobs.load(std::memory_order_relaxed))
-                {
-                    layout.take_rest(p);
-                    return;
-                }
-
-                try
-                {
-                    invoke_element(hpx::util::make_index_pack_t<
-                                       hpx::tuple_size<Tuple>::value>{},
-                        *share_f, job, ts);
-                }
-                catch (...)
-                {
-                    store_exception(std::current_exception());
-                }
-            }
-
-            void store_exception(std::exception_ptr e) noexcept
-            {
-                {
-                    std::lock_guard<hpx::spinlock_no_backoff> l(mtx);
-                    if (!exception)
-                    {
-                        exception = HPX_MOVE(e);
-                    }
-                }
-                skip_jobs.store(true, std::memory_order_relaxed);
-            }
-
-            layout_type layout;
-            F& f;
-            Tuple& ts;
-
-            // the jobs that haven't been released yet (run or skipped)
-            std::atomic<std::uint32_t> remaining;
-            std::atomic<bool> skip_jobs{false};
-
-            // never yields: a yield could throw an interruption out of the
-            // noexcept store_exception
-            hpx::spinlock_no_backoff mtx;
-            std::exception_ptr exception;
-        };
 
         static hpx::threads::mask_type default_pu_mask()
         {
@@ -1112,14 +1283,21 @@ namespace hpx::execution::experimental {
             if (hpx::threads::do_not_combine_tasks(
                     experimental::get_hint(parallel_exec_).sharing_mode()))
             {
-                auto const exec =
-                    hpx::execution::to_hierarchical_spawning(parallel_exec_);
-                hpx::execution::experimental::level_order<Graph> const order(
-                    graph);
+                // each job gets its own copy of the function and the arguments
+                hpx::parallel::execution::detail::graph_body<
+                    std::remove_reference_t<F>&, std::decay_t<Ts>...>
+                body(f, ts...);
+                hpx::parallel::execution::detail::erased_body jobs;
+                jobs.set_body(body);
+
+                level_order<Graph> const order(graph);
                 for (std::uint32_t level = 0; level != order.levels(); ++level)
                 {
-                    hpx::parallel::execution::bulk_sync_execute(
-                        exec, f, order.jobs_of_level(level), ts...);
+                    detail::dependent_level_jobs<Graph> const level_jobs{
+                        &jobs, &order, level};
+                    detail::run_region_independent(parallel_exec_,
+                        detail::region_body(level_jobs),
+                        order.jobs_of_level(level).size());
                 }
                 return;
             }
@@ -1130,31 +1308,23 @@ namespace hpx::execution::experimental {
                 (std::min) (layout_type::width(graph),
                     static_cast<std::uint32_t>(region_num_cores())));
 
-            auto argument_pack = hpx::forward_as_tuple(ts...);
-            dependent_region<Graph, std::remove_reference_t<F>,
-                decltype(argument_pack)>
-                state(graph, f, argument_pack);
-            state.layout.lay_out(width);
-
-            auto body = [&state](std::size_t first, std::size_t const last) {
-                for (/**/; first != last; ++first)
-                {
-                    state.run_share(static_cast<std::uint32_t>(first));
-                }
-            };
+            // the body uses the function and the arguments of the caller
+            hpx::parallel::execution::detail::graph_body<
+                std::remove_reference_t<F>&, std::remove_reference_t<Ts>&...>
+            body(f, ts...);
+            detail::dependent_region<Graph> state(graph, body, width);
+            detail::dependent_region_shares<Graph> const shares{&state};
 
             // A shared executor whose shared instance has too few free slots
             // runs the graph through the parallel_executor (the shares wait
             // for each other's jobs: they can't run as independent tasks).
-            run_region(body, width, [&] {
+            if (!try_run_region(detail::region_body(shares), width))
+            {
                 hpx::parallel::execution::bulk_sync_execute_dependent(
                     parallel_exec_, f, graph, ts...);
-            });
-
-            if (state.exception)
-            {
-                std::rethrow_exception(state.exception);
             }
+
+            state.rethrow();
         }
 
         // The asynchronous form runs the synchronous one on a task of the
@@ -1204,6 +1374,7 @@ namespace hpx::execution::experimental {
             if (schedule_ != rhs.schedule_ ||
                 spin_duration_ != rhs.spin_duration_ ||
                 parallel_exec_ != rhs.parallel_exec_ ||
+                first_core_given_ != rhs.first_core_given_ ||
                 experimental::get_first_core(parallel_exec_) !=
                     experimental::get_first_core(rhs.parallel_exec_) ||
                 experimental::processing_units_count(parallel_exec_) !=
@@ -1302,6 +1473,7 @@ namespace hpx::execution::experimental {
           : spin_duration_(rhs.spin_duration_)
           , schedule_(rhs.schedule_)
           , parallel_exec_(rhs.parallel_exec_)
+          , first_core_given_(rhs.first_core_given_)
         {
             if (!std::is_constant_evaluated())
             {
@@ -1328,6 +1500,7 @@ namespace hpx::execution::experimental {
                 spin_duration_ = rhs.spin_duration_;
                 schedule_ = rhs.schedule_;
                 parallel_exec_ = rhs.parallel_exec_;
+                first_core_given_ = rhs.first_core_given_;
             }
             return *this;
         }
@@ -1442,18 +1615,40 @@ namespace hpx::execution::experimental {
                 {
                     return experimental::get_chunking_costs(parallel_exec_);
                 }
-            }
 
-            try
-            {
-                return experimental::detail::get_executor_chunking_costs(
-                    "suspending_fork_join",
-                    query(experimental::get_processing_units_mask_t{}));
+                // Cached by the shared instance (a shared executor holds no
+                // data of its own), for its PUs: the full mask of the pool of
+                // the caller, which the instance was found by.
+                return data->costs_cache_.get(1, [&] {
+                    return experimental::detail::lookup_executor_chunking_costs(
+                        "suspending_fork_join", data->pu_mask_);
+                });
             }
-            catch (...)
+            else
             {
-                // the runtime isn't running
-                return experimental::detail::get_default_chunking_costs();
+                try
+                {
+                    auto const compute = [&] {
+                        return experimental::detail::
+                            lookup_executor_chunking_costs(
+                                "suspending_fork_join",
+                                query(experimental::
+                                        get_processing_units_mask_t{}));
+                    };
+
+                    // cached once the PU mask is fixed
+                    if (auto const* data = shared_data_.get();
+                        data && (data->started() || data->has_pu_mask_))
+                    {
+                        return data->costs_cache_.get(1, compute);
+                    }
+                    return compute().costs;
+                }
+                catch (...)
+                {
+                    // the runtime isn't running
+                    return experimental::detail::get_default_chunking_costs();
+                }
             }
         }
 
@@ -1490,6 +1685,10 @@ namespace hpx::execution::experimental {
         {
             auto exec = *this;
             exec.parallel_exec_ = tag(parallel_exec_, first_core);
+            if constexpr (!Shared)
+            {
+                exec.first_core_given_ = true;
+            }
             return exec;
         }
 
@@ -1807,6 +2006,7 @@ namespace hpx::execution::experimental {
           , spin_duration_(rhs.spin_duration_)
           , schedule_(rhs.schedule_)
           , parallel_exec_(rhs.parallel_exec_)
+          , first_core_given_(rhs.first_core_given_)
         {
         }
 
@@ -1841,18 +2041,26 @@ namespace hpx::execution::experimental {
         std::chrono::nanoseconds spin_duration_ = default_spin_duration;
         loop_schedule schedule_ = loop_schedule::dynamic;
 
-        // The rest of the configuration: the priority and the stacksize of
-        // the worker threads (see worker_priority), and the cores of the
-        // regions: they run on processing_units_count(parallel_exec_) worker
-        // threads, starting at slot get_first_core(parallel_exec_) (wrapping
-        // around). The slots are the PUs of the mask, in the order of the
-        // pool's worker threads. A shared executor runs single tasks,
-        // continuations and the regions its worker threads can't run (see
-        // run_fallback_region) on this executor, and maps a policy to a task
-        // policy with it.
+        // The rest of the configuration: the priority and the stacksize of the
+        // worker threads (see worker_priority), and the cores of the regions:
+        // they run on processing_units_count(parallel_exec_) worker threads,
+        // starting at slot get_first_core(parallel_exec_) (wrapping around) if
+        // a first core was given (see first_core_given_), and otherwise on the
+        // slots that hold the calling thread's slot. The slots are the PUs of
+        // the mask, in the order of the pool's worker threads. A shared
+        // executor runs single tasks, continuations and the regions its worker
+        // threads can't run (see run_fallback_region) on this executor, and
+        // maps a policy to a task policy with it.
         hpx::execution::parallel_executor parallel_exec_{
             threads::thread_priority::default_,
             threads::thread_stacksize::small_};
+
+        // Whether the regions of a plain executor were given a first core
+        // (with_first_core). Without one, a region starts at the slot of
+        // the calling thread, so that it takes part wherever it runs. Never
+        // set for a shared executor, which claims that slot first anyway
+        // (and whose serialized configuration doesn't hold it).
+        bool first_core_given_ = false;
     };
 
     /// A suspending_fork_join_executor: one user thread at a time (see

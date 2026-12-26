@@ -1067,7 +1067,8 @@ namespace hpx::threads {
     defined(HPX_HAVE_THREAD_IDLE_RATES)
                     overall_background_work =
                         [this, background_work](std::size_t num_thread,
-                            std::int64_t& t1, std::int64_t& t2) -> bool {
+                            detail::single_writer_counter& t1,
+                            detail::single_writer_counter& t2) -> bool {
                         bool result = background_work(num_thread);
                         return network_background_callback_(
                                    num_thread, t1, t2) ||
@@ -1088,8 +1089,9 @@ namespace hpx::threads {
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
                     overall_background_work =
-                        [background_work](std::size_t num_thread, std::int64_t&,
-                            std::int64_t&) -> bool {
+                        [background_work](std::size_t num_thread,
+                            detail::single_writer_counter&,
+                            detail::single_writer_counter&) -> bool {
                         return background_work(num_thread);
                     };
 #else

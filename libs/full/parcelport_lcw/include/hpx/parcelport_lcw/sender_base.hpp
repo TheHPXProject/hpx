@@ -32,6 +32,7 @@
 #include <hpx/parcelport_lcw/header.hpp>
 #include <hpx/parcelport_lcw/locality.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
 #include <list>
@@ -39,6 +40,7 @@
 #include <mutex>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lcw {
     class HPX_EXPORT parcelport;
@@ -63,7 +65,7 @@ namespace hpx::parcelset::policies::lcw {
         bool background_work(size_t num_thread) noexcept;
 
         // connectionless interface
-        using buffer_type = std::vector<char>;
+        using buffer_type = parcelset::parcel_data_type;
         using chunk_type = serialization::serialization_chunk;
         using parcel_buffer_type = parcel_buffer<buffer_type, chunk_type>;
         using callback_fn_type =

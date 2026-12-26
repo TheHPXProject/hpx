@@ -244,7 +244,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
                       << (static_cast<double>(num_ops) / avg_push / 1e6)
                       << " Mops/s)\n";
             std::cout << name << " Random Access: " << avg_read << " s ("
-                      << (static_cast<double>(num_ops) / avg_push / 1e6)
+                      << (static_cast<double>(num_ops) / avg_read / 1e6)
                       << " Mops/s)\n";
         };
 

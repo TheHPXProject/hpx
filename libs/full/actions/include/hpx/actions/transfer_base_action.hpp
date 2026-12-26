@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
 #include <hpx/config/defines.hpp>
 
 #include <hpx/actions/actions_fwd.hpp>
@@ -28,12 +29,14 @@
 
 #include <hpx/modules/parcelset_base.hpp>
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::actions {
 
@@ -240,6 +243,12 @@ namespace hpx::actions {
         serialization::binary_filter* get_serialization_filter() const override
         {
             return traits::action_serialization_filter<derived_type>::call();
+        }
+
+        /// Whether saving the arguments may need the preprocessing pass
+        bool needs_preprocessing() const override
+        {
+            return traits::needs_preprocessing_v<arguments_base_type>;
         }
 
         /// Return an embedded parcel if available (e.g. routing action).

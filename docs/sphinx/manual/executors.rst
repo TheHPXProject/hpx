@@ -173,7 +173,7 @@ parallelism). ``shared_suspending_fork_join_executor`` can:
   executor of a policy sent to another locality.
 
 If |hpx| is configured with
-``HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON`` (default: ``OFF``),
+``HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=ON`` (the default),
 ``shared_suspending_fork_join_executor`` is the executor of the parallel
 execution policies ``par`` and ``par_unseq``, instead of
 ``parallel_executor``. The task policies ``par(task)`` and
@@ -650,7 +650,7 @@ a given parallel algorithm or execution policy.
         };
     }
 
-* `is_never_blocking_one_way_executor` indicates whether the executor can schedule tasks in a fire-and-forget style without blocking.
+* `is_never_blocking_one_way_executor` indicates whether the executor provides `post`, which runs a task in a fire-and-forget style (no result is returned). Most executors return from `post` as soon as the task is scheduled, but some run the task before `post` returns, for example `sequenced_executor`, `fork_join_executor`, or a `parallel_executor` with the `hpx::launch::sync` policy. A task passed to `post` must therefore not wait for something the caller does after `post` returns.
 * `is_one_way_executor` indicates support for one-way execution (tasks can be scheduled but no result is returned).
 * `is_two_way_executor` indicates support for two-way execution (tasks return a result or a future).
 
@@ -851,7 +851,10 @@ How fast a core moves data depends on where the data is. With the entries
 ``hpx.task_size_chunk_size`` (see :ref:`ini_hpx_task_size_chunk_size`),
 ``task_size_chunk_size`` takes the rate from the loop's footprint: the rate of
 the last cache (``hpx::threads::topology::get_cache_info``) if the whole
-loop's data fits it, else that of memory, whatever cores the loop runs on. The
+loop's data fits it and at least half of the cores the worker threads run on
+share it, else that of memory, whatever cores the loop runs on. Where only a
+few of the cores share a last cache, a loop takes its rate if the loop's data
+fits the largest cache a core has to itself. The
 caches a core has to itself hold its share of the data only if the same core
 touched it last, so their rates are not used. A loop that writes the elements
 it reads (``replace``, ``reverse``, ``swap_ranges``, ``transform`` into its
@@ -904,8 +907,8 @@ entries are not predefined, so on the command line (``--hpx:ini``) they need a `
 after the key, for instance
 ``--hpx:ini=hpx.task_size_chunk_size.fork_join.min_chunk_time_us!=0.5``.
 
-If |hpx| is configured with ``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=ON``, the
-default executor parameters (``default_parameters``, used by ``par`` and by
+If |hpx| is configured with ``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=ON`` (the
+default), the default executor parameters (``default_parameters``, used by ``par`` and by
 the executors unless other parameters are given) are derived from
 ``task_size_chunk_size``. A loop whose body has a task size is then chunked as
 described here without passing ``task_size_chunk_size`` explicitly, all other

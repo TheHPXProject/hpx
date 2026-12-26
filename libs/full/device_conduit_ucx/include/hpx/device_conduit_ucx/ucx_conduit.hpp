@@ -16,10 +16,11 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
+#include <chrono>
 #include <exception>
 #include <functional>
 #include <map>
@@ -28,6 +29,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#endif
 
 // the UCX handle types (ucp_context_h etc. are pointers to these)
 struct ucp_context;

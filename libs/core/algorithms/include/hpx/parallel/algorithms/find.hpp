@@ -1025,6 +1025,30 @@ namespace hpx::parallel {
     // find
     namespace detail {
 
+        // The chunk function of hpx::find: finds the value in a part and
+        // records the position of the first match in the token. A named type
+        // (not a lambda), so that executors can recognize the chunks (as
+        // count_iteration or replace_if_iteration). Not const, as the lambda
+        // was mutable: projections may have a call operator that isn't const.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T,
+            typename Proj>
+        struct find_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            T value_;
+            Proj proj_;
+            util::cancellation_token<std::size_t> tok_;
+
+            template <typename Iter>
+            void operator()(
+                Iter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_find<ExPolicy>(
+                    base_idx, it, part_size, tok_, value_, proj_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find : public algorithm<find<FwdIter>, FwdIter>
         {
@@ -1074,19 +1098,34 @@ namespace hpx::parallel {
                 util::cancellation_token<std::size_t> tok(count);
 
                 // an iteration has the size of the comparison of an element
-                // with the value
+                // with the value, or that of the loop the parts run (see
+                // parts_iteration_factor)
                 auto const size =
-                    // 1.5 times the run time of the bytes of a builtin
-                    // operation on builtin elements (measured)
-                    task_size_of_iteration_with<void, std::ratio<3, 2>,
+                    task_size_of_parts_iteration<void, iteration_factors::find,
+                        parts_iteration_factor<
+                            sequential_find_t<policy_kind_t<policy_type>>, Iter,
+                            std::decay_t<T>, std::decay_t<Proj>>,
                         task_size_argument_t<Iter, Proj>, T const&>(
                         hpx::parallel::detail::equal_to{}, first);
-                auto f1 = [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
-                              std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_find<policy_type>(base_idx, it, part_size, tok,
-                        val, HPX_FORWARD(Proj, proj));
-                };
+                // a value that is an array stays with a lambda, which copies
+                // it (a member can't be initialized from an array)
+                auto f1 = [&] {
+                    if constexpr (std::is_array_v<T>)
+                    {
+                        return [val, proj = HPX_FORWARD(Proj, proj), tok](
+                                   Iter it, std::size_t part_size,
+                                   std::size_t base_idx) mutable -> void {
+                            sequential_find<policy_type>(base_idx, it,
+                                part_size, tok, val, HPX_FORWARD(Proj, proj));
+                        };
+                    }
+                    else
+                    {
+                        return find_iteration<policy_type, std::decay_t<T>,
+                            std::decay_t<Proj>>{
+                            val, HPX_FORWARD(Proj, proj), tok};
+                    }
+                }();
 
                 auto f2 = [tok, first](auto&&... data) mutable -> Iter {
                     static_assert(sizeof...(data) < 2);
@@ -1116,6 +1155,28 @@ namespace hpx::parallel {
     ///////////////////////////////////////////////////////////////////////////
     // find_if
     namespace detail {
+
+        // The chunk function of hpx::find_if: finds the first element of a
+        // part that satisfies the predicate and records its position in the
+        // token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename Proj>
+        struct find_if_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            F f_;
+            Proj proj_;
+            util::cancellation_token<std::size_t> tok_;
+
+            template <typename Iter>
+            void operator()(
+                Iter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_find_if<ExPolicy>(
+                    base_idx, it, part_size, tok_, f_, proj_);
+            }
+        };
 
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_if : public algorithm<find_if<FwdIter>, FwdIter>
@@ -1170,13 +1231,9 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<Iter, Proj>>(
                         f, first);
-                auto f1 = [f = HPX_FORWARD(F, f),
-                              proj = HPX_FORWARD(Proj, proj),
-                              tok](Iter it, std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_find_if<policy_type>(base_idx, it, part_size,
-                        tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-                };
+                auto f1 = find_if_iteration<policy_type, std::decay_t<F>,
+                    std::decay_t<Proj>>{
+                    HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
 
                 auto f2 = [tok, first](auto&&... data) mutable -> Iter {
                     static_assert(sizeof...(data) < 2);
@@ -1205,6 +1262,28 @@ namespace hpx::parallel {
     ///////////////////////////////////////////////////////////////////////////
     // find_if_not
     namespace detail {
+
+        // The chunk function of hpx::find_if_not: finds the first element of
+        // a part that doesn't satisfy the predicate and records its position
+        // in the token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename Proj>
+        struct find_if_not_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            F f_;
+            Proj proj_;
+            util::cancellation_token<std::size_t> tok_;
+
+            template <typename Iter>
+            void operator()(
+                Iter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_find_if_not<ExPolicy>(
+                    base_idx, it, part_size, tok_, f_, proj_);
+            }
+        };
 
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_if_not : public algorithm<find_if_not<FwdIter>, FwdIter>
@@ -1259,13 +1338,9 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<Iter, Proj>>(
                         f, first);
-                auto f1 = [f = HPX_FORWARD(F, f),
-                              proj = HPX_FORWARD(Proj, proj),
-                              tok](Iter it, std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_find_if_not<policy_type>(base_idx, it, part_size,
-                        tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-                };
+                auto f1 = find_if_not_iteration<policy_type, std::decay_t<F>,
+                    std::decay_t<Proj>>{
+                    HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
 
                 auto f2 = [tok, first](auto&&... data) mutable -> Iter {
                     static_assert(sizeof...(data) < 2);
@@ -1294,6 +1369,33 @@ namespace hpx::parallel {
     ///////////////////////////////////////////////////////////////////////////
     // find_end
     namespace detail {
+
+        // The chunk function of hpx::find_end: checks each position of a part
+        // for a match of the sequence and records the last match in the token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter2,
+            typename DifferenceType, typename Pred, typename Proj1,
+            typename Proj2>
+        struct find_end_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            DifferenceType diff_;
+            util::cancellation_token<DifferenceType,
+                std::greater<DifferenceType>>
+                tok_;
+            Iter2 first2_;
+            Pred op_;
+            Proj1 proj1_;
+            Proj2 proj2_;
+
+            template <typename Iter1>
+            void operator()(
+                Iter1 it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_find_end<ExPolicy>(it, first2_, base_idx, part_size,
+                    diff_, tok_, op_, proj1_, proj2_);
+            }
+        };
 
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_end : public algorithm<find_end<FwdIter>, FwdIter>
@@ -1376,15 +1478,11 @@ namespace hpx::parallel {
                 auto const size =
                     task_size_of_iteration<task_size_argument_t<Iter1, Proj1>,
                         task_size_argument_t<Iter2, Proj2>>(op, first1, first2);
-                auto f1 = [diff, tok, first2, op = HPX_FORWARD(Pred, op),
-                              proj1 = HPX_FORWARD(Proj1, proj1),
-                              proj2 = HPX_FORWARD(Proj2, proj2)](Iter1 it,
-                              std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_find_end<policy_type>(it, first2, base_idx,
-                        part_size, diff, tok, HPX_FORWARD(Pred, op),
-                        HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                };
+                auto f1 = find_end_iteration<policy_type, Iter2,
+                    difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
+                    std::decay_t<Proj2>>{diff, tok, first2,
+                    HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2)};
 
                 auto f2 = [tok, first1, last1](
                               auto&&... data) mutable -> Iter1 {
@@ -1419,6 +1517,32 @@ namespace hpx::parallel {
     ///////////////////////////////////////////////////////////////////////////
     // find_first_of
     namespace detail {
+
+        // The chunk function of hpx::find_first_of: finds the first element
+        // of a part that matches any element of [s_first, s_last) and records
+        // its position in the token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter2,
+            typename Sent2, typename DifferenceType, typename Pred,
+            typename Proj1, typename Proj2>
+        struct find_first_of_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            FwdIter2 s_first_;
+            Sent2 s_last_;
+            util::cancellation_token<DifferenceType> tok_;
+            Pred op_;
+            Proj1 proj1_;
+            Proj2 proj2_;
+
+            template <typename FwdIter>
+            void operator()(
+                FwdIter it, std::size_t part_size, std::size_t base_idx)
+            {
+                sequential_find_first_of<ExPolicy>(it, s_first_, s_last_,
+                    base_idx, part_size, tok_, op_, proj1_, proj2_);
+            }
+        };
 
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_first_of : public algorithm<find_first_of<FwdIter>, FwdIter>
@@ -1492,10 +1616,11 @@ namespace hpx::parallel {
                 // an unknown or large size, so it isn't counted then (for a
                 // forward iterator that would walk the whole range before
                 // the search starts)
-                auto const compare_size =
+                hpx::threads::task_size const compare_size =
                     task_size_of_iteration<task_size_argument_t<FwdIter, Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
-                        op, first, s_first);
+                        op, first, s_first)
+                        .size;
                 auto const size =
                     compare_size == hpx::threads::task_size::unknown ||
                         compare_size == hpx::threads::task_size::large ?
@@ -1503,15 +1628,11 @@ namespace hpx::parallel {
                     hpx::threads::bulk_task_size(compare_size,
                         static_cast<std::size_t>(
                             hpx::parallel::detail::distance(s_first, s_last)));
-                auto f1 = [s_first, s_last, tok, op = HPX_FORWARD(Pred, op),
-                              proj1 = HPX_FORWARD(Proj1, proj1),
-                              proj2 = HPX_FORWARD(Proj2, proj2)](FwdIter it,
-                              std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    sequential_find_first_of<policy_type>(it, s_first, s_last,
-                        base_idx, part_size, tok, HPX_FORWARD(Pred, op),
-                        HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                };
+                auto f1 = find_first_of_iteration<policy_type, FwdIter2, Sent2,
+                    difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
+                    std::decay_t<Proj2>>{s_first, s_last, tok,
+                    HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2)};
 
                 auto f2 = [tok, first](auto&&... data) mutable -> FwdIter {
                     static_assert(sizeof...(data) < 2);
@@ -1867,6 +1988,28 @@ namespace hpx {
 namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // find_last
+
+    // The chunk function of hpx::find_last: finds the value in a part and
+    // records the position of the last match in the token.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename DifferenceType,
+        typename T, typename Proj>
+    struct find_last_iteration
+    {
+        using execution_policy_type = ExPolicy;
+
+        T val_;
+        Proj proj_;
+        util::cancellation_token<DifferenceType, std::greater<DifferenceType>>
+            tok_;
+
+        template <typename Iter>
+        void operator()(Iter it, std::size_t part_size, std::size_t base_idx)
+        {
+            sequential_find_last<ExPolicy>(
+                base_idx, it, part_size, tok_, val_, proj_);
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename FwdIter>
     struct find_last : public algorithm<find_last<FwdIter>, FwdIter>
     {
@@ -1920,17 +2063,28 @@ namespace hpx::parallel::detail {
             // an iteration has the size of the comparison of an element with
             // the value
             auto const size =
-                // 1.5 times the run time of the bytes of a builtin
-                // operation on builtin elements (measured)
-                task_size_of_iteration_with<void, std::ratio<3, 2>,
+                task_size_of_iteration_with<void, iteration_factors::find,
                     task_size_argument_t<Iter, Proj>, T const&>(
                     hpx::parallel::detail::equal_to{}, first);
-            auto f1 = [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
-                          std::size_t part_size,
-                          std::size_t base_idx) mutable -> void {
-                sequential_find_last<policy_type>(
-                    base_idx, it, part_size, tok, val, HPX_FORWARD(Proj, proj));
-            };
+            // a value that is an array stays with a lambda, which copies it
+            // (a member can't be initialized from an array)
+            auto f1 = [&] {
+                if constexpr (std::is_array_v<T>)
+                {
+                    return [val, proj = HPX_FORWARD(Proj, proj), tok](Iter it,
+                               std::size_t part_size,
+                               std::size_t base_idx) mutable -> void {
+                        sequential_find_last<policy_type>(base_idx, it,
+                            part_size, tok, val, HPX_FORWARD(Proj, proj));
+                    };
+                }
+                else
+                {
+                    return find_last_iteration<policy_type, difference_type,
+                        std::decay_t<T>, std::decay_t<Proj>>{
+                        val, HPX_FORWARD(Proj, proj), tok};
+                }
+            }();
 
             auto f2 = [tok, first, last](auto&&... data) mutable -> Iter {
                 static_assert(sizeof...(data) < 2);
@@ -1964,6 +2118,29 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // find_last_if
+
+    // The chunk function of hpx::find_last_if: finds the last element of a
+    // part that satisfies the predicate and records its position in the
+    // token.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename DifferenceType,
+        typename F, typename Proj>
+    struct find_last_if_iteration
+    {
+        using execution_policy_type = ExPolicy;
+
+        F f_;
+        Proj proj_;
+        util::cancellation_token<DifferenceType, std::greater<DifferenceType>>
+            tok_;
+
+        template <typename Iter>
+        void operator()(Iter it, std::size_t part_size, std::size_t base_idx)
+        {
+            sequential_find_last_if<ExPolicy>(
+                base_idx, it, part_size, tok_, f_, proj_);
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename FwdIter>
     struct find_last_if : public algorithm<find_last_if<FwdIter>, FwdIter>
     {
@@ -2018,12 +2195,9 @@ namespace hpx::parallel::detail {
             auto const size =
                 task_size_of_iteration<task_size_argument_t<Iter, Proj>>(
                     f, first);
-            auto f1 = [f = HPX_FORWARD(F, f), proj = HPX_FORWARD(Proj, proj),
-                          tok](Iter it, std::size_t part_size,
-                          std::size_t base_idx) mutable -> void {
-                sequential_find_last_if<policy_type>(base_idx, it, part_size,
-                    tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-            };
+            auto f1 = find_last_if_iteration<policy_type, difference_type,
+                std::decay_t<F>, std::decay_t<Proj>>{
+                HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
 
             auto f2 = [tok, first, last](auto&&... data) mutable -> Iter {
                 static_assert(sizeof...(data) < 2);
@@ -2057,6 +2231,29 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // find_last_if_not
+
+    // The chunk function of hpx::find_last_if_not: finds the last element of
+    // a part that doesn't satisfy the predicate and records its position in
+    // the token.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename DifferenceType,
+        typename F, typename Proj>
+    struct find_last_if_not_iteration
+    {
+        using execution_policy_type = ExPolicy;
+
+        F f_;
+        Proj proj_;
+        util::cancellation_token<DifferenceType, std::greater<DifferenceType>>
+            tok_;
+
+        template <typename Iter>
+        void operator()(Iter it, std::size_t part_size, std::size_t base_idx)
+        {
+            sequential_find_last_if_not<ExPolicy>(
+                base_idx, it, part_size, tok_, f_, proj_);
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename FwdIter>
     struct find_last_if_not
       : public algorithm<find_last_if_not<FwdIter>, FwdIter>
@@ -2112,12 +2309,9 @@ namespace hpx::parallel::detail {
             auto const size =
                 task_size_of_iteration<task_size_argument_t<Iter, Proj>>(
                     f, first);
-            auto f1 = [f = HPX_FORWARD(F, f), proj = HPX_FORWARD(Proj, proj),
-                          tok](Iter it, std::size_t part_size,
-                          std::size_t base_idx) mutable -> void {
-                sequential_find_last_if_not<policy_type>(base_idx, it,
-                    part_size, tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-            };
+            auto f1 = find_last_if_not_iteration<policy_type, difference_type,
+                std::decay_t<F>, std::decay_t<Proj>>{
+                HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
 
             auto f2 = [tok, first, last](auto&&... data) mutable -> Iter {
                 static_assert(sizeof...(data) < 2);

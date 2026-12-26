@@ -13,11 +13,14 @@
 #include <hpx/modules/mpi_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::mpi::experimental {
 
+    /// Executor for scheduling MPI-related work.
     HPX_CXX_CORE_EXPORT struct executor
     {
         // Associate the parallel_execution_tag executor tag type as a default

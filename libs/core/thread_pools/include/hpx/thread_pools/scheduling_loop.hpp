@@ -35,8 +35,8 @@ namespace hpx::threads::detail {
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
     struct idle_collect_rate
     {
-        idle_collect_rate(
-            std::int64_t& tfunc_time, std::int64_t& exec_time) noexcept
+        idle_collect_rate(single_writer_counter& tfunc_time,
+            single_writer_counter& exec_time) noexcept
           : start_timestamp_(
                 static_cast<std::int64_t>(util::hardware::timestamp()))
           , tfunc_time_(tfunc_time)
@@ -46,36 +46,36 @@ namespace hpx::threads::detail {
 
         void collect_exec_time(std::uint64_t timestamp) const noexcept
         {
-            exec_time_ += static_cast<std::int64_t>(
-                util::hardware::timestamp() - timestamp);
+            exec_time_.add(static_cast<std::int64_t>(
+                util::hardware::timestamp() - timestamp));
         }
 
         void take_snapshot() noexcept
         {
-            if (tfunc_time_ == static_cast<std::int64_t>(-1))
+            if (tfunc_time_.load() == static_cast<std::int64_t>(-1))
             {
                 start_timestamp_ =
                     static_cast<std::int64_t>(util::hardware::timestamp());
-                tfunc_time_ = 0;
-                exec_time_ = 0;
+                tfunc_time_.store(0);
+                exec_time_.store(0);
             }
             else
             {
-                tfunc_time_ =
+                tfunc_time_.store(
                     static_cast<std::int64_t>(util::hardware::timestamp()) -
-                    start_timestamp_;
+                    start_timestamp_);
             }
         }
 
         std::int64_t start_timestamp_;
-        std::int64_t& tfunc_time_;
-        std::int64_t& exec_time_;
+        single_writer_counter& tfunc_time_;
+        single_writer_counter& exec_time_;
     };
 #else
     struct idle_collect_rate
     {
         explicit constexpr idle_collect_rate(
-            std::int64_t&, std::int64_t&) noexcept
+            single_writer_counter&, single_writer_counter&) noexcept
         {
         }
     };
@@ -176,9 +176,8 @@ namespace hpx::threads::detail {
             // the worker's counters of the measured runs
             if (params.fast_idle_runs_ != nullptr)
             {
-                ++*params.fast_idle_runs_;
-                *params.fast_idle_rounds_ += rounds;
-                *params.fast_idle_run_time_ += static_cast<std::int64_t>(ns);
+                params.fast_idle_runs_->add_run(
+                    rounds, static_cast<std::int64_t>(ns));
             }
 
             // the rate over the last run of rounds, or over the last short
@@ -309,8 +308,17 @@ namespace hpx::threads::detail {
         std::atomic<hpx::state>& this_state = scheduler.get_state(num_thread);
         hpx::tracing::loop_context trace_ctx;
 
-        std::int64_t& idle_loop_count = counters.idle_loop_count_;
-        std::int64_t& busy_loop_count = counters.busy_loop_count_;
+        // the loop counts in local copies (it passes idle_loop_count to the
+        // background thread functions by reference) and publishes them to the
+        // counters once per iteration
+        std::int64_t idle_loop_count = counters.idle_loop_count_.load();
+        std::int64_t busy_loop_count = counters.busy_loop_count_.load();
+        auto const publish_loop_counts = [&]() noexcept {
+            counters.idle_loop_count_.store(idle_loop_count);
+            counters.busy_loop_count_.store(busy_loop_count);
+        };
+        auto publish_on_exit =
+            hpx::experimental::scope_exit(publish_loop_counts);
 
         background_work_exec_time bg_work_exec_time_init(counters);
 
@@ -415,6 +423,8 @@ namespace hpx::threads::detail {
         thread_id_ref_type next_thrd;
         while (true)
         {
+            publish_loop_counts();
+
             thread_id_ref_type thrd;
             if (HPX_UNLIKELY(next_thrd))
             {
@@ -502,11 +512,13 @@ namespace hpx::threads::detail {
                             // thread returns new required state store the
                             // returned state in the thread
                             {
-                                counters.is_active_ = true;
+                                counters.is_active_.store(
+                                    true, std::memory_order_relaxed);
                                 auto utilization =
                                     hpx::experimental::scope_exit(
                                         [&is_active = counters.is_active_] {
-                                            is_active = false;
+                                            is_active.store(false,
+                                                std::memory_order_relaxed);
                                         });
 
                                 hpx::tracing::region rctx(trace_ctx,
@@ -555,7 +567,7 @@ namespace hpx::threads::detail {
                                 thrd_stat.get_previous());
 
 #ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
-                            ++counters.executed_thread_phases_;
+                            counters.executed_thread_phases_.add(1);
 #endif
                         }
                         else
@@ -581,6 +593,16 @@ namespace hpx::threads::detail {
                         }
 
                         state_val = state.state();
+
+#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
+                        // A queue may still contain another entry for this
+                        // thread. Count only the entry that executed it.
+                        if (state_val == thread_schedule_state::deleted ||
+                            state_val == thread_schedule_state::terminated)
+                        {
+                            counters.executed_threads_.add(1);
+                        }
+#endif
 
                         // any exception thrown from the thread will reset its
                         // state at this point
@@ -704,15 +726,6 @@ namespace hpx::threads::detail {
                 if (HPX_LIKELY(state_val == thread_schedule_state::deleted ||
                         state_val == thread_schedule_state::terminated))
                 {
-                    // A thread still marked as a child here was run directly
-                    // by its parent while it sat in the queue. Only its queue
-                    // entry is left, so it is released without being counted.
-#ifdef HPX_HAVE_THREAD_CUMULATIVE_COUNTS
-                    if (!thrdptr->runs_as_child())
-                    {
-                        ++counters.executed_threads_;
-                    }
-#endif
                     thrd = thread_id_type();
                 }
             }

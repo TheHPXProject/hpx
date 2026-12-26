@@ -16,10 +16,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::lcw {
     struct sender_connection_base
@@ -28,7 +30,7 @@ namespace hpx::parcelset::policies::lcw {
     protected:
         using write_handler_type =
             hpx::function<void(std::error_code const&, parcel const&)>;
-        using data_type = std::vector<char>;
+        using data_type = parcelset::parcel_data_type;
         using base_type =
             parcelset::parcelport_connection<sender_connection_base>;
         using handler_type = hpx::move_only_function<void(error_code const&)>;

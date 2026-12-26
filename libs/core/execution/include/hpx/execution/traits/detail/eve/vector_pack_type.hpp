@@ -23,43 +23,38 @@
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        template <typename T, std::size_t N, typename Abi>
-        struct vector_pack_type
-        {
-            using type = eve::wide<T, static_cast<eve::width_type>(N)>;
-        };
-
-        // Abi, if given, is a width type (eve::lanes_t<N> or another
-        // integral constant)
-        template <typename T, typename Abi>
-        struct vector_pack_type<T, 0, Abi>
-        {
-            using type = eve::wide<T, static_cast<eve::width_type>(Abi::value)>;
-        };
-
-        template <typename T>
-        struct vector_pack_type<T, 0, void>
-        {
-            using type = eve::wide<T>;
-        };
-
-        template <typename T, typename Abi>
-        struct vector_pack_type<T, 1, Abi>
-        {
-            using type = T;
-        };
-    }    // namespace detail
-
-    ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N, typename Abi>
-    struct vector_pack_type : detail::vector_pack_type<T, N, Abi>
+    template <typename T, std::size_t N, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::eve_t, T,
+        N, Abi>
     {
+        using type = eve::wide<T, static_cast<eve::width_type>(N)>;
+    };
+
+    // Abi, if given, is a width type (eve::lanes_t<N> or another
+    // integral constant)
+    template <typename T, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::eve_t, T,
+        0, Abi>
+    {
+        using type = eve::wide<T, static_cast<eve::width_type>(Abi::value)>;
+    };
+
+    template <typename T>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::eve_t, T,
+        0, void>
+    {
+        using type = eve::wide<T>;
+    };
+
+    template <typename T, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::eve_t, T,
+        1, Abi>
+    {
+        using type = T;
     };
 
     ////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T>
+    template <typename T>
     struct vector_pack_mask_type<T,
         typename std::enable_if_t<eve::is_simd_value<T>{}>>
     {

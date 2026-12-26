@@ -15,13 +15,15 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/serialization.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <limits>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::collectives::detail {
 
@@ -436,3 +438,19 @@ namespace hpx::collectives::detail {
         is_ragged_rows<std::decay_t<T>>::value;
 
 }    // namespace hpx::collectives::detail
+
+namespace hpx::traits {
+
+    // the data and the row sizes or offsets
+    template <typename T>
+    struct needs_preprocessing<hpx::collectives::detail::uniform_rows<T>>
+      : std::bool_constant<needs_preprocessing_v<std::vector<T>>>
+    {
+    };
+
+    template <typename T>
+    struct needs_preprocessing<hpx::collectives::detail::ragged_rows<T>>
+      : std::bool_constant<needs_preprocessing_v<std::vector<T>>>
+    {
+    };
+}    // namespace hpx::traits

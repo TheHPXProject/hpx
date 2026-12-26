@@ -11,8 +11,10 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

@@ -4,10 +4,15 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/algorithm.hpp>
+#include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -22,6 +27,14 @@ void unique_copy_test()
     test_unique_copy<std::random_access_iterator_tag>();
     test_unique_copy<std::bidirectional_iterator_tag>();
     test_unique_copy<std::forward_iterator_tag>();
+}
+
+void unique_copy_predicate_calls_test()
+{
+    std::cout << "--- unique_copy_predicate_calls_test ---" << std::endl;
+    test_unique_copy_predicate_calls<std::random_access_iterator_tag>();
+    test_unique_copy_predicate_calls<std::bidirectional_iterator_tag>();
+    test_unique_copy_predicate_calls<std::forward_iterator_tag>();
 }
 
 void unique_copy_exception_test()
@@ -51,6 +64,53 @@ void unique_copy_constraint_test()
     test_unique_copy_constraint<std::forward_iterator_tag>();
 }
 
+// unique_copy on the fork-join executors, in both of its forms (a comparison
+// it knows, which it calls twice per element, and a lambda, whose results it
+// keeps in a buffer), on one chunk (run on the calling thread) and on many:
+// the fork_join_executor runs only functions that return void as single
+// tasks
+template <typename Executor>
+void test_unique_copy_on(Executor& exec)
+{
+    auto const policy = hpx::execution::par.on(exec);
+    auto const one_chunk = policy.with(
+        hpx::execution::experimental::static_chunk_size(std::size_t(1) << 20));
+    auto const lambda = [](int x, int y) { return x == y; };
+
+    for (std::size_t const n : {std::size_t(10), std::size_t(10007)})
+    {
+        std::vector<int> input(n);
+        for (int& x : input)
+            x = std::rand() % 4;
+
+        std::vector<int> expected(n);
+        expected.erase(
+            std::unique_copy(input.begin(), input.end(), expected.begin()),
+            expected.end());
+
+        auto const run_and_compare = [&](auto const& p, auto... pred) {
+            std::vector<int> output(n);
+            auto const r = hpx::unique_copy(
+                p, input.begin(), input.end(), output.begin(), pred...);
+            output.erase(r, output.end());
+            HPX_TEST(output == expected);
+        };
+        run_and_compare(policy);
+        run_and_compare(policy, lambda);
+        run_and_compare(one_chunk);
+        run_and_compare(one_chunk, lambda);
+    }
+}
+
+void unique_copy_executors_test()
+{
+    std::cout << "--- unique_copy_executors_test ---" << std::endl;
+    hpx::execution::experimental::fork_join_executor fj;
+    test_unique_copy_on(fj);
+    hpx::execution::experimental::suspending_fork_join_executor sfj;
+    test_unique_copy_on(sfj);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -62,9 +122,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::srand(seed);
 
     unique_copy_test();
+    unique_copy_predicate_calls_test();
     unique_copy_exception_test();
     unique_copy_bad_alloc_test();
     unique_copy_constraint_test();
+    unique_copy_executors_test();
 
     std::cout << "Test Finish!" << std::endl;
 

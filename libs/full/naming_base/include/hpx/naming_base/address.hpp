@@ -16,7 +16,10 @@
 #include <hpx/naming_base/naming_base.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ostream>
+#include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -95,6 +98,15 @@ namespace hpx::naming {
     HPX_CXX_EXPORT HPX_EXPORT std::ostream& operator<<(
         std::ostream& os, address const& addr);
 }    // namespace hpx::naming
+
+namespace hpx::traits {
+
+    // the locality's gid, the component type and the local address
+    template <>
+    struct needs_preprocessing<hpx::naming::address> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
 
 HPX_IS_BITWISE_SERIALIZABLE(hpx::naming::address)
 

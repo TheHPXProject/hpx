@@ -51,7 +51,10 @@ namespace hpx::process {
         void kill() const noexcept;
 
         /// Whether anything of the group runs (on POSIX systems a child
-        /// that has exited but hasn't been collected still counts).
+        /// that has exited but hasn't been collected still counts; on
+        /// Windows a process of the terminated job counts until it has
+        /// ended, its handles closed, as it leaves the job's count of active
+        /// processes before that).
         bool running() const noexcept;
     };
 

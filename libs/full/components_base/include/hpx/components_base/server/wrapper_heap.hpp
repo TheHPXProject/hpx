@@ -16,10 +16,12 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <atomic>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <string>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 

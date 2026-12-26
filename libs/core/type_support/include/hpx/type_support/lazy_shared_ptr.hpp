@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/type_support/atomic_ref.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
@@ -147,9 +148,9 @@ namespace hpx::util {
         static constexpr unsigned char engaged_state = 2;
 
         // the state, for the members that may run concurrently with publish
-        std::atomic_ref<unsigned char> state_ref() const noexcept
+        hpx::atomic_ref<unsigned char> state_ref() const noexcept
         {
-            return std::atomic_ref<unsigned char>(
+            return hpx::atomic_ref<unsigned char>(
                 const_cast<unsigned char&>(state_));
         }
 
@@ -183,14 +184,14 @@ namespace hpx::util {
 
         std::shared_ptr<T>* ptr() const noexcept
         {
-            return std::launder(reinterpret_cast<std::shared_ptr<T>*>(
-                const_cast<unsigned char*>(storage_)));
+            void* storage = const_cast<unsigned char*>(storage_);
+            return std::launder(static_cast<std::shared_ptr<T>*>(storage));
         }
 
         // holds a std::shared_ptr<T> if state_ is engaged_state
         alignas(std::shared_ptr<T>) unsigned char storage_[sizeof(
             std::shared_ptr<T>)] = {};
-        alignas(std::atomic_ref<
+        alignas(hpx::atomic_ref<
             unsigned char>::required_alignment) unsigned char state_ =
             empty_state;
     };

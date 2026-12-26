@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/execution/traits/detail/datapar_backend_cuda.hpp>
 
 #if defined(HPX_HAVE_DATAPAR_EMULATION)
 
@@ -18,13 +19,14 @@
 #include <array>
 #include <bit>
 #include <functional>
+#include <iterator>
 #include <numeric>
 #include <ostream>
 #include <type_traits>
 #include <utility>
 #endif
 
-namespace hpx::datapar::experimental {
+namespace hpx::datapar::emulate {
 
     namespace detail {
 
@@ -436,7 +438,7 @@ namespace hpx::datapar::experimental {
                 "operator^ only works for integral types");
             simd result;
             std::transform(x.vec.begin(), x.vec.end(), y.vec.begin(),
-                result.vec.begin(), [](T lhs, T rhs) { return lhs | rhs; });
+                result.vec.begin(), [](T lhs, T rhs) { return lhs ^ rhs; });
             return result;
         }
 
@@ -494,7 +496,7 @@ namespace hpx::datapar::experimental {
             static_assert(std::is_integral_v<T>,
                 "operator^= only works for integral types");
             std::transform(x.vec.begin(), x.vec.end(), y.vec.begin(),
-                x.vec.begin(), [](T lhs, T rhs) { return lhs | rhs; });
+                x.vec.begin(), [](T lhs, T rhs) { return lhs ^ rhs; });
             return x;
         }
 
@@ -696,10 +698,13 @@ namespace hpx::datapar::experimental {
     simd<T, Abi> fma(
         simd<T, Abi> const& a, simd<T, Abi> const& b, simd<T, Abi> const& z)
     {
+        static_assert(std::is_floating_point_v<T>,
+            "fma only works for floating point types");
+
         simd<T, Abi> result;
-        for (int i = 0; i < static_cast<int>(simd<T, Abi>::size()); ++i)
+        for (std::size_t i = 0; i != simd<T, Abi>::size(); ++i)
         {
-            result[i] = std::fma(a[i], b[i], z[i]);
+            result.vec[i] = std::fma(a.vec[i], b.vec[i], z.vec[i]);
         }
         return result;
     }
@@ -708,7 +713,9 @@ namespace hpx::datapar::experimental {
         typename Op = std::plus<>>
     T reduce(simd<T, Abi> const& x, Op op = {})
     {
-        return std::accumulate(x.vec.begin(), x.vec.end(), T(0), op);
+        // (no initial value: 0 is the neutral element of a sum only)
+        return std::accumulate(
+            std::next(x.vec.begin()), x.vec.end(), x.vec.front(), op);
     }
 
     //template <typename T_, typename Abi_, typename Op = std::plus<>>
@@ -930,9 +937,9 @@ namespace hpx::datapar::experimental {
         friend simd_mask operator^(
             simd_mask const& x, simd_mask const& y) noexcept
         {
-            std::array<bool, simd<T, Abi>::size()> result;
+            simd_mask result;
             std::transform(x.mask.begin(), x.mask.end(), y.mask.begin(),
-                result.begin(), [](bool x, bool y) { return x ^ y; });
+                result.mask.begin(), [](bool x, bool y) { return x != y; });
             return result;
         }
 
@@ -1100,6 +1107,16 @@ namespace hpx::datapar::experimental {
                 v.set(i, val.get(i));
         }
     }
+}    // namespace hpx::datapar::emulate
+
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
+// the names of hpx::datapar::experimental, for the code that includes this
+// header alone (detail/simd/vector_pack_simd.hpp adds the same using-directive
+// for the configured backend)
+namespace hpx::datapar::experimental {
+
+    HPX_CXX_CORE_EXPORT using namespace hpx::datapar::emulate;
 }    // namespace hpx::datapar::experimental
+#endif
 
 #endif

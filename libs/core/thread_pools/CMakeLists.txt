@@ -37,8 +37,10 @@ add_hpx_module(
   SOURCES ${thread_pools_sources}
   HEADERS ${thread_pools_headers}
   COMPAT_HEADERS ${thread_pools_compat_headers}
-  ADD_TO_GLOBAL_HEADER "hpx/thread_pools/detail/scheduling_callbacks.hpp"
-                       "hpx/thread_pools/detail/background_thread.hpp"
+  ADD_TO_GLOBAL_HEADER
+    "hpx/thread_pools/detail/scheduling_callbacks.hpp"
+    "hpx/thread_pools/detail/background_thread.hpp"
+    "hpx/thread_pools/detail/scoped_background_timer.hpp"
   MODULE_DEPENDENCIES
     hpx_affinity
     hpx_assertion

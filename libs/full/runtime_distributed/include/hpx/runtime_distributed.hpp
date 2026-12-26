@@ -24,9 +24,10 @@
 #include <hpx/runtime_distributed/runtime_fwd.hpp>
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
 
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <condition_variable>
 #include <exception>
 #include <map>
 #include <memory>
@@ -34,6 +35,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -292,6 +294,11 @@ namespace hpx {
             error_code& ec = throws) const;
 #endif
 
+        // the factory of a plugin loaded on this locality, see
+        // hpx::get_plugin_factory
+        std::shared_ptr<plugins::plugin_factory_base> get_plugin_factory(
+            std::string const& name, error_code& ec = throws) const;
+
         /// Initialize AGAS operation
         void initialize_agas();
 
@@ -425,6 +432,7 @@ namespace hpx {
 
         int (*pre_main_)(runtime_mode);
         void (*post_main_)();
+        bool constructor_can_consume_error_ = true;
     };
 }    // namespace hpx
 

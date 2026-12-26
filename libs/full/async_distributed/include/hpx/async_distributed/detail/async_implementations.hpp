@@ -30,8 +30,10 @@
 #include <hpx/async_distributed/packaged_action.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <utility>
+#endif
 
 namespace hpx::detail {
 
@@ -357,13 +359,19 @@ namespace hpx::detail {
         }
         if (hpx::has_async_policy(policy))
         {
+            // keep the priority and stack size of the given policy, which the
+            // distribution policies pass on as a launch
             return async_remote_impl<Action>(
-                launch::async, id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
+                launch::async_policy(
+                    policy.priority(), policy.stacksize(), policy.hint()),
+                id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
         }
         if (policy == launch::deferred)
         {
             return async_remote_impl<Action>(
-                launch::deferred, id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
+                launch::deferred_policy(
+                    policy.priority(), policy.stacksize(), policy.hint()),
+                id, HPX_MOVE(addr), HPX_FORWARD(Ts, vs)...);
         }
 
         using result_type =
@@ -400,10 +408,12 @@ namespace hpx::traits {
     template <typename Action>
     struct get_function_address<hpx::detail::action_invoker<Action>>
     {
-        static constexpr std::size_t call(
+        // The address of the function the action wraps, not of the invoker (a
+        // member function template, whose address can't be taken).
+        static std::size_t call(
             hpx::detail::action_invoker<Action> const&) noexcept
         {
-            return reinterpret_cast<std::size_t>(&Action::invoker);
+            return Action::get_function_address();
         }
     };
 

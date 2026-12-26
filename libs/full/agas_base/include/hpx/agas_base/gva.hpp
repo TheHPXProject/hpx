@@ -17,7 +17,10 @@
 #include <hpx/modules/serialization.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
+#include <type_traits>
+#endif
 
 namespace hpx::agas {
 
@@ -133,3 +136,11 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT std::ostream& operator<<(
         std::ostream& os, gva const& addr);
 }    // namespace hpx::agas
+
+namespace hpx::traits {
+
+    template <>
+    struct needs_preprocessing<hpx::agas::gva> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

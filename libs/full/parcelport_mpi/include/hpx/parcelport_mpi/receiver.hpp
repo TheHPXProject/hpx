@@ -17,14 +17,16 @@
 #include <hpx/parcelport_mpi/header.hpp>
 #include <hpx/parcelport_mpi/receiver_connection.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset::policies::mpi {
 
@@ -194,17 +196,21 @@ namespace hpx::parcelset::policies::mpi {
                     util::mpi_environment::check_mpi_error(
                         l, HPX_CURRENT_SOURCE_LOCATION(), count_ret);
 
-                    std::vector<char> recv_header(
-                        header_buffers_[index].begin(),
-                        header_buffers_[index].begin() + recv_size);
+                    HPX_ASSERT(recv_size > 0 &&
+                        static_cast<std::size_t>(recv_size) <=
+                            header_buffers_[index].size());
+
+                    // the connection copies what it needs out of the header
+                    // buffer, which can then take the next header
+                    auto connection = std::make_shared<connection_type>(
+                        status.MPI_SOURCE, header_buffers_[index].data(), pp_);
 
                     post_header(l, static_cast<std::size_t>(index));
 
                     l.unlock();
                     header_lock.unlock();
 
-                    return std::make_shared<connection_type>(
-                        status.MPI_SOURCE, HPX_MOVE(recv_header), pp_);
+                    return connection;
                 }
             }
 

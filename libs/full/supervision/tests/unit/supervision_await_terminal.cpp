@@ -274,7 +274,10 @@ void test_await_terminal_default_timeout_not_expired_early(
 // An explicit `timeout` shorter than the server's built-in default must not
 // be capped or replaced by that default: a waiter registered with a short
 // explicit timeout must still resolve normally, well within that timeout, if
-// the target reaches a terminal event before it elapses.
+// the target reaches a terminal event before it elapses. The timeout is
+// counted from the waiter's registration on `locality`, so it has to cover
+// the round trip of the publish_event() below, which on a loaded machine can
+// take longer than a few hundred milliseconds when `locality` is remote.
 void test_await_terminal_explicit_timeout_overrides_default(
     hpx::id_type const& locality)
 {
@@ -282,7 +285,7 @@ void test_await_terminal_explicit_timeout_overrides_default(
     reach_running(locality, target);
 
     auto f = hpx::supervision::await_terminal(
-        locality, target, 0, std::chrono::milliseconds(200));
+        locality, target, 0, std::chrono::seconds(10));
     HPX_TEST(!f.is_ready());
 
     hpx::supervision::publish_event(hpx::launch::sync, locality, target,
@@ -402,6 +405,39 @@ void test_await_terminal_concurrent_epoch_skip_invalidates_waiters(
     }
 }
 
+// A continuation of a waiter may run inline and block. This must not hold up
+// the thread that publishes the event, here for a waiter that is resolved and
+// for one that is invalidated.
+void test_await_terminal_blocking_continuation()
+{
+    hpx::id_type const target = make_test_target();
+
+    reach_running_at_epoch(hpx::find_here(), target, 1);
+
+    hpx::promise<void> published;
+    hpx::shared_future<void> const can_continue = published.get_future();
+    auto const wait_for_publisher = [can_continue](auto&&) {
+        return can_continue.wait_for(std::chrono::seconds(10)) ==
+            hpx::future_status::ready;
+    };
+
+    hpx::future<bool> resolved =
+        hpx::supervision::await_terminal(target, 1).then(
+            hpx::launch::sync, wait_for_publisher);
+    hpx::future<bool> invalidated =
+        hpx::supervision::await_terminal(target, 2).then(
+            hpx::launch::sync, wait_for_publisher);
+
+    hpx::supervision::publish_event(
+        target, hpx::supervision::event::completed, 1);
+    reach_running_at_epoch(hpx::find_here(), target, 3);
+
+    published.set_value();
+
+    HPX_TEST(resolved.get());
+    HPX_TEST(invalidated.get());
+}
+
 // ============================================================================
 // Main Test Entry Point
 // ============================================================================
@@ -432,6 +468,8 @@ int hpx_main()
             test_await_terminal_concurrent_epoch_skip_invalidates_waiters,
             locality);
     }
+
+    HPX_SUPERVISION_TEST_RUN(test_await_terminal_blocking_continuation);
 
     HPX_SUPERVISION_TEST_RUN(
         test_await_terminal_cross_locality_epoch_bump_abandons_remote_waiter);

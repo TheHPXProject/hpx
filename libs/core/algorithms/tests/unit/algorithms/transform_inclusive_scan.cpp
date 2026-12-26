@@ -5,11 +5,14 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/algorithm.hpp>
+#include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
 
 #include <cstddef>
+#include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -38,7 +41,7 @@ void test_transform_inclusive_scan1(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan(
+    hpx::parallel::detail::scalar_transform_inclusive_scan(
         std::begin(c), std::end(c), std::begin(e), conv, val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -66,7 +69,7 @@ void test_transform_inclusive_scan1(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan(
+    hpx::parallel::detail::scalar_transform_inclusive_scan(
         std::begin(c), std::end(c), std::begin(e), conv, val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -101,7 +104,7 @@ void test_transform_inclusive_scan1_async(ExPolicy p, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan(
+    hpx::parallel::detail::scalar_transform_inclusive_scan(
         std::begin(c), std::end(c), std::begin(e), conv, val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -154,7 +157,7 @@ void test_transform_inclusive_scan2(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan_noinit(
+    hpx::parallel::detail::scalar_transform_inclusive_scan_noinit(
         std::begin(c), std::end(c), std::begin(e), conv, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -181,7 +184,7 @@ void test_transform_inclusive_scan2(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan_noinit(
+    hpx::parallel::detail::scalar_transform_inclusive_scan_noinit(
         std::begin(c), std::end(c), std::begin(e), conv, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -215,7 +218,7 @@ void test_transform_inclusive_scan2_async(ExPolicy p, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_transform_inclusive_scan_noinit(
+    hpx::parallel::detail::scalar_transform_inclusive_scan_noinit(
         std::begin(c), std::end(c), std::begin(e), conv, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -450,6 +453,43 @@ void transform_inclusive_scan_bad_alloc_test()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A scan of bools keeps the result of each chunk while the chunks run
+// concurrently: the results must not share storage (as the bits of a
+// std::vector<bool> do).
+template <typename ExPolicy>
+void test_transform_inclusive_scan_bool(ExPolicy policy, std::size_t chunk)
+{
+    std::vector<int> c(10007, 0);
+    for (auto i = static_cast<std::size_t>(std::rand() % 97); i < c.size();
+        i += 97 + static_cast<std::size_t>(std::rand() % 997))
+    {
+        c[i] = 1;
+    }
+    std::vector<int> d(c.size());
+
+    hpx::transform_inclusive_scan(
+        policy.with(hpx::execution::experimental::static_chunk_size(chunk)),
+        std::begin(c), std::end(c), std::begin(d), std::logical_or<>(),
+        [](int v) { return v != 0; }, false);
+
+    bool any = false;
+    for (std::size_t i = 0; i != c.size(); ++i)
+    {
+        any = any || c[i] != 0;
+        HPX_TEST_EQ(d[i], static_cast<int>(any));
+    }
+}
+
+void transform_inclusive_scan_bool_test()
+{
+    for (std::size_t const chunk : std::vector<std::size_t>{1, 7, 64, 1000})
+    {
+        test_transform_inclusive_scan_bool(hpx::execution::par, chunk);
+        test_transform_inclusive_scan_bool(hpx::execution::par_unseq, chunk);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -464,6 +504,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     transform_inclusive_scan_exception_test();
     transform_inclusive_scan_bad_alloc_test();
+    transform_inclusive_scan_bool_test();
 
     return hpx::local::finalize();
 }

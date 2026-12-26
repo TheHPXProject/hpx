@@ -76,27 +76,29 @@ namespace hpx::parallel::traits {
 #if defined(HPX_HAVE_DATAPAR)
         // This is being instantiated if a vector pack execution policy is used
         // with a zip_iterator. In this case the function object is invoked
-        // with a tuple<datapar<T>...> instead of just a tuple<T...>
+        // with a tuple<datapar<T>...> instead of just a tuple<T...>, the packs
+        // being those of the policy's backend
         HPX_CXX_CORE_EXPORT template <typename Proj, typename ValueType,
-            typename Enable = void>
+            typename Backend, typename Enable = void>
         struct projected_result_of_vector_pack_
           : hpx::util::invoke_result<Proj,
                 typename hpx::parallel::traits::vector_pack_load<
-                    typename hpx::parallel::traits::vector_pack_type<
-                        ValueType>::type,
+                    typename hpx::parallel::traits::vector_pack_type<ValueType,
+                        0, void, Backend>::type,
                     ValueType>::value_type&>
         {
         };
 
-        HPX_CXX_CORE_EXPORT template <typename Projected,
+        HPX_CXX_CORE_EXPORT template <typename Projected, typename Backend,
             typename Enable = void>
         struct projected_result_of_vector_pack;
 
-        template <typename Projected>
-        struct projected_result_of_vector_pack<Projected,
+        template <typename Projected, typename Backend>
+        struct projected_result_of_vector_pack<Projected, Backend,
             std::void_t<typename Projected::iterator_type>>
           : projected_result_of_vector_pack_<typename Projected::projector_type,
-                hpx::traits::iter_value_t<typename Projected::iterator_type>>
+                hpx::traits::iter_value_t<typename Projected::iterator_type>,
+                Backend>
         {
         };
 #endif
@@ -224,7 +226,8 @@ namespace hpx::parallel::traits {
                 hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
                 hpx::util::all_of_v<is_projected_zip_iterator<Projected>...>>>
           : is_indirect_callable_impl<F,
-                typename projected_result_of_vector_pack<Projected>::type...>
+                typename projected_result_of_vector_pack<Projected,
+                    policy_datapar_backend_t<ExPolicy>>::type...>
         {
         };
 #endif

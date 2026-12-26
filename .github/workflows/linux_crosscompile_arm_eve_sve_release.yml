@@ -35,6 +35,8 @@ jobs:
               -DHPX_WITH_FETCH_ASIO=ON \
               -DHPX_WITH_EXAMPLES=ON \
               -DHPX_WITH_TESTS=ON \
+              -DHPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF \
+              -DHPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF \
               -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2 \
               -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
               -DHPX_WITH_GCC_VERSION_CHECK=OFF \
@@ -44,6 +46,8 @@ jobs:
               -DHPX_WITH_GENERIC_CONTEXT_COROUTINES=On \
               -DHPX_WITH_DATAPAR_BACKEND=EVE \
               -DHPX_WITH_FETCH_EVE=ON \
+              -DHPX_WITH_DATAPAR_BACKENDS=SVE \
+              -DHPX_WITH_FETCH_SVE=ON \
               -DHPX_WITH_DATAPAR_ARCH=SVE512
     - name: Build
       shell: bash
@@ -54,6 +58,7 @@ jobs:
               tests.unit.modules.algorithms.datapar_algorithms
           cmake --build build --target tests.regressions.modules.algorithms.for_each_datapar
           cmake --build build --target tests.regressions.modules.algorithms.counting_iterator_datapar
+          cmake --build build --target tests.performance.modules.algorithms.benchmark_datapar_algorithms
     - name: Test
       shell: bash
       run: |

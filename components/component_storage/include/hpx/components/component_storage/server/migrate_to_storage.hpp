@@ -1,4 +1,4 @@
-//  Copyright (c) 2015 Hartmut Kaiser
+//  Copyright (c) 2015-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,16 +7,24 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/assert.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
-#include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/serialization.hpp>
 
-#include <hpx/components/component_storage/export_definitions.hpp>
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
-#include <cstdint>
+#include <exception>
 #include <memory>
+#include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -25,187 +33,153 @@ namespace hpx::components::server {
     ///////////////////////////////////////////////////////////////////////////
     // Migrate given component to the component storage
     //
-    // Object migration is performed in several steps:
-    //
-    // 1) The migration is triggered by invoking the
-    //    trigger_migrate_to_storage_here_action
-    //    on the locality which is responsible for managing the address
-    //    resolution for the object which has to be migrated.
-    // 2) The trigger_migrate_to_storage_here_action performs 3 steps:
-    //    a) Invoke agas::begin_migration, which marks the global id in AGAS,
-    //       deferring all address resolution requests until end_migration is
-    //       called.
-    //    b) Invoke the actual migration operation (see step 3)
-    //    c) Invoke end_migration, which un-marks the global id and releases
-    //       all pending address resolution requests. Those requests now return
-    //       the new object location.
-    // 3) The actual migration (migrate_to_storage_here_action) is executed on
-    //    the locality where the object is currently located. This involves
-    //    several steps as well:
-    //    a) Retrieve the (shared-) pointer to the object, this pins the
-    //       object. The object is unpinned by the deleter associated with the
-    //       shared pointer.
-    //    b) Serialize the object to create a byte stream representing the
-    //       state of the object.
-    //    c) Invoke the action component_storage::migrate_to_here_action on the
-    //       storage object which should receive the data. This passes
-    //       along the serialized data and updates the association of the
-    //       object's global id with the new local virtual address in AGAS.
-    //    d) Mark the old object (through the original shared pointer) as
-    //       migrated which will delete it once the shared pointer goes out of
-    //       scope.
-    //
+    // This is the normal migration of a component (see
+    // hpx/runtime_distributed/server/migrate_component.hpp), with the storage
+    // as its target. It waits until no actions are running for the object, marks
+    // it as migrated, and handles races with other operations. The only
+    // difference is in the last step: the object isn't re-created on another
+    // locality, its serialized state is sent to the storage instead.
     namespace detail {
 
-        // clean up (source) memory of migrated object
-        template <typename Component>
-        hpx::id_type migrate_to_storage_here_cleanup(future<hpx::id_type> f,
-            std::shared_ptr<Component> ptr,
-            hpx::id_type const& /* to_migrate */)
+        // Sends the serialized state of an object to a storage, which keeps it
+        // under the object's id and binds the id to itself (see
+        // component_storage::store). Used both by a migration to a storage and
+        // by creating an object directly in a storage (see
+        // stored_distribution_policy).
+        //
+        // The storage owns the credits once it has accepted the data. If it
+        // refuses them, they come back here. An error that doesn't say whether
+        // the storage has the data (e.g. the network) leaves them: a reference
+        // kept too long is better than one given back twice.
+        //
+        // All errors are reported through the future: the migration undoes its
+        // changes to the object only then.
+        inline hpx::future<hpx::id_type> store_serialized_component(
+            hpx::id_type const& storage, components::serialized_component&& s,
+            hpx::id_type const& id, naming::address const& addr)
         {
-            ptr->mark_as_migrated();
-            return f.get();
-        }
+            using action_type = component_storage::store_action;
 
-        // trigger the actual migration to storage
-        template <typename Component>
-        future<hpx::id_type> migrate_to_storage_here_postproc(
-            [[maybe_unused]] std::shared_ptr<Component> const& ptr,
-            [[maybe_unused]] hpx::id_type const& to_migrate,
-            [[maybe_unused]] hpx::id_type const& target_storage)
-        {
-#if !defined(HPX_COMPUTE_DEVICE_CODE)
-            using components::stubs::runtime_support;
-
-            std::uint32_t const pin_count = ptr->pin_count();
-
-            if (pin_count == ~0x0u)
+            // Prepare everything that has to be allocated first. If this
+            // fails, nothing was sent and the credits are still owned here.
+            component_data data;
+            std::vector<naming::gid_type> credits;
+            try
             {
-                ptr->unmark_as_migrated(to_migrate);
-
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "hpx::components::server::migrate_to_storage_here",
-                    "attempting to migrate an instance of a component which "
-                    "was already migrated");
+                data = component_data(HPX_MOVE(s.data));
+                credits = s.credits;
+            }
+            catch (...)
+            {
+                component_storage::return_credits(s.credits);
+                return hpx::make_exceptional_future<hpx::id_type>(
+                    std::current_exception());
             }
 
-            if (pin_count > 1)
+            // From here on it isn't known whether an error was thrown before or
+            // after the data was sent, so the credits are left alone.
+            try
             {
-                ptr->unmark_as_migrated(to_migrate);
-
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "hpx::components::server::migrate_to_storage_here",
-                    "attempting to migrate an instance of a component which is "
-                    "currently pinned");
+                return hpx::async<action_type>(storage, HPX_MOVE(data),
+                    HPX_MOVE(credits),
+                    std::make_optional(HPX_MOVE(s.id_positions)), id, addr)
+                    .then(hpx::launch::sync,
+                        [credits = HPX_MOVE(s.credits)](
+                            hpx::future<hpx::id_type>&& f) {
+                            if (f.has_exception())
+                            {
+                                // look at the error without rethrowing it first
+                                std::exception_ptr const ep =
+                                    f.get_exception_ptr();
+                                if (hpx::get_error(ep) ==
+                                    hpx::error::duplicate_component_address)
+                                {
+                                    component_storage::return_credits(credits);
+                                }
+                                std::rethrow_exception(ep);
+                            }
+                            return f.get();
+                        });
             }
-
-            // serialize the given component
-            std::vector<char> data;
-
+            catch (...)
             {
-                serialization::output_archive archive(data);
-                archive << ptr;
+                return hpx::make_exceptional_future<hpx::id_type>(
+                    std::current_exception());
             }
-
-            naming::address addr(ptr->get_current_address());
-
-            using action_type =
-                typename server::component_storage::migrate_to_here_action;
-
-            return hpx::async<action_type>(
-                target_storage, HPX_MOVE(data), to_migrate, addr)
-                .then(
-                    hpx::bind_back(&migrate_to_storage_here_cleanup<Component>,
-                        ptr, to_migrate));
-#else
-            HPX_ASSERT(false);
-            return hpx::make_ready_future(hpx::id_type{});
-#endif
         }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
-    // This will be executed on the locality where the object lives which is
-    // to be migrated
-    template <typename Component>
-    future<hpx::id_type> migrate_to_storage_here(hpx::id_type const& to_migrate,
-        naming::address const& addr, hpx::id_type const& target_storage)
+    // The distribution policy that makes the migration use a storage as its
+    // target. It supports nothing else but that.
+    struct component_storage_policy
     {
-        if constexpr (!traits::component_supports_migration<Component>::call())
+        component_storage_policy() = default;
+
+        explicit component_storage_policy(hpx::id_type const& storage)
+          : storage_(storage)
         {
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "hpx::components::server::migrate_to_storage_here",
-                "attempting to migrate an instance of a component which "
-                "does not support migration");
         }
 
-        // retrieve pointer to object (must be local)
-        std::shared_ptr<Component> ptr =
-            hpx::detail::get_ptr_for_migration<Component>(addr, to_migrate);
-
-        // perform actual migration by sending data over to target locality
-        return detail::migrate_to_storage_here_postproc<Component>(
-            ptr, to_migrate, target_storage);
-    }
-
-    template <typename Component>
-    struct migrate_to_storage_here_action
-      : ::hpx::actions::action<future<hpx::id_type> (*)(hpx::id_type const&,
-                                   naming::address const&, hpx::id_type const&),
-            &migrate_to_storage_here<Component>,
-            migrate_to_storage_here_action<Component>>
-    {
-    };
-
-    ///////////////////////////////////////////////////////////////////////////
-    // This is executed on the locality responsible for managing the address
-    // resolution for the given object.
-    template <typename Component>
-    future<hpx::id_type> trigger_migrate_to_storage_here(
-        [[maybe_unused]] hpx::id_type const& to_migrate,
-        [[maybe_unused]] hpx::id_type const& target_storage)
-    {
-#if !defined(HPX_COMPUTE_DEVICE_CODE)
-        if constexpr (!traits::component_supports_migration<Component>::call())
+        // This is compared to the current locality in order to detect that
+        // nothing has to be done. The id of a storage is different from the ids
+        // of all localities, thus storing a component on the locality where it
+        // lives is possible.
+        [[nodiscard]] hpx::id_type get_next_target() const
         {
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "hpx::components::server::trigger_migrate_to_storage_here",
-                "attempting to migrate an instance of a component which "
-                "does not support migration");
+            return storage_;
         }
 
-        if (naming::get_locality_id_from_id(to_migrate) != get_locality_id())
+        template <typename Action>
+        struct async_result
         {
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "hpx::components::server::trigger_migrate_to_storage_here",
-                "this function has to be executed on the locality responsible "
-                "for managing the address of the given object");
+            using type = hpx::future<hpx::id_type>;
+        };
+
+        // This is invoked as the last step of the migration on the locality
+        // where the object lives. The action would re-create the object on
+        // another locality, it isn't used here.
+        template <typename Action, typename Component>
+        hpx::future<hpx::id_type> async(launch,
+            std::shared_ptr<Component> const& ptr,
+            hpx::id_type const& to_migrate) const
+        {
+            // An error is reported through the future: the migration undoes
+            // its changes to the object only then.
+            components::serialized_component s;
+            try
+            {
+                s = components::detail::serialize_component(ptr);
+            }
+            catch (...)
+            {
+                return hpx::make_exceptional_future<hpx::id_type>(
+                    std::current_exception());
+            }
+
+            return detail::store_serialized_component(
+                storage_, HPX_MOVE(s), to_migrate, ptr->get_current_address());
         }
 
-        auto const r = agas::begin_migration(to_migrate).get();
+    private:
+        friend class hpx::serialization::access;
 
-        // perform actual object migration
-        using action_type = server::migrate_to_storage_here_action<Component>;
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned int const)
+        {
+            // clang-format off
+            ar & storage_;
+            // clang-format on
+        }
 
-        future<id_type> f =
-            async<action_type>(r.first, to_migrate, r.second, target_storage);
-
-        return f.then([to_migrate](future<hpx::id_type>&& f) -> hpx::id_type {
-            agas::end_migration(to_migrate);
-            return f.get();
-        });
-#else
-        HPX_ASSERT(false);
-        return hpx::make_ready_future(hpx::id_type{});
-#endif
-    }
-
-    template <typename Component>
-    struct trigger_migrate_to_storage_here_action
-      : ::hpx::actions::action<future<hpx::id_type> (*)(
-                                   hpx::id_type const&, hpx::id_type const&),
-            &trigger_migrate_to_storage_here<Component>,
-            trigger_migrate_to_storage_here_action<Component>>
-    {
+        hpx::id_type storage_;
     };
 }    // namespace hpx::components::server
+
+/// \cond NOINTERNAL
+template <>
+struct hpx::traits::is_distribution_policy<
+    hpx::components::server::component_storage_policy> : std::true_type
+{
+};
+/// \endcond

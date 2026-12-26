@@ -68,7 +68,25 @@ install(
   COMPONENT cmake
 )
 
+# CMake files of external modules (see HPX_WITH_EXTERNAL_MODULES)
+get_property(
+  HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES GLOBAL
+  PROPERTY HPX_EXTERNAL_MODULES_PACKAGE_INCLUDES
+)
+
+get_property(
+  HPX_EXTERNAL_MODULES_PACKAGE_INCLUDE_FILES GLOBAL
+  PROPERTY HPX_EXTERNAL_MODULES_PACKAGE_INCLUDE_FILES
+)
+
+get_property(
+  _hpx_external_cmake_dirs GLOBAL PROPERTY HPX_EXTERNAL_MODULES_CMAKE_DIRS
+)
+
 # Install dir
+get_property(
+  HPX_TRACY_TARGET_EXPORTED GLOBAL PROPERTY HPX_TRACY_TARGET_EXPORTED
+)
 set(HPX_CONFIG_IS_INSTALL ON)
 configure_file(
   ${CMAKE_CURRENT_LIST_DIR}/templates/${HPX_PACKAGE_NAME}Config.cmake.in
@@ -109,8 +127,9 @@ configure_file(
   @ONLY
 )
 # ... and the build dir
-set(HPX_CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake"
-                          "${HPX_CMAKE_ADDITIONAL_MODULE_PATH_BUILD}"
+set(HPX_CMAKE_MODULE_PATH
+    "${PROJECT_SOURCE_DIR}/cmake" "${HPX_CMAKE_ADDITIONAL_MODULE_PATH_BUILD}"
+    ${_hpx_external_cmake_dirs}
 )
 configure_file(
   ${CMAKE_CURRENT_LIST_DIR}/templates/HPXMacros.cmake.in

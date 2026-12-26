@@ -24,6 +24,7 @@ set(execution_headers
     hpx/execution/algorithms/when_all.hpp
     hpx/execution/algorithms/when_all_vector.hpp
     hpx/execution/detail/async_launch_policy_dispatch.hpp
+    hpx/execution/detail/chunking_costs_cache.hpp
     hpx/execution/detail/execution_parameter_callbacks.hpp
     hpx/execution/detail/future_exec.hpp
     hpx/execution/detail/post_policy_dispatch.hpp
@@ -53,21 +54,27 @@ set(execution_headers
     hpx/execution/executors/rebind_policy.hpp
     hpx/execution/executors/static_chunk_size.hpp
     hpx/execution/executors/task_size_chunk_size.hpp
+    hpx/execution/traits/detail/datapar_backend_cuda.hpp
     hpx/execution/traits/detail/eve/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/eve/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/eve/vector_pack_backend.hpp
     hpx/execution/traits/detail/eve/vector_pack_compress.hpp
     hpx/execution/traits/detail/eve/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/eve/vector_pack_count_bits.hpp
+    hpx/execution/traits/detail/eve/vector_pack_counter.hpp
+    hpx/execution/traits/detail/eve/vector_pack_fast_operation.hpp
     hpx/execution/traits/detail/eve/vector_pack_find.hpp
     hpx/execution/traits/detail/eve/vector_pack_get_set.hpp
     hpx/execution/traits/detail/eve/vector_pack_load_store.hpp
     hpx/execution/traits/detail/eve/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/eve/vector_pack_permute.hpp
     hpx/execution/traits/detail/eve/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/eve/vector_pack_scan.hpp
     hpx/execution/traits/detail/eve/vector_pack_simd.hpp
     hpx/execution/traits/detail/eve/vector_pack_type.hpp
     hpx/execution/traits/detail/simd/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/simd/vector_pack_backend.hpp
     hpx/execution/traits/detail/simd/vector_pack_compress.hpp
     hpx/execution/traits/detail/simd/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/simd/vector_pack_count_bits.hpp
@@ -77,10 +84,12 @@ set(execution_headers
     hpx/execution/traits/detail/simd/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/simd/vector_pack_permute.hpp
     hpx/execution/traits/detail/simd/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/simd/vector_pack_scan.hpp
     hpx/execution/traits/detail/simd/vector_pack_simd.hpp
     hpx/execution/traits/detail/simd/vector_pack_type.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_alignment_size.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_all_any_none.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_backend.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_compress.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_conditionals.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_count_bits.hpp
@@ -90,23 +99,30 @@ set(execution_headers
     hpx/execution/traits/detail/std_simd/vector_pack_mask_bits.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_permute.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_reduce.hpp
+    hpx/execution/traits/detail/std_simd/vector_pack_scan.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp
     hpx/execution/traits/detail/std_simd/vector_pack_type.hpp
+    hpx/execution/traits/detail/vector_pack_scan_shifts.hpp
     hpx/execution/traits/executor_traits.hpp
     hpx/execution/traits/future_then_result_exec.hpp
     hpx/execution/traits/is_execution_policy.hpp
+    hpx/execution/traits/policy_datapar_backend.hpp
     hpx/execution/traits/policy_traits.hpp
     hpx/execution/traits/vector_pack_alignment_size.hpp
     hpx/execution/traits/vector_pack_all_any_none.hpp
+    hpx/execution/traits/vector_pack_backend.hpp
     hpx/execution/traits/vector_pack_compress.hpp
     hpx/execution/traits/vector_pack_conditionals.hpp
     hpx/execution/traits/vector_pack_count_bits.hpp
+    hpx/execution/traits/vector_pack_counter.hpp
+    hpx/execution/traits/vector_pack_fast_operation.hpp
     hpx/execution/traits/vector_pack_find.hpp
     hpx/execution/traits/vector_pack_get_set.hpp
     hpx/execution/traits/vector_pack_load_store.hpp
     hpx/execution/traits/vector_pack_mask_bits.hpp
     hpx/execution/traits/vector_pack_permute.hpp
     hpx/execution/traits/vector_pack_reduce.hpp
+    hpx/execution/traits/vector_pack_scan.hpp
     hpx/execution/traits/vector_pack_type.hpp
     hpx/synchronization/async_rw_mutex.hpp
 )
@@ -149,15 +165,21 @@ set(execution_compat_headers
 )
 # cmake-format: on
 
-if(TARGET eve::eve)
-  set(execution_optional_dependencies eve::eve)
+# the targets of the datapar backends that have one: a parent project may define
+# eve::eve, SVE::sve or RVV::rvv while that library isn't a backend (see
+# hpx_check_eve_supported)
+set(execution_optional_dependencies)
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS AND TARGET eve::eve)
+  list(APPEND execution_optional_dependencies eve::eve)
+endif()
+if("SVE" IN_LIST HPX_DATAPAR_BACKENDS AND TARGET SVE::sve)
+  list(APPEND execution_optional_dependencies SVE::sve)
+endif()
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS AND TARGET RVV::rvv)
+  list(APPEND execution_optional_dependencies RVV::rvv)
 endif()
 
-if(TARGET SVE::sve)
-  set(execution_optional_dependencies SVE::sve)
-endif()
-
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
+if("EMULATE" IN_LIST HPX_DATAPAR_BACKENDS)
   set(execution_headers ${execution_headers} hpx/experimental/emulate_simd.hpp)
 endif()
 
@@ -176,6 +198,7 @@ add_hpx_module(
     "hpx/execution/algorithms/detail/single_result.hpp"
     "hpx/execution/algorithms/detail/sync_wait_domain.hpp"
     "hpx/execution/detail/async_launch_policy_dispatch.hpp"
+    "hpx/execution/detail/chunking_costs_cache.hpp"
     "hpx/execution/detail/execution_parameter_callbacks.hpp"
     "hpx/execution/detail/future_exec.hpp"
     "hpx/execution/detail/post_policy_dispatch.hpp"
@@ -193,6 +216,7 @@ add_hpx_module(
     hpx_datastructures
     hpx_errors
     hpx_execution_base
+    hpx_format
     hpx_functional
     hpx_futures
     hpx_iterator_support

@@ -25,9 +25,11 @@
 #include <hpx/modules/parcelset.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parcelset {
 
@@ -71,7 +73,7 @@ namespace hpx::parcelset {
             naming::gid_type&& dest, naming::address&& addr, Args&&... args)
         {
             return parcelset::parcel(
-                new detail::parcel(HPX_MOVE(dest), HPX_MOVE(addr),
+                std::make_shared<detail::parcel>(HPX_MOVE(dest), HPX_MOVE(addr),
                     make_parcel_action(HPX_FORWARD(Args, args)...)));
         }
 
@@ -79,7 +81,7 @@ namespace hpx::parcelset {
             naming::gid_type&& dest, naming::address&& addr,
             std::unique_ptr<actions::base_action>&& action)
         {
-            return parcelset::parcel(new detail::parcel(
+            return parcelset::parcel(std::make_shared<detail::parcel>(
                 HPX_MOVE(dest), HPX_MOVE(addr), HPX_MOVE(action)));
         }
 

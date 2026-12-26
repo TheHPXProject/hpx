@@ -12,6 +12,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -24,12 +25,67 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////
+    // Emit each run's first element only after its last comparison. Even
+    // a value projection (e.g. string_view) may refer to that element.
+    template <typename Iter, typename Sent, typename Pred, typename Proj,
+        typename Emit>
+    constexpr void for_each_unique(
+        Iter& first, Sent last, Pred& pred, Proj& proj, Emit emit)
+    {
+        if (first == last)
+            return;
+
+        Iter base = first;
+        if (++first != last)
+        {
+            using reference = std::iter_reference_t<Iter>;
+            using key_type = std::invoke_result_t<Proj&, reference>;
+            // A cached key must be a valid optional payload, and both
+            // arguments must be usable as lvalues without consuming them.
+            using value_type = std::remove_cv_t<key_type>;
+            if constexpr (!std::is_reference_v<key_type> &&
+                !std::is_same_v<value_type, std::nullopt_t> &&
+                !std::is_same_v<value_type, std::in_place_t> &&
+                std::is_invocable_v<Pred&, key_type&, key_type&> &&
+                std::is_move_constructible_v<key_type> &&
+                std::is_lvalue_reference_v<reference>)
+            {
+                std::optional<key_type> key(HPX_INVOKE(proj, *base));
+                do
+                {
+                    key_type current = HPX_INVOKE(proj, *first);
+                    if (!HPX_INVOKE(pred, *key, current))
+                    {
+                        // Assignment could write through a tuple of references.
+                        key.emplace(HPX_MOVE(current));
+                        emit(base);
+                        base = first;
+                    }
+                } while (++first != last);
+            }
+            else
+            {
+                do
+                {
+                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *base),
+                            HPX_INVOKE(proj, *first)))
+                    {
+                        emit(base);
+                        base = first;
+                    }
+                } while (++first != last);
+            }
+        }
+        emit(base);
+    }
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_unique_t final
       : hpx::detail::tag_dispatch<sequential_unique_t<ExPolicy>,
@@ -39,27 +95,13 @@ namespace hpx::parallel::detail {
         static constexpr FwdIter invoke_default(
             FwdIter first, Sent last, Pred&& pred, Proj&& proj)
         {
-            if (first == last)
-                return first;
-
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<FwdIter>::reference>>;
-
             FwdIter result = first;
-            projected_type result_projected = HPX_INVOKE(proj, *result);
-            while (++first != last)
-            {
-                if (!HPX_INVOKE(
-                        pred, result_projected, HPX_INVOKE(proj, *first)))
-                {
-                    if (++result != first)
-                    {
-                        *result = std::ranges::iter_move(first);
-                    }
-                    result_projected = HPX_INVOKE(proj, *result);
-                }
-            }
-            return ++result;
+            for_each_unique(first, last, pred, proj, [&](FwdIter& base) {
+                if (result != base)
+                    *result = std::ranges::iter_move(base);
+                ++result;
+            });
+            return result;
         }
     };
 
@@ -85,28 +127,8 @@ namespace hpx::parallel::detail {
             InIter first, Sent last, OutIter dest, Pred&& pred, Proj&& proj,
             std::true_type)
         {
-            if (first == last)
-            {
-                return util::in_out_result<InIter, OutIter>{
-                    HPX_MOVE(first), HPX_MOVE(dest)};
-            }
-
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<InIter>::reference>>;
-
-            InIter base = first;
-            *dest++ = *first;
-            projected_type base_projected = HPX_INVOKE(proj, *base);
-
-            while (++first != last)
-            {
-                if (!HPX_INVOKE(pred, base_projected, HPX_INVOKE(proj, *first)))
-                {
-                    base = first;
-                    *dest++ = *first;
-                    base_projected = HPX_INVOKE(proj, *base);
-                }
-            }
+            for_each_unique(first, last, pred, proj,
+                [&](InIter& base) { *dest++ = *base; });
             return util::in_out_result<InIter, OutIter>{
                 HPX_MOVE(first), HPX_MOVE(dest)};
         }
@@ -125,20 +147,17 @@ namespace hpx::parallel::detail {
 
             using element_type =
                 typename std::iterator_traits<InIter>::value_type;
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<InIter>::reference>>;
+            // Project the saved element directly in each comparison. Copying
+            // its projected value would reject move-only keys.
             element_type base_val = *first;
-            projected_type base_projected = HPX_INVOKE(proj, base_val);
-
             *dest++ = base_val;
-
             while (++first != last)
             {
-                if (!HPX_INVOKE(pred, base_projected, HPX_INVOKE(proj, *first)))
+                if (!HPX_INVOKE(pred, HPX_INVOKE(proj, base_val),
+                        HPX_INVOKE(proj, *first)))
                 {
                     base_val = *first;
                     *dest++ = base_val;
-                    base_projected = HPX_INVOKE(proj, base_val);
                 }
             }
             return util::in_out_result<InIter, OutIter>{
@@ -256,16 +275,14 @@ namespace hpx::parallel::detail {
     // (the part_size elements after part_begin) has the bits offset to
     // offset + part_size - 1, with offset the position of part_begin. A part
     // writes the words of its own bits; its first and its last word may hold
-    // bits of the neighboring parts too, these are combined with fetch_or.
-    // (The words are atomics for that, the other accesses are relaxed loads
-    // and stores, which cost the same as plain ones.)
+    // bits of the neighboring parts too, these are accessed atomically.
     class unique_copy_flags
     {
     public:
         unique_copy_flags() = default;
 
         explicit unique_copy_flags(std::size_t const count)
-          : words_(new std::atomic<std::uint64_t>[count / 64 + 1]())
+          : words_(new std::uint64_t[count / 64 + 1]())
         {
         }
 
@@ -321,6 +338,9 @@ namespace hpx::parallel::detail {
                 return dest;
             }
 
+            std::size_t const first_word = offset / 64;
+            std::size_t const last_word = (offset + part_size - 1) / 64;
+
             std::uint64_t bits = 0;
             for (std::size_t i = 0; i != part_size; ++i)
             {
@@ -328,8 +348,8 @@ namespace hpx::parallel::detail {
                 if (i == 0 || bit % 64 == 0)
                 {
                     std::size_t const word = bit / 64;
-                    bits = words_[static_cast<std::ptrdiff_t>(word)].load(
-                        std::memory_order_relaxed);
+                    bits = load_word(
+                        word, word == first_word || word == last_word);
                 }
                 ++part_begin;
                 if (((bits >> (bit % 64)) & 1) != 0)
@@ -344,18 +364,28 @@ namespace hpx::parallel::detail {
         void store_word(std::size_t const word, std::uint64_t const bits,
             bool const shared) const
         {
-            auto& w = words_[static_cast<std::ptrdiff_t>(word)];
             if (shared)
             {
-                w.fetch_or(bits, std::memory_order_relaxed);
+                hpx::atomic_ref<std::uint64_t>(words_.get()[word])
+                    .fetch_or(bits, std::memory_order_relaxed);
             }
             else
             {
-                w.store(bits, std::memory_order_relaxed);
+                words_.get()[word] = bits;
             }
         }
 
-        std::shared_ptr<std::atomic<std::uint64_t>[]> words_;
+        std::uint64_t load_word(std::size_t const word, bool const shared) const
+        {
+            if (shared)
+            {
+                return hpx::atomic_ref<std::uint64_t>(words_.get()[word])
+                    .load(std::memory_order_relaxed);
+            }
+            return words_.get()[word];
+        }
+
+        std::shared_ptr<std::uint64_t[]> words_;
     };
 
 }    // namespace hpx::parallel::detail

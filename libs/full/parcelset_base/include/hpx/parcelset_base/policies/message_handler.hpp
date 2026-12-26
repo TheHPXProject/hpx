@@ -13,7 +13,9 @@
 
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <system_error>
+#endif
 
 namespace hpx::parcelset::policies {
 

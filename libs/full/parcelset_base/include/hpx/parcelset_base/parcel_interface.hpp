@@ -24,11 +24,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -89,6 +91,9 @@ namespace hpx::parcelset::detail {
         virtual policies::message_handler* get_message_handler(
             locality const& loc) const = 0;
 
+        // whether saving the parcel's action may need the preprocessing pass
+        virtual bool needs_preprocessing() const = 0;
+
         virtual bool does_termination_detection() const = 0;
 
         virtual split_gids_type move_split_gids() const = 0;
@@ -110,10 +115,14 @@ namespace hpx::parcelset::detail {
         virtual std::size_t size() const = 0;
         virtual std::size_t& size() = 0;
 
-        virtual bool schedule_action(std::size_t num_thread) = 0;
+        // The bytes the parcel itself writes into the message buffer if the
+        // parcelport sends large chunks zero-copy: size() less the archive's
+        // header and the data of those chunks (see
+        // preprocess_zero_copy_chunks)
+        virtual std::size_t buffer_size() const = 0;
+        virtual std::size_t& buffer_size() = 0;
 
-        virtual bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule) = 0;
+        virtual bool schedule_action(std::size_t num_thread) = 0;
 
         virtual void load(serialization::input_archive& ar, unsigned n) = 0;
         virtual void save(
@@ -140,6 +149,10 @@ namespace hpx::parcelset {
     public:
         parcel();
         explicit parcel(detail::parcel_base* p);
+
+        // Takes a parcel created with std::make_shared: the parcel and the
+        // count of its owners in one allocation.
+        explicit parcel(std::shared_ptr<detail::parcel_base> p) noexcept;
 
         parcel(parcel const&);
         parcel(parcel&&) noexcept;
@@ -186,6 +199,11 @@ namespace hpx::parcelset {
         policies::message_handler* get_message_handler(
             locality const& loc) const;
 
+        // Whether saving the parcel may need the preprocessing pass of the
+        // archive: a parcel that doesn't can be encoded in one pass (see
+        // encode_parcel_optimistic).
+        [[nodiscard]] bool needs_preprocessing() const;
+
         [[nodiscard]] bool does_termination_detection() const;
 
         split_gids_type move_split_gids() const;
@@ -202,12 +220,20 @@ namespace hpx::parcelset {
         [[nodiscard]] std::size_t size() const;
         std::size_t& size();
 
+        [[nodiscard]] std::size_t buffer_size() const;
+        std::size_t& buffer_size();
+
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
 
-        // returns true if parcel was migrated, false if scheduled locally
+        // Loads the next parcel from ar and schedules its action if it can.
+        // The parcel holds what was loaded afterwards only if its action
+        // wasn't scheduled: a parcel that is scheduled isn't allocated.
+        // Returns true if the parcel's target was migrated. action_name, if
+        // given, receives the name of the parcel's action.
         bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule);
+            std::size_t num_thread, bool& deferred_schedule,
+            char const** action_name = nullptr);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
         // generate unique parcel id

@@ -25,6 +25,7 @@
 #include <hpx/parallel/algorithms/detail/ips_distribution.hpp>
 #include <hpx/parallel/algorithms/detail/pdq_block_sort.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
 #include <cstddef>
@@ -250,13 +251,10 @@ namespace hpx::parallel::detail {
     inline constexpr std::size_t radix_sort_min_task_size = std::size_t(1)
         << 14;
 
-    // A radix pass over an element (classification, block permutation and
-    // cleanup, with scattered writes; a counting sort's count and scatter)
-    // takes about this many times the run time of the bytes of the element
-    // it reads and writes. Measured on one core with
-    // libs/core/algorithms/tests/performance/benchmark_sort.cpp for uniformly
-    // distributed keys.
-    using radix_pass_factor = std::ratio<16>;
+    // A radix pass over an element takes about this many times the run time
+    // of the bytes of the element it reads and writes (see
+    // iteration_factors::radix_sort_pass).
+    using radix_pass_factor = iteration_factors::radix_sort_pass;
 
     // The run time of passes radix passes over one element of type T on one
     // core, from which the executor chooses the number of cores of a sort

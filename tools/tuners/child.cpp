@@ -7,6 +7,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/filesystem.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/iostream.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/process_local.hpp>
@@ -106,8 +107,9 @@ namespace hpx_tune {
         [[noreturn]] void cannot_start(
             std::string const& area, std::string const& program)
         {
-            throw std::runtime_error("hpx_tune: can't start the child of the " +
-                area + " area: " + program);
+            throw std::runtime_error(hpx::util::format(
+                "hpx_tune: can't start the child of the {} area: {}", area,
+                program));
         }
 
         // the exit code of a child that ran out of time (as with the timeout
@@ -131,7 +133,7 @@ namespace hpx_tune {
             // this process's end of the pipe, closed on every way out
             file_descriptor_source const output_end(
                 out.source, file_descriptor::flags::close_handle);
-            std::optional<hpx::process::child> child;
+            std::optional<hpx::process::process_handle> child;
             {
                 // the child's end of the pipe, closed here once it has it
                 file_descriptor_sink const child_out(
@@ -223,7 +225,7 @@ namespace hpx_tune {
 
     std::string child_line_prefix(std::string const& area)
     {
-        return "hpx_tune_" + area + ":";
+        return hpx::util::format("hpx_tune_{}:", area);
     }
 
     std::string in_quotes(std::string const& text)
@@ -302,8 +304,10 @@ namespace hpx_tune {
             run_program(child_arguments(area, args), area, on_line);
         if (output.exit_code != 0)
         {
-            throw std::runtime_error("hpx_tune: the child of the " + area +
-                " area exited with " + std::to_string(output.exit_code));
+            throw std::runtime_error(
+                hpx::util::format("hpx_tune: the child of the {} area exited "
+                                  "with {}",
+                    area, output.exit_code));
         }
         return HPX_MOVE(output.lines);
     }

@@ -1247,7 +1247,24 @@ namespace hpx::performance_counters {
     {
         // register the canonical name with AGAS
         hpx::id_type id = f.get();
-        agas::register_name(launch::sync, fullname, id);
+        if (agas::register_name(launch::sync, fullname, id))
+        {
+            return id;
+        }
+
+        // The name is bound already: another consumer created the same
+        // counter concurrently, or an earlier lookup of the name failed (for
+        // instance, it timed out) although the counter exists. Return the
+        // counter the name refers to, so that every consumer resolving the
+        // name uses the same one; the counter created here is released.
+        id = agas::resolve_name(launch::sync, fullname);
+        if (!id)
+        {
+            // the name was unbound in the meantime
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status, "get_counter_async",
+                "could not register counter {}, its name is bound already",
+                remove_counter_prefix(fullname));
+        }
         return id;
     }
 
@@ -1267,6 +1284,12 @@ namespace hpx::performance_counters {
         // ask AGAS for the id of the given counter
         hpx::id_type id =
             agas::resolve_name(launch::sync, complemented_info.fullname_, ec);
+
+        // A failed lookup (for instance, one that timed out) doesn't mean
+        // that the counter doesn't exist: don't create another one then.
+        if (ec)
+            return {};
+
         if (id == hpx::invalid_id)
         {
             try

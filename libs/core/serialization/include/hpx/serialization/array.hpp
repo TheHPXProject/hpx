@@ -17,6 +17,7 @@
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <array>
@@ -204,3 +205,28 @@ namespace hpx::serialization {
         return ar;
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // a fixed layout: its elements are complete
+    template <typename T, std::size_t N>
+    struct needs_preprocessing<std::array<T, N>>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+
+    // the elements make_array refers to, saved as one block if they are
+    // bitwise serializable, one by one otherwise
+    template <typename T>
+    struct needs_preprocessing<serialization::array<T>>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+
+    // C arrays (saved through make_array)
+    template <typename T, std::size_t N>
+    struct needs_preprocessing<T[N]>
+      : std::bool_constant<needs_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits

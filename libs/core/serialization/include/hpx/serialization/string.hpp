@@ -11,11 +11,13 @@
 #include <hpx/serialization/basic_archive.hpp>
 #include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -51,3 +53,12 @@ namespace hpx::serialization {
             s.size() * sizeof(Char));
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename Char, typename Traits, typename Allocator>
+    struct needs_preprocessing<std::basic_string<Char, Traits, Allocator>>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits

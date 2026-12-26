@@ -15,6 +15,7 @@ set(tests
     scheduler_pool_pus
     scheduler_priority_check
     scheduling_policy_wiring
+    shared_pu_thread_count
     shutdown_left_work
     shutdown_suspended_pus
     suspend_disabled
@@ -40,6 +41,8 @@ set(used_pus_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
 
 set(scheduler_pool_pus_PARAMETERS THREADS_PER_LOCALITY -1)
 set(scheduler_priority_check_PARAMETERS THREADS_PER_LOCALITY -1)
+# passes its own number of threads to hpx::local::init
+set(shared_pu_thread_count_PARAMETERS THREADS_PER_LOCALITY 1)
 # the default pool and two workers of the pool "work"
 set(shutdown_left_work_PARAMETERS THREADS_PER_LOCALITY 3)
 set(shutdown_suspended_pus_PARAMETERS THREADS_PER_LOCALITY 4)

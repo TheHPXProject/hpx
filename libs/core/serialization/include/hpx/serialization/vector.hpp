@@ -16,6 +16,7 @@
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -159,3 +160,14 @@ namespace hpx::serialization {
         }
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the elements decide, as far as they can't be incomplete (see
+    // needs_preprocessing)
+    template <typename T, typename Allocator>
+    struct needs_preprocessing<std::vector<T, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits

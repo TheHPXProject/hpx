@@ -122,6 +122,30 @@ namespace {
         check_counted(before, "async, run by a worker");
     }
 
+#if !defined(HPX_HAVE_THREADS_GET_STACK_POINTER)
+    // Exhaust the direct-execution recursion budget before each wait. The
+    // child remains in the queue and must be counted only when that entry
+    // actually runs.
+    void test_rescheduled_child()
+    {
+        std::int64_t const before = executed_threads();
+        for (int i = 0; i != num_children; ++i)
+        {
+            hpx::lcos::local::futures_factory<void()> task([] {});
+            hpx::future<void> f = task.get_future();
+            task.post("child", child_policy(hpx::launch::async));
+
+            std::size_t& depth =
+                hpx::threads::get_continuation_recursion_count();
+            std::size_t const previous_depth = depth;
+            depth = HPX_CONTINUATION_MAX_RECURSION_DEPTH;
+            f.get();
+            depth = previous_depth;
+        }
+        check_counted(before, "rescheduled run-as-child task");
+    }
+#endif
+
     // hpx::async with launch::fork yields to the child right away, so the
     // child runs as a normal thread, not directly in the parent.
     void test_async_fork()
@@ -142,6 +166,9 @@ int hpx_main()
     test_run_directly(hpx::launch::async, "async, run directly");
     test_run_directly(hpx::launch::fork, "fork, run directly");
     test_run_by_worker();
+#if !defined(HPX_HAVE_THREADS_GET_STACK_POINTER)
+    test_rescheduled_child();
+#endif
     test_async_fork();
 #endif
     return hpx::local::finalize();

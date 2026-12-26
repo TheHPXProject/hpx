@@ -72,14 +72,12 @@ namespace hpx::parallel::detail {
                     HPX_MOVE(first), HPX_MOVE(dest)};
             }
 
-            using policy_t = std::decay_t<ExPolicy>;
-            constexpr std::size_t lanes =
-                hpx::execution::policy_traits<policy_t>::num_lanes;
             using value_type =
                 typename std::iterator_traits<InIter1>::value_type;
 
             constexpr bool can_vectorize_values =
-                is_vectorizable_value_type_v<value_type>;
+                is_vectorizable_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
 
             if constexpr (!can_vectorize_values)
             {
@@ -91,8 +89,8 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                using vector_type =
-                    traits::vector_pack_type_t<value_type, lanes>;
+                using vector_type = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<ExPolicy>, value_type>;
                 constexpr std::size_t num_lanes =
                     traits::vector_pack_size_v<vector_type>;
 
@@ -164,16 +162,13 @@ namespace hpx::parallel::detail {
                 return 0;
             }
 
-            using policy_t = std::decay_t<ExPolicy>;
-            constexpr std::size_t lanes =
-                hpx::execution::policy_traits<policy_t>::num_lanes;
-
             using Iter1 = typename hpx::tuple_element<0,
                 typename ZipIter::iterator_tuple_type>::type;
             using value_type = typename std::iterator_traits<Iter1>::value_type;
 
             constexpr bool can_vectorize_values =
-                is_vectorizable_value_type_v<value_type>;
+                is_vectorizable_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
 
             if constexpr (!can_vectorize_values)
             {
@@ -186,8 +181,8 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                using vector_type =
-                    traits::vector_pack_type_t<value_type, lanes>;
+                using vector_type = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<ExPolicy>, value_type>;
                 constexpr std::size_t num_lanes =
                     traits::vector_pack_size_v<vector_type>;
 
@@ -277,7 +272,8 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<std::decay_t<InIter1>>;
 
         constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<InIter1>;
+            hpx::parallel::util::detail::iterator_datapar_compatible_v<InIter1,
+                traits::policy_datapar_backend_t<ExPolicy>>;
 
         if constexpr (is_contiguous && is_datapar_compatible)
         {
@@ -309,7 +305,8 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<std::decay_t<Iter1>>;
 
         constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter1>;
+            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter1,
+                traits::policy_datapar_backend_t<ExPolicy>>;
 
         if constexpr (is_contiguous && is_datapar_compatible)
         {

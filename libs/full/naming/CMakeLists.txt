@@ -11,8 +11,12 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 set(naming_headers
-    hpx/naming/credit_handling.hpp hpx/naming/naming.hpp
-    hpx/naming/split_gid.hpp hpx/naming/detail/preprocess_gid_types.hpp
+    hpx/naming/credit_handling.hpp
+    hpx/naming/naming.hpp
+    hpx/naming/split_gid.hpp
+    hpx/naming/detail/loaded_gid_types.hpp
+    hpx/naming/detail/preprocess_gid_types.hpp
+    hpx/naming/detail/saved_gid_types.hpp
 )
 
 # cmake-format: off
@@ -22,7 +26,9 @@ set(naming_compat_headers
 )
 # cmake-format: on
 
-set(naming_sources credit_handling.cpp detail/preprocess_gid_types.cpp)
+set(naming_sources credit_handling.cpp detail/loaded_gid_types.cpp
+                   detail/preprocess_gid_types.cpp detail/saved_gid_types.cpp
+)
 
 include(HPX_AddModule)
 add_hpx_module(
@@ -31,7 +37,10 @@ add_hpx_module(
   GLOBAL_HEADER_MODULE_GEN ON
   SOURCES ${naming_sources}
   HEADERS ${naming_headers}
-  ADD_TO_GLOBAL_HEADER "hpx/naming/detail/preprocess_gid_types.hpp"
+  ADD_TO_GLOBAL_HEADER
+    "hpx/naming/detail/loaded_gid_types.hpp"
+    "hpx/naming/detail/preprocess_gid_types.hpp"
+    "hpx/naming/detail/saved_gid_types.hpp"
   COMPAT_HEADERS ${naming_compat_headers}
   DEPENDENCIES hpx_core
   MODULE_DEPENDENCIES hpx_components_base hpx_naming_base

@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/thread_support/thread_enums.hpp>
+#include <hpx/thread_support/wrapped_function_traits.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
@@ -57,6 +58,23 @@ namespace hpx::traits {
     struct get_stack_size<F, Default>
       : get_stack_size<std::remove_cvref_t<F>, Default>
     {
+    };
+
+    // A wrapper of a function (see wrapped_function_traits) has the stack size
+    // of the function it wraps.
+    template <typename F, threads::thread_stacksize Default>
+        requires(wrapping_function<F>)
+    struct get_stack_size<F, Default>
+    {
+        static constexpr threads::thread_stacksize value =
+            get_stack_size<wrapped_function_t<F>, Default>::value;
+
+        [[nodiscard]] static constexpr threads::thread_stacksize call(
+            F const& f) noexcept
+        {
+            return get_stack_size<wrapped_function_t<F>, Default>::call(
+                unwrap_function(f));
+        }
     };
 
     /// \brief The stack size known from the type \a F, see \a get_stack_size.

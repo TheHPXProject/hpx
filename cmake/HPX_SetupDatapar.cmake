@@ -1,4 +1,4 @@
-# Copyright (c) 2022 Srinivas Yadav
+# Copyright (c) 2022-2026 Srinivas Yadav
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -14,27 +14,191 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "VC")
   )
 endif()
 
-# C++26 std::simd is the default where the standard library has it (the C++
-# standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it is
-# lowered)
+# The backends built in addition to the default one (HPX_WITH_DATAPAR_BACKEND),
+# for the policies that name them
+hpx_option(
+  HPX_WITH_DATAPAR_BACKENDS
+  STRING
+  "Vectorization libraries to build the data-parallel algorithms for in addition to HPX_WITH_DATAPAR_BACKEND, a list of EVE, STD_SIMD, STD_EXPERIMENTAL_SIMD, SVE, RVV, EMULATE; only one of the last four can be used in a build, HPX_WITH_DATAPAR_BACKEND included (default: \"\")"
+  ""
+  ADVANCED
+)
+
+# Set HPX_DATAPAR_BACKENDS to the backends of this build, the default one first,
+# and check that they can be used together. Without a default backend there are
+# none.
+macro(hpx_set_datapar_backends)
+  set(HPX_DATAPAR_BACKENDS)
+  if(HPX_WITH_DATAPAR_BACKEND AND NOT "${HPX_WITH_DATAPAR_BACKEND}" STREQUAL
+                                  "NONE"
+  )
+    set(HPX_DATAPAR_BACKENDS ${HPX_WITH_DATAPAR_BACKEND}
+                             ${HPX_WITH_DATAPAR_BACKENDS}
+    )
+    list(REMOVE_DUPLICATES HPX_DATAPAR_BACKENDS)
+  elseif(HPX_WITH_DATAPAR_BACKENDS AND (NOT DEFINED HPX_WITH_DATAPAR
+                                        OR HPX_WITH_DATAPAR)
+  )
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKENDS=${HPX_WITH_DATAPAR_BACKENDS} needs a default backend, set HPX_WITH_DATAPAR_BACKEND to one of them"
+    )
+  endif()
+
+  foreach(_hpx_datapar_backend ${HPX_WITH_DATAPAR_BACKENDS})
+    if(NOT _hpx_datapar_backend MATCHES
+       "^(EVE|STD_SIMD|STD_EXPERIMENTAL_SIMD|SVE|RVV|EMULATE)$"
+    )
+      hpx_error(
+        "HPX_WITH_DATAPAR_BACKENDS: ${_hpx_datapar_backend} isn't one of EVE, STD_SIMD, STD_EXPERIMENTAL_SIMD, SVE, RVV, EMULATE"
+      )
+    endif()
+  endforeach()
+
+  # these have the same interface (std::experimental::simd), and share the
+  # traits that use it
+  set(_hpx_datapar_ts_backends ${HPX_DATAPAR_BACKENDS})
+  list(FILTER _hpx_datapar_ts_backends INCLUDE REGEX
+       "^(STD_EXPERIMENTAL_SIMD|SVE|RVV|EMULATE)$"
+  )
+  list(LENGTH _hpx_datapar_ts_backends _hpx_datapar_ts_backends_count)
+  if(_hpx_datapar_ts_backends_count GREATER 1)
+    string(REPLACE ";" ", " _hpx_datapar_ts_backends
+                   "${_hpx_datapar_ts_backends}"
+    )
+    hpx_error(
+      "The datapar backends ${_hpx_datapar_ts_backends} can't be used in one build (HPX_WITH_DATAPAR_BACKEND and HPX_WITH_DATAPAR_BACKENDS): choose one of STD_EXPERIMENTAL_SIMD, SVE, RVV and EMULATE"
+    )
+  endif()
+endmacro()
+
+# The default backend is the first of these that is supported:
+#
+# * STD_SIMD (C++26 std::simd), where the standard library has it (the C++
+#   standard is checked as well: HPX_WITH_CXX26_SIMD stays in the cache when it
+#   is lowered)
+# * RVV, on RISC-V only, if the library is at hand (found or fetched) and the
+#   vector length is given or, unless cross-compiling, detected (see
+#   hpx_check_rvv_default in HPX_SetupRVV)
+# * STD_EXPERIMENTAL_SIMD, where the standard library has it, its native packs
+#   have more than one lane (with libstdc++ they don't on RISC-V), and it works
+#   with the instruction set (with Clang, AVX-512 needs a libstdc++ that
+#   supports it)
+# * EVE, if it is at hand: found by find_package (Eve_ROOT as a CMake or
+#   environment variable, or the prefix paths) or fetched
+#   (HPX_WITH_FETCH_EVE=ON), and EVE supports the target (see
+#   hpx_check_eve_supported in HPX_SetupEve: an EVE found here is checked here,
+#   a fetched one once it is fetched)
+# * NONE
+#
+# RVV, STD_EXPERIMENTAL_SIMD and EVE are chosen only if nothing else was given
+# (neither a backend nor HPX_WITH_DATAPAR=OFF).
+set(_hpx_datapar_backend_doc
+    "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, RVV, EMULATE, NONE (default: the first one supported of STD_SIMD (with C++26 only), RVV (on RISC-V, if it is found or fetched and the vector length is known), STD_EXPERIMENTAL_SIMD, EVE (if it is found or fetched), NONE)"
+)
+set(_hpx_datapar_eve_default OFF)
+set(_hpx_datapar_rvv_default OFF)
+set(_datapar_arch_default "")
+set(_hpx_datapar_choose_default OFF)
+set(_hpx_datapar_experimental_simd_packs OFF)
+if(NOT DEFINED HPX_WITH_DATAPAR_BACKEND AND (NOT DEFINED HPX_WITH_DATAPAR
+                                             OR HPX_WITH_DATAPAR)
+)
+  set(_hpx_datapar_choose_default ON)
+  # (TargetArch doesn't detect the target when cross-compiling)
+  if("${__target_arch}" STREQUAL "riscv64" OR "${CMAKE_SYSTEM_PROCESSOR}"
+                                              MATCHES "^riscv64"
+  )
+    include(HPX_SetupRVV)
+    hpx_check_rvv_default(_hpx_datapar_rvv_default _datapar_arch_default)
+  endif()
+  if(HPX_WITH_CXX20_EXPERIMENTAL_SIMD)
+    # checked with the instruction set HPX will be compiled for: the feature
+    # test before didn't know it, and not every libstdc++ supports AVX-512 with
+    # Clang
+    set(_hpx_datapar_arch_flags "")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      if("${HPX_WITH_DATAPAR_ARCH}" STREQUAL "AVX512")
+        set(_hpx_datapar_arch_flags
+            "-mavx512f -mavx512cd -mavx512vl -mavx512bw -mavx512dq -mfma"
+        )
+      elseif("${HPX_WITH_DATAPAR_ARCH}" MATCHES "^(AUTO|native)$")
+        set(_hpx_datapar_arch_flags "-march=native")
+      endif()
+    endif()
+    hpx_check_for_cxx20_experimental_simd_packs(
+      _hpx_datapar_experimental_simd_packs "${_hpx_datapar_arch_flags}"
+    )
+  endif()
+endif()
 if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
   set(DATAPAR_BACKEND "STD_SIMD")
+elseif(_hpx_datapar_rvv_default)
+  set(DATAPAR_BACKEND "RVV")
+elseif(
+  _hpx_datapar_choose_default
+  AND HPX_WITH_CXX20_EXPERIMENTAL_SIMD
+  AND _hpx_datapar_experimental_simd_packs
+)
+  set(DATAPAR_BACKEND "STD_EXPERIMENTAL_SIMD")
+  if(HPX_WITH_FETCH_EVE AND NOT "EVE" IN_LIST HPX_WITH_DATAPAR_BACKENDS)
+    hpx_info(
+      "No datapar backend was given, HPX_WITH_FETCH_EVE=ON is ignored as std::experimental::simd is supported. Set HPX_WITH_DATAPAR_BACKEND=EVE to use EVE."
+    )
+  endif()
 else()
   set(DATAPAR_BACKEND "NONE")
+  if(_hpx_datapar_choose_default)
+    if(EVE_ROOT AND NOT Eve_ROOT)
+      set(Eve_ROOT ${EVE_ROOT})
+    endif()
+    # (find_package reads only eve_ROOT and EVE_ROOT from the environment, and
+    # EVE_ROOT only from CMake 3.27 on)
+    if(NOT Eve_ROOT AND DEFINED ENV{Eve_ROOT})
+      set(Eve_ROOT $ENV{Eve_ROOT})
+    elseif(NOT Eve_ROOT AND DEFINED ENV{EVE_ROOT})
+      set(Eve_ROOT $ENV{EVE_ROOT})
+    endif()
+    if(HPX_WITH_FETCH_EVE)
+      set(_hpx_datapar_eve_default ON)
+    else()
+      find_package(eve CONFIG QUIET PATHS ${Eve_ROOT})
+      if(eve_FOUND)
+        # (HPX_SetupEve finds the target eve::eve already defined: the check of
+        # a fetched EVE is there, before EVE is installed with HPX)
+        include(HPX_SetupEve)
+        hpx_check_eve_supported(
+          _hpx_datapar_eve_default LINK_LIBRARIES eve::eve
+        )
+        # where it was found, for the code using HPX (see HPXConfig.cmake)
+        if(_hpx_datapar_eve_default AND NOT Eve_ROOT)
+          set(Eve_ROOT
+              ${eve_DIR}
+              CACHE PATH "Eve base directory"
+          )
+        endif()
+      else()
+        hpx_info(
+          "No datapar backend was given, std::experimental::simd isn't supported, and EVE wasn't found: the data-parallel algorithms are built without one (HPX_WITH_DATAPAR_BACKEND=NONE). Set Eve_ROOT as a CMake or environment variable to point to an installed EVE, or HPX_WITH_FETCH_EVE=ON to fetch EVE, to use EVE. Set HPX_WITH_DATAPAR_BACKEND (NONE included) to choose a backend without this message."
+        )
+      endif()
+    endif()
+    if(_hpx_datapar_eve_default)
+      set(DATAPAR_BACKEND "EVE")
+    endif()
+  endif()
 endif()
 hpx_option(
-  HPX_WITH_DATAPAR_BACKEND
-  STRING
-  "Define which vectorization library should be used. Options are: EVE, STD_SIMD (C++26 std::simd), STD_EXPERIMENTAL_SIMD, SVE, EMULATE, NONE (default: STD_SIMD if the standard library has <simd> with C++26, NONE otherwise)"
+  HPX_WITH_DATAPAR_BACKEND STRING "${_hpx_datapar_backend_doc}"
   ${DATAPAR_BACKEND}
-  STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;EMULATE;NONE"
+  STRINGS "EVE;STD_SIMD;STD_EXPERIMENTAL_SIMD;SVE;RVV;EMULATE;NONE"
 )
 include(HPX_AddDefinitions)
+hpx_set_datapar_backends()
 
 # ##############################################################################
 # HPX Eve configuration
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_option(
     HPX_WITH_FETCH_EVE
     BOOL
@@ -46,44 +210,34 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
   hpx_option(
     HPX_WITH_Eve_TAG
     STRING
-    "Eve repository tag or branch (default: main, EVE has no release with the NTTP widths HPX uses)"
-    "main"
+    "Eve repository tag, branch or commit (default: a commit known to work, EVE has no release with the NTTP widths HPX uses)"
+    "900dab3c6a8601b7af2c5ef35275d7c6dcec45fb"
     CATEGORY "Build Targets"
     ADVANCED
   )
 
   include(HPX_SetupEve)
+
+  # (as the default backend, EVE is checked there and may have been replaced by
+  # NONE)
+  hpx_set_datapar_backends()
+endif()
+
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   if(HPX_WITH_FETCH_EVE AND NOT FETCHCONTENT_SOURCE_DIR_EVE)
     # for the version registry (EVE_VERSION isn't maintained); a local source
     # (FETCHCONTENT_SOURCE_DIR_EVE) isn't the tag, its version isn't known
     hpx_add_config_define(HPX_DATAPAR_EVE_TAG "\"${HPX_WITH_Eve_TAG}\"")
   endif()
-  hpx_option(
-    HPX_WITH_DATAPAR BOOL
-    "Enable data parallel algorithm support using Eve library (default: ON)" ON
-    ADVANCED
-  )
-  hpx_add_config_define(HPX_HAVE_DATAPAR_EVE)
-  hpx_add_config_define(HPX_HAVE_DATAPAR)
 endif()
 
 # ##############################################################################
 # HPX STD_EXPERIMENTAL_SIMD configuration
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD")
-  if(HPX_WITH_CXX20_EXPERIMENTAL_SIMD)
-    hpx_option(
-      HPX_WITH_DATAPAR
-      BOOL
-      "Enable data parallel algorithm support using std experimental/simd (default: ON)"
-      ON
-      ADVANCED
-    )
-    hpx_add_config_define(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
-    hpx_add_config_define(HPX_HAVE_DATAPAR)
-  else()
+if("STD_EXPERIMENTAL_SIMD" IN_LIST HPX_DATAPAR_BACKENDS)
+  if(NOT HPX_WITH_CXX20_EXPERIMENTAL_SIMD)
     hpx_error(
-      "Could not find std experimental/simd. Use CXX COMPILER GCC 11 OR CLANG 12 AND ABOVE "
+      "HPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD needs a standard library with a complete <experimental/simd>: libstdc++ 11 or later, with GCC 11, Clang 12 or later"
     )
   endif()
 endif()
@@ -91,21 +245,8 @@ endif()
 # ##############################################################################
 # HPX STD_SIMD configuration (C++26 std::simd)
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_SIMD")
-  if(HPX_WITH_CXX26_SIMD AND HPX_WITH_CXX_STANDARD GREATER_EQUAL 26)
-    hpx_option(
-      HPX_WITH_DATAPAR
-      BOOL
-      "Enable data parallel algorithm support using C++26 std::simd (default: ON)"
-      ON
-      ADVANCED
-    )
-    # STD_SIMD is the default backend, so HPX_WITH_DATAPAR=OFF turns it off
-    if(HPX_WITH_DATAPAR)
-      hpx_add_config_define(HPX_HAVE_DATAPAR_STD_SIMD)
-      hpx_add_config_define(HPX_HAVE_DATAPAR)
-    endif()
-  else()
+if("STD_SIMD" IN_LIST HPX_DATAPAR_BACKENDS)
+  if(NOT HPX_WITH_CXX26_SIMD OR HPX_WITH_CXX_STANDARD LESS 26)
     hpx_error(
       "HPX_WITH_DATAPAR_BACKEND=STD_SIMD needs C++26 std::simd (<simd>): set HPX_WITH_CXX_STANDARD to 26 and use a standard library that has it (libstdc++ 16 or later on x86)"
     )
@@ -115,7 +256,7 @@ endif()
 # ##############################################################################
 # # HPX SVE configuration #
 # ##############################################################################
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
+if("SVE" IN_LIST HPX_DATAPAR_BACKENDS)
   hpx_option(
     HPX_WITH_FETCH_SVE
     BOOL
@@ -125,7 +266,7 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "master"
+    HPX_WITH_SVE_TAG STRING "SVE repository tag or branch" "v0.1.2"
     CATEGORY "Build Targets"
     ADVANCED
   )
@@ -136,37 +277,71 @@ if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
   )
 
   include(HPX_SetupSVE)
+endif()
+
+# ##############################################################################
+# HPX RVV configuration (the RISC-V vector extension)
+# ##############################################################################
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
+  hpx_option(
+    HPX_WITH_FETCH_RVV
+    BOOL
+    "Use FetchContent to fetch RVV. By default an installed RVV will be used. (default: OFF)"
+    OFF
+    CATEGORY "Build Targets"
+    ADVANCED
+  )
+  hpx_option(
+    HPX_WITH_RVV_TAG STRING "RVV repository tag or branch" "v0.1.0"
+    CATEGORY "Build Targets"
+    ADVANCED
+  )
+
+  # (the flags of the compiler are checked with the instruction set, see below)
+  include(HPX_SetupRVV)
+endif()
+
+# ##############################################################################
+# The backends of this build
+# ##############################################################################
+if(HPX_DATAPAR_BACKENDS)
+  # (a backend may be the default one, so HPX_WITH_DATAPAR=OFF turns it off)
   hpx_option(
     HPX_WITH_DATAPAR BOOL
-    "Enable data parallel algorithm support using SVE library (default: ON)" ON
-    ADVANCED
+    "Enable data parallel algorithm support (default: ON)" ON ADVANCED
   )
-  hpx_add_config_define(HPX_HAVE_DATAPAR_SVE)
+endif()
+
+if(HPX_DATAPAR_BACKENDS AND HPX_WITH_DATAPAR)
   hpx_add_config_define(HPX_HAVE_DATAPAR)
-endif()
 
-# Enable datapar emulation for unsupported backends
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
-  hpx_add_config_define(HPX_HAVE_DATAPAR_EMULATION)
-  hpx_option(
-    HPX_WITH_DATAPAR
-    BOOL
-    "Enable data parallel algorithm support using a simd emulation layer (default: ON)"
-    ON
-    ADVANCED
-  )
-  hpx_add_config_define(HPX_HAVE_DATAPAR)
-endif()
+  # HPX_HAVE_DATAPAR_<backend> for each backend of this build, and
+  # HPX_HAVE_DATAPAR_DEFAULT_<backend> for the default one
+  set(_hpx_datapar_backend_names ${HPX_DATAPAR_BACKENDS})
+  list(TRANSFORM _hpx_datapar_backend_names REPLACE "^EMULATE$" "EMULATION")
+  foreach(_hpx_datapar_backend ${_hpx_datapar_backend_names})
+    hpx_add_config_define(HPX_HAVE_DATAPAR_${_hpx_datapar_backend})
+  endforeach()
+  list(GET _hpx_datapar_backend_names 0 _hpx_datapar_backend)
+  hpx_add_config_define(HPX_HAVE_DATAPAR_DEFAULT_${_hpx_datapar_backend})
 
-if(("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "STD_EXPERIMENTAL_SIMD")
-   OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
-   OR ("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EMULATE")
-)
-  hpx_add_config_define(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
-endif()
+  # one of the backends has the interface of std::experimental::simd
+  if(_hpx_datapar_ts_backends)
+    hpx_add_config_define(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
+  endif()
 
-if(HPX_WITH_DATAPAR)
-  hpx_info("Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND}")
+  set(_hpx_datapar_additional_backends ${HPX_DATAPAR_BACKENDS})
+  list(REMOVE_AT _hpx_datapar_additional_backends 0)
+  if(_hpx_datapar_additional_backends)
+    string(REPLACE ";" ", " _hpx_datapar_additional_backends
+                   "${_hpx_datapar_additional_backends}"
+    )
+    hpx_info(
+      "Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND} (in addition: ${_hpx_datapar_additional_backends})"
+    )
+  else()
+    hpx_info("Using datapar backend: ${HPX_WITH_DATAPAR_BACKEND}")
+  endif()
 endif()
 
 # ##############################################################################
@@ -176,13 +351,16 @@ endif()
 # (and what the compiler vectorizes by itself). The width is part of the ABI of
 # the datapar code, so HPX and the code using it must be compiled for the same
 # instruction set: the flags are public and reach the targets linking to HPX.
-# The values offered depend on the target: x86 and AArch64 each have their own.
+# The values offered depend on the target: x86, AArch64 and RISC-V each have
+# their own.
 #
 # Only the backends with packs of the hardware's width need it: the native packs
 # of the emulation have a fixed width, and without a backend there are no packs.
-if(NOT "${HPX_WITH_DATAPAR_BACKEND}" MATCHES
-   "^(EVE|STD_EXPERIMENTAL_SIMD|SVE)$"
+set(_hpx_datapar_arch_backends ${HPX_DATAPAR_BACKENDS})
+list(FILTER _hpx_datapar_arch_backends INCLUDE REGEX
+     "^(EVE|STD_EXPERIMENTAL_SIMD|SVE|RVV)$"
 )
+if(NOT _hpx_datapar_arch_backends)
   if(HPX_WITH_DATAPAR_ARCH)
     hpx_info(
       "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH} is ignored with HPX_WITH_DATAPAR_BACKEND=${HPX_WITH_DATAPAR_BACKEND}"
@@ -206,11 +384,14 @@ if(CMAKE_CROSSCOMPILING AND (NOT _datapar_target_arch OR _datapar_target_arch
     set(_datapar_target_arch arm64)
   elseif(_datapar_processor MATCHES "^arm")
     set(_datapar_target_arch arm)
+  elseif(_datapar_processor MATCHES "^riscv64")
+    set(_datapar_target_arch riscv64)
   endif()
 endif()
 
 set(_datapar_arch_x86 OFF)
 set(_datapar_arch_aarch64 OFF)
+set(_datapar_arch_riscv64 OFF)
 if("${_datapar_target_arch}" MATCHES "^(x86_64|i386)$")
   set(_datapar_arch_x86 ON)
   set(_datapar_arch_values SSE2 SSE4.2 AVX AVX2 AVX512 AUTO)
@@ -241,6 +422,12 @@ elseif("${_datapar_target_arch}" MATCHES "^(arm|arm64)$" AND CMAKE_SIZEOF_VOID_P
         "NEON, SVE128, SVE256, SVE512, SVE1024, SVE2048 (SVE with a fixed vector length in bits), AUTO (SVE with the vector length of the configuring machine if it has SVE, NEON otherwise)"
     )
   endif()
+elseif("${_datapar_target_arch}" STREQUAL "riscv64")
+  set(_datapar_arch_riscv64 ON)
+  set(_datapar_arch_values RVV128 RVV256 RVV512 RVV1024 AUTO)
+  set(_datapar_arch_description
+      "RVV128, RVV256, RVV512, RVV1024 (the vector extension with a fixed vector length in bits), AUTO (the vector extension with the vector length of the configuring machine)"
+  )
 else()
   set(_datapar_arch_values)
   set(_datapar_arch_description "")
@@ -257,11 +444,16 @@ if(NOT _datapar_arch_description)
 endif()
 string(REPLACE ";" ", " _datapar_arch_values_string "${_datapar_arch_values}")
 
+# (for RVV as the default backend it is known already)
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS AND NOT _hpx_datapar_rvv_default)
+  hpx_detect_rvv_arch(_datapar_arch_default)
+endif()
+
 hpx_option(
   HPX_WITH_DATAPAR_ARCH
   STRING
-  "Instruction set to compile HPX and its dependents for, which sets the native vector width: ${_datapar_arch_description}; empty uses the compiler's default (default: \"\")"
-  ""
+  "Instruction set to compile HPX and its dependents for, which sets the native vector width: ${_datapar_arch_description}; empty uses the compiler's default (default: \"\", with RVV the vector length of the configuring machine if it is known)"
+  "${_datapar_arch_default}"
   STRINGS ";${_datapar_arch_values}"
   CATEGORY "Build Targets"
   ADVANCED
@@ -387,7 +579,7 @@ if(HPX_WITH_DATAPAR_ARCH)
       )
       # the SVE backend fixes its own vector length (its SVE_LEN and its
       # -msve-vector-bits), which has to be the same
-      if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE" AND TARGET SVE::sve)
+      if("SVE" IN_LIST HPX_DATAPAR_BACKENDS AND TARGET SVE::sve)
         get_target_property(
           _datapar_sve_definitions SVE::sve INTERFACE_COMPILE_DEFINITIONS
         )
@@ -398,6 +590,29 @@ if(HPX_WITH_DATAPAR_ARCH)
             "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the SVE backend uses a vector length of ${CMAKE_MATCH_1} bits, use SVE${CMAKE_MATCH_1} or an SVE backend for ${_datapar_sve_bits} bits (HPX_WITH_SVE_LENGTH with HPX_WITH_FETCH_SVE)"
           )
         endif()
+      endif()
+    endif()
+  endif()
+
+  if(_datapar_arch_riscv64 AND _datapar_arch MATCHES "^RVV([0-9]+)$")
+    set(_datapar_rvv_bits ${CMAKE_MATCH_1})
+    # as with SVE, the hardware chooses the vector length: -mrvv-vector-bits=zvl
+    # fixes it to the one of -march (zvl<bits>b)
+    set(_datapar_arch_flags -march=rv64gcv_zvl${_datapar_rvv_bits}b
+                            -mrvv-vector-bits=zvl
+    )
+    # an RVV library configured with a vector length of its own (its RVV_LEN and
+    # its flags) has to use the same one
+    if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
+      get_target_property(
+        _datapar_rvv_definitions RVV::rvv INTERFACE_COMPILE_DEFINITIONS
+      )
+      if("${_datapar_rvv_definitions}" MATCHES "RVV_LEN=([0-9]+)"
+         AND NOT CMAKE_MATCH_1 EQUAL _datapar_rvv_bits
+      )
+        hpx_error(
+          "HPX_WITH_DATAPAR_ARCH=${_datapar_arch}: the RVV library was configured for a vector length of ${CMAKE_MATCH_1} bits, use RVV${CMAKE_MATCH_1} or an RVV library for ${_datapar_rvv_bits} bits (or HPX_WITH_FETCH_RVV=ON)"
+        )
       endif()
     endif()
   endif()
@@ -505,7 +720,7 @@ int main() { return 0; }"
     endif()
   endif()
 
-  if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+  if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
     foreach(_assume ${_datapar_arch_eve_assume})
       hpx_add_target_compile_definition(EVE_ASSUME_${_assume} PUBLIC)
     endforeach()
@@ -517,4 +732,26 @@ int main() { return 0; }"
   hpx_info(
     "Compiling for the instruction set ${_datapar_arch} (${_datapar_arch_flags_string})"
   )
+endif()
+
+# std::experimental::simd may not work with the instruction set, which can have
+# changed since the backend was chosen (and neither the check for the default
+# backend nor an explicit choice knows all of the flags)
+if("STD_EXPERIMENTAL_SIMD" IN_LIST HPX_DATAPAR_BACKENDS AND HPX_WITH_DATAPAR)
+  if(NOT HPX_WITH_DATAPAR_ARCH)
+    set(_datapar_arch_flags_string "")
+  endif()
+  hpx_check_for_cxx20_experimental_simd_arch(
+    _hpx_datapar_experimental_simd "${_datapar_arch_flags_string}"
+  )
+  if(NOT _hpx_datapar_experimental_simd)
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD: std::experimental::simd of this standard library doesn't work with ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} and the instruction set of the compiler flags (with Clang, AVX-512 needs a libstdc++ that supports it). Choose another instruction set (HPX_WITH_DATAPAR_ARCH or the compiler flags) or another backend."
+    )
+  endif()
+endif()
+
+# the RVV backend has no packs without a vector length known at compile time
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
+  hpx_check_rvv_supported(${_datapar_arch_flags})
 endif()

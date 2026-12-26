@@ -17,9 +17,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -520,5 +523,39 @@ namespace hpx::performance_counters {
             serialization::input_archive& ar, unsigned int const);
     };
 }    // namespace hpx::performance_counters
+
+namespace hpx::traits {
+
+    // names, numbers and enums
+    template <>
+    struct needs_preprocessing<
+        hpx::performance_counters::counter_type_path_elements> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::performance_counters::counter_path_elements>
+      : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::performance_counters::counter_info>
+      : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::performance_counters::counter_value>
+      : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::performance_counters::counter_values_array>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
 
 #include <hpx/config/warnings_suffix.hpp>

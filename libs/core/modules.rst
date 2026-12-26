@@ -1,5 +1,5 @@
 ..
-    Copyright (c) 2018-2023 The STE||AR-Group
+    Copyright (c) 2018-2026 The STE||AR-Group
 
     SPDX-License-Identifier: BSL-1.0
     Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -58,6 +58,7 @@ Core modules
    /libs/core/itt_notify/docs/index.rst
    /libs/core/lci_base/docs/index.rst
    /libs/core/lcos_local/docs/index.rst
+   /libs/core/lcw_base/docs/index.rst
    /libs/core/likwid/docs/index.rst
    /libs/core/lock_registration/docs/index.rst
    /libs/core/logging/docs/index.rst

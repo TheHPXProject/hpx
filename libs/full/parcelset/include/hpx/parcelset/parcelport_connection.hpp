@@ -16,16 +16,18 @@
 #include <hpx/parcelset/parcel_buffer.hpp>
 #include <hpx/parcelset/parcelset_fwd.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parcelset {
 
     HPX_CXX_EXPORT template <typename Connection>
     struct parcelport_connection : std::enable_shared_from_this<Connection>
     {
-        using buffer_type = std::vector<char>;
+        using buffer_type = parcel_data_type;
         using parcel_buffer_type = parcel_buffer<>;
 
     protected:

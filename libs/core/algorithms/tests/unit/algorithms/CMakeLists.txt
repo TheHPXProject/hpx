@@ -22,6 +22,7 @@ set(tests
     adjacentfind_binary
     all_of
     any_of
+    contiguous_iterators
     copy
     copyif_random
     copyif_forward
@@ -314,10 +315,12 @@ if(HPX_WITH_CXX_MODULES AND (CMAKE_CXX_COMPILER_ID STREQUAL "Clang"))
       foreach_sender
       lexicographical_compare_sender
       max_element_sender
+      merge_sender
       min_element_sender
       move_sender
       partial_sort_sender
       partition_copy_sender
+      reduce_by_key_sender
       replace_if_sender
       search_sender
       set_difference_sender

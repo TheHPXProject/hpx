@@ -12,8 +12,10 @@
 #include <hpx/thrust/thrust_headers.hpp>
 
 // Centralized Thrust algorithm headers
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::thrust::detail {
 

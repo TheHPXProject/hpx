@@ -1,5 +1,6 @@
 //  Copyright (c)      2018 Mikael Simberg
 //  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2026 Divyanshi Talreja
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -70,29 +71,44 @@ namespace hpx::threads {
     /// worker's rate of rounds, also where the cap cut the runs short.
     HPX_CXX_CORE_EXPORT struct fast_idle_runs
     {
+        /// Number of fast idle runs measured.
         std::int64_t count = 0;
+        /// Total scheduling rounds in those runs.
         std::int64_t rounds = 0;
+        /// Total duration of those runs in nanoseconds.
         std::int64_t time_ns = 0;
     };
 
+    /// Parameters used to initialize a thread pool.
     HPX_CXX_CORE_EXPORT struct thread_pool_init_parameters
     {
-        std::string const& name_;
+        /// Name of the pool.
+        std::string name_;
+        /// Index identifying the pool.
         std::size_t index_;
+        /// Scheduler mode used by the pool.
         policies::scheduler_mode mode_;
+        /// Number of worker threads in the pool.
         std::size_t num_threads_;
+        /// Offset of the pool's worker thread indices.
         std::size_t thread_offset_;
+        /// Callback notifier used by the pool.
         hpx::threads::policies::callback_notifier& notifier_;
+        /// Affinity configuration for worker threads.
         hpx::threads::policies::detail::affinity_data const& affinity_data_;
-        hpx::threads::detail::network_background_callback_type const&
+        /// Callback used for network background work.
+        hpx::threads::detail::network_background_callback_type
             network_background_callback_;
+        /// Maximum number of background threads.
         std::size_t max_background_threads_;
+        /// Limit on idle scheduling-loop iterations.
         std::int64_t max_idle_loop_count_;
+        /// Limit on busy scheduling-loop iterations.
         std::int64_t max_busy_loop_count_;
+        /// Number of iterations between shutdown checks.
         std::size_t shutdown_check_count_;
-        // hpx.fast_idle_cap_time: the cap of the fast idle rounds before a
-        // backoff step, in microseconds; 0 for none (set by the thread
-        // manager after construction)
+        /// Cap on fast idle rounds before backoff, in microseconds; zero means
+        /// no cap. Set by the thread manager after construction.
         double fast_idle_cap_time_ = 0.0;
         // hpx.max_busy_poll_time: a busy worker also does background work
         // once this many microseconds passed since it last did so because of
@@ -100,26 +116,27 @@ namespace hpx::threads {
         // construction)
         double max_busy_poll_time_ = 0.0;
 
-        thread_pool_init_parameters(std::string const& name, std::size_t index,
+        /// Initializes the parameters used to construct a thread pool.
+        thread_pool_init_parameters(std::string name, std::size_t index,
             policies::scheduler_mode mode, std::size_t num_threads,
             std::size_t thread_offset,
             hpx::threads::policies::callback_notifier& notifier,
             hpx::threads::policies::detail::affinity_data const& affinity_data,
-            hpx::threads::detail::network_background_callback_type const&
+            hpx::threads::detail::network_background_callback_type
                 network_background_callback =
                     hpx::threads::detail::network_background_callback_type(),
             std::size_t max_background_threads = static_cast<std::size_t>(-1),
             std::int64_t max_idle_loop_count = HPX_IDLE_LOOP_COUNT_MAX,
             std::int64_t max_busy_loop_count = HPX_BUSY_LOOP_COUNT_MAX,
             std::size_t shutdown_check_count = 10)
-          : name_(name)
+          : name_(HPX_MOVE(name))
           , index_(index)
           , mode_(mode)
           , num_threads_(num_threads)
           , thread_offset_(thread_offset)
           , notifier_(notifier)
           , affinity_data_(affinity_data)
-          , network_background_callback_(network_background_callback)
+          , network_background_callback_(HPX_MOVE(network_background_callback))
           , max_background_threads_(max_background_threads)
           , max_idle_loop_count_(max_idle_loop_count)
           , max_busy_loop_count_(max_busy_loop_count)

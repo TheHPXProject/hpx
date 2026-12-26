@@ -18,7 +18,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -70,7 +72,9 @@ namespace hpx::components {
         protected:
             // Create a new GID (if called for the first time), assign this GID
             // to this instance of a component and register this gid with the
-            // AGAS service
+            // AGAS service. A given GID (assign_gid, the id of a migrated
+            // object) is assigned only, the locality managing it binds it to
+            // this instance once the migration is committed.
             //
             // Returns the global id (GID) assigned to this instance of a
             // component

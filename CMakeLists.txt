@@ -1025,8 +1025,8 @@ endif()
 hpx_option(
   HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS
   BOOL
-  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: OFF)"
-  OFF
+  "Chunk parallel loops based on the task size of the loop body by default, deriving default_parameters from task_size_chunk_size (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )
@@ -1038,8 +1038,8 @@ endif()
 hpx_option(
   HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
   BOOL
-  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: OFF)"
-  OFF
+  "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: ON)"
+  ON
   CATEGORY "Thread Manager"
   ADVANCED
 )
@@ -1138,10 +1138,10 @@ if(HPX_WITH_APEX)
   hpx_add_config_define(HPX_HAVE_APEX) # tell HPX that we use APEX
   hpx_option(
     HPX_WITH_APEX_REPOSITORY STRING "APEX repository"
-    "https://github.com/STEllAR-GROUP/apex.git" CATEGORY "Profiling"
+    "https://github.com/TheHPXProject/apex.git" CATEGORY "Profiling"
   )
   hpx_option(
-    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v1.11.0"
+    HPX_WITH_APEX_TAG STRING "APEX repository tag or branch" "hpx_v2.1.0"
     CATEGORY "Profiling"
   )
   hpx_option(
@@ -1267,6 +1267,10 @@ if(HPX_WITH_TRACY)
   hpx_option(
     HPX_WITH_TRACY_TAG STRING "Tracy repository tag or branch" "v0.14.1"
     CATEGORY "Profiling"
+  )
+  hpx_option(
+    HPX_WITH_TRACY_VERBOSE BOOL
+    "Enable verbose Tracy diagnostics in Debug builds" OFF CATEGORY "Profiling"
   )
 endif()
 
@@ -1543,20 +1547,51 @@ if(HPX_WITH_NETWORKING)
     HPX_WITH_PARCELPORT_GASNET BOOL "Enable the GASNET based parcelport." OFF
     CATEGORY "Parcelport"
   )
-  hpx_option(
-    HPX_WITH_FETCH_GASNET
-    BOOL
-    "Use FetchContent to fetch GASNET. By default an installed GASNET will be used. (default: OFF)."
-    OFF
-    CATEGORY "Build Targets"
-    ADVANCED
-  )
   if(HPX_WITH_PARCELPORT_GASNET)
     hpx_add_config_define(HPX_HAVE_PARCELPORT_GASNET)
     hpx_option(
       HPX_WITH_PARCELPORT_GASNET_CONDUIT STRING
       "Define which conduit to use for the gasnet parcelport" "udp"
-      STRINGS "smp;udp;mpi;ofi;ucx"
+      STRINGS "smp;udp;mpi;ofi;ucx;ibv"
+    )
+  endif()
+
+  hpx_option(
+    HPX_WITH_PARCELPORT_OPENSHMEM BOOL "Enable the OpenSHMEM based parcelport."
+    OFF CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_PARCELPORT_OPENSHMEM)
+    hpx_add_config_define(HPX_HAVE_PARCELPORT_OPENSHMEM)
+    hpx_option(
+      HPX_WITH_PARCELPORT_OPENSHMEM_MTU
+      STRING
+      "Set the MTU for the OpenSHMEM parcelport (default: 0, selected automatically)."
+      0
+      CATEGORY "Parcelport"
+    )
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_MTU ${HPX_WITH_PARCELPORT_OPENSHMEM_MTU}
+    )
+
+    hpx_option(
+      HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS
+      STRING
+      "Set the number of in-flight chunks per (sender,receiver) pair for the OpenSHMEM parcelport (default: 8)."
+      8
+      CATEGORY "Parcelport"
+    )
+    hpx_add_config_define(
+      HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS
+      ${HPX_WITH_PARCELPORT_OPENSHMEM_SLOTS}
+    )
+
+    hpx_option(
+      HPX_OPENSHMEM_REQUIRE_UCX
+      BOOL
+      "Fail the configuration if OpenSHMEM was built without UCX (default: OFF)."
+      OFF
+      CATEGORY "Parcelport"
+      ADVANCED
     )
   endif()
 
@@ -1624,6 +1659,26 @@ else(HPX_WITH_NETWORKING)
     CATEGORY "MPI"
   )
 endif(HPX_WITH_NETWORKING)
+
+# ##############################################################################
+# Modules from outside of HPX's source tree
+# ##############################################################################
+hpx_option(
+  HPX_WITH_EXTERNAL_MODULES
+  STRING
+  "List of repositories with additional modules to build as a part of HPX. Each is a directory, or the URL of a git repository, optionally with a tag or commit: <url>#<tag> (default: empty)"
+  ""
+  CATEGORY "Modules"
+  ADVANCED
+)
+
+include(HPX_ExternalModules)
+foreach(_hpx_external_entry ${HPX_WITH_EXTERNAL_MODULES})
+  hpx_get_external_modules_dir("${_hpx_external_entry}" _hpx_external_dir)
+  # not in a function: the file may define options
+  include("${_hpx_external_dir}/hpx_external_modules.cmake")
+  hpx_check_external_modules("${_hpx_external_dir}")
+endforeach()
 
 if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
    OR HPX_WITH_ASYNC_MPI
@@ -2585,6 +2640,51 @@ else()
   endif()
 endif()
 hpx_info("Cacheline size detected: ${__cache_line_size}")
+
+# ##############################################################################
+# Intel's JCC erratum: with the microcode update for it, processors derived from
+# Skylake (Skylake to Cascade Lake, Comet Lake) don't keep a 32-byte block of
+# code in the decoded instruction cache if a jump crosses its end or ends on it.
+# A loop with such a jump then runs from the legacy decoders, which can make it
+# much slower. Most of HPX's code is compiled as part of the applications, so
+# the flag that pads the jumps off these boundaries is passed on to them.
+hpx_option(
+  HPX_WITH_JCC_ERRATUM_MITIGATION
+  BOOL
+  "Pad jumps off 32-byte boundaries to work around the Intel JCC erratum (processors derived from Skylake), for HPX and the applications built with it (default OFF)"
+  OFF
+  ADVANCED
+)
+if(HPX_WITH_JCC_ERRATUM_MITIGATION)
+  # the target architectures can be a list (CMAKE_OSX_ARCHITECTURES): the flag
+  # is added only if all of them are x86
+  set(__jcc_other_archs ${__target_arch})
+  if(__jcc_other_archs)
+    list(REMOVE_ITEM __jcc_other_archs x86_64 x86 i386 ix86)
+  endif()
+  if(__target_arch AND NOT __jcc_other_archs)
+    if(MSVC)
+      set(__jcc_flag -QIntel-jcc-erratum)
+    elseif(CMAKE_COMPILER_IS_GNUCXX)
+      # (passed to the assembler, needs binutils 2.34 or later)
+      set(__jcc_flag -Wa,-mbranches-within-32B-boundaries)
+    else()
+      set(__jcc_flag -mbranches-within-32B-boundaries)
+    endif()
+    hpx_add_target_compile_option_if_available(
+      ${__jcc_flag} PUBLIC NAME JCC_ERRATUM_MITIGATION
+    )
+    if(NOT HPX_WITH_CXX_FLAG_JCC_ERRATUM_MITIGATION)
+      hpx_warn(
+        "HPX_WITH_JCC_ERRATUM_MITIGATION=ON, but the compiler doesn't take ${__jcc_flag}: building without the JCC erratum mitigation"
+      )
+    endif()
+  else()
+    hpx_warn(
+      "HPX_WITH_JCC_ERRATUM_MITIGATION=ON has no effect for the target architectures ${__target_arch} (only if all of them are x86)"
+    )
+  endif()
+endif()
 if(__destructive_interference_size)
   hpx_info(
     "Destructive interference size set to: ${__destructive_interference_size}"
@@ -3252,6 +3352,9 @@ hpx_option(
 if(HPX_WITH_RPM)
   add_subdirectory(cmake/packaging/rpm)
 endif()
+
+# a parcelport or device conduit registered too late would not be used
+hpx_check_static_parcelports()
 
 # ##############################################################################
 # print overall configuration summary

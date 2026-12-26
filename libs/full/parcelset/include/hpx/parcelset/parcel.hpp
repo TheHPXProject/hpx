@@ -19,10 +19,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
 #include <map>
 #include <memory>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -59,12 +61,20 @@ namespace hpx::parcelset::detail {
     {
     private:
         parcel(parcel const&) = delete;
-        parcel(parcel&&) = delete;
+
+        // Takes over what rhs holds: load_schedule_into moves a parcel it
+        // loaded on its stack into one of its own, created by
+        // std::allocate_shared with received_parcel_allocator.
+        parcel(parcel&& rhs) noexcept;
 
         parcel& operator=(parcel const&) = delete;
         parcel& operator=(parcel&&) = delete;
 
         friend class hpx::parcelset::parcel;
+
+        // constructs parcels for std::allocate_shared (see parcel.cpp)
+        template <typename T>
+        friend struct received_parcel_allocator;
 
         bool is_valid() const override;
 
@@ -72,13 +82,11 @@ namespace hpx::parcelset::detail {
         parcel();
         ~parcel() override;
 
-    private:
+        // public for std::make_shared; parcels are created through
+        // create_parcel
         parcel(naming::gid_type&& dest, naming::address&& addr,
             std::unique_ptr<actions::base_action> act);
 
-        friend struct create_parcel;
-
-    public:
         void reset() override;
 
         char const* get_action_name() const override;
@@ -112,6 +120,7 @@ namespace hpx::parcelset::detail {
         serialization::binary_filter* get_serialization_filter() const override;
         policies::message_handler* get_message_handler(
             locality const& loc) const override;
+        bool needs_preprocessing() const override;
 #endif
 
         bool does_termination_detection() const override;
@@ -130,11 +139,17 @@ namespace hpx::parcelset::detail {
         std::size_t size() const override;
         std::size_t& size() override;
 
+        std::size_t buffer_size() const override;
+        std::size_t& buffer_size() override;
+
         bool schedule_action(std::size_t num_thread) override;
 
-        // returns true if parcel was migrated, false if scheduled locally
-        bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule) override;
+        // Loads the next parcel from ar into one on the stack and schedules
+        // its action if it can; moves the parcel into p only if its action
+        // wasn't scheduled (see parcelset::parcel::load_schedule).
+        static bool load_schedule_into(parcelset::parcel& p,
+            serialization::input_archive& ar, std::size_t num_thread,
+            bool& deferred_schedule, char const** action_name);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
         // generate unique parcel id
@@ -154,6 +169,16 @@ namespace hpx::parcelset::detail {
         std::pair<naming::address_type, naming::component_type> determine_lva()
             const;
 
+        // what load_and_schedule did with the parcel
+        enum class loaded
+        {
+            scheduled,    // its action is scheduled (or has run)
+            kept,         // loaded only, the caller keeps the parcel
+            migrated      // its target was migrated, the caller routes it
+        };
+        loaded load_and_schedule(serialization::input_archive& ar,
+            std::size_t num_thread, bool& deferred_schedule);
+
         detail::parcel_data data_;
         std::unique_ptr<actions::base_action> action_;
 
@@ -169,6 +194,7 @@ namespace hpx::parcelset::detail {
         std::shared_ptr<serialization::detail::receive_completion>
             receive_completion_;
         std::size_t size_;
+        std::size_t buffer_size_;
         std::size_t num_chunks_;
     };
 

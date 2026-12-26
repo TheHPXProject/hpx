@@ -25,8 +25,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -103,6 +105,13 @@ namespace hpx::actions {
         /// instance of this action type.
         virtual serialization::binary_filter* get_serialization_filter()
             const = 0;
+
+        /// Whether saving the arguments of this action may need the
+        /// preprocessing pass of the archive (see
+        /// hpx::traits::needs_preprocessing). The continuation is not looked
+        /// at: if it needs the pass, the optimistic save gives up at run
+        /// time.
+        virtual bool needs_preprocessing() const = 0;
 
         /// Return an embedded parcel if available (e.g. routing action).
         virtual hpx::optional<parcelset::parcel> get_embedded_parcel()
