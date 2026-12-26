@@ -232,6 +232,19 @@ namespace hpx::components::server {
         void abort_suspended_threads_and_wait(
             double timeout, bool stop_at_shutdown_functions = false);
 
+        /// \brief Like abort_suspended_threads_and_wait(), limited by a
+        ///        deadline if \a use_timeout is set. If it has passed
+        ///        already, the suspended threads are aborted once still,
+        ///        without waiting for them.
+        void abort_suspended_threads_until(bool use_timeout,
+            std::chrono::steady_clock::time_point deadline,
+            bool stop_at_shutdown_functions);
+
+        /// \brief Send the changes of reference counts AGAS still batches for
+        ///        this locality, waiting for them at most \a limit
+        void flush_agas_reference_counts(
+            std::chrono::steady_clock::duration limit);
+
         /// \brief Have all localities abort their suspended threads and wait
         ///        for their threads to end (on the root locality, after the
         ///        application has failed, see shutdown_all())

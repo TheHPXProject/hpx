@@ -1744,8 +1744,11 @@ namespace hpx::components::server {
         // threads). Like the other localities, this one stops aborting
         // threads once its (pre-)shutdown functions have started: a
         // concurrent hpx::disconnect() of this locality may run them
-        // already, which must not be aborted.
-        abort_suspended_threads_and_wait(timeout, true);
+        // already, which must not be aborted. With a shutdown timeout, this
+        // gets what is left of the deadline after the requests were handed
+        // on; if nothing is left, it still aborts the threads once, without
+        // waiting for them. Without one, it isn't limited, as before.
+        abort_suspended_threads_until(timeout > 0.0, deadline, true);
 
         // what is left of the deadline, nothing if it has passed (the
         // answers that have arrived by now are taken into account still)
@@ -1800,6 +1803,41 @@ namespace hpx::components::server {
     void runtime_support::abort_suspended_threads_and_wait(
         double timeout, bool const stop_at_shutdown_functions)
     {
+        // A shutdown timeout limits the whole wait, as it limits the wait in
+        // stop(), which takes over after it expired (and gives up as well).
+        // There is no limit by default (-1.0, see stop()).
+        bool const use_timeout = timeout > 0.0;
+        abort_suspended_threads_until(use_timeout,
+            std::chrono::steady_clock::now() +
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(use_timeout ? timeout : 0.0)),
+            stop_at_shutdown_functions);
+    }
+
+    void runtime_support::flush_agas_reference_counts(
+        std::chrono::steady_clock::duration const limit)
+    {
+        // Send the changes of reference counts AGAS still batches for this
+        // locality (as the termination detection does, which the error path
+        // skips): the objects they release are destroyed then. The sends are
+        // synchronous and need the root locality, so they run on a thread of
+        // their own, which is waited for a limited time only (not at all if
+        // the limit isn't positive). If it doesn't finish by then, aborting
+        // the suspended threads aborts it like any other thread.
+        hpx::future<void> flushed = hpx::async([] {
+            error_code ec(throwmode::lightweight);
+            naming::get_agas_client().start_shutdown(ec);
+        });
+        if (limit > std::chrono::steady_clock::duration::zero())
+        {
+            [[maybe_unused]] auto const status = flushed.wait_for(limit);
+        }
+    }
+
+    void runtime_support::abort_suspended_threads_until(bool const use_timeout,
+        std::chrono::steady_clock::time_point const deadline,
+        bool const stop_at_shutdown_functions)
+    {
         // Supervision services end once told (see stop()), they don't have to
         // be aborted. This locality may not have been part of any termination
         // detection, which tells them otherwise.
@@ -1812,20 +1850,8 @@ namespace hpx::components::server {
             util::get_entry_as<std::size_t>(
                 get_runtime().get_config(), "hpx.shutdown_check_count", 10);
 
-        // A shutdown timeout limits the whole wait, as it limits the wait in
-        // stop(), which takes over after it expired (and gives up as well).
-        // There is no limit by default (-1.0, see stop()).
-        bool const use_timeout = timeout > 0.0;
-        auto const deadline = std::chrono::steady_clock::now() +
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(use_timeout ? timeout : 0.0));
-
-        // Send the changes of reference counts AGAS still batches for this
-        // locality (as the termination detection does, which the error path
-        // skips): the objects they release are destroyed then. The sends are
-        // synchronous and need the root locality, so they run on a thread of
-        // their own, which is waited for a limited time only. If it doesn't
-        // finish by then, the rounds below abort it like any other thread.
+        // The reference counts first, within the deadline (see
+        // flush_agas_reference_counts()).
         {
             auto limit =
                 std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -1835,15 +1861,7 @@ namespace hpx::components::server {
                 limit = (std::min) (limit,
                     deadline - std::chrono::steady_clock::now());
             }
-
-            hpx::future<void> flushed = hpx::async([] {
-                error_code ec(throwmode::lightweight);
-                naming::get_agas_client().start_shutdown(ec);
-            });
-            if (limit > std::chrono::steady_clock::duration::zero())
-            {
-                [[maybe_unused]] auto const status = flushed.wait_for(limit);
-            }
+            flush_agas_reference_counts(limit);
         }
 
         // Abort in rounds, giving the aborted threads time to end between
