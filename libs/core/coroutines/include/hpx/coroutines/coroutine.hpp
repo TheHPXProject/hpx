@@ -1,5 +1,5 @@
 //  Copyright (c) 2006, Giovanni P. Deretta
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  This code may be used under either of the following two licences:
 //
@@ -80,6 +80,19 @@ namespace hpx::threads::coroutines {
         constexpr thread_id_type get_thread_id() const noexcept
         {
             return impl_.get_thread_id();
+        }
+
+        // whether the stack waits for release_stack (unbind_on_reset=3)
+        bool stack_dirty() const noexcept
+        {
+            return impl_.stack_dirty();
+        }
+
+        // advise a dirty stack; the coroutine must not be running (a rebind
+        // clears the mark, so a suspended coroutine is never dirty)
+        bool release_stack() noexcept
+        {
+            return impl_.release_stack();
         }
 
 #if defined(HPX_HAVE_THREAD_PHASE_INFORMATION)

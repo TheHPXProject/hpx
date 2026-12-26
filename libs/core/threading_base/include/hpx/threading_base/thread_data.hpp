@@ -719,6 +719,21 @@ namespace hpx::threads {
 #endif
 
         virtual void init() = 0;
+
+        // whether this thread object's stack waits to be released
+        // (hpx.stacks.unbind_on_reset=3); stackless threads have none
+        virtual bool stack_dirty() const noexcept
+        {
+            return false;
+        }
+
+        // release a dirty stack; only for a thread object that does not run
+        // (a pooled one)
+        virtual bool release_stack() noexcept
+        {
+            return false;
+        }
+
         virtual void rebind(thread_init_data& init_data) = 0;
 
         hpx::tracing::task_timer_data get_timer_data() const noexcept

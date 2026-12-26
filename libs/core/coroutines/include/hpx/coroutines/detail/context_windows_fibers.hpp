@@ -287,6 +287,16 @@ namespace hpx::threads::coroutines {
 
             static constexpr void reset_stack(bool) noexcept {}
 
+            // fiber stacks belong to the system: nothing to release
+            static constexpr bool stack_dirty() noexcept
+            {
+                return false;
+            }
+            static constexpr bool release_stack() noexcept
+            {
+                return false;
+            }
+
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
             void rebind_stack() noexcept
             {

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -546,6 +546,41 @@ namespace hpx::threads::policies {
         virtual bool cleanup_terminated(bool delete_all) = 0;
         virtual bool cleanup_terminated(
             std::size_t num_thread, bool delete_all) = 0;
+
+        // Release up to max_count dirty stacks of pooled thread objects of
+        // this worker's queues (hpx.stacks.unbind_on_reset=3). Returns how
+        // many dirty stacks were handled (released, or cleaned without advice
+        // where madvise failed); schedulers without pooled stacks have none.
+        virtual std::size_t release_dirty_stacks(
+            std::size_t /* num_thread */, std::size_t /* max_count */)
+        {
+            return 0;
+        }
+
+        // Called by a worker that has been idle long enough: release the
+        // stacks marked as dirty when their threads ended. A few at a time,
+        // so that new work waits for one batch at most: stop when none are
+        // left, when there is work this worker could take (has_work_for, which
+        // also sees work a scheduler holds outside the queues, such as the
+        // tasks sent to a work-requesting worker), or after release_per_round
+        // stacks (the next idle round continues). may_steal is whether the
+        // worker may steal in this round, as for get_next_thread: work in the
+        // queues of other workers counts only then, otherwise a worker that
+        // doesn't steal would stop releasing whenever any other worker is
+        // busy.
+        void release_idle_stacks(std::size_t num_thread, bool may_steal)
+        {
+            constexpr std::size_t release_batch = 8;
+            constexpr std::size_t release_per_round = 256;
+            for (std::size_t handled = 0; handled < release_per_round;)
+            {
+                std::size_t const count = release_dirty_stacks(num_thread,
+                    (std::min) (release_batch, release_per_round - handled));
+                if (count == 0 || has_work_for(num_thread, may_steal))
+                    break;
+                handled += count;
+            }
+        }
 
         virtual void create_thread(
             thread_init_data& data, thread_id_ref_type* id, error_code& ec) = 0;

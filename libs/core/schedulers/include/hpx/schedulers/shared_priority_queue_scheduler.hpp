@@ -270,6 +270,24 @@ namespace hpx::threads::policies {
         }
 
         // ------------------------------------------------------------
+        // Release up to max_count dirty stacks (hpx.stacks.unbind_on_reset=3)
+        // of the free lists of the calling worker's queue holder, the one
+        // cleanup_terminated cleans.
+        std::size_t release_dirty_stacks(
+            std::size_t /* num_thread */, std::size_t max_count) override
+        {
+            std::size_t local_num = local_thread_number();
+            HPX_ASSERT(local_num < num_workers_);
+
+            std::size_t const domain_num = d_lookup_[local_num];
+            std::size_t const q_index = q_lookup_[local_num];
+
+            return numa_holder_[domain_num]
+                .thread_queue(q_index)
+                ->release_dirty_stacks(local_num, max_count);
+        }
+
+        // ------------------------------------------------------------
         // create a new thread and schedule it if the initial state is equal to
         // pending
         void create_thread(thread_init_data& data, thread_id_ref_type* thrd,

@@ -10,6 +10,7 @@ set(tests
     fast_idle_cap
     scheduler_utilization
     scheduling_counters_concurrent_reads
+    stack_release_when_idle
     stop_background_thread
     thread_pool_startup
 )
@@ -27,6 +28,9 @@ set(thread_pool_startup_PARAMETERS TIMEOUT 30)
 
 # needs a second worker to create a background thread for
 set(create_background_thread_PARAMETERS THREADS_PER_LOCALITY 2)
+
+# two workers: the dirty stacks end up in the queues of more than one worker
+set(stack_release_when_idle_PARAMETERS THREADS_PER_LOCALITY 2)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
@@ -49,3 +53,23 @@ set_tests_properties(
   PROPERTIES SKIP_REGULAR_EXPRESSION
              "thread_pool_startup requires four available PUs"
 )
+
+# hpx.stacks.unbind_on_reset=3 with the schedulers that release dirty stacks
+# when idle; the default run above uses local-priority-fifo (or the scheduler of
+# HPX_WITH_TESTS_COMMAND_LINE)
+set(stack_release_when_idle_schedulers local shared-priority)
+if(HPX_WITH_WORK_REQUESTING_SCHEDULERS)
+  list(APPEND stack_release_when_idle_schedulers local-workrequesting-fifo)
+endif()
+
+# the leading '!' makes the variant's scheduler win over a --hpx:queuing given
+# with HPX_WITH_TESTS_COMMAND_LINE
+foreach(scheduler ${stack_release_when_idle_schedulers})
+  add_hpx_unit_test(
+    "modules.thread_pools" stack_release_when_idle_${scheduler}
+    EXECUTABLE stack_release_when_idle
+    PSEUDO_DEPS_NAME stack_release_when_idle
+    THREADS_PER_LOCALITY 2
+    ARGS --hpx:queuing=!${scheduler}
+  )
+endforeach()

@@ -1,5 +1,5 @@
 //  Copyright (c) 2014 Thomas Heller
-//  Copyright (c) 2012-2023 Hartmut Kaiser
+//  Copyright (c) 2012-2026 Hartmut Kaiser
 //  Copyright (c) 2009 Oliver Kowalke
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -268,7 +268,7 @@ namespace hpx::threads::coroutines {
 #if defined(HPX_USE_POSIX_STACK_UTILITIES)
                     void* limit =
                         static_cast<char*>(stack_pointer_) - stack_size_;
-                    if (posix::reset_stack(limit, stack_size_))
+                    if (posix::reset_stack(limit, stack_size_, stack_dirty_))
                     {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
                         increment_stack_unbind_count();
@@ -280,12 +280,57 @@ namespace hpx::threads::coroutines {
                 }
             }
 
+#if defined(HPX_USE_POSIX_STACK_UTILITIES)
+            // whether the stack waits for release_stack (unbind_on_reset=3)
+            bool stack_dirty() const noexcept
+            {
+                return stack_dirty_;
+            }
+
+            // advise a dirty stack; the coroutine must not be running (a rebind
+            // clears the mark, so a suspended coroutine is never dirty)
+            bool release_stack() noexcept
+            {
+                // A coroutine that never ran has no stack yet (stack_pointer_
+                // is null, and it is never dirty then): check the mark before
+                // computing the stack's start from stack_pointer_.
+                if (!stack_dirty_)
+                    return false;
+
+                if (!posix::release_stack(
+                        static_cast<char*>(stack_pointer_) - stack_size_,
+                        stack_size_, stack_dirty_))
+                {
+                    return false;
+                }
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+                increment_stack_unbind_count();
+#endif
+                return true;
+            }
+#else
+            // stacks without the POSIX stack utilities are never advised
+            static constexpr bool stack_dirty() noexcept
+            {
+                return false;
+            }
+            static constexpr bool release_stack() noexcept
+            {
+                return false;
+            }
+#endif
+
             void rebind_stack()
             {
                 if (ctx_)
                 {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
                     increment_stack_recycle_count();
+#endif
+#if defined(HPX_USE_POSIX_STACK_UTILITIES)
+                    posix::rebind_dirty_stack(
+                        static_cast<char*>(stack_pointer_) - stack_size_,
+                        stack_size_, stack_dirty_);
 #endif
                     ctx_ = boost::context::detail::make_fcontext(
                         stack_pointer_, stack_size_, funp_);
@@ -357,6 +402,10 @@ namespace hpx::threads::coroutines {
             stack_allocator alloc_;
             std::ptrdiff_t stack_size_;
             void* stack_pointer_;
+#if defined(HPX_USE_POSIX_STACK_UTILITIES)
+            // set when the stack waits for release_stack (unbind_on_reset=3)
+            bool stack_dirty_ = false;
+#endif
         };
     }    // namespace detail::generic_context
 }    // namespace hpx::threads::coroutines
