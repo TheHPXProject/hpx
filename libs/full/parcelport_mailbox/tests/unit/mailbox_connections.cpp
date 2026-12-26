@@ -1414,8 +1414,6 @@ template <typename Policy>
 void test_gone_while_in_flight(std::size_t slots)
 {
     using run = typename restart_fixture<Policy>::run;
-    using receiver_connection_type =
-        typename restart_fixture<Policy>::receiver_connection_type;
     restart_fixture<Policy> f(slots);
     int const delay = 3;
     run run0(f.net, 0, slots, delay);
@@ -1427,26 +1425,30 @@ void test_gone_while_in_flight(std::size_t slots)
     run0.sender.background_work();
     HPX_TEST(run0.sender.busy(1));
 
-    // Locality 1 receives the first pages and returns their credit. The
+    // Locality 1 receives the first pages through its receiver, which
+    // reserves the source while it does, and returns their credit. The
     // credit is in flight.
     f.net.deliver(1);
-    receiver_connection_type connection(0, run1.mailboxes, &run1.pp);
     for (int i = 0; i != 100 && !run1.mailboxes.transport().credit_in_flight(0);
         ++i)
     {
-        HPX_TEST(!connection.receive());
+        run1.receiver.background_work(0, 1);
     }
     HPX_TEST(run1.mailboxes.transport().credit_in_flight(0));
+    HPX_TEST(run1.receiver.has_pending());
 
     // Each learns that the other is gone. The message fails, the receive
-    // too, but neither lets go of its peer before its transfer is done.
+    // too, but neither lets go of its peer before its transfer is done:
+    // neither pair can be reset yet.
     HPX_TEST(run0.mailboxes.get_membership().make_gone(1));
     HPX_TEST(run1.mailboxes.get_membership().make_gone(0));
 
     run0.sender.background_work();
     HPX_TEST(run0.sender.busy(1));
     HPX_TEST(!run0.reset_gone());
-    HPX_TEST(!connection.receive());
+    run1.receiver.background_work(0, 1);
+    HPX_TEST(run1.receiver.has_pending());
+    HPX_TEST(!run1.reset_gone());
 
     int polls = 0;
     for (; polls != 100 && run0.sender.busy(1); ++polls)
@@ -1455,12 +1457,12 @@ void test_gone_while_in_flight(std::size_t slots)
     HPX_TEST_LT(polls, delay + 1);
     HPX_TEST_EQ(f.num_failed, 1);
 
-    bool done = false;
-    for (int i = 0; !done && i != 100; ++i)
-        done = connection.receive();
-    HPX_TEST(done && connection.failed());
+    // the receive ends once the credit has arrived, and releases the source
+    for (int i = 0; run1.receiver.has_pending() && i != 100; ++i)
+        run1.receiver.background_work(0, 1);
+    HPX_TEST(!run1.receiver.has_pending());
     HPX_TEST(!run1.mailboxes.transport().credit_in_flight(0));
-    connection.dispatch_received();
+    run1.receiver.dispatch_received();
 
     // the pairs are started over then
     HPX_TEST(run0.reset_gone());
