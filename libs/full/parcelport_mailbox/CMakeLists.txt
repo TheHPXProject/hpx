@@ -14,6 +14,7 @@ set(parcelport_mailbox_headers
     hpx/parcelport_mailbox/message_page.hpp
     hpx/parcelport_mailbox/parcelport_base.hpp
     hpx/parcelport_mailbox/peer_reset.hpp
+    hpx/parcelport_mailbox/reach_report.hpp
     hpx/parcelport_mailbox/receiver.hpp
     hpx/parcelport_mailbox/receiver_connection.hpp
     hpx/parcelport_mailbox/sender.hpp

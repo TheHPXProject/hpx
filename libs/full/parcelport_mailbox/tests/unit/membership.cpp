@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace mailbox = hpx::parcelset::policies::mailbox;
 using mailbox::member_state;
@@ -278,6 +280,50 @@ void test_generations()
     HPX_TEST_EQ(not_enabled.generation(0), std::uint64_t(0));
 }
 
+// The parcel handler is told which peers became members or stopped being
+// members (see reach_report.hpp), once for each change, never this PE.
+void test_reach_report()
+{
+    using tell_list = std::vector<std::pair<std::size_t, bool>>;
+    tell_list told;
+    auto const tell = [&](std::size_t pe, bool member) {
+        told.emplace_back(pe, member);
+    };
+
+    mailbox::membership<true> m(3, 0);
+    mailbox::reach_report<true> report(3);
+
+    // nothing has changed yet
+    report.run(m, 0, tell);
+    HPX_TEST(told.empty());
+
+    // a peer that joins is told once it is a member, and only once
+    HPX_TEST(m.join(1, 11));
+    report.run(m, 0, tell);
+    HPX_TEST(told.empty());
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    report.run(m, 0, tell);
+    report.run(m, 0, tell);
+    HPX_TEST((told == tell_list{{1, true}}));
+
+    // one that leaves is told once it stops being a member
+    HPX_TEST(m.make_leaving(1));
+    report.run(m, 0, tell);
+    HPX_TEST((told == tell_list{{1, true}, {1, false}}));
+
+    // a change that comes and goes between two looks isn't told
+    HPX_TEST(m.join(2, 21));
+    HPX_TEST(m.make_gone(2));
+    report.run(m, 0, tell);
+    HPX_TEST_EQ(told.size(), std::size_t(2));
+
+    // a transport whose peers are all there from start to end tells nothing
+    mailbox::membership<false> const all;
+    mailbox::reach_report<false> none(3);
+    none.run(all, 0, tell);
+    HPX_TEST_EQ(told.size(), std::size_t(2));
+}
+
 void test_names()
 {
     HPX_TEST_EQ(std::string(mailbox::name(member_state::absent)), "absent");
@@ -297,6 +343,7 @@ int main()
     test_make_leaving();
     test_make_gone();
     test_generations();
+    test_reach_report();
     test_names();
     return hpx::util::report_errors();
 }

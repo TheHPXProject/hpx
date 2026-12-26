@@ -23,6 +23,7 @@
 #include <hpx/modules/util.hpp>
 #include <hpx/parcelport_mailbox/mailbox_array.hpp>
 #include <hpx/parcelport_mailbox/peer_reset.hpp>
+#include <hpx/parcelport_mailbox/reach_report.hpp>
 #include <hpx/parcelport_mailbox/receiver.hpp>
 #include <hpx/parcelport_mailbox/sender.hpp>
 
@@ -183,6 +184,7 @@ namespace hpx::parcelset::policies::mailbox {
           , mailboxes_(make_mailboxes(num_pes_, my_pe_))
           , sender_(&mailboxes_, this)
           , receiver_(*this)
+          , reach_report_(num_pes_)
         {
             // The flag is process-global, do_stop() of an earlier runtime of
             // this process has set it.
@@ -637,10 +639,31 @@ namespace hpx::parcelset::policies::mailbox {
         // (io_service_work, worker_progress = 0), which call progress()
         // directly. Nothing for a transport whose peers are all there from
         // start to end.
+        //
+        // It also tells the parcel handler which peers became members or
+        // stopped being members since it last looked: the parcel handler
+        // keeps the parcelport it chose for a locality, it chooses again
+        // then (see parcelhandler::reachability_changed). The locality is
+        // that of the peer's run: of the run that joined, or of the one that
+        // stopped being a member, whose generation the membership keeps.
         void reset_peers()
         {
             peer_reset_.run(mailboxes_, sender_, receiver_,
                 [this](std::size_t const pe) { fail_parcels_to(pe); });
+
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                auto const& members = mailboxes_.get_membership();
+                reach_report_.run(members, my_pe_,
+                    [&](std::size_t const pe, bool const member) {
+                        parcelset::get_parcel_handler().reachability_changed(
+                            *this,
+                            parcelset::locality(
+                                locality_type(static_cast<std::int32_t>(pe),
+                                    members.generation(pe))),
+                            member);
+                    });
+            }
         }
 
         bool progress_gated(
@@ -744,6 +767,12 @@ namespace hpx::parcelset::policies::mailbox {
         mailbox_type mailboxes_;
         sender_type sender_;
         receiver<Policy, parcelport_base> receiver_;
+
+        // tells the parcel handler which peers became members or stopped
+        // being members, for a transport whose peers come and go (see
+        // reach_report.hpp and reset_peers), takes no space otherwise
+        HPX_NO_UNIQUE_ADDRESS reach_report<mailbox_type::dynamic_membership>
+            reach_report_;
     };
 }    // namespace hpx::parcelset::policies::mailbox
 
