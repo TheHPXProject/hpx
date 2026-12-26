@@ -25,6 +25,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
+#include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -224,9 +225,7 @@ namespace hpx::compute::host {
             template <typename U, typename... Args>
             void construct(U* p, Args&&... args)
             {
-                hpx::parallel::execution::sync_execute(
-                    hpx::util::functional::placement_new<U>(), p,
-                    HPX_FORWARD(Args, args)...);
+                std::construct_at(p, HPX_FORWARD(Args, args)...);
             }
 
             // Calls the destructor of count objects pointed to by p

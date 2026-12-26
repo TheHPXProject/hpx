@@ -5,7 +5,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests block_allocator block_fork_join_executor numa_allocator vector_resize)
+set(tests block_allocator block_fork_join_executor numa_allocator vector_copy
+          vector_resize
+)
 
 # NB. threads = -2 = threads = 'cores' NB. threads = -1 = threads = 'all'
 set(numa_allocator_PARAMETERS
@@ -22,6 +24,7 @@ set(numa_allocator_PARAMETERS
 set(block_allocator_CONFIG_FLAGS SCAN_FOR_MODULES On)
 set(block_fork_join_executor_CONFIG_FLAGS SCAN_FOR_MODULES On)
 set(numa_allocator_CONFIG_FLAGS SCAN_FOR_MODULES Off)
+set(vector_copy_CONFIG_FLAGS SCAN_FOR_MODULES On)
 set(vector_resize_CONFIG_FLAGS SCAN_FOR_MODULES On)
 
 set(_hpx_prev_scan "${CMAKE_CXX_SCAN_FOR_MODULES}")
