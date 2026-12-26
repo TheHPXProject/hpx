@@ -327,9 +327,14 @@ namespace hpx::parcelset {
             // empty
             hpx::util::yield_while(
                 [this, hpx_threads_run]() {
-                    return operations_in_flight_ != 0 ||
+                    bool const pending = operations_in_flight_ != 0 ||
                         (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
                         get_pending_parcels_count(false) != 0;
+                    if (pending)
+                    {
+                        progress_while_flushing();
+                    }
+                    return pending;
                 },
                 "parcelport_impl::flush_parcels");
         }
@@ -695,6 +700,26 @@ namespace hpx::parcelset {
                 HPX_THROW_EXCEPTION(hpx::error::network_error,
                     "send_early_parcel",
                     "This parcelport does not support sending early parcels");
+            }
+        }
+
+        // The parcels of a connection handler that does background work move
+        // on only through it: trigger_pending_work hands the queued ones over,
+        // the connection handler progresses its transport (and may complete
+        // the parcels to a destination that has gone away). The worker
+        // threads do it, but none may be left when flush_parcels runs: the
+        // runtime stops the parcelports on the main thread once the thread
+        // manager has stopped, and the parcels its last threads sent (e.g. a
+        // termination detection token) would wait forever. So the flush
+        // drives the background work itself, as the first worker thread
+        // would. A connection handler with io threads of its own (e.g. TCP)
+        // doesn't need it.
+        void progress_while_flushing()
+        {
+            if constexpr (connection_handler_traits<
+                              ConnectionHandler>::do_background_work::value)
+            {
+                do_background_work(0, parcelport_background_mode::all);
             }
         }
 

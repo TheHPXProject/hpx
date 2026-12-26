@@ -456,46 +456,6 @@ namespace hpx::parcelset::policies::mailbox {
             return progress_gated(num_thread % arena_count_, mode);
         }
 
-        // parcelport_impl::flush_parcels waits until no parcel is queued or
-        // being sent anymore. The parcels of this parcelport move on only by
-        // its background work: the queued ones are handed to the sender
-        // (trigger_pending_work), the sender and the receiver step the
-        // transport, and peer_reset completes the parcels to a peer whose
-        // run is over. The worker threads drive it (worker_progress > 0),
-        // but while the runtime stops they don't anymore: the thread manager
-        // stops before the parcel handler, and parcels that its last threads
-        // sent (e.g. a termination detection token, see runtime_support)
-        // would wait forever. So the background work is driven here, by the
-        // thread that flushes, until nothing is queued or pending in the
-        // sender anymore. With worker_progress = 0 the io drivers progress
-        // the transport until do_stop, the queued parcels are handed over by
-        // the background work as well.
-        void flush_parcels() override
-        {
-            hpx::util::yield_while(
-                [this] {
-                    bool const pending =
-                        this->get_pending_parcels_count(false) != 0 ||
-                        sender_.has_pending();
-                    if (pending)
-                    {
-                        // every arena, so that all of the receive side is
-                        // looked at as well: a peer may wait for this one to
-                        // read before it returns credit
-                        for (std::size_t arena = 0; arena != arena_count_;
-                            ++arena)
-                        {
-                            this->do_background_work(
-                                arena, parcelport_background_mode::all);
-                        }
-                    }
-                    return pending;
-                },
-                "mailbox::parcelport_base::flush_parcels");
-
-            base_type::flush_parcels();
-        }
-
         // Bootstrap is over: the worker threads take over the progress from the
         // startup driver (see io_startup_work).
         void initialized() override
