@@ -1,0 +1,263 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// An action that runs with a continuation delivers its result to the LCO of
+// the continuation (hpx::actions::trigger). If sending that value throws after
+// the parcel carrying it was handed on (a message handler or a parcelport that
+// throws after it took the parcel), the value still arrives. The LCO must not
+// get an error on top of it: the first message completes the LCO, and an LCO
+// may be gone by then (a promise deletes itself once it has its value), so a
+// second message would reach a deleted object.
+//
+// This test installs a message handler for the action that sets the value of
+// the LCO used here. The handler passes the parcel on to the parcelport and
+// throws afterwards. The LCO counts the values and the errors it receives: it
+// must see the value only.
+
+#include <hpx/config.hpp>
+#if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
+#include <hpx/hpx_init.hpp>
+#include <hpx/include/actions.hpp>
+#include <hpx/include/components.hpp>
+#include <hpx/include/lcos.hpp>
+#include <hpx/include/parcelset.hpp>
+#include <hpx/include/post.hpp>
+#include <hpx/include/runtime.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+///////////////////////////////////////////////////////////////////////////////
+// The value sent to the LCO. A type of its own, so that the set_value action
+// for it, and the message handler installed for that action below, are used
+// by this test only.
+struct test_value
+{
+    std::uint32_t locality;
+    int value;
+};
+
+using base_lco_type = hpx::lcos::base_lco_with_value<test_value>;
+using set_value_action = base_lco_type::set_value_action;
+using get_value_action = base_lco_type::get_value_action;
+
+///////////////////////////////////////////////////////////////////////////////
+// Number of parcels the message handler below has passed on before throwing.
+std::atomic<int> parcels_handed_on(0);
+
+// A message handler that takes the parcel, hands it on to the parcelport (it
+// will be delivered), and then throws, as a message handler that runs out of
+// memory while it updates its own state after accepting the parcel would.
+struct throwing_message_handler final
+  : hpx::parcelset::policies::message_handler
+{
+    void put_parcel(hpx::parcelset::locality const& dest,
+        hpx::parcelset::parcel p, write_handler_type f) override
+    {
+        std::shared_ptr<hpx::parcelset::parcelport> const pp =
+            hpx::get_runtime_distributed()
+                .get_parcel_handler()
+                .get_bootstrap_parcelport();
+        HPX_TEST_EQ(std::string(pp->type()), std::string(dest.type()));
+
+        pp->put_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
+        parcels_handed_on.fetch_add(1, std::memory_order_relaxed);
+
+        HPX_THROW_EXCEPTION(hpx::error::network_error,
+            "throwing_message_handler::put_parcel",
+            "failing after the parcel was handed on");
+    }
+
+    bool flush(flush_mode, bool) override
+    {
+        return false;    // nothing is buffered
+    }
+};
+
+// Install the message handler for the set_value action of the LCO. This has to
+// be visible before the action is registered below.
+template <>
+struct hpx::traits::action_message_handler<set_value_action>
+{
+    static hpx::parcelset::policies::message_handler* call(
+        hpx::parcelset::locality const&)
+    {
+        static throwing_message_handler handler;
+        return &handler;
+    }
+};
+
+HPX_REGISTER_ACTION_DECLARATION(set_value_action, test_value_set_value_action)
+HPX_REGISTER_ACTION(set_value_action, test_value_set_value_action)
+HPX_REGISTER_ACTION_DECLARATION(get_value_action, test_value_get_value_action)
+HPX_REGISTER_ACTION(get_value_action, test_value_get_value_action)
+
+///////////////////////////////////////////////////////////////////////////////
+// An LCO that counts what it receives. Unlike a promise, it stays alive after
+// it got its value, so an error that arrives after the value is seen here
+// instead of reaching a deleted object.
+class counting_lco
+  : public base_lco_type
+  , public hpx::components::managed_component_base<counting_lco>
+{
+    using base_type = hpx::components::managed_component_base<counting_lco>;
+
+public:
+    using base_type_holder = base_lco_type;
+
+    // disambiguate base classes
+    using base_type::finalize;
+    using wrapping_type = base_type::wrapping_type;
+
+    static hpx::components::component_type get_component_type()
+    {
+        return hpx::components::get_component_type<counting_lco>();
+    }
+    static void set_component_type(hpx::components::component_type type)
+    {
+        hpx::components::set_component_type<counting_lco>(type);
+    }
+
+    void set_value(test_value&& v) override
+    {
+        values_.fetch_add(1, std::memory_order_relaxed);
+
+        // set_value of a local promise throws if it is called a second time,
+        // the count above records the value anyway
+        value_received_.set_value(v.value);
+    }
+
+    void set_exception(std::exception_ptr const& e) override
+    {
+        errors_.fetch_add(1, std::memory_order_relaxed);
+        std::cerr << "counting_lco: unexpected error received: "
+                  << hpx::get_error_what(e) << "\n";
+    }
+
+    test_value get_value() override
+    {
+        return test_value{};
+    }
+
+    // wait for the value, return it
+    int wait_for_value()
+    {
+        return value_received_.get_future().get();
+    }
+
+    int values() const noexcept
+    {
+        return values_.load(std::memory_order_relaxed);
+    }
+
+    int errors() const noexcept
+    {
+        return errors_.load(std::memory_order_relaxed);
+    }
+
+private:
+    hpx::promise<int> value_received_;
+    std::atomic<int> values_{0};
+    std::atomic<int> errors_{0};
+};
+
+using counting_lco_component = hpx::components::managed_component<counting_lco>;
+HPX_REGISTER_DERIVED_COMPONENT_FACTORY(counting_lco_component,
+    counting_lco_component, "base_lco_with_value_trigger_test_value")
+
+///////////////////////////////////////////////////////////////////////////////
+// The actions whose results are sent to the LCO: one is scheduled on a thread
+// of its own (its result is delivered by hpx::actions::trigger), the other one
+// runs directly when its parcel is decoded (hpx::detail::call_sync).
+test_value produce(int value)
+{
+    return test_value{hpx::get_locality_id(), value};
+}
+HPX_PLAIN_ACTION(produce, produce_action)
+
+test_value produce_direct(int value)
+{
+    return test_value{hpx::get_locality_id(), value};
+}
+HPX_PLAIN_DIRECT_ACTION(produce_direct, produce_direct_action)
+
+///////////////////////////////////////////////////////////////////////////////
+template <typename Action>
+void test_value_handed_on(hpx::id_type const& there, int value)
+{
+    hpx::id_type const lco = hpx::new_<counting_lco>(hpx::find_here()).get();
+    std::shared_ptr<counting_lco> const ptr =
+        hpx::get_ptr<counting_lco>(hpx::launch::sync, lco);
+
+    // run the action on the other locality, its result goes to the LCO here
+    hpx::post_c<Action>(lco, there, value);
+
+    // the value arrives, although sending it threw on the other locality
+    HPX_TEST_EQ(ptr->wait_for_value(), value);
+
+    // Before the fix, the error followed the value right away. Give it time to
+    // arrive: nothing is expected, there is no event to wait for.
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (ptr->errors() == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    HPX_TEST_EQ(ptr->values(), 1);
+    HPX_TEST_EQ(ptr->errors(), 0);
+}
+
+// The number of parcels the message handler on a locality has handed on.
+int get_parcels_handed_on()
+{
+    return parcels_handed_on.load(std::memory_order_relaxed);
+}
+HPX_PLAIN_ACTION(get_parcels_handed_on, get_parcels_handed_on_action)
+
+int hpx_main()
+{
+    std::vector<hpx::id_type> const localities = hpx::find_remote_localities();
+    if (localities.empty())
+    {
+        std::cout << "this test requires at least two localities\n";
+        return hpx::finalize();
+    }
+
+    hpx::id_type const there = localities[0];
+
+    test_value_handed_on<produce_action>(there, 42);
+    test_value_handed_on<produce_direct_action>(there, 43);
+
+    // both values went through the throwing message handler
+    HPX_TEST_EQ(hpx::sync<get_parcels_handed_on_action>(there), 2);
+
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    // the parcel layer uses message handlers only if they are enabled
+    hpx::init_params init_args;
+    init_args.cfg = {"hpx.parcel.message_handlers=1"};
+
+    HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
+    return hpx::util::report_errors();
+}
+#else
+int main()
+{
+    return 0;
+}
+#endif

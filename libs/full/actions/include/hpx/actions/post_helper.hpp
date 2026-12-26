@@ -20,6 +20,7 @@
 #include <chrono>
 #include <exception>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -96,17 +97,17 @@ namespace hpx::detail {
         naming::address::address_type lva,
         naming::address::component_type comptype, Ts&&... vs)
     {
-        try
-        {
-            cont.trigger_value(Action::execute_function(
-                lva, comptype, HPX_FORWARD(Ts, vs)...));
-        }
-        catch (...)
-        {
-            // make sure hpx::exceptions are propagated back to the
-            // client
-            cont.trigger_error(std::current_exception());
-        }
+        // Run the action and deliver its result the same way as a scheduled
+        // action does (see basic_action's thread_function): an exception of
+        // the action goes to the destination of the continuation, an
+        // exception while delivering the result doesn't, as the value may
+        // have gone out already (see hpx::actions::trigger).
+        std::decay_t<Continuation> c(HPX_FORWARD(Continuation, cont));
+        traits::action_trigger_continuation<std::decay_t<Continuation>>::call(
+            HPX_MOVE(c), [&]() -> decltype(auto) {
+                return Action::execute_function(
+                    lva, comptype, HPX_FORWARD(Ts, vs)...);
+            });
     }
 
     ///////////////////////////////////////////////////////////////////////////
