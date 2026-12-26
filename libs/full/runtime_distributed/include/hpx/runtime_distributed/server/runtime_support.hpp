@@ -272,7 +272,13 @@ namespace hpx::components::server {
         /// by another one waits for it to finish instead of running it
         /// again, so that it never continues tearing down the runtime
         /// underneath callbacks that still run.
-        void call_shutdown_functions(bool pre_shutdown);
+        ///
+        /// \param after_error [in] The application has failed (see
+        ///        shutdown_all()): abort the suspended threads once before
+        ///        the shutdown functions start, unless that has been done
+        ///        already or they have started already.
+        void call_shutdown_functions(
+            bool pre_shutdown, bool after_error = false);
 
         /// \brief Force a garbage collection operation in the AGAS layer.
         void garbage_collect();
@@ -580,6 +586,11 @@ namespace hpx::components::server {
         using abort_rounds_mtx_type = hpx::spinlock;
         abort_rounds_mtx_type abort_rounds_mtx_;
         bool abort_rounds_stopped_ = false;
+
+        // Set once a round of aborting suspended threads has run on this
+        // locality, see call_shutdown_functions(). Guarded by
+        // abort_rounds_mtx_ as well.
+        bool abort_round_done_ = false;
 
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;

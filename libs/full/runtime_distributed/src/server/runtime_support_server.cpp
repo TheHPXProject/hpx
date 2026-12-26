@@ -515,7 +515,7 @@ namespace hpx::components::server {
     // initiate system shutdown for all localities
     static void invoke_shutdown_functions(
         [[maybe_unused]] std::vector<hpx::id_type> const& localities,
-        [[maybe_unused]] bool pre_shutdown)
+        [[maybe_unused]] bool pre_shutdown, [[maybe_unused]] bool after_error)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         std::vector<hpx::future<void>> results;
@@ -525,8 +525,8 @@ namespace hpx::components::server {
         {
             using call_shutdown_functions_action = hpx::components::server::
                 runtime_support::call_shutdown_functions_action;
-            results.push_back(
-                hpx::async(call_shutdown_functions_action(), l, pre_shutdown));
+            results.push_back(hpx::async(call_shutdown_functions_action(), l,
+                pre_shutdown, after_error));
         }
 
         wait_all_ignore_disconnected_localities(results);
@@ -1444,7 +1444,9 @@ namespace hpx::components::server {
             count = dijkstra_termination_detection();
         }
 
-        if (application_failed())
+        // Decided once, see the shutdown functions below.
+        bool const failed_before_shutdown_functions = application_failed();
+        if (failed_before_shutdown_functions)
         {
             LRT_(info).format(
                 "runtime_support::shutdown_all: the application has failed, "
@@ -1461,9 +1463,15 @@ namespace hpx::components::server {
         // Execute registered shutdown functions on all localities. Ask for
         // the localities at each step: localities may have gone away (or
         // connected) since termination detection began, and may do so while
-        // the shutdown functions run.
-        invoke_shutdown_functions(find_all_localities(), true);
-        invoke_shutdown_functions(find_all_localities(), false);
+        // the shutdown functions run. After an error, each locality makes
+        // sure it has aborted its suspended threads once before its shutdown
+        // functions start (see call_shutdown_functions()): a locality may
+        // not have done so yet if its answer to the request above didn't
+        // arrive in time.
+        invoke_shutdown_functions(
+            find_all_localities(), true, failed_before_shutdown_functions);
+        invoke_shutdown_functions(
+            find_all_localities(), false, failed_before_shutdown_functions);
 
         LRT_(info).format(
             "runtime_support::shutdown_all: invoked shutdown functions");
@@ -1633,6 +1641,7 @@ namespace hpx::components::server {
             std::lock_guard<abort_rounds_mtx_type> abort_rounds_lock(
                 abort_rounds_mtx_);
             abort_rounds_stopped_ = false;
+            abort_round_done_ = false;
         }
 
         // A runtime that runs again runs its shutdown functions again.
@@ -1877,6 +1886,7 @@ namespace hpx::components::server {
                     break;
                 }
                 tm.abort_all_suspended_threads();
+                abort_round_done_ = true;
             }
 
             if (no_time_left)
@@ -2397,13 +2407,36 @@ namespace hpx::components::server {
         }
     }
 
-    void runtime_support::call_shutdown_functions(bool const pre_shutdown)
+    void runtime_support::call_shutdown_functions(
+        bool const pre_shutdown, bool const after_error)
     {
         // Rounds of aborting suspended threads the root locality asked for
         // after the application has failed must not abort the functions that
         // run now, see abort_rounds_stopped_.
+        //
+        // After an error, the suspended threads are aborted at least once
+        // before the shutdown functions start, though: a function may wait
+        // for a thread that ends only once it is aborted (e.g. one waiting
+        // for the failed locality). The root locality's request to do so
+        // (see abort_suspended_threads()) may not have been handled yet, or
+        // may have found the shutdown functions running already. Only if no
+        // round has run yet and no shutdown function has started yet (a
+        // concurrent hpx::disconnect() may run them, which must not be
+        // aborted). Once, without waiting for the aborted threads to end:
+        // the shutdown functions that depend on them wait for them.
         {
             std::lock_guard<abort_rounds_mtx_type> l(abort_rounds_mtx_);
+            if (after_error && !abort_rounds_stopped_ && !abort_round_done_)
+            {
+                LRT_(info).format(
+                    "runtime_support::call_shutdown_functions: aborting "
+                    "suspended threads before the shutdown functions start");
+
+                hpx::applier::get_applier()
+                    .get_thread_manager()
+                    .abort_all_suspended_threads();
+                abort_round_done_ = true;
+            }
             abort_rounds_stopped_ = true;
         }
 
