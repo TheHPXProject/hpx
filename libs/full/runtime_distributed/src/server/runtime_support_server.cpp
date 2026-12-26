@@ -163,7 +163,8 @@ namespace hpx::components::server {
     // function to be called during shutdown
     // Action: shut down this runtime system instance
     void runtime_support::shutdown(double const timeout,
-        hpx::id_type const& respond_to, bool const force_disconnect)
+        hpx::id_type const& respond_to, bool const force_disconnect,
+        bool const abort_suspended_threads)
     {
         // A locality that another one removes with hpx::force_disconnect()
         // stops without hpx::disconnect() or hpx::finalize() having run on
@@ -240,6 +241,13 @@ namespace hpx::components::server {
             notify_supervision_of_shutdown(true);
             call_shutdown_functions(true);
             call_shutdown_functions(false);
+        }
+
+        // The application has failed, see shutdown_all(): threads may wait
+        // for the failed locality, stop() would wait for them forever
+        if (abort_suspended_threads)
+        {
+            abort_suspended_threads_and_wait(timeout);
         }
 
         // A locality that is removed tells the remover as soon as its
@@ -1313,7 +1321,8 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    void runtime_support::shutdown_all(double const timeout)
+    void runtime_support::shutdown_all(
+        double const timeout, bool const abort_suspended_threads)
     {
         if (find_here() != hpx::find_root_locality())
         {
@@ -1345,7 +1354,24 @@ namespace hpx::components::server {
         threads::threadmanager const& tm = appl.get_thread_manager();
         tm.resume();
 
-        std::size_t count = dijkstra_termination_detection();
+        // After the application has failed (hpx_main has thrown on some
+        // locality, see runtime::finalize_after_error()), its work may never
+        // end: a thread may wait for the failed locality (e.g. in a barrier
+        // it doesn't reach anymore), and the termination detection would wait
+        // for that thread forever. Skip it, and have all localities abort
+        // their suspended threads before they stop instead of waiting for
+        // them (see abort_suspended_threads_and_wait()). The (pre-)shutdown
+        // functions still run.
+        if (abort_suspended_threads)
+        {
+            LRT_(info).format(
+                "runtime_support::shutdown_all: the application has failed, "
+                "skipping the termination detection, suspended threads will "
+                "be aborted");
+        }
+
+        std::size_t count =
+            abort_suspended_threads ? 0 : dijkstra_termination_detection();
 
         LRT_(info).format("runtime_support::shutdown_all: passed first "
                           "termination detection (count: {}).",
@@ -1364,7 +1390,7 @@ namespace hpx::components::server {
         // Do a second round of termination detection to synchronize with all
         // work that was triggered by the invocation of the shutdown
         // functions.
-        count = dijkstra_termination_detection();
+        count = abort_suspended_threads ? 0 : dijkstra_termination_detection();
 
         LRT_(info).format("runtime_support::shutdown_all: passed second "
                           "termination detection (count: {}).",
@@ -1383,8 +1409,8 @@ namespace hpx::components::server {
             if (locality_id != naming::get_locality_id_from_id(id))
             {
                 using components::stubs::runtime_support;
-                lazy_actions.emplace_back(
-                    runtime_support::shutdown_async(id, timeout));
+                lazy_actions.emplace_back(runtime_support::shutdown_async(
+                    id, timeout, false, abort_suspended_threads));
             }
         }
 
@@ -1395,6 +1421,10 @@ namespace hpx::components::server {
 
         // Now make sure this local locality gets shut down as well.
         // There is no need to respond...
+        if (abort_suspended_threads)
+        {
+            abort_suspended_threads_and_wait(timeout);
+        }
         stop(timeout, hpx::invalid_id, false, false);
     }
 
@@ -1526,6 +1556,60 @@ namespace hpx::components::server {
             LRT_(info).format("runtime_support: about to enter wait state");
             wait_condition_.wait(l);    //-V1089
             LRT_(info).format("runtime_support: exiting wait state");
+        }
+    }
+
+    // How long abort_suspended_threads_and_wait() gives the threads it has
+    // aborted to end before it aborts the ones that are suspended again
+    constexpr std::chrono::seconds abort_suspended_threads_grace_period(1);
+
+    void runtime_support::abort_suspended_threads_and_wait(double timeout)
+    {
+        // Supervision services end once told (see stop()), they don't have to
+        // be aborted. This locality may not have been part of any termination
+        // detection, which tells them otherwise.
+        notify_supervision_of_shutdown(false);
+
+        threads::threadmanager& tm =
+            hpx::applier::get_applier().get_thread_manager();
+
+        std::size_t const shutdown_check_count =
+            util::get_entry_as<std::size_t>(
+                get_runtime().get_config(), "hpx.shutdown_check_count", 10);
+
+        // A shutdown timeout limits the whole wait, as it limits the wait in
+        // stop(), which takes over after it expired (and gives up as well).
+        // There is no limit by default (-1.0, see stop()).
+        bool const use_timeout = timeout > 0.0;
+        auto const deadline = std::chrono::steady_clock::now() +
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(use_timeout ? timeout : 0.0));
+
+        // Abort in rounds, giving the aborted threads time to end between
+        // them. An aborted thread may have to suspend again while it unwinds:
+        // to report the error (on another locality), or to create the
+        // exception that reports the abort (its stack backtrace is taken on
+        // another thread). Aborting it again right away would interrupt that,
+        // and an exception thrown while creating one creates another one,
+        // endlessly. A thread that waits for something that never comes is
+        // aborted again in the next round.
+        while (!use_timeout || std::chrono::steady_clock::now() < deadline)
+        {
+            tm.abort_all_suspended_threads();
+
+            if (util::detail::yield_while_count_timeout(
+                    [&tm] {
+                        [[maybe_unused]] auto const result =
+                            tm.cleanup_terminated(true);
+                        return tm.is_busy();
+                    },
+                    shutdown_check_count,
+                    hpx::chrono::steady_duration(
+                        abort_suspended_threads_grace_period),
+                    "runtime_support::abort_suspended_threads_and_wait"))
+            {
+                break;
+            }
         }
     }
 
@@ -1859,7 +1943,7 @@ namespace hpx::components::server {
         future<void> sent = post_notification(
             [locality, respond_to](indirect_packaged_task&& ipt) {
                 hpx::post_cb(action_type(), locality, HPX_MOVE(ipt), -1.0,
-                    respond_to, true);
+                    respond_to, true, false);
             });
 
         // Bounded wait: don't let an unreachable/partitioned locality block

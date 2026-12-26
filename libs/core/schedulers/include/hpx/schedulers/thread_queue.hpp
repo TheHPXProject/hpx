@@ -1312,8 +1312,12 @@ namespace hpx::threads::policies {
                         thrd->set_state(thread_schedule_state::pending,
                             thread_restart_state::abort);
 
-                    // thread holds self-reference
-                    HPX_ASSERT(thrd->count_ > 1);
+                    // A suspended thread is alive (the lock keeps it from
+                    // being recycled), the reference created below schedules
+                    // it. There need not be more than one reference: a thread
+                    // waiting in a condition variable (e.g. for a future) is
+                    // known there by a non-owning id only.
+                    HPX_ASSERT(thrd->count_ > 0);
                     schedule_thread(thread_id_ref_type(thrd));
                 }
             }

@@ -185,11 +185,30 @@ namespace hpx::components::server {
             hpx::id_type const& target, Ts... vs);
 
         /// \brief Gracefully shutdown this runtime system instance
+        ///
+        /// \param abort_suspended_threads [in] Abort the threads that are
+        ///        suspended before this locality stops, instead of waiting for
+        ///        them (see shutdown_all()).
         void shutdown(double timeout, hpx::id_type const& respond_to,
-            bool force_disconnect);
+            bool force_disconnect, bool abort_suspended_threads);
 
         /// \brief Gracefully shutdown runtime system instances on all localities
-        void shutdown_all(double timeout);
+        ///
+        /// \param abort_suspended_threads [in] The application has failed
+        ///        (hpx_main has thrown on some locality, see
+        ///        runtime::finalize_after_error()): don't wait for its work to
+        ///        end (no termination detection), and make every locality
+        ///        abort its suspended threads before it stops. Some of them
+        ///        may wait for the failed locality and would never end.
+        void shutdown_all(double timeout, bool abort_suspended_threads);
+
+        /// \brief Abort the threads of this locality that are suspended, and
+        ///        wait for all threads to end (after the application has
+        ///        failed, see shutdown_all())
+        ///
+        /// \param timeout [in] The shutdown timeout in seconds, which limits
+        ///        the wait; no limit if it isn't positive.
+        void abort_suspended_threads_and_wait(double timeout);
 
         /// \brief Shutdown this runtime system instance
         [[noreturn]] void terminate(hpx::id_type const& respond_to);
