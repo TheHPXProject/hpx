@@ -116,6 +116,15 @@ namespace hpx::supervision {
         std::optional<lifecycle_state> acquire_registry_target(
             hpx::id_type const& target) const;
 
+        /// Record the epoch first mirrored by a registry observer so a
+        /// failed join can retire the shadow it created.
+        void note_registry_mirror(
+            hpx::id_type const& target, std::uint64_t epoch) const;
+
+        /// A successful join supersedes a pending rollback of its epoch.
+        void commit_registry_target(
+            hpx::id_type const& target, std::uint64_t epoch) const;
+
         /// Fence the failed join only while it is the peer's sole registry.
         bool fail_exclusive_registry_target(
             hpx::id_type const& target, std::uint64_t epoch) const;

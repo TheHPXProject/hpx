@@ -818,8 +818,15 @@ namespace hpx::supervision::server {
             if (exclusive_registry)
             {
                 auto const owner = registry_owners_.find(target);
-                if (owner == registry_owners_.end() || owner->second.count != 1)
+                if (owner == registry_owners_.end() ||
+                    owner->second.committed_epoch >= epoch)
                     return {};
+                if (owner->second.count != 1)
+                {
+                    if (owner->second.pending_fence < epoch)
+                        owner->second.pending_fence = epoch;
+                    return {};
+                }
             }
             auto const it = states_.find(target);
 
@@ -981,8 +988,17 @@ namespace hpx::supervision::server {
     bool supervision_manager::fail_exclusive_registry_target(
         hpx::id_type const& target, std::uint64_t epoch)
     {
-        return publish_and_notify(target, event::failed, epoch,
-                   delivery_mode::wait, true) == publish_result::applied;
+        bool const applied =
+            publish_and_notify(target, event::failed, epoch,
+                delivery_mode::wait, true) == publish_result::applied;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        if (applied && naming::is_locality(target))
+        {
+            parcelset::detail::locality_lost(
+                naming::get_locality_id_from_id(target), epoch);
+        }
+#endif
+        return applied;
     }
 
     std::optional<publish_result> supervision_manager::publish_and_notify(
@@ -2018,6 +2034,27 @@ namespace hpx::supervision::server {
         return snapshot;
     }
 
+    void supervision_manager::note_registry_mirror(
+        hpx::id_type const& target, std::uint64_t epoch)
+    {
+        std::lock_guard l(mtx_);
+        auto it = registry_owners_.find(target);
+        if (it != registry_owners_.end() && it->second.rollback_cleanup_epoch &&
+            *it->second.rollback_cleanup_epoch < epoch)
+            it->second.rollback_cleanup_epoch = epoch;
+    }
+
+    void supervision_manager::commit_registry_target(
+        hpx::id_type const& target, std::uint64_t epoch)
+    {
+        std::lock_guard l(mtx_);
+        auto& owner = registry_owners_.at(target);
+        if (owner.committed_epoch < epoch)
+            owner.committed_epoch = epoch;
+        if (owner.pending_fence <= epoch)
+            owner.pending_fence.reset();
+    }
+
     void supervision_manager::release_registry_target(
         hpx::id_type const& target, bool preserve_record)
     {
@@ -2070,6 +2107,18 @@ namespace hpx::supervision::server {
             else
             {
                 HPX_ASSERT(owner != registry_owners_.end());
+                // Keep our reservation across delivery. Another registry may
+                // acquire the target while the lock is released; the fence
+                // checks exclusivity again under the state lock.
+                while (mode == target_cleanup::preserve_record_on_release &&
+                    owner->second.count == 1 && owner->second.pending_fence)
+                {
+                    auto const pending = *owner->second.pending_fence;
+                    owner->second.pending_fence.reset();
+                    l.unlock();
+                    fail_exclusive_registry_target(target, pending);
+                    l.lock();
+                }
                 auto const state = states_.find(target);
                 auto const epoch =
                     state == states_.end() ? 0 : state->second.epoch;
