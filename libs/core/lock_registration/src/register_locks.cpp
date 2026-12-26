@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -31,7 +32,7 @@ namespace hpx::util {
           : ignore_(false)
           , user_data_(nullptr)
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
-          , backtrace_(hpx::util::trace(trace_depth))
+          , backtrace_(trace_depth)
 #endif
         {
         }
@@ -41,7 +42,7 @@ namespace hpx::util {
           : ignore_(false)
           , user_data_(data)
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
-          , backtrace_(hpx::util::trace(trace_depth))
+          , backtrace_(trace_depth)
 #endif
         {
         }
@@ -271,6 +272,24 @@ namespace hpx::util {
         }
     }    // namespace detail
 
+    // The return addresses were recorded when each lock was taken (see
+    // lock_data); they are turned into symbols only here.
+    std::string held_locks_backtrace()
+    {
+        std::string message;
+#ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
+        for (auto const& entry : detail::register_locks::get_lock_map())
+        {
+            if (!entry.second.ignore_)
+            {
+                message += "\na lock that is held was taken at:\n";
+                message += entry.second.backtrace_.trace();
+            }
+        }
+#endif
+        return message;
+    }
+
     void verify_no_locks()
     {
         using detail::register_locks;
@@ -307,7 +326,8 @@ namespace hpx::util {
                         HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                             "verify_no_locks",
                             "suspending thread while at least one lock is "
-                            "being held (default handler)");
+                            "being held (default handler){}",
+                            held_locks_backtrace());
                     }
                 }
             }

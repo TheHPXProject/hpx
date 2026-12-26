@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -19,8 +19,22 @@
 
 namespace hpx::util {
 
+    // Without stacktraces: the interface of the backtrace that records
+    // nothing, so that code that records one where it may be wanted (e.g.
+    // lock registration, see register_locks.hpp) doesn't need to tell. Its
+    // trace is empty, as that of trace() below.
     HPX_CXX_CORE_EXPORT class backtrace
     {
+    public:
+        constexpr explicit backtrace(
+            std::size_t = HPX_HAVE_THREAD_BACKTRACE_DEPTH) noexcept
+        {
+        }
+
+        [[nodiscard]] static std::string trace()
+        {
+            return {};
+        }
     };
 
     HPX_CXX_CORE_EXPORT std::string trace(
