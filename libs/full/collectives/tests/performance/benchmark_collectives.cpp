@@ -265,7 +265,10 @@ void write_to_file(std::string const& collective, std::string const& type,
     // Compute statistics
     Stats const stats = compute_moments(std::move(result));
     // Compute nodes
-    std::size_t nodes = num_l / static_cast<std::size_t>(lpn);
+    // rounded up: a run of fewer localities than lpn (one locality) still
+    // uses one node
+    std::size_t const nodes = (num_l + static_cast<std::size_t>(lpn) - 1) /
+        static_cast<std::size_t>(lpn);
     auto threads = hpx::get_os_thread_count();
     // Print info
     std::string msg = "\nCollective:        {1}\n"
