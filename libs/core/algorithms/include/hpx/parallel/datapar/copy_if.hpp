@@ -24,6 +24,7 @@
 #include <concepts>
 #include <cstddef>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -116,7 +117,31 @@ namespace hpx::parallel::detail {
 
                         auto msk = HPX_INVOKE(pred, HPX_INVOKE(proj, v));
 
-                        if (traits::all_of(msk))
+                        if constexpr (std::contiguous_iterator<InIter1> &&
+                            std::contiguous_iterator<OutIter> &&
+                            std::is_same_v<std::iter_reference_t<OutIter>,
+                                value_type&> &&
+                            !std::is_volatile_v<std::remove_reference_t<
+                                std::iter_reference_t<InIter1>>> &&
+                            traits::vector_pack_compresses_v<vector_type> &&
+                            std::is_same_v<decltype(msk),
+                                traits::vector_pack_mask_type_t<vector_type>>)
+                        {
+                            if (traits::any_of(msk))
+                            {
+                                // The predicate or projection may modify v.
+                                // Copy the original elements, as the lane loop
+                                // does.
+                                auto const values =
+                                    traits::vector_pack_load<vector_type,
+                                        value_type>::unaligned(first);
+                                auto* const out = std::to_address(dest);
+                                dest += traits::vector_pack_compress_store(
+                                            values, msk, out) -
+                                    out;
+                            }
+                        }
+                        else if (traits::all_of(msk))
                         {
                             for (std::size_t i = 0; i != num_lanes; ++i)
                             {

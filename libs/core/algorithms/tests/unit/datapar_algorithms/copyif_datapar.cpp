@@ -681,6 +681,41 @@ void test_copy_if_non_const_pack_pred()
     run_test(par_simd(task));
 }
 
+void test_copy_if_bounded_stores()
+{
+    using namespace hpx::execution;
+
+    for (int const density : {0, 1, 2})
+    {
+        std::vector<int> input(257);
+        std::vector<int> expected;
+        for (std::size_t i = 0; i != input.size(); ++i)
+        {
+            int const x = static_cast<int>(i) + 1;
+            input[i] = density == 2 || (density == 1 && i % 3 == 0) ? x : -x;
+            if (input[i] > 0)
+            {
+                expected.push_back(x);
+            }
+        }
+
+        auto const pred = [](auto const& x) { return x > 0; };
+        auto const check = [&](auto const& policy) {
+            std::vector<int> output(expected.size() + 2, -999);
+            auto const first = output.begin() + 1;
+            auto const end =
+                hpx::copy_if(policy, input.cbegin(), input.cend(), first, pred);
+            HPX_TEST(end == output.end() - 1);
+            HPX_TEST(std::equal(first, end, expected.begin(), expected.end()));
+            HPX_TEST_EQ(output.front(), -999);
+            HPX_TEST_EQ(output.back(), -999);
+        };
+
+        check(simd);
+        check(par_simd);
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -709,6 +744,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_copy_if_uses_simd_path(simd(task));
     test_copy_if_uses_simd_path(par_simd(task));
 
+    test_copy_if_bounded_stores();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();
