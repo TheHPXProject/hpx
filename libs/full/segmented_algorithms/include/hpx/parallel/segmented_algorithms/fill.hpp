@@ -26,7 +26,7 @@ namespace hpx::parallel::detail {
 
     /// \cond NOINTERNAL
 
-    template <typename T>
+    HPX_CXX_EXPORT template <typename T>
     struct fill_function
     {
         fill_function(T val = T())

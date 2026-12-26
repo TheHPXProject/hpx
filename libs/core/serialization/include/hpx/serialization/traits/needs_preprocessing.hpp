@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/serialization/access.hpp>
+#include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/traits/brace_initializable_traits.hpp>
 
 #if !defined(HPX_HAVE_CXX26_REFLECTION)
@@ -42,9 +43,8 @@ namespace hpx::traits {
     // serializable and empty types false, structs serialized member by member
     // (brace-initializable structs, or C++26 reflection) false if none of
     // their members and bases answers true. Specialize it as false for a type
-    // whose saving never calls defer_to_preprocessing().
-    HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
-    struct needs_preprocessing;
+    // whose saving never calls defer_to_preprocessing(). (The template is
+    // declared in serialization_fwd.hpp.)
 
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool needs_preprocessing_v = needs_preprocessing<
