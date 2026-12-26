@@ -492,6 +492,7 @@ namespace hpx::util {
             // default, the limit is then derived from hpx.agas.rpc_timeout
             "[hpx.termination_detection]",
             "send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:}",
+            "max_timed_out_probes = ${HPX_TERMINATION_DETECTION_MAX_TIMED_OUT_PROBES:10}",
 
             "[hpx.components]",
             "load_external = ${HPX_LOAD_EXTERNAL_COMPONENTS:1}",

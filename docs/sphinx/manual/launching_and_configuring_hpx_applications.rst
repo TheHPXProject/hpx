@@ -2026,6 +2026,7 @@ The ``hpx.termination_detection`` configuration section
 
    [hpx.termination_detection]
    send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:}
+   max_timed_out_probes = ${HPX_TERMINATION_DETECTION_MAX_TIMED_OUT_PROBES:10}
 
 .. _ini_hpx_termination_detection:
 
@@ -2061,6 +2062,14 @@ The ``hpx.termination_detection`` configuration section
        ``--hpx:ini=hpx.termination_detection.send_timeout=val``) or set
        through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT`` environment
        variable.
+   * * ``hpx.termination_detection.max_timed_out_probes``
+     * Limits probes that time out while termination is unconfirmed. A timed-out
+       send or missing reply counts once per probe. Observed work resets the
+       count. A white token without a timeout confirms quiescence.
+       If the limit is reached, the runtime
+       logs that termination could not be confirmed and ends detection. The
+       default is 10. A live locality busy with a long computation can also
+       reach this limit. Values from 1 to 1000 are accepted.
 
 The ``hpx.commandline`` configuration section
 .............................................
