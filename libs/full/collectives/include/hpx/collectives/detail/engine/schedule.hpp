@@ -51,7 +51,8 @@ namespace hpx::collectives::detail::engine {
         std::uint32_t num_sites, std::uint32_t this_site,
         std::uint32_t radix = 2);
 
-    /// Propagate the root value along a binomial tree.
+    /// Propagate the root value along a binomial tree over contiguous ranges of
+    /// sites, so neighboring sites exchange most messages for any root.
     HPX_CXX_EXPORT HPX_EXPORT program binomial_broadcast(
         std::uint32_t num_sites, std::uint32_t this_site, std::uint32_t root);
 

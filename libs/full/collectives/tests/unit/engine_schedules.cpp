@@ -530,6 +530,27 @@ namespace {
             {
                 HPX_TEST_EQ(acc[site], values[root]);
             }
+
+            // Every aligned block of sites (e.g. the localities of one node)
+            // is entered by one message only, for any root.
+            for (std::uint32_t block : {2u, 4u, 8u, 16u})
+            {
+                std::uint32_t crossing = 0;
+                for (engine::program const& p : table)
+                {
+                    for (engine::step const& st : p.rounds)
+                    {
+                        for (std::uint32_t peer : st.send_to)
+                        {
+                            if (peer / block != p.this_site / block)
+                            {
+                                ++crossing;
+                            }
+                        }
+                    }
+                }
+                HPX_TEST_EQ(crossing, (n - 1) / block);
+            }
         }
 
         // Star gather: root collects every site's value by sender.

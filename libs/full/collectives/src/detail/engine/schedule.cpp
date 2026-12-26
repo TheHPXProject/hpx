@@ -11,6 +11,7 @@
 #include <hpx/collectives/detail/engine/schedule.hpp>
 #include <hpx/modules/errors.hpp>
 
+#include <bit>
 #include <cstdint>
 
 namespace hpx::collectives::detail::engine {
@@ -179,33 +180,40 @@ namespace hpx::collectives::detail::engine {
             return p;
         }
 
-        std::uint32_t const rel = static_cast<std::uint32_t>(
-            (std::uint64_t(this_site) + num_sites - root) % num_sites);
+        // Halve the contiguous range [first, last) that holds this_site. The
+        // owner of a range already has the value and sends it to the first
+        // site of the other half, so each later message stays in its range.
+        std::uint32_t first = 0;
+        std::uint32_t last = num_sites;
+        std::uint32_t owner = root;
 
-        std::uint32_t stride = 1;
-        while (stride < num_sites)
+        for (std::uint32_t half = std::bit_floor(num_sites - 1); half != 0;
+            half >>= 1U)
         {
             step st{};
-            if (rel < stride && rel < num_sites - stride)
+            if (last - first > half)
             {
-                std::uint32_t const dst = static_cast<std::uint32_t>(
-                    (std::uint64_t(root) + rel + stride) % num_sites);
-                st.send_to.push_back(dst);
-            }
-            else if (rel >= stride && rel - stride < stride)
-            {
-                std::uint32_t const src = static_cast<std::uint32_t>(
-                    (std::uint64_t(root) + rel - stride) % num_sites);
-                st.recv_from.push_back(src);
-                st.combine = combine_kind::take;
+                std::uint32_t const mid = first + half;
+                std::uint32_t const peer = owner < mid ? mid : first;
+
+                if (this_site == owner)
+                {
+                    st.send_to.push_back(peer);
+                }
+                else if (this_site == peer)
+                {
+                    st.recv_from.push_back(owner);
+                    st.combine = combine_kind::take;
+                }
+
+                bool const in_upper = this_site >= mid;
+                if (in_upper != (owner >= mid))
+                {
+                    owner = peer;
+                }
+                (in_upper ? first : last) = mid;
             }
             p.rounds.push_back(HPX_MOVE(st));
-
-            if (stride > (num_sites - 1) / 2)
-            {
-                break;
-            }
-            stride <<= 1U;
         }
 
         return p;
