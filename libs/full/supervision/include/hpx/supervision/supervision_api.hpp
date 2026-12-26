@@ -234,7 +234,13 @@ namespace hpx::supervision {
     ///               terminal publication for that target is a no-op that
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
-    ///               synchronously as part of this call.
+    ///               synchronously as part of this call, with the exception
+    ///               the remote synchronous overload describes: an event
+    ///               that opens a new epoch while events of an earlier
+    ///               epoch published with the asynchronous \a
+    ///               publish_event() are still being delivered is delivered
+    ///               after them, in the background, and this call may
+    ///               return before its observers run.
     /// \note         The futures returned from \a await_terminal() are made
     ///               ready on a separate HPX thread, possibly only after this
     ///               call has returned.
