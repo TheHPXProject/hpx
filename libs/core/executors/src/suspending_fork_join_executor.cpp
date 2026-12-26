@@ -1555,6 +1555,20 @@ namespace hpx::execution::experimental::detail {
 
     bool region_ranges::next_queue() noexcept
     {
+        // The work of the body is done (see region_body::work_done): the
+        // items that are left have nothing to do. The first share that sees
+        // it marks the region drained, as if it had found all queues empty,
+        // so that the others stop at their next queue as well.
+        if (std::atomic<bool> const* const done = r.body.work_done();
+            done != nullptr && done->load(std::memory_order_acquire))
+        {
+            if (!r.drained.load(std::memory_order_relaxed))
+            {
+                data.mark_drained(r);
+            }
+            return false;
+        }
+
         if (++offset >= shares)
         {
             // all queues were filled before they were looked at, and found

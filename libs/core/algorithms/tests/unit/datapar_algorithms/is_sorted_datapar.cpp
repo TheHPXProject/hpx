@@ -107,10 +107,11 @@ void test_scalar_fallbacks(Policy policy)
         policy, projected.begin(), projected.end(), std::less<>{}, second));
 }
 
-void test_partition_boundary()
+template <typename Policy>
+void test_partition_boundary(Policy base_policy)
 {
     constexpr std::size_t chunk_size = 32;
-    auto policy = hpx::execution::par_simd.with(
+    auto policy = base_policy.with(
         hpx::execution::experimental::static_chunk_size(chunk_size),
         hpx::execution::experimental::num_cores(4));
 
@@ -130,7 +131,14 @@ int hpx_main(hpx::program_options::variables_map&)
     test_contiguous_ranges(hpx::execution::par_simd);
     test_scalar_fallbacks(hpx::execution::simd);
     test_scalar_fallbacks(hpx::execution::par_simd);
-    test_partition_boundary();
+    test_partition_boundary(hpx::execution::par_simd);
+
+    // seq and par run the kernel for the comparisons it knows
+    test_contiguous_ranges(hpx::execution::seq);
+    test_contiguous_ranges(hpx::execution::par);
+    test_scalar_fallbacks(hpx::execution::seq);
+    test_scalar_fallbacks(hpx::execution::par);
+    test_partition_boundary(hpx::execution::par);
 
     std::vector<int> values(10007);
     std::iota(values.begin(), values.end(), 0);

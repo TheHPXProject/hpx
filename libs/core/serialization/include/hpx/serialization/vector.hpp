@@ -169,5 +169,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::vector<T, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(std::vector<T, Allocator> const& v) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                v.begin(), v.end());
+        }
     };
 }    // namespace hpx::traits
