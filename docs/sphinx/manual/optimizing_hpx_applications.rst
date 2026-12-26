@@ -406,11 +406,19 @@ Features
 Usage
 ~~~~~
 
-``hpx_stat_viewer.py`` reads HPX counter data from standard input in ``csv-short``
-transient format. This allows it to be used for both live monitoring and
-post-mortem analysis of log files. Like ``hpx-top.py``, it is installed into the
-``bin`` directory of the |hpx| installation; the examples below use the path
-inside the source tree.
+``hpx_stat_viewer.py`` reads HPX counter data from standard input in any of the
+formats of ``--hpx:print-counter-format``, or in the default format. This allows
+it to be used for both live monitoring and post-mortem analysis of log files.
+Like ``hpx-top.py``, it is installed into the ``bin`` directory of the |hpx|
+installation; the examples below use the path inside the source tree.
+
+Two kinds of output can't be read, use the default format for these:
+
+* ``csv-short`` with a counter that expands to several ones, for instance
+  ``/threads{locality#0/total}/count/cumulative``, as the header has only one name
+  for all of them. The viewer skips these rows and prints a warning.
+* ``csv`` or ``csv-short`` with both scalar and array counters (e.g. histograms),
+  as |hpx| prints their values in two separate rows below a single header.
 
 To monitor a live application with smart filtering:
 
@@ -428,7 +436,8 @@ To replay an offline performance log for analysis:
 Technical Details
 ~~~~~~~~~~~~~~~~~
 
-The dashboard implements a thread-safe parser that handles HPX's CSV-short format.
+The dashboard implements a parser that handles the default, ``csv`` and
+``csv-short`` formats.
 The anomaly detection engine uses a smoothing factor of 0.4 for its EMA calculations,
 balancing responsiveness with stability.
 
