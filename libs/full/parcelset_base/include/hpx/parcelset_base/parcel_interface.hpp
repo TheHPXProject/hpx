@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -134,6 +135,11 @@ namespace hpx::parcelset::detail {
 #endif
 
         HPX_SERIALIZATION_SPLIT_MEMBER()
+
+        // Whether the parcel layer has accepted the parcel for delivery, see
+        // parcel::set_accepted. It belongs to the parcel, so all copies of
+        // a parcel (which share this object) see it.
+        std::atomic<bool> accepted_ = false;
     };
 }    // namespace hpx::parcelset::detail
 
@@ -225,6 +231,19 @@ namespace hpx::parcelset {
 
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
+
+        // A parcel is accepted once the parcel layer has taken over its
+        // delivery: a parcelport has queued or sent it, a message handler has
+        // buffered it, or AGAS routes it. Sending a parcel throws only before
+        // that point, the parcel is neither sent nor its write handler called
+        // then. Once a parcel is accepted, any error is reported through its
+        // write handler, and sending it doesn't throw anymore: the parcel may
+        // be delivered regardless (see parcelhandler::put_parcel).
+        //
+        // set_accepted marks the point of acceptance. It is called by the
+        // component that takes the parcel over, right when it does.
+        void set_accepted() const noexcept;
+        [[nodiscard]] bool accepted() const noexcept;
 
         // Loads the next parcel from ar and schedules its action if it can.
         // The parcel holds what was loaded afterwards only if its action

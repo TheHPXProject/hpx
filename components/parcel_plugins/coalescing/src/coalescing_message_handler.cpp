@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -223,8 +223,21 @@ namespace hpx::plugins::parcel {
             return;
         }
 
+        // The parcel object is shared by its copies, so this one can mark
+        // the parcel as accepted once it is in the buffer.
+        parcelset::parcel const held = p;
         detail::message_buffer::message_buffer_append_state const s =
             buffer_.append(dest, HPX_MOVE(p), HPX_MOVE(f));
+
+        // Once the parcel is in the buffer, it is sent with the buffer and
+        // an error is reported through its write handler: the parcel layer
+        // has accepted it, see parcel::set_accepted.
+        if (s !=
+            detail::message_buffer::message_buffer_append_state::
+                singleton_buffer)
+        {
+            held.set_accepted();
+        }
 
         switch (s)
         {

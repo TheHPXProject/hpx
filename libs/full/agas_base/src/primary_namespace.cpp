@@ -265,18 +265,28 @@ namespace hpx { namespace agas {
         naming::gid_type const& id = p.destination();
         hpx::id_type dest = hpx::id_type(
             get_service_instance(id), hpx::id_type::management_type::unmanaged);
+        // The parcel object is shared by its copies: this one marks the
+        // parcel as accepted once it is handed on (see
+        // parcel::set_accepted). Until then an error is thrown to the
+        // sender, afterwards it is reported through the write handler.
+        parcelset::parcel const held = p;
         if (naming::get_locality_id_from_gid(dest.get_gid()) ==
             agas::get_locality_id())
         {
             hpx::post(
                 &server::primary_namespace::route, server_.get(), HPX_MOVE(p));
+            held.set_accepted();
             f(std::error_code(), parcelset::parcel());
             return;
         }
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // The parcel travels as the argument of a route_action parcel. The
+        // parcel layer throws only if it hasn't accepted that one, errors
+        // after that go to f, the write handler of both parcels.
         server::primary_namespace::route_action action;
         hpx::post_cb(action, HPX_MOVE(dest), HPX_MOVE(f), HPX_MOVE(p));
+        held.set_accepted();
 #else
         HPX_ASSERT(false);
 #endif

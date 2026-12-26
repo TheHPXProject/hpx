@@ -143,6 +143,12 @@ namespace hpx::parcelset {
         ///      void handler(std::error_code const& err,
         ///                   std::size_t bytes_written);
         /// \endcode
+        ///
+        /// \note An implementation marks the parcel as accepted
+        ///       (parcel::set_accepted) once it has taken it for delivery,
+        ///       for instance once the parcel is queued or sent. Before that
+        ///       an error is thrown to the caller, after that it must be
+        ///       reported through \a f only.
         virtual void put_parcel(
             locality const& dest, parcel p, write_handler_type f) = 0;
 
@@ -162,6 +168,9 @@ namespace hpx::parcelset {
         ///      void handler(std::error_code const& err,
         ///                   std::size_t bytes_written);
         /// \endcode
+        ///
+        /// \note Each parcel is marked as accepted as described for
+        ///       put_parcel().
         virtual void put_parcels(locality const& dest,
             std::vector<parcel> parcels,
             std::vector<write_handler_type> handlers) = 0;

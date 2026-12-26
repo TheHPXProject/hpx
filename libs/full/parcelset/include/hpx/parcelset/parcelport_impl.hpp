@@ -363,6 +363,8 @@ namespace hpx::parcelset {
             if (parcelset::locality_was_disconnected(
                     p.destination_locality_id()))
             {
+                // the parcel is completed here, through its write handler
+                p.set_accepted();
                 f(std::error_code(make_system_error_code(
                       hpx::error::locality_was_disconnected)),
                     p);
@@ -391,12 +393,17 @@ namespace hpx::parcelset {
             // or GIDs to be split. This is necessary to preserve the identity
             // of the 'this' pointer.
             // the same flags as for the real serialization (encode_parcels)
+            //
+            // An error while the parcel is preprocessed (serializing one of
+            // its arguments fails, for instance) is thrown: the parcel isn't
+            // accepted yet. It is accepted once it is queued or sent.
             std::uint32_t const flags = archive_flags_ |
                 detail::device_conduit_flags(
                     *this, p.destination_locality_id());
             detail::parcel_await_apply(
                 HPX_MOVE(p), HPX_MOVE(f), flags,
                 [this, dest](parcel&& p, write_handler_type&& f) {
+                    p.set_accepted();
                     if (connection_handler_traits<
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))
@@ -445,6 +452,8 @@ namespace hpx::parcelset {
                     hpx::error::locality_was_disconnected));
                 for (std::size_t i = 0; i != parcels.size(); ++i)
                 {
+                    // completed here, through the write handler
+                    parcels[i].set_accepted();
                     handlers[i](e, parcels[i]);
                 }
                 return;
@@ -462,6 +471,11 @@ namespace hpx::parcelset {
                 HPX_MOVE(parcels), HPX_MOVE(handlers), flags,
                 [this, dest](std::vector<parcel>&& parcels,
                     std::vector<write_handler_type>&& handlers) {
+                    // the parcels are accepted once they are queued or sent
+                    for (parcel const& p : parcels)
+                    {
+                        p.set_accepted();
+                    }
                     if (connection_handler_traits<
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))
@@ -1191,6 +1205,10 @@ namespace hpx::parcelset {
             detail::call_for_each::parcels_type parcels;
             handlers.reserve(1);
             parcels.reserve(1);
+            // The parcel is encoded: from here on it is sent, an error is
+            // reported through its write handler (an error while encoding it
+            // was thrown, the parcel wasn't accepted then).
+            p.set_accepted();
             handlers.push_back(HPX_MOVE(f));
             parcels.push_back(HPX_MOVE(p));
 

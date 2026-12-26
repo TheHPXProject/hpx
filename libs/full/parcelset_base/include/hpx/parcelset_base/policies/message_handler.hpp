@@ -33,6 +33,11 @@ namespace hpx::parcelset::policies {
 
         virtual ~message_handler() = default;
 
+        // Hands the parcel to the message handler. The message handler marks
+        // the parcel as accepted (parcel::set_accepted) once it has taken it
+        // (or the parcelport it forwards the parcel to does). An error
+        // before that is thrown to the caller, an error after that must be
+        // reported through f only, the caller relies on not seeing both.
         virtual void put_parcel(parcelset::locality const& dest, parcel p,
             write_handler_type f) = 0;
         virtual bool flush(flush_mode mode, bool stop_buffering = false) = 0;

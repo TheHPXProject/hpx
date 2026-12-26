@@ -20,6 +20,7 @@
 #include <hpx/parcelset_base/parcel_interface.hpp>
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -175,6 +176,22 @@ namespace hpx::parcelset {
     bool parcel::does_termination_detection() const
     {
         return data_ ? data_->does_termination_detection() : false;
+    }
+
+    void parcel::set_accepted() const noexcept
+    {
+        // Release: whoever sees the flag sees the parcel's state as it was
+        // when it was accepted. It is set and tested on the same thread, if
+        // the test matters (see parcelhandler::put_parcel_impl).
+        if (data_)
+        {
+            data_->accepted_.store(true, std::memory_order_release);
+        }
+    }
+
+    bool parcel::accepted() const noexcept
+    {
+        return data_ && data_->accepted_.load(std::memory_order_acquire);
     }
 
     parcel::split_gids_type parcel::move_split_gids() const
