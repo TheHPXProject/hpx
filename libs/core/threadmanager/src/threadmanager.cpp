@@ -1263,11 +1263,20 @@ namespace hpx::threads {
             return **pool;
         }
 
-        //! FIXME Add names of available pools?
+        std::string existing_pools;
+        for (pool_type const& itp : pools_)
+        {
+            if (!existing_pools.empty())
+            {
+                existing_pools += ", ";
+            }
+            existing_pools += "'" + itp->get_pool_name() + "'";
+        }
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
             "threadmanager::get_pool",
-            "the resource partitioner does not own a thread pool named '{}'.\n",
-            pool_name);
+            "the resource partitioner does not own a thread pool named '{}' "
+            "(existing pools: {})",
+            pool_name, existing_pools);
     }
 
     thread_pool_base& threadmanager::get_pool(pool_id_type const& pool_id) const
