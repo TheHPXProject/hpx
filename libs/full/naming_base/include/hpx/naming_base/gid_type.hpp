@@ -29,6 +29,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <vector>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -840,6 +841,14 @@ namespace hpx::traits {
     // the two words of the id, without the credit splitting of id_type
     template <>
     struct needs_preprocessing<hpx::naming::gid_type> : std::false_type
+    {
+    };
+
+    // gid_type is complete here, unlike the elements the vector's own answer
+    // has to allow for (see elements_need_preprocessing_v)
+    template <typename Allocator>
+    struct needs_preprocessing<std::vector<hpx::naming::gid_type, Allocator>>
+      : std::false_type
     {
     };
 }    // namespace hpx::traits
