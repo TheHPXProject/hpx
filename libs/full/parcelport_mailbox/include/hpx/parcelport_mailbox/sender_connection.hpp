@@ -50,11 +50,22 @@ namespace hpx::parcelset::policies::mailbox {
         using locality_type = typename Policy::locality_type;
 
     public:
-        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+        // there is the destination as the parcels name it: the parcelport's
+        // connection cache files the connection under it, so it is kept as
+        // it is (of a transport whose peers come and go, it names a run, not
+        // only a rank, see parcelport_base::run_locality).
+        sender_connection(
+            sender_type* s, parcelset::locality there, mailbox_type* mailboxes)
           : sender_(s)
-          , dst_(dst)
+          , dst_(there.get<locality_type>().rank())
           , mailboxes_(mailboxes)
-          , there_(parcelset::locality(locality_type(dst_)))
+          , there_(HPX_MOVE(there))
+        {
+        }
+
+        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+          : sender_connection(
+                s, parcelset::locality(locality_type(dst)), mailboxes)
         {
         }
 
@@ -66,6 +77,19 @@ namespace hpx::parcelset::policies::mailbox {
         constexpr int dst() const noexcept
         {
             return dst_;
+        }
+
+        // Whether the destination's run is still the one this connection
+        // was made for. Of a transport whose peers come and go, a rank may
+        // be reset and a new run join on it while a connection of the old
+        // run waits (e.g. one promoted while the reset held the destination,
+        // see sender::hand_over): its pages must not reach the new run.
+        // Generation 0 (e.g. the AGAS locality during bootstrap) stands for
+        // whichever run is there, see membership::is_run.
+        bool for_current_run() const noexcept
+        {
+            return is_current_run(
+                mailboxes_->get_membership(), there_.get<locality_type>());
         }
 
         static constexpr void verify_(
@@ -352,6 +376,23 @@ namespace hpx::parcelset::policies::mailbox {
 
         while (chunk_idx_ < num_chunks_)
         {
+            // A destination that is gone returns no credit anymore: the
+            // message fails, finish() hands the error to the handlers (as
+            // for a broken connection of another parcelport, which reports
+            // that its peer went away as locality_was_disconnected as well).
+            // Pages that were sent are found by nobody (always reachable
+            // without dynamic membership). The same for a connection of a
+            // run that has ended while a new run of the rank is reachable
+            // (see for_current_run): checked before each batch, as the
+            // rank may be reset between two of them.
+            if (!mailboxes.get_membership().reachable(dst) ||
+                !for_current_run())
+            {
+                error_ = error_code(hpx::error::locality_was_disconnected,
+                    hpx::throwmode::lightweight);
+                return true;
+            }
+
             // Send as many pages as there is credit for in one batch: stage
             // them into consecutive tx slots and publish them together.
             // send_credits() is 0 if the window is full or the previous batch
@@ -413,7 +454,12 @@ namespace hpx::parcelset::policies::mailbox {
         // (reservation held) until the batch has completed locally (the
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
-        // have to wait, and for what a locality sends to itself.
+        // have to wait, and for what a locality sends to itself.  Also after
+        // an error (e.g. the destination is gone): an earlier batch of the
+        // message may still be in flight, and the pair mustn't be reset
+        // before it has completed (see reset_gone_peers), which releasing
+        // the reservation would allow.  An error before any batch went out
+        // finds nothing in flight.
         if (!mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
