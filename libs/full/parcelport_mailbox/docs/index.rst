@@ -75,7 +75,10 @@ what differs between the communication libraries, it has
   of the counter, which must not arrive before the pages (``publish``),
 * ``send_ready(dst)``: false while the pages of the last batch are still needed,
 * ``put_credit(src, counter, value)``: sends the number of consumed pages,
-  ``credit_ready(src)`` is false while that is in flight,
+  ``credit_ready(src)`` is false while that is in flight. With
+  ``dynamic_membership`` both are waited for also when the other locality is
+  gone, before its counters are reset: they have to become true without its
+  help, as the transfers complete here,
 * ``credit_batch(slots)``: the number of consumed pages that are reported
   together,
 * ``progress()`` is called before a scan of several localities,

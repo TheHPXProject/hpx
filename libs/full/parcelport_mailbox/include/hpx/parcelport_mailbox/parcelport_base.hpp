@@ -88,19 +88,19 @@ namespace hpx::parcelset::policies::mailbox {
                 locality_type(static_cast<std::int32_t>(my_pe)));
         }
 
-        // Where this PE is. A transport whose peers come and go adds the
-        // generation of this run (see membership::generation): a locality
-        // then names a run of a PE, not only the PE, so that what is meant
-        // for an earlier run never reaches a later one on the same rank.
-        // Its locality type has a constructor (rank, generation) and
-        // generation() then.
-        parcelset::locality make_here() const
+        // The locality of the run of pe that joined last (this PE's own for
+        // my_pe_). A transport whose peers come and go adds the generation
+        // of the run (see membership::generation): a locality then names a
+        // run of a PE, not only the PE, so that what is meant for an earlier
+        // run never reaches a later one on the same rank. Its locality type
+        // has a constructor (rank, generation) and generation() then.
+        parcelset::locality run_locality(std::size_t const pe) const
         {
-            auto const rank = static_cast<std::int32_t>(my_pe_);
+            auto const rank = static_cast<std::int32_t>(pe);
             if constexpr (mailbox_type::dynamic_membership)
             {
                 return parcelset::locality(locality_type(
-                    rank, mailboxes_.get_membership().generation(my_pe_)));
+                    rank, mailboxes_.get_membership().generation(pe)));
             }
             else
             {
@@ -108,23 +108,10 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
-        // Whether a locality names the run of its PE that is there now: of
-        // a transport whose peers come and go, the generation is that of
-        // the rank's current run (or 0, see membership::is_run). The
-        // locality of a run that has ended, e.g. from an earlier
-        // registration, still names the same rank.
+        // see mailbox::is_current_run
         bool is_current_run(locality_type const& l) const noexcept
         {
-            if constexpr (mailbox_type::dynamic_membership)
-            {
-                return l.rank() >= 0 &&
-                    mailboxes_.get_membership().is_run(
-                        static_cast<std::size_t>(l.rank()), l.generation());
-            }
-            else
-            {
-                return true;
-            }
+            return mailbox::is_current_run(mailboxes_.get_membership(), l);
         }
 
         // The value of hpx.parcel.<name>.<key>
@@ -191,7 +178,7 @@ namespace hpx::parcelset::policies::mailbox {
             Policy::discard_received.store(false, std::memory_order_release);
             // after the mailboxes: the transport has set this run's
             // generation while it allocated them
-            this->here_ = make_here();
+            this->here_ = run_locality(my_pe_);
         }
 
         ~parcelport_base() override = default;
@@ -396,17 +383,7 @@ namespace hpx::parcelset::policies::mailbox {
         // has its generation, the next run hasn't joined yet.
         void fail_parcels_to(std::size_t const pe)
         {
-            auto const rank = static_cast<std::int32_t>(pe);
-            if constexpr (mailbox_type::dynamic_membership)
-            {
-                this->fail_pending_parcels(parcelset::locality(locality_type(
-                    rank, mailboxes_.get_membership().generation(pe))));
-            }
-            else
-            {
-                this->fail_pending_parcels(
-                    parcelset::locality(locality_type(rank)));
-            }
+            this->fail_pending_parcels(run_locality(pe));
         }
 
         // A destination is reached through this parcelport only while it is
@@ -460,11 +437,8 @@ namespace hpx::parcelset::policies::mailbox {
                 // Generation 0 names no run here.
                 locality_type const& l = loc.template get<locality_type>();
                 std::int32_t const rank = l.rank();
-                if (rank >= 0 &&
-                    static_cast<std::size_t>(rank) != mailboxes_.my_pe() &&
-                    l.generation() != 0 &&
-                    mailboxes_.get_membership().generation(
-                        static_cast<std::size_t>(rank)) == l.generation())
+                if (l.generation() != 0 && is_current_run(l) &&
+                    static_cast<std::size_t>(rank) != mailboxes_.my_pe())
                 {
                     auto& members = mailboxes_.get_membership();
                     if (forced)
@@ -489,7 +463,7 @@ namespace hpx::parcelset::policies::mailbox {
         {
             if (my_pe_ == 0)
             {
-                return make_here();
+                return run_locality(my_pe_);
             }
             return parcelset::locality(locality_type(0));
         }
