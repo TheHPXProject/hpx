@@ -9,11 +9,15 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <random>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -571,6 +575,132 @@ void make_heap_bad_alloc_test()
     test_make_heap_bad_alloc<std::random_access_iterator_tag>();
 }
 
+struct make_heap_proj_item
+{
+    int key;
+    // Deliberately no operator< to verify transparent default comparator
+};
+
+struct make_heap_defaulted_greater
+{
+    bool operator()(int a, int b = 0) const
+    {
+        return a > b;
+    }
+};
+
+void make_heap_projection_and_rvalue_test()
+{
+    std::vector<make_heap_proj_item> const base = {
+        {3}, {1}, {4}, {1}, {5}, {9}, {2}, {6}};
+
+    // 1. Value-type-changing projection with default transparent comparator
+    {
+        auto v = base;
+        auto it = hpx::ranges::make_heap(v, &make_heap_proj_item::key);
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, {}, &make_heap_proj_item::key));
+    }
+    {
+        auto v = base;
+        auto it = hpx::ranges::make_heap(
+            hpx::execution::seq, v, &make_heap_proj_item::key);
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, {}, &make_heap_proj_item::key));
+    }
+    {
+        auto v = base;
+        auto it = hpx::ranges::make_heap(
+            hpx::execution::par, v, &make_heap_proj_item::key);
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, {}, &make_heap_proj_item::key));
+    }
+    {
+        auto v = base;
+        auto it =
+            hpx::ranges::make_heap(hpx::execution::par(hpx::execution::task), v,
+                &make_heap_proj_item::key)
+                .get();
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, {}, &make_heap_proj_item::key));
+    }
+    // Iterator/sentinel overload with default comparator + projection
+    {
+        auto v = base;
+        auto it = hpx::ranges::make_heap(
+            hpx::execution::par, v.begin(), v.end(), &make_heap_proj_item::key);
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, {}, &make_heap_proj_item::key));
+    }
+
+    // 2. Borrowed rvalue range (std::span) with custom comparator
+    std::vector<int> const nums_base = {3, 1, 4, 1, 5, 9, 2, 6};
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(std::span(v), std::greater<>{});
+        HPX_TEST(std::to_address(it) == v.data() + v.size());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(
+            hpx::execution::par, std::span(v), std::greater<>{});
+        HPX_TEST(std::to_address(it) == v.data() + v.size());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it =
+            hpx::ranges::make_heap(hpx::execution::par(hpx::execution::task),
+                std::span(v), std::greater<>{})
+                .get();
+        HPX_TEST(std::to_address(it) == v.data() + v.size());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+
+    // 3. Reject non-borrowed owning temporaries (prevents dangling iterators
+    //    and async use-after-free)
+    using par_task_t = decltype(hpx::execution::par(hpx::execution::task));
+    static_assert(
+        !std::invocable<decltype(hpx::ranges::make_heap), std::vector<int>>);
+    static_assert(!std::invocable<decltype(hpx::ranges::make_heap),
+        std::vector<int>, std::greater<>>);
+    static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
+        std::vector<int>>);
+    static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
+        std::vector<int>, std::greater<>>);
+
+    // 4. Disambiguate a comparator that is also unary-callable (defaulted 2nd
+    //    argument) from the projection-only overloads
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(v, make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(
+            hpx::execution::par, v, make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(
+            v.begin(), v.end(), make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+    {
+        auto v = nums_base;
+        auto it = hpx::ranges::make_heap(hpx::execution::par, v.begin(),
+            v.end(), make_heap_defaulted_greater{});
+        HPX_TEST(it == v.end());
+        HPX_TEST(std::ranges::is_heap(v, std::greater<>{}));
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -585,6 +715,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     make_heap_test2();
     make_heap_exception_test();
     make_heap_bad_alloc_test();
+    make_heap_projection_and_rvalue_test();
 
     return hpx::local::finalize();
 }
