@@ -3020,7 +3020,13 @@ namespace hpx::agas {
 
         naming::gid_type const gid(naming::detail::get_stripped_gid(gid_));
 
+        // As in mark_as_migrated, the AGAS lock is acquired before the lock
+        // of the object (by the function, see migration_support). Taking the
+        // object's lock may yield the thread while another one holds it
+        // (hpx::spinlock backs off this way), which builds verifying locks
+        // would take for a suspension with the AGAS lock held.
         std::unique_lock<mutex_type> lock(migrated_objects_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&lock);
 
         // Keep the current LVA so that parcels resolved before an earlier
         // migration can be rejected after the component returns.
