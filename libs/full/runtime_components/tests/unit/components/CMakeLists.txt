@@ -9,6 +9,7 @@ add_subdirectory(components)
 
 set(tests
     action_invoke_no_more_than
+    component_registers_itself_duplicate_name
     copy_component
     get_gid
     get_ptr
@@ -32,6 +33,25 @@ if(HPX_WITH_CXX26_REFLECTION)
   set(reflect_client_test_PARAMETERS LOCALITIES 2)
   set(reflect_action_distributed_test_PARAMETERS LOCALITIES 2)
   set(reflect_async_distributed_test_PARAMETERS LOCALITIES 2)
+endif()
+
+# components that register themselves are tested with hpx::async<&f>, which
+# relies on the actions being registered automatically
+if(HPX_WITH_AUTOMATIC_SERIALIZATION_REGISTRATION)
+  set(tests ${tests} component_registers_itself)
+  set(component_registers_itself_PARAMETERS LOCALITIES 2)
+
+  # A component used from more than one DLL doesn't share its type id between
+  # them on Windows, so the shared library case is tested elsewhere only.
+  if(NOT WIN32)
+    add_subdirectory(component_registers_itself_library)
+
+    set(tests ${tests} component_registers_itself_shared_library)
+    set(component_registers_itself_shared_library_PARAMETERS LOCALITIES 2)
+    set(component_registers_itself_shared_library_FLAGS
+        DEPENDENCIES component_registers_itself_library_component
+    )
+  endif()
 endif()
 
 set(action_invoke_no_more_than_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -197,12 +217,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 endif()
 
 if(HPX_WITH_COMPILE_ONLY_TESTS)
-  set(compile_tests component_registered_elsewhere)
+  set(compile_tests component_registered_elsewhere
+                    component_registers_itself_registrar_defined
+  )
 
   if(HPX_WITH_FAIL_COMPILE_TESTS)
     set(fail_compile_component_registered_elsewhere_FLAGS FAILURE_EXPECTED)
-    set(compile_tests ${compile_tests}
-                      fail_compile_component_registered_elsewhere
+    set(fail_compile_component_registers_itself_registrar_missing_FLAGS
+        FAILURE_EXPECTED
+    )
+    set(fail_compile_component_registers_itself_with_macro_FLAGS
+        FAILURE_EXPECTED
+    )
+    set(compile_tests
+        ${compile_tests} fail_compile_component_registered_elsewhere
+        fail_compile_component_registers_itself_registrar_missing
+        fail_compile_component_registers_itself_with_macro
     )
   endif()
 
@@ -217,4 +247,14 @@ if(HPX_WITH_COMPILE_ONLY_TESTS)
       FOLDER "Tests/Unit/Modules/Full/Components/CompileOnly"
     )
   endforeach()
+
+  # Importing the HPX C++ module makes the registrar available everywhere, so a
+  # component that registers itself always gets registered there. The check for
+  # a missing registrar applies to the headers, so test it with those.
+  if(HPX_WITH_FAIL_COMPILE_TESTS AND HPX_WITH_CXX_MODULES)
+    target_compile_definitions(
+      tests_unit_modules_runtime_components_fail_compile_component_registers_itself_registrar_missing
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
 endif()
