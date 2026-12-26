@@ -660,11 +660,11 @@ namespace hpx::parcelset {
         {
             if (it->first.first == dest)
             {
-                if (it->second)
-                {
-                    std::erase(active_handlers_, it->second);
-                }
                 removed.push_back(HPX_MOVE(it->second));
+                if (removed.back())
+                {
+                    std::erase(active_handlers_, removed.back());
+                }
                 it = handlers_.erase(it);
             }
             else
@@ -1661,6 +1661,9 @@ namespace hpx::parcelset {
                 return nullptr;    // no message handler available
             }
 
+            // Reserve first: if push_back threw after the emplace, background
+            // work would never flush this handler.
+            active_handlers_.reserve(active_handlers_.size() + 1);
             std::pair<message_handler_map::iterator, bool> const r =
                 handlers_.emplace(handler_key_type(loc, action), p);
             if (r.second)
