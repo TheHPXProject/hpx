@@ -978,6 +978,16 @@ namespace hpx {
     int runtime_distributed::finalize_after_error(double shutdown_timeout)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // -1.0 stands for the configured shutdown timeout, as for
+        // hpx::finalize(), which resolves it before it calls finalize(): it
+        // limits how long the localities wait for their aborted threads to
+        // end (no limit by default, hpx.shutdown_timeout is -1.0 then too).
+        if (shutdown_timeout == -1.0)
+        {
+            shutdown_timeout = util::get_entry_as<double>(
+                get_config(), "hpx.shutdown_timeout", -1.0);
+        }
+
         // As finalize(), but the root locality doesn't wait for the
         // application to become idle, and all localities abort their
         // suspended threads before they stop: some of them may wait for this
