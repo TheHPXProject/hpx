@@ -16,6 +16,13 @@
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 
+#if defined(__linux__)
+#include <cerrno>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -91,6 +98,37 @@ int main(int argc, char* argv[])
             HPX_TEST_EQ(*late, child_exit_code);
         }
     }
+
+#if defined(__linux__) && defined(SYS_pidfd_open) &&                           \
+    defined(SYS_pidfd_send_signal)
+    {
+        // Model an external reaper, then substitute a known live numeric pid.
+        // Signal zero probes the target without delivering a signal to it.
+        int const self_fd =
+            static_cast<int>(::syscall(SYS_pidfd_open, ::getpid(), 0U));
+        if (self_fd >= 0)
+        {
+            ::close(self_fd);
+            waiting_child c = start_waiting(exe);
+            auto copy = *c.child;
+            c.child.reset();
+            HPX_TEST_EQ(copy.handle.use_count(), 1);
+            HPX_TEST_EQ(copy.handle->signal(copy.pid, 0), 0);
+            c.release.reset();
+            int status;
+            pid_t reaped;
+            do
+            {
+                reaped = ::waitpid(copy.pid, &status, 0);
+            } while (reaped < 0 && errno == EINTR);
+            HPX_TEST_EQ(reaped, copy.pid);
+            int const probe = copy.handle->signal(::getpid(), 0);
+            int const error = errno;
+            HPX_TEST_EQ(probe, -1);
+            HPX_TEST_EQ(error, ESRCH);
+        }
+    }
+#endif
 
     {
         // a child that still runs can be ended, and then waited for

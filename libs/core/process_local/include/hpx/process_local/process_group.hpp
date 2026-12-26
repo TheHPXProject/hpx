@@ -31,7 +31,12 @@ namespace hpx::process {
     /// its default action). The group's id is the child's pid: the group
     /// can be signaled until \a hpx::process::wait_for_exit has collected
     /// the child (\a hpx::process::wait_until_exited waits for the child
-    /// without collecting it).
+    /// without collecting it). Linux 6.9 and newer can send group signals
+    /// through a pidfd, preserving the group's identity even when another
+    /// part of the application collects the child. Earlier kernels can't
+    /// signal the group anymore once the child was collected, stop the group
+    /// before that. The same holds for newer kernels if a seccomp filter
+    /// denies signals through the pidfd.
     ///
     /// On Windows the child runs in a job object: it starts suspended and
     /// is resumed once it is in the job, so that nothing it starts can
@@ -54,7 +59,9 @@ namespace hpx::process {
         /// that has exited but hasn't been collected still counts; on
         /// Windows a process of the terminated job counts until it has
         /// ended, its handles closed, as it leaves the job's count of active
-        /// processes before that).
+        /// processes before that). Returns false if the group can't be
+        /// signaled anymore because its child was collected (see above), even
+        /// if other processes of the group still run.
         bool running() const noexcept;
     };
 

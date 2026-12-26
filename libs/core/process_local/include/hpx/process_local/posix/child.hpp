@@ -13,8 +13,14 @@
 
 #include <hpx/config.hpp>
 
+#include <cstdint>
+
 #if !defined(HPX_WINDOWS)
 #include <sys/types.h>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
+#endif
 
 namespace hpx::process::posix {
 
@@ -26,6 +32,32 @@ namespace hpx::process::posix {
     // would break if child were the alias.
     HPX_CXX_CORE_EXPORT struct child
     {
+#if defined(__linux__)
+        struct HPX_CORE_EXPORT pid_handle
+        {
+            pid_handle() = default;
+            pid_handle(pid_handle const&) = delete;
+            pid_handle& operator=(pid_handle const&) = delete;
+            ~pid_handle();
+
+            // Acquire a handle before the child enters user setup or exec.
+            pid_t fork_child() noexcept;
+            int signal(pid_t pid, int sig) const noexcept;
+            // What signal_group needs to signal the child's group: the group
+            // id in the lower half and the pidfd + 1 in the upper half, if
+            // the kernel supports pidfds. Zero on error.
+            std::int64_t group_target(pid_t pid) const noexcept;
+
+            // Only async-signal-safe calls
+            static int signal_group(std::int64_t target, int sig) noexcept;
+
+        private:
+            int fd_ = -1;
+            int error_ = 0;
+        };
+
+        std::shared_ptr<pid_handle> handle;
+#endif
         pid_t pid;
 
         child()
