@@ -25,7 +25,7 @@ namespace hpx::util {
             std::string result(1, *it);    // copy '['
             if (++it != end)
             {
-                if (*it == '!')
+                if (*it == '!' || *it == '^')
                 {
                     result.append(1, '^');    // negated character set
                     if (++it == end)

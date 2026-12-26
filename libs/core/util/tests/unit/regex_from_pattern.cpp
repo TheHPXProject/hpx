@@ -55,36 +55,50 @@ int main()
     // other unterminated or empty character sets
     test_invalid_pattern("[a");
     test_invalid_pattern("[!");
+    test_invalid_pattern("[^");
     test_invalid_pattern("[]");
     test_invalid_pattern("[!]");
+    test_invalid_pattern("[^]");
     test_invalid_pattern("[\\");
     test_invalid_pattern("[!\\");
+    test_invalid_pattern("[^\\");
     test_invalid_pattern("[a\\");
 
     // a throwing call must throw bad_parameter
     HPX_TEST_THROW(hpx::util::regex_from_pattern("["), hpx::exception);
     HPX_TEST_THROW(hpx::util::regex_from_pattern("[!]"), hpx::exception);
+    HPX_TEST_THROW(hpx::util::regex_from_pattern("[^]"), hpx::exception);
 
     // well-formed patterns keep working
     test_valid_pattern("[abc]", "[abc]");
     test_valid_pattern("[!abc]", "[^abc]");
+    test_valid_pattern("[^abc]", "[^abc]");
     test_valid_pattern("foo*", "foo.*");
 
-    // literal '^' inside character sets must be escaped, while '!' negates
-    test_valid_pattern("[^a]", "[\\^a]");
-    test_valid_pattern("[^]", "[\\^]");
+    // leading '^' or '!' negates, non-leading or escaped '^' is literal
+    test_valid_pattern("[^a]", "[^a]");
     test_valid_pattern("[a^b]", "[a\\^b]");
     test_valid_pattern("[!^a]", "[^\\^a]");
+    test_valid_pattern("[^^a]", "[^\\^a]");
     test_valid_pattern("[\\^a]", "[\\^a]");
+    test_valid_pattern("[\\^]", "[\\^]");
 
+    test_matches("[^a]", "a", false);
+    test_matches("[^a]", "b", true);
     test_matches("[^a]", "^", true);
-    test_matches("[^a]", "a", true);
-    test_matches("[^a]", "b", false);
-    test_matches("[^]", "^", true);
-    test_matches("[^]", "a", false);
+    test_matches("[a^b]", "^", true);
+    test_matches("[a^b]", "c", false);
     test_matches("[!^a]", "^", false);
     test_matches("[!^a]", "a", false);
     test_matches("[!^a]", "b", true);
+    test_matches("[^^a]", "^", false);
+    test_matches("[^^a]", "a", false);
+    test_matches("[^^a]", "b", true);
+    test_matches("[\\^a]", "^", true);
+    test_matches("[\\^a]", "a", true);
+    test_matches("[\\^a]", "b", false);
+    test_matches("[\\^]", "^", true);
+    test_matches("[\\^]", "a", false);
 
     // unescaped '|' must be escaped so it matches literally
     test_valid_pattern("foo|bar", "foo\\|bar");
