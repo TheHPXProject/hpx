@@ -112,7 +112,7 @@ namespace hpx::supervision {
 
     publish_result supervision_manager::publish_event_no_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        hpx::error_code& ec) const
+        hpx::error_code& ec, bool registry_mirror) const
     {
         if (!server_)
         {
@@ -125,8 +125,8 @@ namespace hpx::supervision {
 
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
-                auto const result =
-                    server_->publish_event_no_notify(target, ev, epoch);
+                auto const result = server_->publish_event_no_notify(
+                    target, ev, epoch, registry_mirror);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
@@ -290,12 +290,6 @@ namespace hpx::supervision {
                 HPX_RETHROWS_IF(ec, ep,
                     "hpx::supervision::supervision_manager::remove_target");
             });
-    }
-
-    void supervision_manager::note_registry_mirror(
-        hpx::id_type const& target, std::uint64_t epoch) const
-    {
-        server_->note_registry_mirror(target, epoch);
     }
 
     void supervision_manager::commit_registry_target(

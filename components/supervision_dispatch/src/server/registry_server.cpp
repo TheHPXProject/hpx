@@ -369,13 +369,9 @@ namespace hpx::supervision::server {
                     local_state.epoch < notification.epoch)
                 {
                     hpx::error_code ec1(hpx::throwmode::lightweight);
-                    if (hpx::supervision::publish_event_no_notify(peer_locality,
-                            hpx::supervision::event::started,
-                            notification.epoch, ec1) == publish_result::applied)
-                    {
-                        get_supervision_manager().note_registry_mirror(
-                            peer_locality, notification.epoch);
-                    }
+                    get_supervision_manager().publish_event_no_notify(
+                        peer_locality, hpx::supervision::event::started,
+                        notification.epoch, ec1, true);
                 }
 
                 // Mirror the peer's event onto peer_locality's local state at

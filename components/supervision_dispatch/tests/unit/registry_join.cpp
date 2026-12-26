@@ -16,6 +16,7 @@
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -96,15 +97,22 @@ void test_last_registry_rollback()
 
     // A second registry reused the restarted epoch before the first join
     // rolled back. Only its last owner may fence that epoch.
-    manager.acquire_registry_target(here);
-    manager.publish_event(here, event::started, 1);
-    manager.acquire_registry_target(here);
-    HPX_TEST(!manager.fail_exclusive_registry_target(here, 1));
-    manager.release_registry_target(here, true);
-    HPX_TEST(manager.query_state(here).last_event == event::started);
-    manager.release_registry_target(here, true);
-    HPX_TEST(manager.query_state(here).last_event == event::failed);
-    reset_shared_shadow_state();
+    for (bool rollback : {true, false})
+    {
+        manager.acquire_registry_target(here);
+        manager.publish_event(here, event::started, 1);
+        manager.acquire_registry_target(here);
+        HPX_TEST(!manager.fail_exclusive_registry_target(here, 1));
+        manager.release_registry_target(here, true);
+        HPX_TEST(manager.query_state(here).last_event == event::started);
+        manager.release_registry_target(here, rollback);
+        HPX_TEST(manager.query_state(here).last_event == event::failed);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        HPX_TEST(
+            !hpx::parcelset::detail::was_locality_lost(hpx::get_locality_id()));
+#endif
+        reset_shared_shadow_state();
+    }
 
     manager.acquire_registry_target(here);
     manager.publish_event(here, event::started, 2);
@@ -117,10 +125,30 @@ void test_last_registry_rollback()
     manager.release_registry_target(here, false);
 
     manager.acquire_registry_target(here);
-    manager.publish_event(here, event::started, 3);
-    manager.note_registry_mirror(here, 3);
+    manager.publish_event_no_notify(here, event::started, 3, hpx::throws, true);
     manager.release_registry_target(here, true);
     HPX_TEST(manager.query_state(here).last_event == event::unknown);
+    reset_shared_shadow_state();
+
+    // An idempotent mirror cannot claim an independently opened epoch.
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 4);
+    manager.publish_event_no_notify(here, event::started, 4, hpx::throws, true);
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    reset_shared_shadow_state();
+
+    // Explicit removal invalidates both cleanup and the pending fence, even
+    // if another publisher reuses the same epoch before the owners leave.
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 0);
+    manager.acquire_registry_target(here);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, 0));
+    manager.remove_target(here);
+    manager.publish_event(here, event::started, 0);
+    manager.release_registry_target(here, true);
+    manager.release_registry_target(here, false);
+    HPX_TEST(manager.query_state(here).last_event == event::started);
     reset_shared_shadow_state();
 
     // A graceful leave defers removal of epoch 0. Its pending join rolls

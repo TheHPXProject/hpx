@@ -173,8 +173,8 @@ namespace hpx::supervision::server {
         /// \param epoch Epoch associated with \p ev.
         ///
         /// \returns The result of applying \p ev to target's state.
-        publish_result publish_event_no_notify(
-            hpx::id_type const& target, event ev, std::uint64_t epoch);
+        publish_result publish_event_no_notify(hpx::id_type const& target,
+            event ev, std::uint64_t epoch, bool registry_mirror = false);
         /// \endcond
 
         lifecycle_state query_state(hpx::id_type const& target);
@@ -260,11 +260,6 @@ namespace hpx::supervision::server {
         void remove_target(hpx::id_type const& target);
         bool fail_exclusive_registry_target(
             hpx::id_type const& target, std::uint64_t epoch);
-        /// Record the epoch first mirrored by a registry observer so a
-        /// failed join can retire the shadow it created.
-        void note_registry_mirror(
-            hpx::id_type const& target, std::uint64_t epoch);
-
         /// A successful join supersedes a pending rollback of its epoch.
         void commit_registry_target(
             hpx::id_type const& target, std::uint64_t epoch);
@@ -480,10 +475,21 @@ namespace hpx::supervision::server {
             heartbeat    // see publish_heartbeat()
         };
 
+        enum class registry_change : std::uint8_t
+        {
+            none,
+            mirror,
+            fence,
+            deferred_fence
+        };
+
+        bool fail_registry_target(hpx::id_type const& target,
+            std::uint64_t epoch, registry_change change);
+
         // Shared implementation of publish_event() and publish_heartbeat().
         std::optional<publish_result> publish_and_notify(
             hpx::id_type const& target, event ev, std::uint64_t epoch,
-            delivery_mode mode, bool exclusive_registry = false);
+            delivery_mode mode, registry_change change = registry_change::none);
 
         // Sends `notification` to all observers of `target`, and returns one
         // future for each locality that has some of them. The observers on
@@ -722,7 +728,7 @@ namespace hpx::supervision::server {
         // mode tells how the caller delivers the notifications.
         apply_event_outcome apply_event_and_resolve(hpx::id_type const& target,
             event ev, std::uint64_t epoch, delivery_mode mode,
-            bool exclusive_registry = false);
+            registry_change change = registry_change::none);
 
         // A waiter that was swept because its deadline passed, together with
         // the (target, epoch) it was registered for; unlike stale_waiters_t,
@@ -872,6 +878,7 @@ namespace hpx::supervision::server {
         struct registry_ownership
         {
             std::size_t count = 0;
+            bool explicitly_removed = false;
             std::optional<std::uint64_t> rollback_cleanup_epoch;
             std::optional<std::uint64_t> pending_fence;
             std::optional<std::uint64_t> committed_epoch;

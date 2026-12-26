@@ -88,8 +88,8 @@ namespace hpx::supervision {
         ///
         /// \returns The result of applying \p ev to target's state.
         publish_result publish_event_no_notify(hpx::id_type const& target,
-            event ev, std::uint64_t epoch = 0,
-            hpx::error_code& ec = throws) const;
+            event ev, std::uint64_t epoch = 0, hpx::error_code& ec = throws,
+            bool registry_mirror = false) const;
 
         lifecycle_state query_state(
             hpx::id_type const& target, hpx::error_code& ec = throws) const;
@@ -115,11 +115,6 @@ namespace hpx::supervision {
         /// Return the lifecycle observed while acquiring this reservation.
         std::optional<lifecycle_state> acquire_registry_target(
             hpx::id_type const& target) const;
-
-        /// Record the epoch first mirrored by a registry observer so a
-        /// failed join can retire the shadow it created.
-        void note_registry_mirror(
-            hpx::id_type const& target, std::uint64_t epoch) const;
 
         /// A successful join supersedes a pending rollback of its epoch.
         void commit_registry_target(
