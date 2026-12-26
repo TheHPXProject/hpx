@@ -58,15 +58,22 @@ void test_copy_if_output_traversal()
         std::copy_if(input.begin(), input.end(), expected.begin(), pred);
     auto const matches = std::distance(expected.begin(), end);
 
-    counting_output_iterator::increments = 0;
-    auto const result = hpx::copy_if(policy, input.begin(), input.end(),
-        counting_output_iterator(output.begin()), pred);
+    auto check = [&](auto const& execution_policy, std::size_t max_increments) {
+        std::fill(output.begin(), output.end(), -1);
+        counting_output_iterator::increments = 0;
+        auto const result = hpx::copy_if(execution_policy, input.begin(),
+            input.end(), counting_output_iterator(output.begin()), pred);
 
-    HPX_TEST(output == expected);
-    HPX_TEST_EQ(std::distance(output.begin(), result.base()), matches);
-    // Walk the output once to locate the chunks and once to write them.
-    HPX_TEST_LTE(counting_output_iterator::increments.load(),
-        2 * static_cast<std::size_t>(matches));
+        HPX_TEST(output == expected);
+        HPX_TEST_EQ(std::distance(output.begin(), result.base()), matches);
+        HPX_TEST_LTE(
+            counting_output_iterator::increments.load(), max_increments);
+    };
+
+    check(policy, 2 * static_cast<std::size_t>(matches));
+    auto const single_chunk =
+        par.with(hpx::execution::experimental::static_chunk_size(4096));
+    check(single_chunk, static_cast<std::size_t>(matches));
 }
 
 void test_copy_if_seq()

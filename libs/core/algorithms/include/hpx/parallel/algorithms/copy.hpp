@@ -629,8 +629,11 @@ namespace hpx::parallel {
                                 proj)
                                 .out};
                     }
-                    return scan_result{sequential_copy_if<ExPolicy>(
-                        part_begin, part_size, pred, proj)};
+                    else
+                    {
+                        return scan_result{sequential_copy_if<ExPolicy>(
+                            part_begin, part_size, pred, proj)};
+                    }
                 };
 
 #if defined(HPX_HAVE_DATAPAR)
