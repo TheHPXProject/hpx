@@ -333,23 +333,13 @@ namespace hpx::util::itt {
         {
         }
 
+        // ITT owns the string handles, copies of a handle refer to the same
+        // string, and a moved from handle keeps it. Keeps thread_description
+        // trivially copyable.
         string_handle(string_handle const&) = default;
-        string_handle(string_handle&& rhs) noexcept
-          : handle_(rhs.handle_)
-        {
-            rhs.handle_ = nullptr;
-        }
-
+        string_handle(string_handle&&) = default;
         string_handle& operator=(string_handle const&) = default;
-        string_handle& operator=(string_handle&& rhs) noexcept
-        {
-            if (this != &rhs)
-            {
-                handle_ = rhs.handle_;
-                rhs.handle_ = nullptr;
-            }
-            return *this;
-        }
+        string_handle& operator=(string_handle&&) = default;
 
         string_handle& operator=(___itt_string_handle* h) noexcept
         {

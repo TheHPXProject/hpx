@@ -19,6 +19,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/tracing.hpp>
+#include <hpx/threading_base/detail/atomic_thread_description.hpp>
 #include <hpx/threading_base/thread_description.hpp>
 #include <hpx/threading_base/thread_init_data.hpp>
 #include <hpx/threading_base/threading_base_fwd.hpp>
@@ -330,13 +331,23 @@ namespace hpx::threads {
             return {"<unknown>"};
         }
 #else
-        threads::thread_description get_description() const;
+        // The descriptions are read without a lock.
+        threads::thread_description get_description() const noexcept
+        {
+            return description_.load();
+        }
         threads::thread_description set_description(
-            threads::thread_description value);
+            threads::thread_description const& value);
 
-        threads::thread_description get_lco_description() const;
+        threads::thread_description get_lco_description() const noexcept
+        {
+            return lco_description_.load();
+        }
         threads::thread_description set_lco_description(
-            threads::thread_description value);
+            threads::thread_description const& value) noexcept
+        {
+            return lco_description_.exchange_if_changed(value);
+        }
 #endif
 
         static char const* get_safe_description(
@@ -771,8 +782,8 @@ namespace hpx::threads {
         ///////////////////////////////////////////////////////////////////////
         // Debugging/logging information
 #ifdef HPX_HAVE_THREAD_DESCRIPTION
-        threads::thread_description description_;
-        threads::thread_description lco_description_;
+        detail::atomic_thread_description description_;
+        detail::atomic_thread_description lco_description_;
 #endif
 
 #ifdef HPX_HAVE_THREAD_MINIMAL_DEADLOCK_DETECTION

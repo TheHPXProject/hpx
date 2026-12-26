@@ -287,8 +287,8 @@ namespace hpx::threads {
             init_data.initial_state, thread_restart_state::signaled));
 
 #ifdef HPX_HAVE_THREAD_DESCRIPTION
-        description_ = init_data.description;
-        lco_description_ = threads::thread_description();
+        description_.store(init_data.description);
+        lco_description_.store(threads::thread_description());
 #endif
 #ifdef HPX_HAVE_THREAD_PARENT_REFERENCE
         parent_locality_id_ = init_data.parent_locality_id;
@@ -333,39 +333,16 @@ namespace hpx::threads {
     }
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
-    threads::thread_description thread_data::get_description() const
-    {
-        std::scoped_lock<mutex_type> l(mtx_);
-        return description_;
-    }
-
     threads::thread_description thread_data::set_description(
-        threads::thread_description value)
+        threads::thread_description const& value)
     {
-        std::scoped_lock<mutex_type> l(mtx_);
-
-        std::swap(description_, value);
+        threads::thread_description old_value = description_.exchange(value);
 
         // With HPX_HAVE_THREAD_DESCRIPTION_FULL the description can be an
         // address, which must not be read as a name.
-        hpx::tracing::rename_region(get_safe_description(description_));
+        hpx::tracing::rename_region(get_safe_description(value));
 
-        return value;
-    }
-
-    threads::thread_description thread_data::get_lco_description() const
-    {
-        std::scoped_lock<mutex_type> l(mtx_);
-        return lco_description_;
-    }
-
-    threads::thread_description thread_data::set_lco_description(
-        threads::thread_description value)
-    {
-        std::scoped_lock<mutex_type> l(mtx_);
-
-        std::swap(lco_description_, value);
-        return value;
+        return old_value;
     }
 #endif
 
