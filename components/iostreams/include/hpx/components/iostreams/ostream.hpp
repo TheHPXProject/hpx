@@ -376,9 +376,20 @@ namespace hpx::iostreams {
                     generational_count_.load(std::memory_order_relaxed) == 0 &&
                     this->detail::data_buffer::empty_locked())
                 {
+                    // Invalidate the stream while the lock is held: a writer
+                    // that takes the lock afterwards sees valid() == false
+                    // and writes to the local stream instead of waiting for
+                    // the id, too.
+                    this->base_type::free();
+
+                    // Text written with << but not flushed is still in the
+                    // stream buffer. Flushing moves it into the data buffer,
+                    // and flush() writes it to the local stream, as the
+                    // stream is no longer valid.
+                    *static_cast<stream_base_type*>(this) << std::flush;
+
                     l.unlock();
                     detail::release_ostream(tag, hpx::invalid_id);
-                    this->base_type::free();
                     return;
                 }
 
