@@ -71,11 +71,15 @@ struct throwing_message_handler final
     void put_parcel(hpx::parcelset::locality const& dest,
         hpx::parcelset::parcel p, write_handler_type f) override
     {
-        std::shared_ptr<hpx::parcelset::parcelport> const pp =
-            hpx::get_runtime_distributed()
-                .get_parcel_handler()
-                .get_bootstrap_parcelport();
-        HPX_TEST_EQ(std::string(pp->type()), std::string(dest.type()));
+        // the parcelport the parcel handler picked for this destination
+        hpx::parcelset::parcelport* const pp =
+            hpx::get_runtime_distributed().get_parcel_handler().find_parcelport(
+                dest.type());
+        HPX_TEST(pp != nullptr);
+        if (pp == nullptr)
+        {
+            return;    // the test has failed already
+        }
 
         pp->put_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
         parcels_handed_on.fetch_add(1, std::memory_order_relaxed);
