@@ -129,9 +129,7 @@ namespace hpx::parcelset::policies::mailbox {
                 !mailboxes_.get_membership().reachable(
                     static_cast<std::size_t>(src_)))
             {
-                parcels_.clear();
-                buffer_ = buffer_type{};
-                chunk_buffers_.clear();
+                discard_message();
                 return finish(connection_state::failed);
             }
 
@@ -637,9 +635,7 @@ namespace hpx::parcelset::policies::mailbox {
             if (dropped_ ||
                 Policy::discard_received.load(std::memory_order_acquire))
             {
-                parcels_.clear();
-                buffer_ = buffer_type{};
-                chunk_buffers_.clear();
+                discard_message();
             }
             else
             {
@@ -671,9 +667,7 @@ namespace hpx::parcelset::policies::mailbox {
 
             if (Policy::discard_received.load(std::memory_order_acquire))
             {
-                parcels_.clear();
-                buffer_ = buffer_type{};
-                chunk_buffers_.clear();
+                discard_message();
                 return;
             }
 
@@ -704,12 +698,19 @@ namespace hpx::parcelset::policies::mailbox {
             {
                 report_drop("dispatching a parcel");
             }
+            discard_message();
+        }
+
+    private:
+        // Lets go of what was received of the message, whether it was
+        // dispatched or dropped.
+        void discard_message() noexcept
+        {
             parcels_.clear();
             buffer_ = buffer_type{};
             chunk_buffers_.clear();
         }
 
-    private:
         // Whether dropped messages are reported, read once.
         static bool verbose_drops() noexcept
         {

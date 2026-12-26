@@ -87,19 +87,19 @@ namespace hpx::parcelset::policies::mailbox {
                 locality_type(static_cast<std::int32_t>(my_pe)));
         }
 
-        // Where this PE is. A transport whose peers come and go adds the
-        // generation of this run (see membership::generation): a locality
-        // then names a run of a PE, not only the PE, so that what is meant
-        // for an earlier run never reaches a later one on the same rank.
-        // Its locality type has a constructor (rank, generation) and
-        // generation() then.
-        parcelset::locality make_here() const
+        // The locality of the run of pe that joined last (this PE's own for
+        // my_pe_). A transport whose peers come and go adds the generation
+        // of the run (see membership::generation): a locality then names a
+        // run of a PE, not only the PE, so that what is meant for an earlier
+        // run never reaches a later one on the same rank. Its locality type
+        // has a constructor (rank, generation) and generation() then.
+        parcelset::locality run_locality(std::size_t const pe) const
         {
-            auto const rank = static_cast<std::int32_t>(my_pe_);
+            auto const rank = static_cast<std::int32_t>(pe);
             if constexpr (mailbox_type::dynamic_membership)
             {
                 return parcelset::locality(locality_type(
-                    rank, mailboxes_.get_membership().generation(my_pe_)));
+                    rank, mailboxes_.get_membership().generation(pe)));
             }
             else
             {
@@ -107,23 +107,10 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
-        // Whether a locality names the run of its PE that is there now: of
-        // a transport whose peers come and go, the generation is that of
-        // the rank's current run (or 0, see membership::is_run). The
-        // locality of a run that has ended, e.g. from an earlier
-        // registration, still names the same rank.
+        // see mailbox::is_current_run
         bool is_current_run(locality_type const& l) const noexcept
         {
-            if constexpr (mailbox_type::dynamic_membership)
-            {
-                return l.rank() >= 0 &&
-                    mailboxes_.get_membership().is_run(
-                        static_cast<std::size_t>(l.rank()), l.generation());
-            }
-            else
-            {
-                return true;
-            }
+            return mailbox::is_current_run(mailboxes_.get_membership(), l);
         }
 
         // The value of hpx.parcel.<name>.<key>
@@ -189,7 +176,7 @@ namespace hpx::parcelset::policies::mailbox {
             Policy::discard_received.store(false, std::memory_order_release);
             // after the mailboxes: the transport has set this run's
             // generation while it allocated them
-            this->here_ = make_here();
+            this->here_ = run_locality(my_pe_);
         }
 
         ~parcelport_base() override = default;
@@ -351,31 +338,26 @@ namespace hpx::parcelset::policies::mailbox {
             return environment::get_processor_name();
         }
 
-        // A destination whose run is over (see membership::reachable) isn't
-        // connected to anymore: the parcels queued for it complete with
-        // locality_was_disconnected (parcelport_impl::
-        // get_connection_and_send_parcels does that with the error), instead
-        // of going into a connection whose message fails at its first step.
+        // A destination whose run is over (see membership::reachable), or
+        // whose rank a later run has taken, isn't connected to anymore: the
+        // parcels queued for it complete with locality_was_disconnected
+        // (parcelport_impl::get_connection_and_send_parcels does that with
+        // the error), instead of going into a connection whose message fails
+        // at its first step. A rank outside the job is a bad_parameter
+        // (sender::create_connection).
         std::shared_ptr<sender_connection<Policy>> create_connection(
             parcelset::locality const& l, error_code& ec)
         {
+            auto connection = sender_.create_connection(l);
             locality_type const& loc = l.template get<locality_type>();
-            std::int32_t const rank = loc.rank();
-            if constexpr (mailbox_type::dynamic_membership)
+            if (!reaches_run(mailboxes_.get_membership(), loc))
             {
-                // the run is over, or a later run is there now
-                if (rank >= 0 &&
-                    (!mailboxes_.get_membership().reachable(
-                         static_cast<std::size_t>(rank)) ||
-                        !is_current_run(loc)))
-                {
-                    HPX_THROWS_IF(ec, hpx::error::locality_was_disconnected,
-                        "mailbox::parcelport_base::create_connection",
-                        "{}: the run of peer {} is over", Policy::name, rank);
-                    return {};
-                }
+                HPX_THROWS_IF(ec, hpx::error::locality_was_disconnected,
+                    "mailbox::parcelport_base::create_connection",
+                    "{}: the run of peer {} is over", Policy::name, loc.rank());
+                return {};
             }
-            return sender_.create_connection(l);
+            return connection;
         }
 
         // The run of peer pe is over (its heartbeat has stopped, a new run of
@@ -394,17 +376,7 @@ namespace hpx::parcelset::policies::mailbox {
         // has its generation, the next run hasn't joined yet.
         void fail_parcels_to(std::size_t const pe)
         {
-            auto const rank = static_cast<std::int32_t>(pe);
-            if constexpr (mailbox_type::dynamic_membership)
-            {
-                this->fail_pending_parcels(parcelset::locality(locality_type(
-                    rank, mailboxes_.get_membership().generation(pe))));
-            }
-            else
-            {
-                this->fail_pending_parcels(
-                    parcelset::locality(locality_type(rank)));
-            }
+            this->fail_pending_parcels(run_locality(pe));
         }
 
         // A destination is reached through this parcelport only while it is
@@ -414,22 +386,12 @@ namespace hpx::parcelset::policies::mailbox {
         bool can_connect(parcelset::locality const& l,
             bool const use_alternative_parcelport) override
         {
-            if (!base_type::can_connect(l, use_alternative_parcelport))
-            {
-                return false;
-            }
-            if constexpr (mailbox_type::dynamic_membership)
-            {
-                locality_type const& loc = l.template get<locality_type>();
-                return loc.rank() >= 0 &&
-                    mailboxes_.get_membership().is_member(
-                        static_cast<std::size_t>(loc.rank())) &&
-                    is_current_run(loc);
-            }
-            else
-            {
-                return true;
-            }
+            // is_current_run first: it checks the rank's range
+            locality_type const& loc = l.template get<locality_type>();
+            return base_type::can_connect(l, use_alternative_parcelport) &&
+                is_current_run(loc) &&
+                mailboxes_.get_membership().is_member(
+                    static_cast<std::size_t>(loc.rank()));
         }
 
         // HPX calls this on every other locality once a locality has been
@@ -454,24 +416,25 @@ namespace hpx::parcelset::policies::mailbox {
                 // Only for the run that HPX has disconnected: the
                 // notification may come late, or be retried, after the
                 // transport has learned that the run is over and a new run
-                // has joined on the same rank, which it mustn't drop.
-                // Generation 0 names no run here.
+                // has joined on the same rank, which it mustn't drop. The
+                // membership checks the generation in the same step as it
+                // changes the state, so a new run that joins meanwhile isn't
+                // changed either. Generation 0 names no run here (for the
+                // membership it would mean whichever run is there).
                 locality_type const& l = loc.template get<locality_type>();
                 std::int32_t const rank = l.rank();
-                if (rank >= 0 &&
-                    static_cast<std::size_t>(rank) != mailboxes_.my_pe() &&
-                    l.generation() != 0 &&
-                    mailboxes_.get_membership().generation(
-                        static_cast<std::size_t>(rank)) == l.generation())
+                if (l.generation() != 0 && rank >= 0 &&
+                    static_cast<std::size_t>(rank) != mailboxes_.my_pe())
                 {
                     auto& members = mailboxes_.get_membership();
+                    auto const pe = static_cast<std::size_t>(rank);
                     if (forced)
                     {
-                        members.make_gone(static_cast<std::size_t>(rank));
+                        members.make_gone(pe, l.generation());
                     }
                     else
                     {
-                        members.make_leaving(static_cast<std::size_t>(rank));
+                        members.make_leaving(pe, l.generation());
                     }
                 }
             }
@@ -487,7 +450,7 @@ namespace hpx::parcelset::policies::mailbox {
         {
             if (my_pe_ == 0)
             {
-                return make_here();
+                return run_locality(my_pe_);
             }
             return parcelset::locality(locality_type(0));
         }
@@ -627,25 +590,18 @@ namespace hpx::parcelset::policies::mailbox {
             return has_work;
         }
 
-        // progress() for any thread: if the library allows only one thread at a
-        // time, a thread that finds another one driving progress returns right
-        // away.
-        // Ends the runs of the peers that have left and starts the peers that
-        // are gone over, failing the parcels still queued for them (see
-        // peer_reset.hpp and fail_parcels_to). By whoever progresses the
-        // transport: the worker threads (progress_gated) or the io drivers
-        // (io_service_work, worker_progress = 0), which call progress()
-        // directly. Nothing for a transport whose peers are all there from
-        // start to end.
+        // Ends the runs of the peers that have left and starts the gone ones
+        // over (see peer_reset.hpp). By whoever progresses the transport:
+        // the worker threads (progress_gated) or the io drivers
+        // (io_service_work, worker_progress = 0).
         //
-        // What of it calls the transport (e.g. received_all progresses it)
-        // is serialized with progress() as progress() is: with 'gated', for
-        // a library that allows only one thread at a time, under
-        // serialized_mtx_, and skipped (to be done again) if another thread
-        // holds it. Not for the io drivers, which call progress() without
-        // the lock as well. Completing the parcels of a peer that was
-        // started over is done outside of the lock: their handlers may
-        // suspend, or send more.
+        // What of it calls the transport is serialized as progress() is:
+        // with 'gated', for a library that allows only one thread at a
+        // time, under serialized_mtx_, and skipped (to be done again) if
+        // another thread holds it; not for the io drivers, which call
+        // progress() without the lock as well. The parcels of a peer that
+        // was started over are failed (fail_parcels_to) outside of the
+        // lock: their handlers may suspend, or send more.
         void reset_peers(bool const gated)
         {
             auto const gate = [this, gated](auto&& f) {
@@ -664,6 +620,9 @@ namespace hpx::parcelset::policies::mailbox {
                 [this](std::size_t const pe) { fail_parcels_to(pe); });
         }
 
+        // progress() for any thread: if the library allows only one thread
+        // at a time, a thread that finds another one driving progress
+        // returns right away.
         bool progress_gated(
             std::size_t arena_idx, parcelport_background_mode mode)
         {

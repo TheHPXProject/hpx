@@ -427,6 +427,9 @@ private:
 inline constexpr auto run_now = [](auto&& f) { f(); };
 inline constexpr auto gate_taken = [](auto&&) {};
 
+// the on_reset of reset_gone_peers for a test that doesn't look at it
+inline constexpr auto ignore_reset = [](std::size_t) {};
+
 // The two parcelports use one of the two policies each, with either transport.
 template <bool Deferred, typename Transport = test_transport>
 struct test_policy
@@ -581,7 +584,7 @@ struct fixture
         expected.push_back({buffer.data_, buffer.chunks_});
 
         auto connection = sender.create_connection(1);
-        connection->buffer_ = std::move(buffer);
+        connection->buffer_ = HPX_MOVE(buffer);
         connection->async_write(
             [this](
                 hpx::error_code const& ec) { ++(ec ? num_failed : num_sent); },
@@ -593,7 +596,7 @@ struct fixture
     bool receive()
     {
         HPX_TEST(!expected.empty());
-        message const sent = std::move(expected.front());
+        message const sent = HPX_MOVE(expected.front());
         expected.pop_front();
 
         // the connection keeps the message for dispatch_received, which drops
@@ -1036,6 +1039,30 @@ struct restart_fixture
         {
         }
 
+        // see mailbox::reset_gone_peers
+        template <typename Gate = decltype(run_now),
+            typename OnReset = decltype(ignore_reset)>
+        bool reset_gone(
+            Gate const& gate = run_now, OnReset const& on_reset = ignore_reset)
+        {
+            return mailbox::reset_gone_peers(
+                mailboxes, sender, receiver, gate, on_reset);
+        }
+
+        // see mailbox::finish_leaving_peers
+        template <typename Gate = decltype(run_now)>
+        bool finish_leaving(Gate const& gate = run_now)
+        {
+            return mailbox::finish_leaving_peers(mailboxes, receiver, gate);
+        }
+
+        // Sends what is queued, as far as the peer lets it.
+        void drain()
+        {
+            for (int i = 0; i != 100 && sender.has_pending(); ++i)
+                sender.background_work();
+        }
+
         mailbox_type mailboxes;
         parcelport_type pp;
         sender_type sender;
@@ -1048,26 +1075,41 @@ struct restart_fixture
     {
     }
 
-    void send(run& from, int dst, buffer_type buffer)
+    // Both runs are members for each other.
+    static void connect(run& a, run& b)
     {
-        auto connection = from.sender.create_connection(dst);
-        connection->buffer_ = std::move(buffer);
+        make_member(a.mailboxes, b.mailboxes.my_pe());
+        make_member(b.mailboxes, a.mailboxes.my_pe());
+    }
+
+    // A message from one run to the run of rank dst with the given
+    // generation (0 for whichever run is there, see membership::is_run),
+    // counted in num_sent or num_failed once it has completed; send queues
+    // it.
+    auto make_connection(run& from, int const dst, buffer_type buffer,
+        std::uint64_t const generation = 0)
+    {
+        auto connection = from.sender.create_connection(
+            hpx::parcelset::locality(test_locality(dst, generation)));
+        connection->buffer_ = HPX_MOVE(buffer);
         connection->async_write(
             [this](
                 hpx::error_code const& ec) { ++(ec ? num_failed : num_sent); },
             nullptr);
-        from.sender.add(connection);
+        return connection;
     }
 
-    // Send a message from one run to the other and receive it, check that it
-    // arrived as it was sent.
-    void send_and_receive(run& from, run& to, std::size_t size)
+    void send(run& from, int const dst, buffer_type buffer,
+        std::uint64_t const generation = 0)
     {
-        buffer_type buffer = make_message(size);
-        message const sent{buffer.data_, buffer.chunks_};
-        int const dst = static_cast<int>(to.mailboxes.my_pe());
-        send(from, dst, std::move(buffer));
+        from.sender.add(
+            make_connection(from, dst, HPX_MOVE(buffer), generation));
+    }
 
+    // Receives the next message from one run at the other, while the sender
+    // of the first sends it, and checks that it arrived as it was sent.
+    static void receive_and_compare(run& from, run& to, message const& sent)
+    {
         receiver_connection_type connection(
             static_cast<int>(from.mailboxes.my_pe()), to.mailboxes, &to.pp);
         Policy::discard_received = false;
@@ -1085,6 +1127,15 @@ struct restart_fixture
         }
         Policy::discard_received = true;
         connection.dispatch_received();
+    }
+
+    // Sends a message from one run to the other and receives it.
+    void send_and_receive(run& from, run& to, std::size_t size)
+    {
+        buffer_type buffer = make_message(size);
+        message const sent{buffer.data_, buffer.chunks_};
+        send(from, static_cast<int>(to.mailboxes.my_pe()), HPX_MOVE(buffer));
+        receive_and_compare(from, to, sent);
     }
 
     std::size_t slots;
@@ -1122,8 +1173,7 @@ void test_receiver_starts_again(std::size_t slots)
 
     {
         run first_run1(f.net, 1, slots);
-        make_member(run0.mailboxes, 1);
-        make_member(first_run1.mailboxes, 0);
+        f.connect(run0, first_run1);
         f.send_and_receive(run0, first_run1, 3 * payload);
         HPX_TEST_EQ(f.num_sent, 1);
 
@@ -1138,8 +1188,7 @@ void test_receiver_starts_again(std::size_t slots)
         // waits for its destination: its counters can't be reset yet.
         HPX_TEST(run0.mailboxes.get_membership().change(
             1, member_state::member, member_state::gone));
-        HPX_TEST(!mailbox::reset_gone_peers(
-            run0.mailboxes, run0.sender, run0.receiver, run_now, record_reset));
+        HPX_TEST(!run0.reset_gone(run_now, record_reset));
         HPX_TEST(
             run0.mailboxes.get_membership().state(1) == member_state::gone);
         HPX_TEST(reset_pes.empty());
@@ -1158,8 +1207,7 @@ void test_receiver_starts_again(std::size_t slots)
         // runs), the pair isn't started over: a late write of it would
         // change the counters the next run starts from.
         dynamic_transport::stopped_pes[1] = false;
-        HPX_TEST(!mailbox::reset_gone_peers(
-            run0.mailboxes, run0.sender, run0.receiver, run_now, record_reset));
+        HPX_TEST(!run0.reset_gone(run_now, record_reset));
         HPX_TEST(
             run0.mailboxes.get_membership().state(1) == member_state::gone);
         HPX_TEST(reset_pes.empty());
@@ -1167,12 +1215,10 @@ void test_receiver_starts_again(std::size_t slots)
     }
 
     // locality 0 starts the pair over, and says so once
-    HPX_TEST(mailbox::reset_gone_peers(
-        run0.mailboxes, run0.sender, run0.receiver, run_now, record_reset));
+    HPX_TEST(run0.reset_gone(run_now, record_reset));
     HPX_TEST(run0.mailboxes.get_membership().state(1) == member_state::absent);
     HPX_TEST(reset_pes == std::vector<std::size_t>{1});
-    HPX_TEST(mailbox::reset_gone_peers(
-        run0.mailboxes, run0.sender, run0.receiver, run_now, record_reset));
+    HPX_TEST(run0.reset_gone(run_now, record_reset));
     HPX_TEST_EQ(reset_pes.size(), std::size_t(1));
     HPX_TEST_EQ(f.net.consumed(0, 1), std::uint32_t(0));
 
@@ -1180,8 +1226,7 @@ void test_receiver_starts_again(std::size_t slots)
     // its ring, as if nothing had been sent to it before.
     clear_memory(f.net, 1);
     run run1(f.net, 1, slots);
-    make_member(run0.mailboxes, 1);
-    make_member(run1.mailboxes, 0);
+    f.connect(run0, run1);
     for (std::size_t const size : {std::size_t(1), 3 * slots * payload})
     {
         std::uint32_t const produced = f.net.produced(0, 1);
@@ -1208,8 +1253,7 @@ void test_sender_starts_again(std::size_t slots)
 
     {
         run first_run0(f.net, 0, slots);
-        make_member(first_run0.mailboxes, 1);
-        make_member(run1.mailboxes, 0);
+        f.connect(first_run0, run1);
         f.send_and_receive(first_run0, run1, 2 * payload);
 
         // A message that needs more pages than there are slots, of which
@@ -1237,16 +1281,14 @@ void test_sender_starts_again(std::size_t slots)
 
     // locality 1 starts the pair over, the counters the first run wrote into
     // its memory are forgotten
-    HPX_TEST(mailbox::reset_gone_peers(run1.mailboxes, run1.sender,
-        run1.receiver, run_now, [](std::size_t) {}));
+    HPX_TEST(run1.reset_gone());
     HPX_TEST(run1.mailboxes.get_membership().state(0) == member_state::absent);
     HPX_TEST_EQ(f.net.produced(0, 1), std::uint32_t(0));
 
     // the new run of locality 0 joins, and its messages arrive
     clear_memory(f.net, 0);
     run run0(f.net, 0, slots);
-    make_member(run0.mailboxes, 1);
-    make_member(run1.mailboxes, 0);
+    f.connect(run0, run1);
     for (std::size_t const size : {std::size_t(1), 3 * slots * payload})
     {
         f.send_and_receive(run0, run1, size);
@@ -1263,8 +1305,6 @@ template <typename Policy>
 void test_peer_leaves(std::size_t slots)
 {
     using run = typename restart_fixture<Policy>::run;
-    using receiver_connection_type =
-        typename restart_fixture<Policy>::receiver_connection_type;
     using message = typename restart_fixture<Policy>::message;
     restart_fixture<Policy> f(slots);
     dynamic_transport::finished_pes = {};
@@ -1273,8 +1313,7 @@ void test_peer_leaves(std::size_t slots)
 
     {
         run run1(f.net, 1, slots);
-        make_member(run0.mailboxes, 1);
-        make_member(run1.mailboxes, 0);
+        f.connect(run0, run1);
         f.send_and_receive(run1, run0, 2 * payload);
 
         // HPX tells locality 0 that locality 1 has been disconnected: it
@@ -1292,51 +1331,34 @@ void test_peer_leaves(std::size_t slots)
         HPX_TEST_EQ(num_pages(size, mtu), slots);
         buffer_type buffer = make_message(size);
         message const sent{buffer.data_, buffer.chunks_};
-        f.send(run1, 0, std::move(buffer));
-        for (int i = 0; i != 100 && run1.sender.has_pending(); ++i)
-            run1.sender.background_work();
+        f.send(run1, 0, HPX_MOVE(buffer));
+        run1.drain();
         HPX_TEST(!run1.sender.has_pending());
         f.net.deliver(0);
 
         // it hasn't finished, and then nothing it sent has been read: it
         // still leaves
-        HPX_TEST(!mailbox::finish_leaving_peers(
-            run0.mailboxes, run0.receiver, run_now));
+        HPX_TEST(!run0.finish_leaving());
         dynamic_transport::finished_pes[1] = true;
-        HPX_TEST(!mailbox::finish_leaving_peers(
-            run0.mailboxes, run0.receiver, run_now));
+        HPX_TEST(!run0.finish_leaving());
         HPX_TEST(members.state(1) == member_state::leaving);
 
         // its last message arrives as it was sent
-        receiver_connection_type connection(1, run0.mailboxes, &run0.pp);
-        Policy::discard_received = false;
-        bool done = false;
-        for (int i = 0; !done && i != 10000; ++i)
-            done = connection.receive();
-        HPX_TEST(done && !connection.failed());
-        if (done && !connection.failed())
-        {
-            fixture<Policy>::compare(sent, connection.message());
-        }
-        Policy::discard_received = true;
-        connection.dispatch_received();
+        f.receive_and_compare(run1, run0, sent);
     }
 
     // While another thread is in a transport that allows one at a time, the
     // peer isn't looked at: it is to be looked at again.
-    HPX_TEST(!mailbox::finish_leaving_peers(
-        run0.mailboxes, run0.receiver, gate_taken));
+    HPX_TEST(!run0.finish_leaving(gate_taken));
     HPX_TEST(members.state(1) == member_state::leaving);
 
     // now it is dropped and started over, not while the gate is taken
+    HPX_TEST(run0.finish_leaving());
+    HPX_TEST(members.state(1) == member_state::gone);
     HPX_TEST(
-        mailbox::finish_leaving_peers(run0.mailboxes, run0.receiver, run_now));
+        !run0.reset_gone(gate_taken, [](std::size_t) { HPX_TEST(false); }));
     HPX_TEST(members.state(1) == member_state::gone);
-    HPX_TEST(!mailbox::reset_gone_peers(run0.mailboxes, run0.sender,
-        run0.receiver, gate_taken, [](std::size_t) { HPX_TEST(false); }));
-    HPX_TEST(members.state(1) == member_state::gone);
-    HPX_TEST(mailbox::reset_gone_peers(run0.mailboxes, run0.sender,
-        run0.receiver, run_now, [](std::size_t) {}));
+    HPX_TEST(run0.reset_gone());
     HPX_TEST(members.state(1) == member_state::absent);
     HPX_TEST_EQ(f.net.produced(1, 0), std::uint32_t(0));
     HPX_TEST_EQ(f.num_failed, 0);
@@ -1344,7 +1366,7 @@ void test_peer_leaves(std::size_t slots)
 
 // A connection made for a run of locality 1 that has ended doesn't reach the
 // next run of the rank: e.g. one that waited while locality 0 started the
-// pair over (see sender_connection::for_current_run).
+// pair over (see reaches_run in membership.hpp).
 template <typename Policy>
 void test_old_run_connection(std::size_t slots)
 {
@@ -1356,43 +1378,29 @@ void test_old_run_connection(std::size_t slots)
     // the run 7 of locality 1 joins, a message to it is made
     HPX_TEST(members.join(1, 7));
     HPX_TEST(members.change(1, member_state::joining, member_state::member));
-    auto const send_to = [&](std::uint64_t const generation) {
-        auto connection = run0.sender.create_connection(
-            hpx::parcelset::locality(test_locality(1, generation)));
-        connection->buffer_ = make_message(10);
-        connection->async_write(
-            [&f](hpx::error_code const& ec) {
-                ++(ec ? f.num_failed : f.num_sent);
-            },
-            nullptr);
-        return connection;
-    };
-    auto old_run = send_to(7);
+    auto old_run = f.make_connection(run0, 1, make_message(10), 7);
 
     // it ends, locality 0 starts the pair over, the run 8 joins
     HPX_TEST(members.make_gone(1));
-    HPX_TEST(mailbox::reset_gone_peers(run0.mailboxes, run0.sender,
-        run0.receiver, run_now, [](std::size_t) {}));
+    HPX_TEST(run0.reset_gone());
     HPX_TEST(members.join(1, 8));
     HPX_TEST(members.change(1, member_state::joining, member_state::member));
 
     // the message to the run 7 fails, nothing reaches the run 8
     run0.sender.add(old_run);
-    for (int i = 0; i != 100 && run0.sender.has_pending(); ++i)
-        run0.sender.background_work();
+    run0.drain();
     HPX_TEST_EQ(f.num_failed, 1);
     HPX_TEST_EQ(f.num_sent, 0);
     HPX_TEST_EQ(f.net.produced(0, 1), std::uint32_t(0));
 
     // a message to the run 8 goes out
-    run0.sender.add(send_to(8));
-    for (int i = 0; i != 100 && run0.sender.has_pending(); ++i)
-        run0.sender.background_work();
+    f.send(run0, 1, make_message(10), 8);
+    run0.drain();
     HPX_TEST_EQ(f.net.produced(0, 1), num_pages(10, mtu));
 
     // one to whichever run is there doesn't fail (it may wait for credit:
     // nobody receives here)
-    run0.sender.add(send_to(0));
+    f.send(run0, 1, make_message(10));
     for (int i = 0; i != 100; ++i)
         run0.sender.background_work();
     HPX_TEST_EQ(f.num_failed, 1);
@@ -1406,41 +1414,41 @@ template <typename Policy>
 void test_gone_while_in_flight(std::size_t slots)
 {
     using run = typename restart_fixture<Policy>::run;
-    using receiver_connection_type =
-        typename restart_fixture<Policy>::receiver_connection_type;
     restart_fixture<Policy> f(slots);
     int const delay = 3;
     run run0(f.net, 0, slots, delay);
     run run1(f.net, 1, slots, delay);
-    make_member(run0.mailboxes, 1);
-    make_member(run1.mailboxes, 0);
+    f.connect(run0, run1);
 
     // locality 0 publishes the first batch of a message to locality 1
     f.send(run0, 1, make_message(3 * slots * payload));
     run0.sender.background_work();
     HPX_TEST(run0.sender.busy(1));
 
-    // Locality 1 receives the first pages and returns their credit. The
+    // Locality 1 receives the first pages through its receiver, which
+    // reserves the source while it does, and returns their credit. The
     // credit is in flight.
     f.net.deliver(1);
-    receiver_connection_type connection(0, run1.mailboxes, &run1.pp);
     for (int i = 0; i != 100 && !run1.mailboxes.transport().credit_in_flight(0);
         ++i)
     {
-        HPX_TEST(!connection.receive());
+        run1.receiver.background_work(0, 1);
     }
     HPX_TEST(run1.mailboxes.transport().credit_in_flight(0));
+    HPX_TEST(run1.receiver.has_pending());
 
     // Each learns that the other is gone. The message fails, the receive
-    // too, but neither lets go of its peer before its transfer is done.
+    // too, but neither lets go of its peer before its transfer is done:
+    // neither pair can be reset yet.
     HPX_TEST(run0.mailboxes.get_membership().make_gone(1));
     HPX_TEST(run1.mailboxes.get_membership().make_gone(0));
 
     run0.sender.background_work();
     HPX_TEST(run0.sender.busy(1));
-    HPX_TEST(!mailbox::reset_gone_peers(run0.mailboxes, run0.sender,
-        run0.receiver, run_now, [](std::size_t) {}));
-    HPX_TEST(!connection.receive());
+    HPX_TEST(!run0.reset_gone());
+    run1.receiver.background_work(0, 1);
+    HPX_TEST(run1.receiver.has_pending());
+    HPX_TEST(!run1.reset_gone());
 
     int polls = 0;
     for (; polls != 100 && run0.sender.busy(1); ++polls)
@@ -1449,18 +1457,16 @@ void test_gone_while_in_flight(std::size_t slots)
     HPX_TEST_LT(polls, delay + 1);
     HPX_TEST_EQ(f.num_failed, 1);
 
-    bool done = false;
-    for (int i = 0; !done && i != 100; ++i)
-        done = connection.receive();
-    HPX_TEST(done && connection.failed());
+    // the receive ends once the credit has arrived, and releases the source
+    for (int i = 0; run1.receiver.has_pending() && i != 100; ++i)
+        run1.receiver.background_work(0, 1);
+    HPX_TEST(!run1.receiver.has_pending());
     HPX_TEST(!run1.mailboxes.transport().credit_in_flight(0));
-    connection.dispatch_received();
+    run1.receiver.dispatch_received();
 
     // the pairs are started over then
-    HPX_TEST(mailbox::reset_gone_peers(run0.mailboxes, run0.sender,
-        run0.receiver, run_now, [](std::size_t) {}));
-    HPX_TEST(mailbox::reset_gone_peers(run1.mailboxes, run1.sender,
-        run1.receiver, run_now, [](std::size_t) {}));
+    HPX_TEST(run0.reset_gone());
+    HPX_TEST(run1.reset_gone());
 }
 
 template <typename Policy>
