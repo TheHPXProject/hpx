@@ -542,6 +542,10 @@ namespace hpx::supervision::server {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                parcelset::detail::scoped_peer_probe probe(
+                    naming::get_locality_id_from_id(peer_locality));
+#endif
                 // join() itself must not rely solely on a future notification to
                 // establish peer_locality's initial started state (see the
                 // registered observer callback in register_observers() above).
@@ -991,6 +995,10 @@ namespace hpx::supervision::server {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                parcelset::detail::scoped_peer_probe probe(
+                    naming::get_locality_id_from_id(peer_locality));
+#endif
                 if (lifecycle_observer)
                 {
                     replies.push_back(hpx::supervision::unregister_observer(

@@ -21,6 +21,25 @@
 namespace hpx::parcelset::detail {
     /// \cond NOINTERNAL
 
+    // The registry must probe a fenced peer before it can open its next
+    // epoch. Only calls made by this HPX thread to this peer may do so.
+    HPX_CXX_EXPORT class HPX_EXPORT scoped_peer_probe
+    {
+    public:
+        explicit scoped_peer_probe(std::uint32_t locality);
+        ~scoped_peer_probe();
+        scoped_peer_probe(scoped_peer_probe const&) = delete;
+        scoped_peer_probe& operator=(scoped_peer_probe const&) = delete;
+
+    private:
+        friend class outstanding_call;
+        static bool active(std::uint32_t locality);
+
+        void const* thread_;
+        std::uint32_t locality_;
+        scoped_peer_probe* next_;
+    };
+
     // A call to another locality whose result has not arrived yet. Once its
     // parcel is sent only the reply completes it, so if the locality is
     // removed (hpx::force_disconnect) and the reply is lost, it has to be

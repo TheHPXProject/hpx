@@ -273,6 +273,12 @@ test_mirroring_survives_epoch_rollover(hpx::id_type const& peer_locality)
     hpx::supervision::publish_event(hpx::launch::sync, peer_locality,
         peer_locality, hpx::supervision::event::failed, epoch_n);
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // Failure detection records the loss as well as publishing failed.
+    // The live peer must answer the join while ordinary calls remain fenced.
+    HPX_TEST(hpx::parcelset::detail::locality_lost(peer_id, epoch_n));
+#endif
+
     // Eviction is dispatched asynchronously (via hpx::post(), see
     // register_observers()); poll re-joining via the very same registry `r`
     // until it returns a fresh entry. Comparing against peer1 is not enough:
