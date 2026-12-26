@@ -339,9 +339,10 @@ void test_ids()
     HPX_TEST(!needs_preprocessing_for(std::list<hpx::id_type>{here}));
     HPX_TEST(needs_preprocessing_for(std::deque<hpx::id_type>{here, managed}));
     HPX_TEST(!needs_preprocessing_for(std::set<hpx::id_type>{here}));
-    HPX_TEST(!needs_preprocessing_for(std::array<hpx::id_type, 2>{here, here}));
     HPX_TEST(
-        needs_preprocessing_for(std::array<hpx::id_type, 2>{here, managed}));
+        !needs_preprocessing_for(std::array<hpx::id_type, 2>{{here, here}}));
+    HPX_TEST(
+        needs_preprocessing_for(std::array<hpx::id_type, 2>{{here, managed}}));
     HPX_TEST(!needs_preprocessing_for(std::variant<int, hpx::id_type>(here)));
     HPX_TEST(needs_preprocessing_for(std::variant<int, hpx::id_type>(managed)));
     HPX_TEST(!needs_preprocessing_for(std::variant<int, hpx::id_type>(3)));

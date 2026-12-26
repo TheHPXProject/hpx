@@ -295,9 +295,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
             HPX_TEST_EQ(preprocessing_saves.load(), 20);
         }
 
-        // a managed id splits its credit in the preprocessing pass: with the
-        // setting at its default every parcel takes it (more than once if it
-        // waits for a split)
+        // a managed id splits its credit in the preprocessing pass: every
+        // parcel takes it (more than once if it waits for a split). With the
+        // fast path forced on, a parcel first tries the single pass, which
+        // saves counted_plain before the id gives up, and then takes both
+        // passes: up to two saves for each parcel
         saves = 0;
         preprocessing_saves = 0;
         std::vector<hpx::id_type> const managed{
@@ -311,11 +313,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
                 i + 1);
         }
 
-        HPX_TEST_EQ(saves.load(), 20);
-        if (vm.count("plain-fast-path") != 0 || vm.count("no-fast-path") != 0)
+        if (vm.count("fast-path") != 0)
         {
-            HPX_TEST_LTE(20, preprocessing_saves.load());
+            HPX_TEST_LTE(20, saves.load());
+            HPX_TEST_LTE(saves.load(), 40);
         }
+        else
+        {
+            HPX_TEST_EQ(saves.load(), 20);
+        }
+        HPX_TEST_LTE(20, preprocessing_saves.load());
 
         // a save that throws in the one-pass encode: the parcel takes the
         // usual path, the caller sees no exception; the save throws in the
