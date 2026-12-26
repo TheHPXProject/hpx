@@ -326,6 +326,27 @@ void test_shift_left_negative_n()
             HPX_TEST(v == expected);
         }
     }
+
+    // Verify char shift counts compile and work for seq and par
+    {
+        std::vector<int> v{1, 2, 3, 4, 5};
+        auto it = hpx::shift_left(
+            hpx::execution::seq, v.begin(), v.end(), char{2});
+        HPX_TEST(it == v.begin() + 3);
+        HPX_TEST_EQ(v[0], 3);
+        HPX_TEST_EQ(v[1], 4);
+        HPX_TEST_EQ(v[2], 5);
+    }
+    {
+        std::vector<int> v{1, 2, 3, 4, 5};
+        auto it = hpx::shift_left(
+            hpx::execution::par, v.begin(), v.end(), char{2});
+        HPX_TEST(it == v.begin() + 3);
+        HPX_TEST_EQ(v[0], 3);
+        HPX_TEST_EQ(v[1], 4);
+        HPX_TEST_EQ(v[2], 5);
+    }
+
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)

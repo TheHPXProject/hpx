@@ -45,7 +45,7 @@ namespace hpx {
     /// \returns  The \a shift_left algorithm returns \a FwdIter.
     ///           The \a shift_left algorithm returns an iterator to the
     ///           end of the resulting range. Specifically:
-    ///           If \a n is 0 or \a n >= (last - first), does nothing and
+    ///           If \a n <= 0 or \a n >= (last - first), does nothing and
     ///           returns \a last and \a first respectively.
     ///           Otherwise returns \a first + ((last - first) - n).
     ///
@@ -99,7 +99,7 @@ namespace hpx {
     ///           returns \a FwdIter otherwise.
     ///           The \a shift_left algorithm returns an iterator to the
     ///           end of the resulting range. Specifically:
-    ///           If \a n is 0, does nothing and returns \a last.
+    ///           If \a n <= 0, does nothing and returns \a last.
     ///           If \a n >= (last - first), does nothing and returns \a first.
     ///           Otherwise returns \a first + ((last - first) - n).
     ///
@@ -139,19 +139,6 @@ namespace hpx::parallel {
     // shift_left
     namespace detail {
 
-        HPX_CXX_CORE_EXPORT template <typename Size>
-        constexpr bool is_non_positive(Size n) noexcept
-        {
-            if constexpr (std::is_signed_v<Size>)
-            {
-                return n <= 0;
-            }
-            else
-            {
-                return n == 0;
-            }
-        }
-
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
             typename Sent, typename Size>
         decltype(auto) shift_left_helper(
@@ -169,7 +156,7 @@ namespace hpx::parallel {
             auto const dist = static_cast<std::size_t>(
                 detail::advance_and_get_distance(fin, last));
             bool const non_positive = std::cmp_less_equal(+n, 0);
-            bool const noop = non_positive || std::cmp_greater_equal(n, dist);
+            bool const noop = non_positive || std::cmp_greater_equal(+n, dist);
             // C++20 [alg.shift]: n <= 0 -> do nothing, return last;
             //                    n >= dist -> do nothing, return first.
             // Both degenerate cases collapse to empty-range reverses below.

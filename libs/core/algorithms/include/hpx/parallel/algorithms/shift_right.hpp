@@ -45,7 +45,7 @@ namespace hpx {
     /// \returns  The \a shift_right algorithm returns \a FwdIter.
     ///           The \a shift_right algorithm returns an iterator to the
     ///           beginning of the resulting range. Specifically:
-    ///           If \a n is 0 or \a n >= (last - first), does nothing and
+    ///           If \a n <= 0 or \a n >= (last - first), does nothing and
     ///           returns \a first and \a last respectively.
     ///           Otherwise returns \a first + n.
     ///
@@ -99,7 +99,7 @@ namespace hpx {
     ///           returns \a FwdIter otherwise.
     ///           The \a shift_right algorithm returns an iterator to the
     ///           beginning of the resulting range. Specifically:
-    ///           If \a n is 0, does nothing and returns \a first.
+    ///           If \a n <= 0, does nothing and returns \a first.
     ///           If \a n >= (last - first), does nothing and returns \a last.
     ///           Otherwise returns \a first + n.
     ///
@@ -157,7 +157,7 @@ namespace hpx::parallel {
             auto fin = first;
             auto const dist = static_cast<std::size_t>(
                 detail::advance_and_get_distance(fin, last));
-            bool const non_positive = std::cmp_less_equal(n, 0);
+            bool const non_positive = std::cmp_less_equal(+n, 0);
             bool const noop = non_positive || std::cmp_greater_equal(+n, dist);
             // C++20 [alg.shift]: n <= 0 -> do nothing, return first;
             //                    n >= dist -> do nothing, return last.
