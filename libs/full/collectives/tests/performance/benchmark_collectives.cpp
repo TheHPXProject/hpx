@@ -1074,8 +1074,6 @@ void test_one_shot_use_scatter(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -1152,8 +1150,6 @@ void test_one_shot_use_reduce(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -1223,8 +1219,6 @@ void test_one_shot_use_broadcast(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -1289,8 +1283,6 @@ void test_one_shot_use_gather(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -1364,8 +1356,6 @@ void test_one_shot_use_all_reduce(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -1423,8 +1413,6 @@ void test_multiple_use_with_generation_scatter(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const scatter_direct_client =
         create_communicator(scatter_direct_basename,
@@ -1504,8 +1492,6 @@ void test_multiple_use_with_generation_reduce(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const reduce_direct_client =
         create_communicator(reduce_direct_basename,
@@ -1578,8 +1564,6 @@ void test_multiple_use_with_generation_broadcast(int lpn,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const broadcast_direct_client =
         create_communicator(broadcast_direct_basename,
@@ -1647,8 +1631,6 @@ void test_multiple_use_with_generation_gather(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const gather_direct_client =
         create_communicator(gather_direct_basename,
@@ -1725,8 +1707,6 @@ void test_multiple_use_with_generation_all_reduce(int lpn,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const all_reduce_direct_client =
         create_communicator(all_reduce_direct_basename,
@@ -1783,7 +1763,6 @@ void test_one_shot_use_barrier(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     char const* const barrier_sync_name = "/test/barrier/single";
     hpx::distributed::barrier sync(barrier_sync_name);
     auto const timing_comm =
@@ -1827,7 +1806,6 @@ void test_multiple_use_with_generation_barrier(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     auto const barrier_client = create_communicator(barrier_bench_basename,
         num_sites_arg(num_localities), this_site_arg(this_locality));
     char const* const barrier_sync_name = "/test/barrier/generation";
@@ -1953,8 +1931,6 @@ void test_one_shot_use_all_to_all(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -2023,8 +1999,6 @@ void test_multiple_use_with_generation_all_to_all(int lpn,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator once for all iterations
     auto const comm = create_communicator(all_to_all_direct_basename,
         num_sites_arg(num_localities), this_site_arg(this_locality));
@@ -2177,8 +2151,6 @@ void test_one_shot_use_all_gather(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -2237,8 +2209,6 @@ void test_multiple_use_with_generation_all_gather(int lpn,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const all_gather_direct_client =
         create_communicator(all_gather_direct_basename,
@@ -2299,8 +2269,6 @@ void test_one_shot_use_exclusive_scan(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -2355,8 +2323,6 @@ void test_multiple_use_with_generation_exclusive_scan(int lpn,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const exclusive_scan_client =
         create_communicator(exclusive_scan_basename,
@@ -2412,8 +2378,6 @@ void test_one_shot_use_inclusive_scan(int lpn, std::size_t iterations,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Barrier for synchronization
     char const* const barrier_test_name = "/test/barrier/single";
     hpx::distributed::barrier barrier(barrier_test_name);
@@ -2467,8 +2431,6 @@ void test_multiple_use_with_generation_inclusive_scan(int lpn,
     std::size_t const num_localities =
         hpx::get_num_localities(hpx::launch::sync);
     std::size_t const this_locality = hpx::get_locality_id();
-    // Ensure at least two localities
-    HPX_TEST_LTE(static_cast<std::size_t>(2), num_localities);
     // Create communicator
     auto const inclusive_scan_client =
         create_communicator(inclusive_scan_basename,
@@ -2598,7 +2560,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
         return hpx::finalize();
     }
 
-    if (hpx::get_num_localities(hpx::launch::sync) > 1)
+    // the flat collectives also run on one locality, the hierarchical ones
+    // need two or more
+    if (hpx::get_num_localities(hpx::launch::sync) > 1 || arity == -1)
     {
         std::map<std::string, benchmarking_functions> const benchmarking =
             scalar ? make_benchmarking_functions<int>() :
