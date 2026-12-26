@@ -1017,7 +1017,36 @@ namespace hpx::components::server {
             applier::applier& appl = hpx::applier::get_applier();
             threads::threadmanager const& tm = appl.get_thread_manager();
 
-            tm.wait();
+            // Stop waiting once the application has failed while the wait
+            // runs (hpx_main has thrown after a normal shutdown was asked
+            // for, see shutdown_all()), just like the probes of the
+            // distributed termination detection stop then: its threads may
+            // never end (e.g. one waiting for something the failed code
+            // would have provided). shutdown_all() then aborts the suspended
+            // threads. Acquire pairs with the release store in
+            // shutdown_all().
+            struct application_failed_token
+            {
+                std::atomic<bool> const& application_failed;
+
+                [[nodiscard]] bool stop_requested() const noexcept
+                {
+                    return application_failed.load(std::memory_order_acquire);
+                }
+            };
+
+            application_failed_token const token{application_failed_};
+
+            // a zero duration means no time limit
+            if (!tm.wait_for(token,
+                    hpx::chrono::steady_duration(
+                        std::chrono::steady_clock::duration::zero())))
+            {
+                LRT_(info).format(
+                    "runtime_support::dijkstra_termination_detection: the "
+                    "application has failed, stop waiting for the threads to "
+                    "end.");
+            }
             [[maybe_unused]] auto const result = tm.cleanup_terminated(true);
 
             return 0;

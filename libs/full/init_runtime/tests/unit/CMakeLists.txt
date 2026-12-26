@@ -11,6 +11,16 @@ set(tests runtime_type parcel_pool shutdown_suspended_thread
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME)
   set(tests ${tests} handled_exception unhandled_exception)
+
+  # An exception from hpx_main while a normal shutdown waits for a suspended
+  # thread on a single locality: the application has to end with an error.
+  # Without the fix the test hangs: the timeout ends it well before CI's
+  # default.
+  set(tests ${tests} hpx_main_exception_during_local_shutdown)
+
+  set(hpx_main_exception_during_local_shutdown_PARAMETERS FAILURE_EXPECTED
+                                                          TIMEOUT 120
+  )
 endif()
 
 if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
