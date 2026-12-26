@@ -20,10 +20,14 @@
 #endif
 #include <asio/ip/host_name.hpp>
 
+#include <charconv>
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #define NS_STR "hpx::performance_counters::papi::util::"
@@ -317,6 +321,72 @@ namespace hpx { namespace performance_counters { namespace papi {
                 list_native();
         }
 
+        std::set<std::string> get_counter_thread_names(
+            std::uint32_t locality, discover_counters_mode mode)
+        {
+            auto const prefix = hpx::util::format("locality#{}/", locality);
+            std::set<std::string> names;
+            get_runtime().get_thread_mapper().enumerate_os_threads(
+                [&](hpx::os_thread_data const& thread) {
+                    std::string label = thread.label_;
+                    if (label.starts_with("locality#") &&
+                        label.find('/') != std::string::npos)
+                    {
+                        if (!label.starts_with(prefix))
+                        {
+                            return true;
+                        }
+                        label.erase(0, prefix.size());
+                    }
+
+                    auto const index = label.find('#');
+                    auto const kind = std::string_view(label).substr(0, index);
+                    // A thread label must occupy one nonempty child instance.
+                    if (kind.empty() ||
+                        kind.find_first_of("/}") != std::string_view::npos)
+                    {
+                        return true;
+                    }
+
+                    if (index != std::string::npos)
+                    {
+                        auto const suffix =
+                            std::string_view(label).substr(index + 1);
+
+                        // Exact pool#... names use the resource pool parser.
+                        // Other indices must round-trip as nonnegative decimals.
+                        std::int64_t instance_index;
+                        if (kind == "pool" || suffix.empty() ||
+                            suffix.find_first_not_of("0123456789") !=
+                                std::string_view::npos ||
+                            (suffix.size() > 1 && suffix.front() == '0') ||
+                            std::from_chars(suffix.data(),
+                                suffix.data() + suffix.size(), instance_index)
+                                    .ec != std::errc{})
+                        {
+                            return true;
+                        }
+
+                        // Registry wildcards expand topology indices. HPX
+                        // workers use those indices in their registered labels.
+                        if (mode == discover_counters_mode::minimal &&
+                            (thread.type_ == os_thread_type::worker_thread ||
+                                (!kind.ends_with("-thread") &&
+                                    !kind.ends_with("-node") &&
+                                    !kind.ends_with("pool"))))
+                        {
+                            label.replace(index + 1, std::string::npos, "*");
+                        }
+                    }
+
+                    // Both spellings yield one counter name. Lookup prefers
+                    // the registration explicitly qualified for this locality.
+                    names.insert(HPX_MOVE(label));
+                    return true;
+                });
+            return names;
+        }
+
         std::uint32_t get_counter_thread(
             counter_path_elements const& cpe, std::string& label)
         {
@@ -329,6 +399,21 @@ namespace hpx { namespace performance_counters { namespace papi {
             {
                 label = hpx::util::format(
                     "{}#{}", cpe.instancename_, cpe.instanceindex_);
+            }
+            if (cpe.parentinstancename_ == "locality" &&
+                cpe.parentinstanceindex_ >= 0)
+            {
+                // A qualified registration owns the canonical counter name
+                // when both it and an unqualified registration exist.
+                auto prefixed_label = hpx::util::format(
+                    "locality#{}/{}", cpe.parentinstanceindex_, label);
+                auto const [index, qualified] =
+                    tm.get_preferred_thread_index(prefixed_label, label);
+                if (qualified)
+                {
+                    label = HPX_MOVE(prefixed_label);
+                }
+                return index;
             }
             return tm.get_thread_index(label);
         }
