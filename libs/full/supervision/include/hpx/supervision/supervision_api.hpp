@@ -47,7 +47,13 @@ namespace hpx::supervision {
         /// The actor/component has terminated abnormally.
         failed,
         /// The locality hosting the actor/component is becoming unavailable
-        /// (e.g. due to node failure or planned decommissioning).
+        /// (e.g. due to node failure or planned decommissioning). The
+        /// failure detection of the supervision dispatcher publishes it for a
+        /// peer locality that has missed two heartbeat intervals, as a
+        /// suspicion before it fences the peer: the peer's next heartbeat
+        /// clears it again (\c running), a peer that leaves normally ends
+        /// with \c completed, a peer that stays silent is fenced
+        /// (\c failed).
         losing_locality,
     };
 
@@ -120,6 +126,13 @@ namespace hpx::supervision {
     /// \note           Publishing is not idempotent: publishing the same
     ///                 event twice creates two distinct records with
     ///                 different timestamps.
+    /// \note           The future doesn't wait for the observers of
+    ///                 \a target: they are notified in the background, in
+    ///                 the order the events were recorded, and a failed
+    ///                 delivery is logged. If \a locality is the calling
+    ///                 locality, the event is recorded before this returns.
+    ///                 Use the synchronous overload to wait for the
+    ///                 observers.
     /// \note           Events are immediately visible to observers on the
     ///                 same locality as \a target; remote observers become
     ///                 aware of the event within about 1-2 parcel
@@ -133,7 +146,22 @@ namespace hpx::supervision {
     ///        locality, blocking until the operation has completed.
     ///
     /// This is the synchronous equivalent of
-    /// \a publish_event(hpx::id_type const&, hpx::id_type const&, event).
+    /// \a publish_event(hpx::id_type const&, hpx::id_type const&, event),
+    /// except that it returns only once all observers of \a target were
+    /// notified.
+    ///
+    /// One exception: an event that opens a new epoch of \a target while
+    /// events of an earlier epoch published with the asynchronous
+    /// \a publish_event() are still being delivered (e.g. the \c completed
+    /// of a locality that left and joins again) is delivered after them, in
+    /// the background, and this function doesn't wait for its observers
+    /// then. An observer that gets both gets the earlier epoch's events
+    /// before the new one's. This says nothing about events an observer
+    /// doesn't get: one whose epoch filter selects the new epoch gets only
+    /// its \c started, and a new epoch may open without a terminal event of
+    /// the earlier one. Code that needs an observer's reaction before it goes
+    /// on must have that observer acknowledge it, rather than rely on this
+    /// function returning.
     ///
     /// \param locality [in] The locality on which the supervision manager
     ///                 responsible for \a target is running.
@@ -211,7 +239,13 @@ namespace hpx::supervision {
     ///               terminal publication for that target is a no-op that
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
-    ///               synchronously as part of this call.
+    ///               synchronously as part of this call, with the exception
+    ///               the remote synchronous overload describes: an event
+    ///               that opens a new epoch while events of an earlier
+    ///               epoch published with the asynchronous \a
+    ///               publish_event() are still being delivered is delivered
+    ///               after them, in the background, and this call may
+    ///               return before its observers run.
     /// \note         The futures returned from \a await_terminal() are made
     ///               ready on a separate HPX thread, possibly only after this
     ///               call has returned.
@@ -316,8 +350,9 @@ namespace hpx::supervision {
     /// \a event::completed and \a event::failed are terminal states and have no
     /// outgoing transitions. \a event::losing_locality is only reachable from
     /// \a event::started, \a event::running, or \a event::suspending, and may
-    /// only transition to \a failed. A missing prior event is represented as \a
-    /// event::unknown, from which the only valid transition is to \a
+    /// transition to \a failed, back to \a running (the suspicion was
+    /// cleared), or to \a completed. A missing prior event is represented as
+    /// \a event::unknown, from which the only valid transition is to \a
     /// event::started.
     HPX_CXX_EXPORT HPX_EXPORT bool is_valid_transition(
         event from, event to) noexcept;
@@ -521,6 +556,16 @@ namespace hpx::supervision {
     ///                 was killed), the observer is unregistered. Any other
     ///                 delivery failure, including an exception thrown by
     ///                 the callback itself, is logged.
+    /// \note           Events published synchronously aren't ordered against
+    ///                 those published in the background, so a terminal
+    ///                 event may overtake an earlier event of its epoch. A
+    ///                 non-terminal event of an epoch that arrives after the
+    ///                 terminal event of that epoch is dropped. A callback
+    ///                 that was already entered, or admitted just before the
+    ///                 terminal event arrived, may still run after the
+    ///                 callback for the terminal event: a terminal event
+    ///                 doesn't wait for callbacks, which may block. The
+    ///                 terminal event stays final (see \a query_state()).
     /// \note           A failed send is told apart from an exception thrown
     ///                 by the callback by the locality the error was raised
     ///                 on. A callback that rethrows a

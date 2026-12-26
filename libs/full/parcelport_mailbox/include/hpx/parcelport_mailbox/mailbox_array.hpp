@@ -16,6 +16,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parcelport_mailbox/membership.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -126,6 +127,24 @@ namespace hpx::parcelset::policies::mailbox {
     // words to the address to in page k, and has read them when it returns.
     // The pages aren't staged at all, there are no staging pages: the page
     // batch writes a page from its pieces with put_page_words.
+    //
+    // A transport whose PEs may join a running application, leave it or die
+    // says so with 'static constexpr bool dynamic_membership = true;'. The
+    // mailbox then keeps the state of each peer (see membership.hpp), and
+    // only members are reached through it. Its allocate() gets the
+    // membership as well, allocate(layout, membership), and changes the
+    // states as it learns about its peers. It also tells, for a peer that
+    // leaves or has gone:
+    //  - finished(pe): the peer has sent all it will send (it leaves, and
+    //    what it has published is read before it is gone);
+    //  - stopped(pe): the run of the peer can't write into this PE's memory
+    //    anymore (its process has ended, a new run of it has started, or it
+    //    has finished and writes nothing but what the transport ignores).
+    //    The counters of a gone peer are reset only then: a write of the
+    //    old run that arrives later would change what its next run starts
+    //    from. That HPX has disconnected a locality doesn't tell this.
+    // A transport without it has all PEs from start to end, and nothing is
+    // kept or checked.
     namespace detail {
 
         template <typename Transport>
@@ -159,6 +178,23 @@ namespace hpx::parcelset::policies::mailbox {
                 return false;
             }
         }
+
+        template <typename Transport>
+        using dynamic_membership_t = decltype(Transport::dynamic_membership);
+
+        template <typename Transport>
+        constexpr bool dynamic_membership() noexcept
+        {
+            if constexpr (hpx::util::is_detected_v<dynamic_membership_t,
+                              Transport>)
+            {
+                return Transport::dynamic_membership;
+            }
+            else
+            {
+                return false;
+            }
+        }
     }    // namespace detail
 
     // The transport does everything that depends on the communication library.
@@ -173,6 +209,11 @@ namespace hpx::parcelset::policies::mailbox {
 
         // the pages are written from their pieces, see detail::direct_tx
         static constexpr bool direct_tx = detail::direct_tx<Transport>();
+
+        // peers come and go, see detail::dynamic_membership
+        static constexpr bool dynamic_membership =
+            detail::dynamic_membership<Transport>();
+        using membership_type = membership<dynamic_membership>;
 
         // Period (in polls that found the window full or an operation still in
         // flight) between the diagnostic lines about a stalled peer.  A healthy
@@ -196,6 +237,7 @@ namespace hpx::parcelset::policies::mailbox {
                     !detail::direct_tx<Transport>()}
           , checksum_(checksum)
           , probe_window_(probe_window)
+          , membership_(num_pes, my_pe)
           , transport_(HPX_FORWARD(Args, args)...)
         {
             HPX_ASSERT(my_pe < num_pes);
@@ -237,8 +279,18 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             // zeroed memory is the correct start state (nothing was produced
-            // or consumed)
-            base_ = transport_.allocate(layout_);
+            // or consumed). A transport whose peers come and go learns about
+            // them while it allocates (e.g. by greeting the peers that are
+            // running), and later: it gets the membership to keep. It is
+            // destroyed before the membership, see the order of the members.
+            if constexpr (dynamic_membership)
+            {
+                base_ = transport_.allocate(layout_, membership_);
+            }
+            else
+            {
+                base_ = transport_.allocate(layout_);
+            }
             if (layout_.shared_tx)
             {
                 tx_beg_ = base_ + layout_.tx_offset();
@@ -369,7 +421,11 @@ namespace hpx::parcelset::policies::mailbox {
                 // goes through its own rx ring like any other.
                 std::size_t const src = lo + (start + k) % width;
                 transport_.progress_probe(src);
-                if (page_published(src))
+
+                // The counters of a peer that is gone may still say that
+                // pages are waiting: nothing is received from it anymore
+                // (always reachable without dynamic membership).
+                if (membership_.reachable(src) && page_published(src))
                 {
                     return static_cast<int>(src);
                 }
@@ -553,12 +609,15 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
-        // Tell src about all pages released so far (no-op if it knows already).
+        // Tell src about all pages released so far (no-op if it knows already,
+        // or if it is gone: its memory may not be there anymore, see
+        // membership::reachable).
         void flush_credits(std::size_t const src) noexcept
         {
             std::uint32_t const consumed =
                 consumed_locals_[src].load(std::memory_order_relaxed);
-            if (consumed != published_locals_[src])
+            if (consumed != published_locals_[src] &&
+                membership_.reachable(src))
             {
                 published_locals_[src] = consumed;
                 transport_.put_credit(
@@ -587,6 +646,78 @@ namespace hpx::parcelset::policies::mailbox {
             return layout_.my_pe;
         }
 
+        // Which peers messages are exchanged with. The transport changes the
+        // states while it learns about its peers (e.g. in allocate(), where
+        // the Blackhole parcelport greets the peers that are running).
+        membership_type& get_membership() noexcept
+        {
+            return membership_;
+        }
+        membership_type const& get_membership() const noexcept
+        {
+            return membership_;
+        }
+
+        // Whether a peer that leaves has sent all it will send: the
+        // transport tells (e.g. as the peer has entered its final barrier,
+        // which it does once its last pages are published). Only for a
+        // transport whose peers come and go.
+        bool peer_finished(std::size_t const pe) noexcept
+        {
+            return transport_.finished(pe);
+        }
+
+        // Whether the run of a peer that is gone can't write into this
+        // memory anymore: the transport tells (see stopped(pe) above). Only
+        // for a transport whose peers come and go.
+        bool peer_stopped(std::size_t const pe) noexcept
+        {
+            return transport_.stopped(pe);
+        }
+
+        // Whether every page that a peer has published has been read. Only
+        // for a caller holding the receive reservation of it, so that no
+        // message from it is being read meanwhile.
+        bool received_all(std::size_t const src) noexcept
+        {
+            transport_.progress_to(src);    // deliver src's produced
+            return !page_published(src);
+        }
+
+        // A new run of a peer starts with nothing produced or consumed, as
+        // this one did: forget what was exchanged with the earlier run. The
+        // local mirrors, and the two counters the earlier run wrote into
+        // this memory (what it produced here, and what it consumed of what
+        // was sent to it). The pages it left in the ring are found by their
+        // counters only, so they are never read again. Only for a peer that
+        // isn't reachable, and for a caller that holds both the send and the
+        // receive reservation of it (see reset_gone_peers() in
+        // peer_reset.hpp): nobody else uses these counters then. Its new
+        // run hasn't been answered yet, so it hasn't written anything here.
+        void reset_pair(std::size_t const pe) noexcept
+        {
+            HPX_ASSERT(pe != my_pe() && !membership_.reachable(pe));
+
+            produced_locals_[pe].store(0, std::memory_order_relaxed);
+            consumed_locals_[pe].store(0, std::memory_order_relaxed);
+            published_locals_[pe] = 0;
+            if constexpr (Transport::report_stalls)
+            {
+                send_stall_[pe] = 0;
+                recv_stall_[pe] = 0;
+            }
+            std::atomic_ref<std::uint32_t>(
+                produced_beg_[pe * num_pes() + my_pe()])
+                .store(0, std::memory_order_relaxed);
+            std::atomic_ref<std::uint32_t>(
+                consumed_beg_[my_pe() * num_pes() + pe])
+                .store(0, std::memory_order_relaxed);
+
+            // before the peer is told that it may start (the change of its
+            // state that follows is a release as well)
+            std::atomic_thread_fence(std::memory_order_release);
+        }
+
         // Every message gets a fresh id, which the receiver uses to check that
         // the pages it collects all belong to one message.
         std::uint64_t next_message_id() noexcept
@@ -604,9 +735,9 @@ namespace hpx::parcelset::policies::mailbox {
                 char state[128] = "";
                 transport_.describe(pe, state, sizeof(state));
                 std::fprintf(stderr,
-                    "%s: PE %zu peer %zu: sent=%u peer_consumed=%u | "
+                    "%s: PE %zu peer %zu (%s): sent=%u peer_consumed=%u | "
                     "peer_produced=%u consumed=%u%s\n",
-                    Transport::name, my_pe(), pe,
+                    Transport::name, my_pe(), pe, name(membership_.state(pe)),
                     produced_locals_[pe].load(std::memory_order_relaxed),
                     load(consumed_beg_[my_pe() * num_pes() + pe]),
                     load(produced_beg_[pe * num_pes() + my_pe()]),
@@ -707,6 +838,10 @@ namespace hpx::parcelset::policies::mailbox {
         std::vector<std::uint64_t> recv_stall_;
 
         std::atomic<std::uint64_t> message_sequence_{0};
+
+        // before the transport: its constructor and allocate() may change it;
+        // takes no space if every PE is a member from start to end
+        HPX_NO_UNIQUE_ADDRESS membership_type membership_;
 
         Transport transport_;
     };

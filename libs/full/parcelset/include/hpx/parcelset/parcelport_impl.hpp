@@ -20,6 +20,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/io_service.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -327,9 +328,14 @@ namespace hpx::parcelset {
             // empty
             hpx::util::yield_while(
                 [this, hpx_threads_run]() {
-                    return operations_in_flight_ != 0 ||
+                    bool const pending = operations_in_flight_ != 0 ||
                         (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
                         get_pending_parcels_count(false) != 0;
+                    if (pending)
+                    {
+                        progress_while_flushing();
+                    }
+                    return pending;
                 },
                 "parcelport_impl::flush_parcels");
         }
@@ -570,18 +576,55 @@ namespace hpx::parcelset {
                 }
             }
 
+            // A write handler runs arbitrary code, which may throw. This is
+            // called from paths that must not throw (the mailbox parcelports
+            // call it from a noexcept reset of a peer, see
+            // mailbox::reset_gone_peers), and one handler that throws mustn't
+            // keep the others from running: their callers would wait
+            // forever. The exception is reported instead, as
+            // parcelhandler::put_parcel does for a disconnected destination.
             HPX_ASSERT(handlers.size() == parcels.size());
             for (std::size_t i = 0; i != parcels.size(); ++i)
             {
-                handlers[i](std::error_code(make_system_error_code(
-                                hpx::error::locality_was_disconnected)),
-                    parcels[i]);
+                try
+                {
+                    handlers[i](std::error_code(make_system_error_code(
+                                    hpx::error::locality_was_disconnected)),
+                        parcels[i]);
+                }
+                catch (...)
+                {
+                    report_handler_error(std::current_exception());
+                }
+            }
+        }
+
+        // Reports the exception of a write handler (see fail_pending_parcels)
+        // through the runtime's error reporting. The reporting itself (the
+        // on_error callback of the runtime) may throw as well: that exception
+        // is logged, it mustn't leave either.
+        static void report_handler_error(
+            std::exception_ptr const& handler_error) noexcept
+        {
+            try
+            {
+                hpx::report_error(handler_error);
+            }
+            catch (...)
+            {
+                LPT_(error).format(
+                    "parcelport_impl::fail_pending_parcels: reporting the "
+                    "exception of a write handler failed: {} (the exception "
+                    "was {})",
+                    hpx::get_error_what(std::current_exception()),
+                    hpx::get_error_what(handler_error));
             }
         }
 
     public:
         // Cache specific functionality
-        void remove_from_connection_cache_delayed(locality const& loc)
+        void remove_from_connection_cache_delayed(
+            locality const& loc, bool const forced)
         {
             fail_pending_parcels(loc);
 
@@ -594,26 +637,29 @@ namespace hpx::parcelset {
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
                         &parcelport_impl::remove_from_connection_cache, this,
-                        loc),
+                        loc, forced),
                     threads::thread_schedule_state::pending,
                     "remove_from_connection_cache_delayed");
             }
         }
 
-        void remove_from_connection_cache(locality const& loc) override
+        // A connection tells when the other side is done, so whether the
+        // locality left or was forced out makes no difference here.
+        void remove_from_connection_cache(
+            locality const& loc, bool const forced) override
         {
             if (hpx::threads::get_self_ptr() == nullptr)
             {
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
                         &parcelport_impl::remove_from_connection_cache_delayed,
-                        this, loc),
+                        this, loc, forced),
                     threads::thread_schedule_state::pending,
                     "remove_from_connection_cache");
             }
             else
             {
-                remove_from_connection_cache_delayed(loc);
+                remove_from_connection_cache_delayed(loc, forced);
             }
         }
 
@@ -691,6 +737,26 @@ namespace hpx::parcelset {
                 HPX_THROW_EXCEPTION(hpx::error::network_error,
                     "send_early_parcel",
                     "This parcelport does not support sending early parcels");
+            }
+        }
+
+        // The parcels of a connection handler that does background work move
+        // on only through it: trigger_pending_work hands the queued ones over,
+        // the connection handler progresses its transport (and may complete
+        // the parcels to a destination that has gone away). The worker
+        // threads do it, but none may be left when flush_parcels runs: the
+        // runtime stops the parcelports on the main thread once the thread
+        // manager has stopped, and the parcels its last threads sent (e.g. a
+        // termination detection token) would wait forever. So the flush
+        // drives the background work itself, as the first worker thread
+        // would. A connection handler with io threads of its own (e.g. TCP)
+        // doesn't need it.
+        void progress_while_flushing()
+        {
+            if constexpr (connection_handler_traits<
+                              ConnectionHandler>::do_background_work::value)
+            {
+                do_background_work(0, parcelport_background_mode::all);
             }
         }
 

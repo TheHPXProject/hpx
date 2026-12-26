@@ -690,7 +690,7 @@ namespace hpx::parcelset {
                 // inactive parcelports have no connections
                 if (idx > 0 && std::string(pport->type()) == endpoint.type())
                 {
-                    pport->remove_from_connection_cache(endpoint);
+                    pport->remove_from_connection_cache(endpoint, forced);
                 }
             }
         }
@@ -873,6 +873,70 @@ namespace hpx::parcelset {
         }
 
         return !locality_ids.empty();
+    }
+
+    void parcelhandler::reachability_changed(
+        parcelport const& pp, locality const& endpoint, bool const reachable)
+    {
+        // The parcelports that come after pp in the order they are tried in
+        // (see find_appropriate_destination). The parcelports don't change
+        // anymore once they run, the lock is taken as for any traversal (see
+        // on_start_thread).
+        std::vector<parcelport const*> later;
+        if (reachable)
+        {
+            std::lock_guard<std::mutex> l(pports_mtx_);
+            bool after = false;
+            for (auto const& [idx, p] : pports_)
+            {
+                if (after)
+                {
+                    later.push_back(p.get());
+                }
+                else if (p.get() == &pp)
+                {
+                    after = true;
+                }
+            }
+        }
+
+        // the localities whose choice of pp is dropped as pp has lost them
+        std::vector<std::uint32_t> lost;
+        {
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase([&](auto const& entry) {
+                destination_type const& destination = *entry.second;
+                if (!reachable)
+                {
+                    bool const drop = destination.first.get() == &pp &&
+                        destination.second == endpoint;
+                    if (drop)
+                    {
+                        lost.push_back(entry.first);
+                    }
+                    return drop;
+                }
+                return std::ranges::find(later, destination.first.get()) !=
+                    later.end();
+            });
+
+            // A choice that is being made concurrently, with what pp could
+            // reach before, isn't kept (see find_appropriate_destination).
+            ++destinations_removed_;
+        }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // A locality that pp has lost may have died: failure detection can
+        // look at it at once (see detail::locality_suspected). Only those
+        // whose parcels went through pp are known here without asking AGAS,
+        // which this may not do on a thread that progresses a transport. A
+        // locality that was sent nothing through pp isn't suspected: failure
+        // detection finds it in its own time.
+        for (std::uint32_t const id : lost)
+        {
+            detail::locality_suspected(id);
+        }
+#endif
     }
 
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(
@@ -1516,16 +1580,24 @@ namespace hpx::parcelset {
             // the parcel directly to the destination.
             if (resolved_locally)
             {
+                // All parcels of the batch go to the same locality, through
+                // one parcelport: the destination is looked up once. A
+                // parcelport may change what it reaches meanwhile (see
+                // reachability_changed), and a second lookup could choose
+                // another one.
+                if (!resolved_dest)
+                {
+                    resolved_dest =
+                        find_destination_or_complete(addr.locality_, p, f);
+                    if (!resolved_dest)
+                    {
+                        continue;    // the parcel was completed already
+                    }
+                }
+                destination_type const& dest = *resolved_dest;
+
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
-                destination_ptr const destination =
-                    find_destination_or_complete(addr.locality_, p, f);
-                if (!destination)
-                {
-                    continue;    // the parcel was completed already
-                }
-                destination_type const& dest = *destination;
-
                 if (load_message_handlers_)
                 {
                     if (policies::message_handler* mh =
@@ -1538,14 +1610,6 @@ namespace hpx::parcelset {
 
                 resolved_parcels.emplace_back(HPX_MOVE(p));
                 resolved_handlers.emplace_back(HPX_MOVE(f));
-                if (!resolved_dest)
-                {
-                    resolved_dest = destination;
-                }
-                else
-                {
-                    HPX_ASSERT(*resolved_dest == dest);
-                }
             }
             else
             {

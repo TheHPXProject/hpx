@@ -263,6 +263,35 @@ namespace hpx::parcelset {
         void remove_from_connection_cache(naming::gid_type const& gid,
             endpoints_type const& endpoints, bool forced = false);
 
+        /// \brief Tell that whether a parcelport can reach an endpoint has
+        ///        changed while the locality there stays
+        ///
+        /// The parcelport a parcel to a locality goes through is chosen once:
+        /// the first enabled one (by priority) whose can_connect accepts the
+        /// locality's endpoint. The choice is kept for the locality until it
+        /// is disconnected. A parcelport whose reach changes meanwhile calls
+        /// this, and the choice is made again for the next parcel. An example
+        /// is one whose peers come and go: a peer joins it later than it was
+        /// first addressed, or it learns that a peer is gone before HPX does.
+        ///
+        /// \param pp         The parcelport whose reach has changed.
+        /// \param endpoint   Its endpoint that it can reach now, or can't
+        ///                   reach anymore.
+        /// \param reachable  Whether it can reach \a endpoint now. If false,
+        ///                   the choices of \a pp for \a endpoint are made
+        ///                   again. If true, the choices of every parcelport
+        ///                   that comes after \a pp are made again: \a pp may
+        ///                   be preferred now. Which locality has the endpoint
+        ///                   isn't known here without asking AGAS, and a
+        ///                   choice that is made again finds the same
+        ///                   parcelport if nothing has changed for it.
+        ///
+        /// If \a pp can't reach \a endpoint anymore, the localities whose
+        /// parcels went through \a pp to \a endpoint are reported as
+        /// suspected (see detail::locality_suspected): they may have died.
+        void reachability_changed(
+            parcelport const& pp, locality const& endpoint, bool reachable);
+
         /// \brief return the endpoints associated with this parcelhandler
         /// \returns all connection information for the enabled parcelports
         endpoints_type const& endpoints() const
@@ -584,7 +613,9 @@ namespace hpx::parcelset {
         mutable std::mutex pports_mtx_;
 
         /// The destinations found so far, by locality id. Filled only once all
-        /// parcelports can be used, they don't change anymore then.
+        /// parcelports can be used, they don't change anymore then. An entry
+        /// goes when its locality is disconnected, or when a parcelport's
+        /// reach changes (see reachability_changed).
         using destination_cache_type =
             hpx::util::cache::lru_cache<std::uint32_t, destination_ptr>;
         mutex_type destinations_mtx_;
