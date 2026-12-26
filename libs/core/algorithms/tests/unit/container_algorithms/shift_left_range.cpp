@@ -265,9 +265,64 @@ void test_forward_list_shift_left()
         std::vector<int>{2, 3, 4}));
 }
 
+void test_negative_shift_left()
+{
+    std::vector<int> const expected{1, 2, 3, 4, 5};
+
+    for (int n : {-1, -2, -100})
+    {
+        {
+            std::vector<int> v = expected;
+            auto it = hpx::ranges::shift_left(v, n);
+            HPX_TEST(it == v.end());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it = hpx::ranges::shift_left(hpx::execution::seq, v, n);
+            HPX_TEST(it == v.end());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it = hpx::ranges::shift_left(hpx::execution::par, v, n);
+            HPX_TEST(it == v.end());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it = hpx::ranges::shift_left(
+                hpx::execution::par(hpx::execution::task), v, n)
+                          .get();
+            HPX_TEST(it == v.end());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::forward_list<int> fl{1, 2, 3, 4};
+            std::forward_list<int> const expected_fl{1, 2, 3, 4};
+            auto it = hpx::ranges::shift_left(hpx::execution::par, fl, n);
+            HPX_TEST(it == fl.end());
+            HPX_TEST(fl == expected_fl);
+        }
+    }
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    auto exec = ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async));
+    auto policy = hpx::execution::par(hpx::execution::task).on(exec);
+
+    std::vector<int> v = expected;
+    auto res = tt::sync_wait(
+        ex::just(v.begin(), v.end(), -2) | hpx::shift_left(policy));
+    HPX_TEST(hpx::get<0>(*res) == v.end());
+    HPX_TEST(v == expected);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     test_forward_list_shift_left();
+    test_negative_shift_left();
 
     unsigned int seed1 = static_cast<unsigned int>(std::time(nullptr));
     if (vm.count("seed"))
