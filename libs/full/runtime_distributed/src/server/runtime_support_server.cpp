@@ -262,6 +262,17 @@ namespace hpx::components::server {
         // for the failed locality, stop() would wait for them forever
         if (abort_suspended_threads)
         {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // A locality that is removed completes the calls still waiting
+            // for a reply before it waits for its threads, see stop(): a
+            // thread checking such a call would keep the wait below busy
+            // otherwise (aborting suspended threads doesn't complete the
+            // call). stop() does this again, which does no harm.
+            if (force_disconnect)
+            {
+                parcelset::detail::abandon_all_outstanding_calls();
+            }
+#endif
             abort_suspended_threads_and_wait(timeout);
         }
 
