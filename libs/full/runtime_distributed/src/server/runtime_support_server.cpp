@@ -1756,24 +1756,40 @@ namespace hpx::components::server {
         // and an exception thrown while creating one creates another one,
         // endlessly. A thread that waits for something that never comes is
         // aborted again in the next round.
-        while (true)
+        for (bool first_round = true; /**/; first_round = false)
         {
             // Each round waits for the grace period, or for the time that is
             // left if that's shorter: a round must not outlast the timeout.
-            // The wait is never zero, which would mean no limit at all.
+            // The wait is never zero, which would mean no limit at all. The
+            // first round aborts the suspended threads even if no time is
+            // left (the sends above may have used it up), it doesn't wait
+            // for them then: the threads would stay suspended otherwise.
             std::chrono::steady_clock::duration round =
                 abort_suspended_threads_grace_period;
+            bool no_time_left = false;
             if (use_timeout)
             {
                 auto const left = deadline - std::chrono::steady_clock::now();
                 if (left <= std::chrono::steady_clock::duration::zero())
                 {
-                    break;
+                    if (!first_round)
+                    {
+                        break;
+                    }
+                    no_time_left = true;
                 }
-                round = (std::min) (round, left);
+                else
+                {
+                    round = (std::min) (round, left);
+                }
             }
 
             tm.abort_all_suspended_threads();
+
+            if (no_time_left)
+            {
+                break;
+            }
 
             if (util::detail::yield_while_count_timeout(
                     [&tm] {
