@@ -642,6 +642,13 @@ namespace hpx::supervision {
     /// \note                  Once the returned future has become ready,
     ///                        no orphaned callbacks fire after unregistration
     ///                        completes.
+    /// \note                  The observer's own callback may unregister it,
+    ///                        but only by calling this function directly. The
+    ///                        invocation that does so is not waited for. If
+    ///                        the call is made from another thread that the
+    ///                        callback waits for (for example through
+    ///                        hpx::async(...).get()), it waits for the
+    ///                        callback and never completes.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<void> unregister_observer(
         hpx::id_type const& locality, hpx::id_type const& observer_handle);
 
@@ -669,6 +676,9 @@ namespace hpx::supervision {
     ///
     /// \note                  No orphaned callbacks fire after
     ///                        unregistration completes.
+    /// \note                  The observer's own callback may unregister it by
+    ///                        calling this function directly. See the
+    ///                        asynchronous overload.
     HPX_CXX_EXPORT HPX_EXPORT void unregister_observer(hpx::launch::sync_policy,
         hpx::id_type const& locality, hpx::id_type const& observer_handle,
         hpx::error_code& ec = hpx::throws);
@@ -692,6 +702,9 @@ namespace hpx::supervision {
     ///
     /// \note                  No orphaned callbacks fire after
     ///                        unregistration completes.
+    /// \note                  The observer's own callback may unregister it by
+    ///                        calling this function directly. See the remote
+    ///                        overload.
     HPX_CXX_EXPORT HPX_EXPORT void unregister_observer(
         hpx::id_type const& observer_handle, hpx::error_code& ec = hpx::throws);
 
@@ -1339,6 +1352,13 @@ namespace hpx::supervision {
     /// \note                  Once the returned future has become ready,
     ///                        no orphaned callbacks fire after unregistration
     ///                        completes.
+    /// \note                  The observer's own callback may unregister it,
+    ///                        but only by calling this function directly. The
+    ///                        invocation that does so is not waited for. If
+    ///                        the call is made from another thread that the
+    ///                        callback waits for (for example through
+    ///                        hpx::async(...).get()), it waits for the
+    ///                        callback and never completes.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<void> unregister_activity_observer(
         hpx::id_type const& locality, hpx::id_type const& observer_handle);
 
@@ -1370,6 +1390,9 @@ namespace hpx::supervision {
     ///
     /// \note                  No orphaned callbacks fire after
     ///                        unregistration completes.
+    /// \note                  The observer's own callback may unregister it by
+    ///                        calling this function directly. See the
+    ///                        asynchronous overload.
     HPX_CXX_EXPORT HPX_EXPORT void unregister_activity_observer(
         hpx::launch::sync_policy, hpx::id_type const& locality,
         hpx::id_type const& observer_handle, hpx::error_code& ec = hpx::throws);
@@ -1393,6 +1416,9 @@ namespace hpx::supervision {
     ///
     /// \note                  No orphaned callbacks fire after
     ///                        unregistration completes.
+    /// \note                  The observer's own callback may unregister it by
+    ///                        calling this function directly. See the remote
+    ///                        overload.
     HPX_CXX_EXPORT HPX_EXPORT void unregister_activity_observer(
         hpx::id_type const& observer_handle, hpx::error_code& ec = hpx::throws);
 

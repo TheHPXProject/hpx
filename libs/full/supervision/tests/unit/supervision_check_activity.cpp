@@ -15,6 +15,7 @@
 #include "supervision_test_helpers.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -324,6 +325,119 @@ void test_activity_live_last_observer_unregistered(hpx::id_type const& locality)
 
     hpx::supervision::unregister_activity_observer(
         hpx::launch::sync, locality, activity_handle);
+}
+
+// Regression test: the callback calls unregister_activity_observer() for its
+// own handle. unregister_activity_observer() waits for the callbacks in
+// flight, so it must not wait for the one calling it.
+void test_unregister_activity_observer_called_by_own_callback(
+    hpx::id_type const& locality)
+{
+    hpx::id_type const target = make_test_target();
+
+    std::atomic<int> invocation_count{0};
+    std::atomic<bool> unregister_succeeded{false};
+    hpx::promise<hpx::id_type> handle_promise;
+    hpx::shared_future<hpx::id_type> handle = handle_promise.get_future();
+
+    // Notifications replayed for targets of earlier tests are ignored.
+    hpx::id_type const activity_handle =
+        hpx::supervision::register_activity_observer(hpx::launch::sync,
+            locality,
+            [&](hpx::supervision::activity_notification const& notification) {
+                if (notification.actor != target)
+                {
+                    return true;
+                }
+                invocation_count.fetch_add(1);
+                hpx::supervision::unregister_activity_observer(
+                    hpx::launch::sync, locality, handle.get());
+                // only reached if unregister did not throw (e.g. because it
+                // rejected the handle instead of unregistering it)
+                unregister_succeeded.store(true);
+                return true;
+            });
+    handle_promise.set_value(activity_handle);
+
+    hpx::future<void> published = hpx::async([&]() {
+        hpx::supervision::publish_event(hpx::launch::sync, locality, target,
+            hpx::supervision::event::started);
+    });
+    HPX_TEST(published.wait_for(std::chrono::seconds(10)) ==
+        hpx::future_status::ready);
+    published.get();
+
+    HPX_TEST_EQ(invocation_count.load(), 1);
+    HPX_TEST(unregister_succeeded.load());
+}
+
+// Regression test: from inside its own callback, an activity observer passes
+// its handle to unregister_observer(), which rejects it. The rejected call
+// must leave the delivery in flight, so that a later, correct
+// unregister_activity_observer() still waits for the callback to return.
+void test_rejected_unregister_keeps_own_activity_callback_in_flight(
+    hpx::id_type const& locality)
+{
+    hpx::id_type const target = make_test_target();
+
+    std::atomic<bool> rejected{false};
+    std::atomic<bool> callback_entered{false};
+    std::atomic<bool> release_callback{false};
+    hpx::promise<hpx::id_type> handle_promise;
+    hpx::shared_future<hpx::id_type> handle = handle_promise.get_future();
+
+    // Notifications replayed for targets of earlier tests are ignored.
+    hpx::id_type const activity_handle =
+        hpx::supervision::register_activity_observer(hpx::launch::sync,
+            locality,
+            [&](hpx::supervision::activity_notification const& notification) {
+                if (notification.actor != target || callback_entered.load())
+                {
+                    return true;
+                }
+                try
+                {
+                    // the wrong function for an activity observer's handle
+                    hpx::supervision::unregister_observer(
+                        hpx::launch::sync, locality, handle.get());
+                }
+                catch (hpx::exception const& e)
+                {
+                    rejected.store(e.get_error() == hpx::error::bad_parameter);
+                }
+                callback_entered.store(true);
+                while (!release_callback.load())
+                {
+                    hpx::this_thread::yield();
+                }
+                return true;
+            });
+    handle_promise.set_value(activity_handle);
+
+    hpx::future<void> published = hpx::async([&]() {
+        hpx::supervision::publish_event(hpx::launch::sync, locality, target,
+            hpx::supervision::event::started);
+    });
+
+    while (!callback_entered.load())
+    {
+        hpx::this_thread::yield();
+    }
+
+    hpx::future<void> unregistered = hpx::async([&]() {
+        hpx::supervision::unregister_activity_observer(
+            hpx::launch::sync, locality, activity_handle);
+    });
+
+    // the callback is still running, so unregistering must wait for it
+    HPX_TEST(unregistered.wait_for(std::chrono::milliseconds(200)) ==
+        hpx::future_status::timeout);
+
+    release_callback.store(true);
+    unregistered.get();
+    published.get();
+
+    HPX_TEST(rejected.load());
 }
 
 // A target's latched activity state is not cleared by later publications: only
@@ -690,6 +804,11 @@ int hpx_main()
         HPX_SUPERVISION_TEST_RUN(test_activity_live_first_observer, locality);
         HPX_SUPERVISION_TEST_RUN(
             test_activity_live_last_observer_unregistered, locality);
+        HPX_SUPERVISION_TEST_RUN(
+            test_unregister_activity_observer_called_by_own_callback, locality);
+        HPX_SUPERVISION_TEST_RUN(
+            test_rejected_unregister_keeps_own_activity_callback_in_flight,
+            locality);
         HPX_SUPERVISION_TEST_RUN(
             test_activity_no_deactivation_on_publish_path, locality);
         HPX_SUPERVISION_TEST_RUN(
