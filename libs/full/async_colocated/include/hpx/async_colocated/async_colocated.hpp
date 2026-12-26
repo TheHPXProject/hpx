@@ -125,18 +125,21 @@ namespace hpx::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    template <typename Action, typename F, typename... Ts>
+    template <typename Action, bool Pin = true, typename F, typename... Ts>
     auto dispatch_colocated_action(
         hpx::id_type const& id, F&& dispatch, Ts&&... vs)
     {
         auto host = hpx::bind(
             util::functional::extract_locality(), placeholders::_2, id);
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        if (naming::detail::is_migratable(id.get_gid()))
+        if constexpr (Pin)
         {
-            return dispatch(
-                hpx::bind<pinned_colocated_action<Action>>(HPX_MOVE(host), id,
+            if (naming::detail::is_migratable(id.get_gid()))
+            {
+                return dispatch(hpx::bind<pinned_colocated_action<Action>>(
+                    HPX_MOVE(host), id,
                     typename Action::arguments_type(HPX_FORWARD(Ts, vs)...)));
+            }
         }
 #endif
         return dispatch(
@@ -222,10 +225,10 @@ namespace hpx::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_EXPORT template <typename Action, typename... Ts>
+    HPX_CXX_EXPORT template <typename Action, bool Pin, typename... Ts>
     hpx::future<traits::promise_local_result_t<
         typename hpx::traits::extract_action<Action>::remote_result_type>>
-    async_colocated(hpx::id_type const& id, Ts&&... vs)
+    async_colocated_impl(hpx::id_type const& id, Ts&&... vs)
     {
         // Attach the requested action as a continuation to a resolve_async
         // call on the locality responsible for the target gid.
@@ -237,7 +240,7 @@ namespace hpx::detail {
             hpx::traits::extract_action<Action>::remote_result_type;
         using action_type = agas::server::primary_namespace::colocate_action;
 
-        return dispatch_colocated_action<Action>(
+        return dispatch_colocated_action<Action, Pin>(
             id,
             [&](auto&& bound) {
                 return detail::async_colocated_r<action_type,
@@ -246,6 +249,14 @@ namespace hpx::detail {
                     service_target, id.get_gid());
             },
             HPX_FORWARD(Ts, vs)...);
+    }
+
+    HPX_CXX_EXPORT template <typename Action, typename... Ts>
+    hpx::future<traits::promise_local_result_t<
+        typename hpx::traits::extract_action<Action>::remote_result_type>>
+    async_colocated(hpx::id_type const& id, Ts&&... vs)
+    {
+        return async_colocated_impl<Action, true>(id, HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Component, typename Signature,
