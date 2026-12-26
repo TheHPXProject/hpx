@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -11,19 +11,17 @@
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
+#ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
+#include <hpx/modules/debugging.hpp>
+#endif
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <utility>
-#endif
-
-#ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <string>
-#endif
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -57,7 +55,13 @@ namespace hpx::util {
             bool ignore_;
             register_lock_data* user_data_;
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
-            std::string backtrace_;
+            // Where the lock was taken: the return addresses only, as
+            // collecting them is cheap. Resolving them into symbols looks up
+            // each address in the dynamic loader's tables, under its global
+            // lock, which made every lock taken expensive and serialized all
+            // threads. They are resolved only when an error is reported (see
+            // verify_no_locks).
+            hpx::util::backtrace backtrace_;
 #endif
         };
     }    // namespace detail
@@ -99,6 +103,12 @@ namespace hpx::util {
         void const* lock) noexcept;
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool ignore_all_locks() noexcept;
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool reset_ignored_all() noexcept;
+
+    /// Where the locks that this HPX thread holds (and doesn't ignore) were
+    /// taken, one stack backtrace each, for the report of an error handler
+    /// (see set_registered_locks_error_handler). Empty without
+    /// HPX_WITH_VERIFY_LOCKS_BACKTRACE.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string held_locks_backtrace();
 
     HPX_CXX_CORE_EXPORT using registered_locks_error_handler_type =
         hpx::function<void()>;
