@@ -130,6 +130,24 @@ void test_last_registry_rollback()
     HPX_TEST(manager.query_state(here).last_event == event::unknown);
     reset_shared_shadow_state();
 
+    // An empty acquisition owns no epoch. An independent publisher can
+    // create epoch zero before registration fails.
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 0);
+    auto pending = manager.await_terminal(here, 0, std::chrono::seconds(10));
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    HPX_TEST(!pending.is_ready());
+    manager.publish_event(here, event::failed, 0);
+    HPX_TEST(pending.get().last_event == event::failed);
+    reset_shared_shadow_state();
+
+    manager.acquire_registry_target(here);
+    manager.publish_event_no_notify(here, event::started, 0, hpx::throws, true);
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::unknown);
+    reset_shared_shadow_state();
+
     // An idempotent mirror cannot claim an independently opened epoch.
     manager.acquire_registry_target(here);
     manager.publish_event(here, event::started, 4);
