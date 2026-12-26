@@ -20,6 +20,7 @@
 #include <hpx/supervision/server/agent.hpp>
 #include <hpx/supervision/supervision_api.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <mutex>
@@ -69,19 +70,17 @@ namespace hpx::supervision::server {
             // callback. The latch is per target, so the end of one target
             // doesn't hide the events of another one the same agent
             // observes.
-            auto const it = terminal_epochs_.find(notify.actor);
             if (is_terminal(notify.event))
             {
-                if (it == terminal_epochs_.end())
+                auto const [it, inserted] =
+                    terminal_epochs_.try_emplace(notify.actor, notify.epoch);
+                if (!inserted)
                 {
-                    terminal_epochs_.emplace(notify.actor, notify.epoch);
-                }
-                else if (notify.epoch > it->second)
-                {
-                    it->second = notify.epoch;
+                    it->second = (std::max) (it->second, notify.epoch);
                 }
             }
-            else if (it != terminal_epochs_.end() && notify.epoch <= it->second)
+            else if (auto const it = terminal_epochs_.find(notify.actor);
+                it != terminal_epochs_.end() && notify.epoch <= it->second)
             {
                 return true;
             }

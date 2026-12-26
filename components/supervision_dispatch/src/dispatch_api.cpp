@@ -678,15 +678,12 @@ namespace {
                 // cycle. Nothing waits for the observers here.
                 if (started_epoch != 0)
                 {
-                    hpx::detail::try_catch_exception_ptr(
-                        [&]() {
-                            static_cast<void>(
-                                hpx::supervision::get_supervision_manager()
-                                    .publish_event_tracked(here,
-                                        hpx::supervision::event::failed,
-                                        started_epoch));
-                        },
-                        [](std::exception_ptr const&) {});
+                    hpx::error_code ec2(hpx::throwmode::lightweight);
+                    static_cast<void>(
+                        hpx::supervision::get_supervision_manager()
+                            .publish_event_tracked(here,
+                                hpx::supervision::event::failed, started_epoch,
+                                ec2));
                 }
 
                 // Step 7: refuse new observers and joins again if a finalize()
@@ -987,38 +984,28 @@ namespace {
         // failure.
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const [recheck, suspicions] = observe_peer(locality, ec);
-        if (ec || recheck.ec)
-        {
-            // Can't confirm liveness or death right now; don't fence on an
-            // untrustworthy read - try again next sweep.
-            return {.seq = last_seq,
-                .suspicions = last_suspicions,
-                .status = silence_status::alive_or_unknown};
-        }
 
-        // The peer started a new epoch (which starts its sequence numbers
-        // over): it is alive, and there is nothing to fence in the old one.
-        if (recheck.epoch != epoch || recheck.event_sequence_number < last_seq)
+        // The peer is alive, or the read can't tell (don't fence then), if:
+        //
+        // - the read failed: can't confirm liveness or death right now; don't
+        //   fence on an untrustworthy read - try again next sweep,
+        // - the peer started a new epoch (which starts its sequence numbers
+        //   over): there is nothing to fence in the old one,
+        // - the peer itself advanced the sequence number since we started
+        //   waiting (e.g. a heartbeat pulse): it is just quiet. Each
+        //   publication applied to the mirrored state advances its sequence
+        //   number by one: the peer's events mirrored by the registry, and
+        //   the suspicions this locality published itself (see
+        //   suspect_silent_peers()). Only the former are signs of life.
+        //   Counting the suspicions apart, rather than looking at which event
+        //   came last, keeps a heartbeat that is followed by a suspicion
+        //   before this probe looks from being taken for silence: the advance
+        //   is larger than the number of suspicions then.
+        if (ec || recheck.ec || recheck.epoch != epoch ||
+            recheck.event_sequence_number < last_seq ||
+            recheck.event_sequence_number - last_seq >
+                suspicions - last_suspicions)
         {
-            return {.seq = last_seq,
-                .suspicions = last_suspicions,
-                .status = silence_status::alive_or_unknown};
-        }
-
-        // Each publication applied to the mirrored state advances its sequence
-        // number by one: the peer's events mirrored by the registry, and the
-        // suspicions this locality published itself (see
-        // suspect_silent_peers()). Only the former are signs of life. Counting
-        // the suspicions apart, rather than looking at which event came last,
-        // keeps a heartbeat that is followed by a suspicion before this probe
-        // looks from being taken for silence: the advance is larger than the
-        // number of suspicions then.
-        std::uint64_t const advance = recheck.event_sequence_number - last_seq;
-        std::uint64_t const suspected = suspicions - last_suspicions;
-        if (advance > suspected)
-        {
-            // The peer itself advanced the sequence number since we started
-            // waiting (e.g. a heartbeat pulse) - the peer is alive, just quiet.
             return {.seq = last_seq,
                 .suspicions = last_suspicions,
                 .status = silence_status::alive_or_unknown};
@@ -1092,10 +1079,9 @@ namespace {
             return false;
 
         // Close the observation gap left by the loop above.
-        auto const [final_seq, final_suspicions, final_status] =
-            probe_peer_silence(
-                last_seq, last_suspicions, epoch, peer.peer_locality);
-        return final_status == silence_status::still_silent;
+        return probe_peer_silence(
+                   last_seq, last_suspicions, epoch, peer.peer_locality)
+                   .status == silence_status::still_silent;
     }
 
     // Fence an unresponsive peer locally, and handle its loss: complete the
@@ -1196,11 +1182,10 @@ namespace {
     // publication, under suspicions_mtx_, which the probes take to read the
     // state and the count.
     //
-    // The suspicion is published only if the state it was decided on is
-    // still current (same epoch and sequence number) right before the
-    // publication. A known limit remains: the supervision manager has no
-    // conditional publication, so a heartbeat mirrored between that check
-    // and the publication is still overwritten by the suspicion, and the
+    // The suspicion is decided on the mirrored state read right before it is
+    // published. A known limit remains: the supervision manager has no
+    // conditional publication, so a heartbeat mirrored between that read and
+    // the publication is still overwritten by the suspicion, and the
     // observers see the peer suspected until its next heartbeat clears it,
     // one heartbeat interval later. The probes are not misled by it, they
     // count the heartbeat all the same.
@@ -1227,57 +1212,34 @@ namespace {
                 hpx::supervision::query_state(peer.peer_locality, ec);
             if (ec || state.ec ||
                 (state.last_event != hpx::supervision::event::running &&
-                    state.last_event != hpx::supervision::event::suspending))
+                    state.last_event != hpx::supervision::event::suspending) ||
+                std::chrono::steady_clock::now() - state.timestamp < silence)
             {
                 continue;
             }
 
-            if (std::chrono::steady_clock::now() - state.timestamp < silence)
-            {
-                continue;
-            }
-
-            // Still the state checked above? A heartbeat may have been
-            // mirrored meanwhile (see above for the window that remains).
-            {
-                hpx::error_code ec_current(hpx::throwmode::lightweight);
-                auto const current = hpx::supervision::query_state(
-                    peer.peer_locality, ec_current);
-                if (ec_current || current.ec || current.epoch != state.epoch ||
-                    current.event_sequence_number !=
-                        state.event_sequence_number)
-                {
-                    continue;
-                }
-            }
-
-            // Published with the asynchronous publish_event(): for this
-            // locality it records the suspicion in this thread, before it
-            // returns, and notifies the observers in the background, so a
-            // stuck observer can't hold up the detection. The observers get
-            // the suspicion, and the change that clears it (running or
-            // completed, mirrored by the registry the same way, see
+            // Recorded right here, the observers are notified in the
+            // background (publish_event_tracked(), which the asynchronous
+            // publish_event() uses as well), so a stuck observer can't hold
+            // up the detection. The observers get the suspicion, and the
+            // change that clears it (running or completed, mirrored by the
+            // registry the same way, see
             // server::registry::register_observers()), in the order they were
-            // recorded. The fence (failed, published by fence_unresponsive_peer()
-            // with the synchronous publish_event()) is not ordered against
-            // them.
+            // recorded. The fence (failed, published by
+            // fence_unresponsive_peer() with the synchronous publish_event())
+            // is not ordered against them.
             //
             // Best effort: a publication that fails (e.g. the peer was fenced
             // or left meanwhile, which makes the transition invalid) is no
             // suspicion.
             hpx::error_code ec_publish(hpx::throwmode::lightweight);
-            auto const result = hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    return hpx::supervision::publish_event(hpx::find_here(),
-                        peer.peer_locality,
-                        hpx::supervision::event::losing_locality, state.epoch)
-                        .get(ec_publish);
-                },
-                [](std::exception_ptr const&) {
-                    return hpx::supervision::publish_result::stale_epoch;
-                });
+            auto const published =
+                hpx::supervision::get_supervision_manager()
+                    .publish_event_tracked(peer.peer_locality,
+                        hpx::supervision::event::losing_locality, state.epoch,
+                        ec_publish);
             if (ec_publish ||
-                result != hpx::supervision::publish_result::applied)
+                published.result != hpx::supervision::publish_result::applied)
             {
                 continue;
             }

@@ -356,68 +356,63 @@ namespace hpx::supervision::server {
                     hpx::naming::get_locality_id_from_id(peer_locality) ==
                     hpx::get_locality_id();
 
-                // Publishes one mirrored event. A change of the state (or a
-                // terminal event) goes to every observer with the
-                // asynchronous publish_event(): for this locality it records
-                // the event in this thread, before it returns, so the state is
-                // written before record_mirrored() below runs (evict_fenced()
-                // relies on it), and it notifies the observers in the
-                // background, in the order the events were recorded. This
-                // callback doesn't wait for them: an observer of the mirrored
-                // state that doesn't answer holds up neither the mirroring of
-                // the peer's later events (failure detection relies on it) nor
-                // an eviction of the peer (see evict_peer(), which waits for
-                // the mirrorings in flight). An event that repeats the current
-                // one (the peer's heartbeat, or its pulse while it
-                // initializes) is passed on as a heartbeat: written right
-                // away, delivered without waiting, skipped for an observer
-                // that is still busy with an earlier event, the next one tells
-                // it the same (see supervision_manager::publish_heartbeat()).
+                // Publishes one mirrored event, recorded in this thread,
+                // before the call returns: the state is written before
+                // record_mirrored() below runs (evict_fenced() relies on it).
+                // The observers are notified in the background, in the order
+                // the events were recorded. This callback doesn't wait for
+                // them: an observer of the mirrored state that doesn't answer
+                // holds up neither the mirroring of the peer's later events
+                // (failure detection relies on it) nor an eviction of the
+                // peer (see evict_peer(), which waits for the mirrorings in
+                // flight).
+                //
+                // An event that has to reach every observer (in_order: a
+                // terminal event, or one this callback fills in, see below)
+                // is published like the asynchronous publish_event() does
+                // (publish_event_tracked()). The peer's other events are
+                // passed on as heartbeats (see
+                // supervision_manager::publish_heartbeat()): the manager
+                // delivers such an event to every observer, in order, if it
+                // changes the state it replaces, and skips an observer that
+                // is still busy with an earlier event only if it repeats that
+                // state (the peer's heartbeat, or its pulse while it
+                // initializes), the next one tells it the same. The manager
+                // decides that on the state it records the event over, which
+                // this callback's own reads can't tell reliably.
                 auto const publish_mirrored =
-                    [&](hpx::supervision::event const ev,
-                        std::uint64_t const epoch, bool const change) {
+                    [&](hpx::supervision::event const ev, bool const in_order) {
                         hpx::error_code ec_publish(hpx::throwmode::lightweight);
+                        auto const& manager =
+                            hpx::supervision::get_supervision_manager();
                         if (mirrors_itself)
                         {
                             hpx::supervision::publish_event_no_notify(
-                                peer_locality, ev, epoch, ec_publish);
+                                peer_locality, ev, notification.epoch,
+                                ec_publish);
                         }
-                        else if (change || hpx::supervision::is_terminal(ev))
+                        else if (in_order)
                         {
-                            // ready already, see above; a failure to record
-                            // the event is no reason to stop mirroring
-                            hpx::detail::try_catch_exception_ptr(
-                                [&]() {
-                                    static_cast<void>(
-                                        hpx::supervision::publish_event(
-                                            hpx::find_here(), peer_locality, ev,
-                                            epoch)
-                                            .get(ec_publish));
-                                },
-                                [](std::exception_ptr const&) {});
+                            static_cast<void>(
+                                manager.publish_event_tracked(peer_locality, ev,
+                                    notification.epoch, ec_publish));
                         }
                         else
                         {
-                            hpx::supervision::get_supervision_manager()
-                                .publish_heartbeat(
-                                    peer_locality, ev, epoch, ec_publish);
+                            manager.publish_heartbeat(peer_locality, ev,
+                                notification.epoch, ec_publish);
                         }
                     };
 
-                // The event the mirrored state holds before the peer's event
-                // is mirrored below, to tell a change from a repetition.
-                hpx::supervision::event previous_event = !ec ?
-                    local_state.last_event :
-                    hpx::supervision::event::unknown;
-
-                if (ec ||
+                // Open the peer's epoch in the mirrored state first, if it
+                // isn't open yet.
+                bool const opens_epoch = ec ||
                     local_state.last_event ==
                         hpx::supervision::event::unknown ||
-                    local_state.epoch < notification.epoch)
+                    local_state.epoch < notification.epoch;
+                if (opens_epoch)
                 {
-                    publish_mirrored(hpx::supervision::event::started,
-                        notification.epoch, true);
-                    previous_event = hpx::supervision::event::started;
+                    publish_mirrored(hpx::supervision::event::started, true);
                 }
 
                 // A terminal event may arrive before an earlier event of the
@@ -425,27 +420,24 @@ namespace hpx::supervision::server {
                 // published in the background aren't ordered against those it
                 // publishes synchronously, e.g. a running it published
                 // without waiting, followed by completed, which a mirror still
-                // at started would refuse (started -> completed is invalid).
+                // at started would refuse (started -> completed is invalid;
+                // started -> failed is valid, and every other state a mirror
+                // may hold can go to either terminal event or to neither).
                 // Fill in running first then, so the terminal event can be
                 // recorded: the peer did run before it completed. The running
                 // that arrives later is refused, the state is terminal then.
-                if (hpx::supervision::is_terminal(notification.event) &&
-                    !hpx::supervision::is_valid_transition(
-                        previous_event, notification.event) &&
-                    hpx::supervision::is_valid_transition(
-                        previous_event, hpx::supervision::event::running) &&
-                    hpx::supervision::is_valid_transition(
-                        hpx::supervision::event::running, notification.event))
+                if (notification.event == hpx::supervision::event::completed &&
+                    (opens_epoch ||
+                        local_state.last_event ==
+                            hpx::supervision::event::started))
                 {
-                    publish_mirrored(hpx::supervision::event::running,
-                        notification.epoch, true);
-                    previous_event = hpx::supervision::event::running;
+                    publish_mirrored(hpx::supervision::event::running, true);
                 }
 
                 // Mirror the peer's event onto peer_locality's local state at
                 // the same epoch it actually occurred in.
-                publish_mirrored(notification.event, notification.epoch,
-                    notification.event != previous_event);
+                publish_mirrored(notification.event,
+                    hpx::supervision::is_terminal(notification.event));
 
                 // A terminal notification evicts the entry only if the
                 // mirrored state is terminal in its epoch now (it may have been

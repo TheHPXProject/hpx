@@ -130,9 +130,9 @@ Registering observers
     that hasn't replied to all earlier events yet, so its observers may see a
     gap in the sequence numbers. A heartbeat that changes the state of the
     target (e.g. ``running`` after ``losing_locality``) is not skipped, it is
-    delivered in order with the events published in the background. A callback that handles a heartbeat must not
-    call ``publish_event`` for the same target and wait for it (the
-    synchronous overloads do): that event is
+    delivered in order with the events published in the background. A
+    callback that handles a heartbeat must not call ``publish_event`` for the
+    same target and wait for it (the synchronous overloads do): that event is
     delivered to the observers on the callback's locality only after the
     callback has returned. The same holds for a callback that handles the
     state the target had when the observer was registered. If the observers
