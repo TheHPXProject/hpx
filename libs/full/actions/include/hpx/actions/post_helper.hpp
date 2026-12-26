@@ -102,9 +102,15 @@ namespace hpx::detail {
         // the action goes to the destination of the continuation, an
         // exception while delivering the result doesn't, as the value may
         // have gone out already (see hpx::actions::trigger).
-        std::decay_t<Continuation> c(HPX_FORWARD(Continuation, cont));
-        traits::action_trigger_continuation<std::decay_t<Continuation>>::call(
-            HPX_MOVE(c), [&]() -> decltype(auto) {
+        //
+        // The trait is looked up for the action's continuation type, as for a
+        // scheduled action: the continuation may be of a type derived from it
+        // (hpx::post accepts such a continuation, and hpx::async_continue
+        // uses one), which would select the trait's primary template, which
+        // runs nothing. It is passed on as a reference to its base.
+        using continuation_type = traits::action_continuation_t<Action>;
+        traits::action_trigger_continuation<continuation_type>::call(
+            static_cast<continuation_type&&>(cont), [&]() -> decltype(auto) {
                 return Action::execute_function(
                     lva, comptype, HPX_FORWARD(Ts, vs)...);
             });

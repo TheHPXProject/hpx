@@ -156,10 +156,16 @@ public:
         return test_value{};
     }
 
-    // wait for the value, return it
+    // Wait for the value and return it. Return -1 if it doesn't arrive in
+    // time: a test that fails must not hang.
     int wait_for_value()
     {
-        return value_received_.get_future().get();
+        if (value_.wait_for(std::chrono::seconds(10)) !=
+            hpx::future_status::ready)
+        {
+            return -1;
+        }
+        return value_.get();
     }
 
     int values() const noexcept
@@ -174,6 +180,7 @@ public:
 
 private:
     hpx::promise<int> value_received_;
+    hpx::shared_future<int> value_ = value_received_.get_future();
     std::atomic<int> values_{0};
     std::atomic<int> errors_{0};
 };
@@ -221,6 +228,31 @@ void test_value_handed_on(hpx::id_type const& there, int value)
         hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
+    HPX_TEST_EQ(ptr->values(), 1);
+    HPX_TEST_EQ(ptr->errors(), 0);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// A continuation of a type derived from the continuation type of the action,
+// which hpx::post accepts as well. A direct action that runs right away here
+// (hpx::detail::call_sync) must deliver its result through it.
+struct derived_continuation
+  : hpx::actions::typed_continuation<test_value, test_value>
+{
+    using base_type = hpx::actions::typed_continuation<test_value, test_value>;
+    using base_type::base_type;
+};
+
+void test_derived_continuation(int value)
+{
+    hpx::id_type const lco = hpx::new_<counting_lco>(hpx::find_here()).get();
+    std::shared_ptr<counting_lco> const ptr =
+        hpx::get_ptr<counting_lco>(hpx::launch::sync, lco);
+
+    hpx::post<produce_direct_action>(
+        derived_continuation(lco), hpx::find_here(), value);
+
+    HPX_TEST_EQ(ptr->wait_for_value(), value);
     HPX_TEST_EQ(ptr->values(), 1);
     HPX_TEST_EQ(ptr->errors(), 0);
 }
@@ -326,6 +358,9 @@ int hpx_main()
 
     // both values went through the throwing message handler
     HPX_TEST_EQ(hpx::sync<get_parcels_handed_on_action>(there), 2);
+
+    // a continuation of a derived type, for a direct action run here
+    test_derived_continuation(45);
 
 #if defined(HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION)
     // a callback that throws before anything was sent, here and there
