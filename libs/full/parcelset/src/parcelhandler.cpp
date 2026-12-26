@@ -272,6 +272,14 @@ namespace hpx::parcelset {
         // A runtime started again after an earlier one in this process left
         // the other localities (hpx::disconnect) waits for its replies again.
         detail::resume_outstanding_calls();
+
+        // The parcelports drop a locality that failure detection fences (see
+        // locality_fenced). Handlers can't be removed, so it is added once
+        // per process, and finds the parcel handler of the runtime that runs
+        // when a loss is recorded.
+        static std::once_flag lost_handler_added;
+        std::call_once(lost_handler_added,
+            [] { detail::add_locality_lost_handler(&on_locality_lost); });
 #endif
         LPROGRESS_;
     }
@@ -742,6 +750,69 @@ namespace hpx::parcelset {
         }
 #endif
     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+    // Invoked by detail::locality_lost for every lost locality, also for one
+    // that hpx::force_disconnect removed (locality_fenced does nothing then).
+    // A loss may be recorded while no runtime runs (between two runtimes in
+    // one process) or while it stops: there is nothing to drop then, or
+    // nothing that would still use it.
+    void parcelhandler::on_locality_lost(std::uint32_t const id)
+    {
+        if (hpx::get_runtime_ptr() == nullptr ||
+            hpx::is_stopped_or_shutting_down())
+        {
+            return;
+        }
+        get_parcel_handler().locality_fenced(id);
+    }
+
+    void parcelhandler::locality_fenced(std::uint32_t const id)
+    {
+        // removed with hpx::force_disconnect, which has dropped it already
+        if (locality_was_disconnected(id))
+        {
+            return;
+        }
+
+        // The endpoints the parcelports know it by. A locality that can't be
+        // resolved anymore has been removed from AGAS meanwhile, and with it
+        // from the parcelports (see remove_from_connection_cache).
+        naming::gid_type const gid = naming::get_gid_from_locality_id(id);
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        std::shared_ptr<endpoints_type const> const endpoints =
+            agas::resolve_locality(gid, ec);
+        if (ec || !endpoints)
+        {
+            return;
+        }
+
+        LPT_(info).format(
+            "parcelhandler::locality_fenced: locality {} was fenced, the "
+            "parcelports drop their connections to it",
+            id);
+
+        // as remove_from_connection_cache does for a locality removed with
+        // hpx::force_disconnect: it may be dead
+        for (auto const& endpoint : *endpoints | std::views::values)
+        {
+            for (auto const& [idx, pport] : pports_)
+            {
+                // inactive parcelports have no connections
+                if (idx > 0 && std::string(pport->type()) == endpoint.type())
+                {
+                    pport->remove_from_connection_cache(endpoint, true);
+                }
+            }
+        }
+
+        // the next parcel to it chooses a parcelport again
+        std::lock_guard<mutex_type> l(destinations_mtx_);
+        destinations_.erase(
+            [id](auto const& entry) { return entry.first == id; });
+        ++destinations_removed_;
+    }
+#endif
 
     bool parcelhandler::locality_was_disconnected(std::uint32_t const id) const
     {
