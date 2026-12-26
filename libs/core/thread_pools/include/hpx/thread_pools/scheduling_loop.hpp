@@ -231,11 +231,11 @@ namespace hpx::threads::detail {
     // The clock of hpx.max_busy_poll_time. With rdtscp (not with MSVC, where
     // timestamp() is QueryPerformanceCounter), it is
     // util::hardware::timestamp() (a few ns, no system call), in ticks of the
-    // time stamp counter. Elsewhere timestamp() is either cpuid + rdtsc (the
-    // cpuid costs more than the steady clock, much more in a virtual
-    // machine) or counts milliseconds (linux_generic.hpp, far too coarse for
-    // targets of microseconds), so the steady clock is read there, in
-    // nanoseconds. A busy worker reads it once every 8 threads only. A
+    // time stamp counter. Without rdtscp, timestamp() is cpuid + rdtsc on x86
+    // (the cpuid costs more than the steady clock, much more in a virtual
+    // machine), and linux_generic.hpp reads the same clock as the steady
+    // clock, so the steady clock is read there, in nanoseconds. A busy worker
+    // reads it once every 8 threads only. A
     // worker that moves to another core may see a counter that is a bit off
     // where the cores' counters are not in sync; that makes one poll come
     // early or late.

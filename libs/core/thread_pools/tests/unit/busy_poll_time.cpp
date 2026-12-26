@@ -143,9 +143,11 @@ namespace {
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         hpx::threads::detail::network_background_callback_type
-            network_callback = [](std::size_t, std::int64_t&, std::int64_t&) {
-                return count_background_work();
-            };
+            network_callback =
+                [](std::size_t, hpx::threads::detail::single_writer_counter&,
+                    hpx::threads::detail::single_writer_counter&) {
+                    return count_background_work();
+                };
 #else
         hpx::threads::detail::network_background_callback_type
             network_callback =
