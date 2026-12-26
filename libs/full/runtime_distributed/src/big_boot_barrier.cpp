@@ -271,16 +271,36 @@ namespace hpx::agas {
     // parcelports run only once wait_hosted() has returned). The parcel
     // handler would choose any parcelport that can reach it, e.g. one that
     // shares memory with it and has accepted it already, and the response
-    // would never be read. A failure to send it is handled by the policy of
-    // the parcel handler (default_write_handler), as for any parcel, not
-    // taken for a fatal error of the startup (see apply()).
+    // would never be read.
+    //
+    // A failure to send it is not a fatal error of the startup (see
+    // apply()): it is handled like that of any parcel sent through the parcel
+    // handler (see parcelhandler::put_parcel). The parcel write handler
+    // installed there sees it first (e.g. a connection the locality has
+    // reset, with node fault tolerance); one it hasn't handled is reported,
+    // not rethrown, as this handler runs on a thread of the parcelport, where
+    // an exception would end the program. default_write_handler can't be used
+    // here: it runs the default policy, not the installed one, and rethrows.
     template <typename Action, typename... Args>
     void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         Action act, Args&&... args)
     {    // {{{
+        auto handler = [](std::error_code const& ec,
+                           parcelset::parcel const& p) -> void {
+            bool const handled =
+                parcelset::get_parcel_handler().invoke_write_handler(ec, p);
+            if (ec && !handled)
+            {
+                hpx::detail::report_exception_and_continue(
+                    hpx::detail::get_exception(hpx::exception(ec),
+                        "big_boot_barrier::apply_late", __FILE__, __LINE__,
+                        parcelset::dump_parcel(p)));
+            }
+        };
+
         apply_cb(source_locality_id, target_locality_id, dest,
-            &parcelset::default_write_handler, act, HPX_FORWARD(Args, args)...);
+            HPX_MOVE(handler), act, HPX_FORWARD(Args, args)...);
     }    // }}}
 
     //typedef components::detail::heap_factory<
