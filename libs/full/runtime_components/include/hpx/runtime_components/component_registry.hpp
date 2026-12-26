@@ -12,6 +12,7 @@
 #include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/plugin.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 
 #include <hpx/runtime_components/macros.hpp>
@@ -33,6 +34,25 @@ namespace hpx::components {
             char const* more);
 
         HPX_EXPORT bool is_component_enabled(char const* name);
+
+        // Registers a component that registers itself (see
+        // traits::component_registers_itself) with HPX's own plugin lists,
+        // as HPX_REGISTER_COMPONENT does for other components (see
+        // component_registrar).
+        //
+        // The name is recorded along with the address of the component's
+        // type id. Two different type ids under one name mean either two
+        // component types with the same name, or one component type whose
+        // type id isn't shared by the modules that use it. The plugin lists
+        // ignore letter case, so names that differ in case only are the same
+        // name. Only one of the components makes it into the plugin lists,
+        // so the conflict is recorded here, during static initialization,
+        // and reported when the registry registers the component with the
+        // runtime (see verify_component_name).
+        HPX_EXPORT void register_component_registering_itself(char const* name,
+            void const* type_id_address,
+            util::plugin::abstract_factory<component_registry_base>* registry);
+        HPX_EXPORT void verify_component_name(char const* name);
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -77,6 +97,11 @@ namespace hpx::components {
             using base_type_holder = typename Component::base_type_holder;
 
             char const* name = get_component_name<type_holder>();
+            if constexpr (traits::component_registers_itself_v<type_holder>)
+            {
+                detail::verify_component_name(name);
+            }
+
             bool const enabled = detail::is_component_enabled(name);
 
             component_type type = components::get_component_type<type_holder>();

@@ -20,10 +20,18 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <list>
+#include <map>
+#include <set>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -247,6 +255,19 @@ void test_task_group()
     HPX_TEST(!defers(tg));
 }
 
+// saves an id_type through its own serialize: its specialization (the
+// primary template) has no call
+struct id_holder
+{
+    hpx::id_type id;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        ar & id;
+    }
+};
+
 std::int64_t get_credit(hpx::id_type const& id)
 {
     return hpx::naming::detail::get_credit_from_gid(id.get_gid());
@@ -279,6 +300,61 @@ void test_ids()
     HPX_TEST(moved != 0);
     HPX_TEST(defers(move_credit));
     HPX_TEST_EQ(get_credit(move_credit), moved);
+
+    // the answer for a value: only ids that aren't unmanaged need the
+    // preprocessing pass, and the containers ask their elements
+    using hpx::traits::needs_preprocessing_for;
+    HPX_TEST(!needs_preprocessing_for(here));
+    HPX_TEST(needs_preprocessing_for(managed));
+    HPX_TEST(needs_preprocessing_for(move_credit));
+    HPX_TEST(!needs_preprocessing_for(hpx::id_type()));
+
+    std::vector<hpx::id_type> ids{here, here};
+    HPX_TEST(!needs_preprocessing_for(ids));
+    ids.push_back(managed);
+    HPX_TEST(needs_preprocessing_for(ids));
+
+    HPX_TEST(!needs_preprocessing_for(hpx::tuple<int, hpx::id_type>(1, here)));
+    HPX_TEST(
+        needs_preprocessing_for(hpx::tuple<int, hpx::id_type>(1, managed)));
+    HPX_TEST(
+        !needs_preprocessing_for(std::pair<bool, hpx::id_type>(true, here)));
+    HPX_TEST(needs_preprocessing_for(
+        std::tuple<std::string, hpx::id_type>(std::string("x"), managed)));
+    HPX_TEST(!needs_preprocessing_for(hpx::optional<hpx::id_type>()));
+    HPX_TEST(!needs_preprocessing_for(hpx::optional<hpx::id_type>(here)));
+    HPX_TEST(needs_preprocessing_for(hpx::optional<hpx::id_type>(managed)));
+    HPX_TEST(
+        !needs_preprocessing_for(hpx::tuple<std::vector<hpx::id_type>, int>(
+            std::vector<hpx::id_type>{here}, 2)));
+
+    // the other containers ask their elements too
+    HPX_TEST(!needs_preprocessing_for(std::map<int, hpx::id_type>{{1, here}}));
+    HPX_TEST(needs_preprocessing_for(
+        std::map<int, hpx::id_type>{{1, here}, {2, managed}}));
+    HPX_TEST(!needs_preprocessing_for(
+        std::unordered_map<int, hpx::id_type>{{1, here}}));
+    HPX_TEST(needs_preprocessing_for(
+        std::unordered_multimap<int, hpx::id_type>{{1, managed}}));
+    HPX_TEST(!needs_preprocessing_for(std::list<hpx::id_type>{here}));
+    HPX_TEST(needs_preprocessing_for(std::deque<hpx::id_type>{here, managed}));
+    HPX_TEST(!needs_preprocessing_for(std::set<hpx::id_type>{here}));
+    HPX_TEST(
+        !needs_preprocessing_for(std::array<hpx::id_type, 2>{{here, here}}));
+    HPX_TEST(
+        needs_preprocessing_for(std::array<hpx::id_type, 2>{{here, managed}}));
+    HPX_TEST(!needs_preprocessing_for(std::variant<int, hpx::id_type>(here)));
+    HPX_TEST(needs_preprocessing_for(std::variant<int, hpx::id_type>(managed)));
+    HPX_TEST(!needs_preprocessing_for(std::variant<int, hpx::id_type>(3)));
+    HPX_TEST(!needs_preprocessing_for(
+        std::map<std::string, std::vector<hpx::id_type>>{{"a", {here}}}));
+
+    // a type without a call answers for its type, whatever its values
+    HPX_TEST(needs_preprocessing_for(id_holder{here}));
+
+    // types that never need the pass, at compile time too
+    static_assert(!needs_preprocessing_for(42));
+    static_assert(!needs_preprocessing_for(std::pair<int, double>(1, 2.0)));
 }
 
 // The data a device conduit would move: its transport would start the
