@@ -34,10 +34,13 @@
 #include <hpx/parallel/datapar/mismatch.hpp>
 #include <hpx/parallel/datapar/partition_copy.hpp>
 #include <hpx/parallel/datapar/reduce.hpp>
+#include <hpx/parallel/datapar/remove.hpp>
 #include <hpx/parallel/datapar/replace.hpp>
+#include <hpx/parallel/datapar/reverse.hpp>
 #include <hpx/parallel/datapar/scan.hpp>
 #include <hpx/parallel/datapar/search.hpp>
 #include <hpx/parallel/datapar/sort.hpp>
+#include <hpx/parallel/datapar/swap_ranges.hpp>
 #include <hpx/parallel/datapar/transfer.hpp>
 #include <hpx/parallel/datapar/transform.hpp>
 #include <hpx/parallel/datapar/transform_loop.hpp>

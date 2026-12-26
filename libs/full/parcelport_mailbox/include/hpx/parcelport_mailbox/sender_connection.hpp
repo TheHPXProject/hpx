@@ -121,6 +121,9 @@ namespace hpx::parcelset::policies::mailbox {
     private:
         void enqueue();
         void prepare() noexcept;
+        std::size_t chunk_pieces(std::uint32_t chunk_idx) noexcept;
+        message_header chunk_header(
+            std::uint32_t chunk_idx, std::uint32_t checksum) const noexcept;
         std::size_t stage_chunk(
             std::uint32_t chunk_idx, unsigned char* buffer) noexcept;
         void finish() noexcept;
@@ -150,6 +153,11 @@ namespace hpx::parcelset::policies::mailbox {
         std::vector<unsigned char> desc_;
         std::vector<segment> segs_;
         std::size_t seg_hint_ = 0;
+
+        // The pieces of the payload of the page being sent: the parts of
+        // the segments that make it up (see chunk_pieces). Room for all of
+        // them is reserved before a message is sent.
+        std::vector<page_piece> pieces_;
 
         std::uint32_t num_chunks_ = 0;
         std::uint32_t chunk_idx_ = 0;
@@ -209,6 +217,10 @@ namespace hpx::parcelset::policies::mailbox {
         }
         seg_hint_ = 0;
 
+        // a page holds parts of all segments at most, and the header
+        pieces_.clear();
+        pieces_.reserve(segs_.size());
+
         this->buffer_.size_ = this->buffer_.data_.size();
         this->buffer_.data_size_ = this->buffer_.data_.size();
         total_data_size_ = pos;
@@ -241,22 +253,20 @@ namespace hpx::parcelset::policies::mailbox {
         message_id_ = mailboxes.next_message_id();
     }
 
-    // Stage one page: gather the stream bytes [offset, offset+chunk_size)
-    // from the segments, then header + payload checksum.  The actual
-    // transfer is done by the caller.  Returns the number of payload bytes
-    // staged (0 for an empty chunk).
+    // The pieces of the payload of one page: the parts of the segments that
+    // hold the stream bytes [offset, offset + chunk_size). Returns the number
+    // of payload bytes (0 for an empty chunk).
     template <typename Policy>
-    std::size_t sender_connection<Policy>::stage_chunk(
-        std::uint32_t chunk_idx, unsigned char* buffer) noexcept
+    std::size_t sender_connection<Policy>::chunk_pieces(
+        std::uint32_t chunk_idx) noexcept
     {
-        auto& mailboxes = *mailboxes_;
-
         std::size_t const offset =
             static_cast<std::size_t>(chunk_idx) * available_payload_;
         std::size_t const chunk_size = chunk_size_for(
             chunk_idx, num_chunks_, total_data_size_, available_payload_);
 
-        unsigned char* out = buffer + sizeof(message_header);
+        // the capacity was reserved in prepare(): no allocation here
+        pieces_.clear();
         std::size_t done = 0;
         if (chunk_size > 0)
         {
@@ -273,24 +283,53 @@ namespace hpx::parcelset::policies::mailbox {
                 std::size_t const so = offset + done - sg.start;
                 std::size_t const n =
                     (std::min) (sg.len - so, chunk_size - done);
-                std::memcpy(out + done, sg.ptr + so, n);
+                HPX_ASSERT(pieces_.size() < pieces_.capacity());
+                pieces_.push_back({sg.ptr + so, n});
                 done += n;
                 if (done < chunk_size)
                     ++si;
             }
         }
+        return chunk_size;
+    }
 
-        // Protect the payload when checksumming is enabled; the receiver
-        // recomputes the checksum over the exact same transferred region.
-        // Header integrity is guaranteed by the receiver's structural/geometry
-        // validation instead.  Both sides must agree on the setting (it must
-        // be identical on every PE via hpx.parcel.<name>.checksum).
-        message_header header{total_data_size_, total_data_size_, num_chunks_,
+    // Protect the payload when checksumming is enabled; the receiver
+    // recomputes the checksum over the exact same transferred region. Header
+    // integrity is guaranteed by the receiver's structural/geometry
+    // validation instead. Both sides must agree on the setting (it must be
+    // identical on every PE via hpx.parcel.<name>.checksum).
+    template <typename Policy>
+    message_header sender_connection<Policy>::chunk_header(
+        std::uint32_t chunk_idx, std::uint32_t checksum) const noexcept
+    {
+        return message_header{total_data_size_, total_data_size_, num_chunks_,
             chunk_idx,
             static_cast<std::uint32_t>(total_data_size_ & 0xFFFFFFFF),
             static_cast<std::uint32_t>(total_data_size_ >> 32), message_id_,
-            mailboxes.checksum_enabled() ? page_checksum(out, chunk_size) : 0};
+            checksum};
+    }
 
+    // Stage one page: gather its pieces (see chunk_pieces) into the buffer,
+    // then header + payload checksum. The actual transfer is done by the
+    // caller. Returns the number of payload bytes staged (0 for an empty
+    // chunk).
+    template <typename Policy>
+    std::size_t sender_connection<Policy>::stage_chunk(
+        std::uint32_t chunk_idx, unsigned char* buffer) noexcept
+    {
+        std::size_t const chunk_size = chunk_pieces(chunk_idx);
+
+        unsigned char* const out = buffer + sizeof(message_header);
+        std::size_t done = 0;
+        for (std::size_t i = 0; i != pieces_.size(); ++i)
+        {
+            std::memcpy(out + done, pieces_[i].data, pieces_[i].size);
+            done += pieces_[i].size;
+        }
+
+        message_header const header = chunk_header(chunk_idx,
+            mailboxes_->checksum_enabled() ? page_checksum(out, chunk_size) :
+                                             0);
         std::memcpy(buffer, &header, sizeof(header));
 
         return chunk_size;
@@ -331,10 +370,24 @@ namespace hpx::parcelset::policies::mailbox {
             typename mailbox_type::page_batch batch(mailboxes, dst);
             for (std::size_t k = 0; k < n; ++k)
             {
-                std::size_t const chunk_size =
-                    stage_chunk(chunk_idx_ + static_cast<std::uint32_t>(k),
-                        mailboxes.tx_page_at(dst, k));
-                batch.put_page(k, header_size + chunk_size);
+                std::uint32_t const idx =
+                    chunk_idx_ + static_cast<std::uint32_t>(k);
+                if constexpr (mailbox_type::direct_tx)
+                {
+                    // The page is written from its pieces, with the
+                    // checksum computed on the way (see put_page_words): no
+                    // staging copy. The pieces have been read when this
+                    // returns.
+                    chunk_pieces(idx);
+                    batch.put_pieces(k, chunk_header(idx, 0), pieces_.data(),
+                        pieces_.size());
+                }
+                else
+                {
+                    std::size_t const chunk_size =
+                        stage_chunk(idx, mailboxes.tx_page_at(dst, k));
+                    batch.put_page(k, header_size + chunk_size);
+                }
             }
             batch.publish(n);
 

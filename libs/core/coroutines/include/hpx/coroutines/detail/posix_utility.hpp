@@ -75,6 +75,16 @@ namespace hpx::threads::coroutines::detail::posix {
     // 2: MADV_DONTNEED (legacy; can cause cross-CPU TLB shootdowns)
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern int unbind_on_reset;
 
+    // How many bytes at the top of a recycled mmap'd stack are never advised
+    // (hpx.stacks.keep_resident), rounded up to whole pages; at least one
+    // page. The watermark sits at the bottom of this part, so a thread that
+    // stays within it costs nothing when it is recycled, and a deeper thread
+    // has only the pages below it advised. Other pages can stay resident as
+    // well: with mode 0, with MADV_FREE until the kernel reclaims them, and
+    // when no advice happens or it fails. 0 (the default) keeps one page, as
+    // before this setting existed.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::size_t keep_resident;
+
 #if defined(_POSIX_MAPPED_FILES) && _POSIX_MAPPED_FILES > 0
     // An alternate signal stack of at least size bytes (rounded up to whole
     // pages, the rounded size is stored back), with a PROT_NONE guard page
@@ -162,15 +172,47 @@ namespace hpx::threads::coroutines::detail::posix {
 #endif
     }
 
-    inline void watermark_stack(void* stack, std::size_t size)
+    // The offset in bytes, from the low end of the stack, of the bottom of the
+    // part that is never advised (see keep_resident). Everything below it may
+    // be advised. The watermark is the word at this offset. The result is 0
+    // when the whole stack is kept.
+    inline std::size_t resident_offset(std::size_t size) noexcept
     {
         std::size_t const page = hpx::util::hardware::page_size();
-        HPX_ASSERT(size > page);
 
-        // Fill the bottom 8 bytes of the first page with 1s.
-        void** watermark =
-            static_cast<void**>(stack) + ((size - page) / sizeof(void*));
-        *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
+        // A request for at least the whole stack keeps all of it; checked
+        // before the rounding below, which would overflow for values close
+        // to the largest std::size_t.
+        if (keep_resident >= size)
+            return 0;
+
+        // Round up to whole pages, and keep at least the first page: it is
+        // initialized when the stack is created and must stay resident.
+        std::size_t keep = (keep_resident + page - 1) / page * page;
+        if (keep < page)
+            keep = page;
+
+        // Keep the watermark word aligned (the stack size need not be a
+        // multiple of the page size).
+        return size > keep ? (size - keep) / sizeof(void*) * sizeof(void*) : 0;
+    }
+
+    inline void* const* watermark_address(void* stack, std::size_t size)
+    {
+        // resident_offset() is a multiple of the word size; step in words
+        std::size_t const words = resident_offset(size) / sizeof(void*);
+        return static_cast<void* const*>(stack) + words;
+    }
+
+    inline void watermark_stack(void* stack, std::size_t size)
+    {
+        HPX_ASSERT(size > hpx::util::hardware::page_size());
+
+        // Fill the word at the bottom of the resident part with a pattern a
+        // thread is unlikely to write. A thread that writes over it went
+        // deeper than the resident part.
+        *const_cast<void**>(watermark_address(stack, size)) =
+            reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
     }
 
     inline bool reset_stack(void* stack, std::size_t size)
@@ -178,17 +220,21 @@ namespace hpx::threads::coroutines::detail::posix {
         // The coroutine must have exited; advice and watermark restoration
         // must run on its caller's stack, after all destructor-induced yields.
         std::size_t const page = hpx::util::hardware::page_size();
-        void** watermark =
-            static_cast<void**>(stack) + ((size - page) / sizeof(void*));
+        std::size_t const offset = resident_offset(size);
+        void** watermark = const_cast<void**>(watermark_address(stack, size));
 
         // If the watermark has been overwritten, then we've gone past the
-        // first page.
+        // resident part (by default the first page). Note that a thread that
+        // skips the watermark word (a large array it never writes in full)
+        // is not detected; its pages then stay resident until a later thread
+        // writes the word.
         if ((reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull)) != *watermark)
         {
-            // Never advise the first page; it is initialized only when the
-            // stack is created. Prefer MADV_FREE over MADV_DONTNEED: the
-            // latter forces immediate TLB shootdowns and dominates cost for
-            // recursive fork-join workloads (see #6793).
+            // Never advise the resident part, which includes the first page;
+            // that page is initialized only when the stack is created. Prefer
+            // MADV_FREE over MADV_DONTNEED: the latter forces immediate TLB
+            // shootdowns and dominates cost for recursive fork-join workloads
+            // (see #6793).
             //
             // Security note: mode 2 uses MADV_DONTNEED. On Linux that
             // zero-fills anonymous pages on the next fault; FreeBSD only
@@ -196,15 +242,21 @@ namespace hpx::threads::coroutines::detail::posix {
             // (MADV_FREE) may also leave prior stack contents readable
             // until reclaim; mode 0 never discards them. HPX does not scrub
             // stacks here -- that would defeat the TLB win. Even on Linux,
-            // mode 2 excludes the top page, skips clean watermarks, and can
+            // mode 2 excludes the resident part (keep_resident, at least the
+            // top page), skips clean watermarks, and can
             // fail. Do not rely on any recycling mode to scrub secrets.
             //
             // madvise rounds the length up to whole pages, which would reach
-            // into the top page for a stack size that is not a multiple of
-            // the page size, so it is rounded down here.
-            std::size_t const advise_size = (size - page) / page * page;
+            // into the resident part for a stack size that is not a multiple
+            // of the page size, so it is rounded down here.
+            std::size_t const advise_size = offset / page * page;
             bool advised = false;
-            if (unbind_on_reset == 2)
+            if (advise_size == 0)
+            {
+                // The whole stack is kept (keep_resident >= its size).
+                *watermark = reinterpret_cast<void*>(0xDEADBEEFDEADBEEFull);
+            }
+            else if (unbind_on_reset == 2)
             {
                 // Mode 2 provides zero-fill only where the platform
                 // contract guarantees it (Linux). If advice fails (e.g.

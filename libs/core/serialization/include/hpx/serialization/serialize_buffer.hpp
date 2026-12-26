@@ -14,11 +14,13 @@
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/serialize.hpp>
 #include <hpx/serialization/serialize_buffer_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <memory>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -423,3 +425,14 @@ namespace hpx::serialization {
         Allocator alloc_;
     };
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // save() writes the allocator too, even for an empty buffer
+    template <typename T, typename Allocator>
+    struct needs_preprocessing<serialization::serialize_buffer<T, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T> ||
+            needs_preprocessing_v<Allocator>>
+    {
+    };
+}    // namespace hpx::traits

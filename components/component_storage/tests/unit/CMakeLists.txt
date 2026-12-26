@@ -84,6 +84,21 @@ if(HPX_WITH_SUPERVISION
   )
 endif()
 
+# A reference to a named locality is restored by its name in a second run of
+# this test, which connects its own workers (see the test)
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  set(tests ${tests} restore_storage_named_locality)
+
+  set(restore_storage_named_locality_FLAGS
+      DEPENDENCIES component_storage_component process_component
+  )
+  set(restore_storage_named_locality_PARAMETERS
+      THREADS_PER_LOCALITY 2 TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

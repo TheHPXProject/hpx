@@ -1,4 +1,4 @@
-//  Copyright (c) 2005-2023 Hartmut Kaiser
+//  Copyright (c) 2005-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Adelstein-Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -12,6 +12,8 @@
 
 #include <hpx/coroutines/detail/posix_utility.hpp>
 
+#include <cstddef>
+
 namespace hpx::threads::coroutines::detail::posix {
 
     ///////////////////////////////////////////////////////////////////////////
@@ -22,6 +24,9 @@ namespace hpx::threads::coroutines::detail::posix {
     // Default to MADV_FREE (or keep-resident) when recycling mmap'd stacks.
     // See hpx.stacks.unbind_on_reset and #6793.
     int unbind_on_reset = 1;
+    // Bytes at the top of a recycled stack that are never advised; 0 means
+    // one page. See hpx.stacks.keep_resident.
+    std::size_t keep_resident = 0;
 }    // namespace hpx::threads::coroutines::detail::posix
 
 #endif

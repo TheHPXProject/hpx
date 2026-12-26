@@ -10,6 +10,7 @@
 #include <hpx/parcelset_base/detail/locality_interface_functions.hpp>
 #include <hpx/parcelset_base/locality.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <system_error>
@@ -18,6 +19,10 @@
 namespace hpx::parcelset::detail {
 
     parcelset::parcel (*create_parcel)() = nullptr;
+
+    bool (*load_schedule_parcel)(parcelset::parcel& p,
+        serialization::input_archive& ar, std::size_t num_thread,
+        bool& deferred_schedule, char const** action_name) = nullptr;
 
     locality (*create_locality)(std::string const& name) = nullptr;
 

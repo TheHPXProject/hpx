@@ -15,10 +15,12 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/serialization/macros.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <utility>
 #include <variant>
 #endif
@@ -106,3 +108,12 @@ namespace hpx::serialization {
     HPX_SERIALIZATION_SPLIT_FREE_TEMPLATE(HPX_CXX_CORE_EXPORT,
         (template <typename... Ts>), (std::variant<Ts...>) )
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename... Ts>
+    struct needs_preprocessing<std::variant<Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<Ts...>>
+    {
+    };
+}    // namespace hpx::traits

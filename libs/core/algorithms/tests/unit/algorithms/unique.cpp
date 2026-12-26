@@ -4,11 +4,14 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,8 +19,32 @@
 #include "unique_tests.hpp"
 
 ////////////////////////////////////////////////////////////////////////////
+void test_unique_move_only()
+{
+    std::unique_ptr<int> values[4];
+    values[2] = std::make_unique<int>(42);
+    auto end = hpx::unique(values, values + 4);
+    HPX_TEST(end == values + 3);
+    HPX_TEST(!values[0]);
+    HPX_TEST(values[1] && *values[1] == 42);
+    HPX_TEST(!values[2]);
+
+    struct record
+    {
+        std::unique_ptr<int> key;
+    };
+
+    record rows[3];
+    rows[2].key = std::make_unique<int>(7);
+    auto tail =
+        hpx::ranges::unique(rows, rows + 3, std::equal_to<>{}, &record::key);
+    HPX_TEST(tail.begin() == rows + 2);
+    HPX_TEST(rows[1].key && *rows[1].key == 7);
+}
+
 void unique_test()
 {
+    test_unique_move_only();
     std::cout << "--- unique_test ---" << std::endl;
     test_unique<std::random_access_iterator_tag>();
     test_unique<std::bidirectional_iterator_tag>();

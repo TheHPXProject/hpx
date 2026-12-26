@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/runtime_local/pool_timer.hpp>
@@ -446,6 +447,44 @@ void test_cancelled_handler_does_not_affect_restart()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A timer started once it is too late during shutdown to register its
+// termination doesn't start, and start() doesn't throw: this runs as a
+// shutdown function, after the pre-shutdown functions ran.
+std::atomic<int> g_late_start_checks{0};
+std::atomic<bool> g_late_start_failed{false};
+
+void test_start_too_late_during_shutdown()
+{
+    hpx::util::pool_timer timer(
+        [] { return false; }, [] {}, "late_timer", /*pre_shutdown=*/true);
+
+    bool threw = false;
+    try
+    {
+        if (timer.start(std::chrono::milliseconds(10)) || timer.is_started())
+        {
+            g_late_start_failed = true;
+        }
+
+        // a second start must not find the timer marked as started
+        if (timer.start(std::chrono::milliseconds(10)) || timer.is_started())
+        {
+            g_late_start_failed = true;
+        }
+    }
+    catch (...)
+    {
+        threw = true;
+    }
+
+    if (threw)
+    {
+        g_late_start_failed = true;
+    }
+    ++g_late_start_checks;
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_default_construction();
@@ -470,6 +509,8 @@ int hpx_main()
     test_concurrent_start_stop();
     test_cancelled_handler_does_not_affect_restart();
 
+    hpx::register_shutdown_function(&test_start_too_late_during_shutdown);
+
     // hpx::finalize() causes for all registered pre-shutdown and shutdown
     // functions (on all localities) to be invoked; this includes the
     // pre-shutdown function registered by test_double_terminate_guard(), which
@@ -484,6 +525,10 @@ int main(int const argc, char* argv[])
     // Check that shutting down the runtime did not invoke the termination
     // callback again.
     HPX_TEST_EQ(g_double_terminate_count.load(), 1);
+
+    // a timer started too late during shutdown didn't start
+    HPX_TEST_EQ(g_late_start_checks.load(), 1);
+    HPX_TEST(!g_late_start_failed.load());
 
     return hpx::util::report_errors();
 }

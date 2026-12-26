@@ -10,9 +10,11 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/serialization.hpp>
 
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
@@ -23,6 +25,10 @@
 namespace hpx::parcelset::detail {
 
     extern HPX_EXPORT parcelset::parcel (*create_parcel)();
+
+    extern HPX_EXPORT bool (*load_schedule_parcel)(parcelset::parcel& p,
+        serialization::input_archive& ar, std::size_t num_thread,
+        bool& deferred_schedule, char const** action_name);
 
     extern HPX_EXPORT locality (*create_locality)(std::string const& name);
 

@@ -71,6 +71,31 @@ namespace hpx::components::server {
             return naming::detail::get_stripped_gid(gid);
         }
 
+        // The translations, completed by the saved localities that had an
+        // explicit name: each stands for the locality with that name in this
+        // run, unless the given translations say otherwise. A name that no
+        // locality has in this run isn't translated (see untranslated).
+        restored_ids with_named_localities(restored_ids translations,
+            std::vector<external_reference> const& external)
+        {
+            for (external_reference const& e : external)
+            {
+                if (!e.is_locality || e.locality_name.empty() ||
+                    translations.contains(e.id))
+                {
+                    continue;
+                }
+
+                error_code ec(throwmode::lightweight);
+                if (hpx::id_type id = hpx::find_locality(e.locality_name, ec);
+                    !ec)
+                {
+                    translations.add(e.id, HPX_MOVE(id));
+                }
+            }
+            return translations;
+        }
+
         // Looks up what the saved id stands for in this run. Returns an empty
         // id if it isn't known.
         hpx::id_type translate(restored_ids const& translations,
@@ -331,6 +356,9 @@ namespace hpx::components::server {
             known.emplace(key_of(e.id), &e);
         }
 
+        // (the components to bind are chosen by the given translations only)
+        restored_ids const all = with_named_localities(translations, external);
+
         // Exactly what bind_restored will check: a missing id fails as well
         // as one that can't replace the saved one.
         error_code ec(throwmode::lightweight);
@@ -343,8 +371,7 @@ namespace hpx::components::server {
             {
                 naming::gid_type const saved =
                     serialization::detail::read_saved_gid(data, position);
-                if (can_replace(
-                        saved, translate(translations, known, console, saved)))
+                if (can_replace(saved, translate(all, known, console, saved)))
                 {
                     continue;
                 }
@@ -386,10 +413,8 @@ namespace hpx::components::server {
             for (std::size_t i = 0; i != missing.size() && i != 10; ++i)
             {
                 external_reference const& e = missing[i];
-                ids += hpx::util::format("{}{} ({})", i == 0 ? "" : ", ", e.id,
-                    e.is_locality           ? "a locality" :
-                        e.type_name.empty() ? "unknown" :
-                                              e.type_name);
+                ids += hpx::util::format(
+                    "{}{} ({})", i == 0 ? "" : ", ", e.id, describe(e));
             }
             if (missing.size() > 10)
             {
@@ -421,6 +446,9 @@ namespace hpx::components::server {
         {
             known.emplace(key_of(e.id), &e);
         }
+
+        // (the components to bind are chosen by the given translations only)
+        restored_ids const all = with_named_localities(translations, external);
 
         error_code ec(throwmode::lightweight);
         hpx::id_type const console = agas::get_console_locality(ec);
@@ -458,7 +486,7 @@ namespace hpx::components::server {
                     naming::gid_type const saved =
                         serialization::detail::read_saved_gid(data, position);
                     hpx::id_type const id =
-                        translated(translations, known, console, saved);
+                        translated(all, known, console, saved);
 
                     // A managed id was saved with credits: it owns credits
                     // of the new id then, which the data owns while the

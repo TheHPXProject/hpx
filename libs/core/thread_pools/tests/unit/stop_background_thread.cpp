@@ -78,9 +78,9 @@ namespace {
         std::atomic<bool> is_active{false};
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
-        std::int64_t background_work_duration = 0;
-        std::int64_t background_send_duration = 0;
-        std::int64_t background_receive_duration = 0;
+        detail::single_writer_counter background_work_duration;
+        detail::single_writer_counter background_send_duration;
+        detail::single_writer_counter background_receive_duration;
         detail::scheduling_counters counters(executed_threads,
             executed_thread_phases, tfunc_time, exec_time, idle_loop_count,
             busy_loop_count, is_active, background_work_duration,

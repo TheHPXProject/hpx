@@ -30,6 +30,20 @@ what differs between the communication libraries, it has
 * ``allocate(layout)``: the zeroed memory for the mailbox, freed by the
   destructor, and ``scratch_bytes(num_pes)``: additional space the parcelport
   needs at its beginning,
+* ``private_tx`` (optional, ``false`` if missing): ``true`` if the transport
+  can send from memory the other localities can't reach. The pages a message
+  is staged in are then kept in ordinary memory instead of in the mailbox,
+  which is half as large then,
+* ``direct_tx`` (optional, ``false`` if missing): ``true`` if the transport
+  can write aligned words from any memory into a page. Its ``batch`` then has
+  ``put_words(k, to, words, n)`` instead of ``put_page``: it writes ``n``
+  words to the address ``to`` in page ``k`` and has read them when it
+  returns. The pages aren't staged, there is no copy of a message into staging
+  pages, and no staging pages at all. ``put_page_words``
+  (``message_page.hpp``) writes a page from the pieces of a message in one
+  pass, computing the checksum on the way: long aligned runs are written where
+  they are, short ones are gathered first, and a page that fits into the
+  gathering buffer, 4 KB, is one call of ``put_words``,
 * ``batch``: sends up to ``max_pages`` pages (``put_page``), then the new value
   of the counter, which must not arrive before the pages (``publish``),
 * ``send_ready(dst)``: false while the pages of the last batch are still needed,

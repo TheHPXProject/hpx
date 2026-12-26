@@ -38,6 +38,18 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type bootstrap_locality_namespace_id();
 }    // namespace hpx::agas
 
+namespace hpx::agas {
+
+    /// The name under which a locality given an explicit name (see the
+    /// configuration setting hpx.locality_name) is registered in AGAS. It
+    /// starts with "/0/", so it is kept by the root locality, like the name
+    /// of the console ("/0/locality#console").
+    HPX_CXX_EXPORT inline std::string locality_name_key(std::string const& name)
+    {
+        return "/0/locality#" + name;
+    }
+}    // namespace hpx::agas
+
 namespace hpx::agas::server {
 
     // Base name used to register the component
@@ -78,6 +90,18 @@ namespace hpx::agas::server {
         std::set<std::uint32_t> freed_;
 
         primary_namespace* primary_;
+
+        // The explicit names of the localities that have one (see
+        // assign_name), and the symbol namespace of this locality, which
+        // keeps their bindings
+        std::map<std::uint32_t, std::string> names_;
+
+        // The registered localities that were released before their name was
+        // recorded (see release_name): they don't get a name anymore. An id
+        // leaves it when its locality is freed (the id isn't given out again,
+        // see freed_).
+        std::set<std::uint32_t> released_;
+        symbol_namespace* symbol_;
 
     public:
         // data structure holding all counters for the component_namespace
@@ -144,10 +168,12 @@ namespace hpx::agas::server {
         counter_data counter_data_;
 
     public:
-        locality_namespace(primary_namespace* primary)
+        explicit locality_namespace(
+            primary_namespace* primary, symbol_namespace* symbol = nullptr)
           : base_type(agas::locality_ns_msb, agas::locality_ns_lsb)
           , prefix_counter_(agas::booststrap_prefix)
           , primary_(primary)
+          , symbol_(symbol)
         {
         }
 
@@ -167,6 +193,25 @@ namespace hpx::agas::server {
 
         bool free(naming::gid_type const& locality);
 
+        // Gives the given locality an explicit name: binds the name (see
+        // locality_name_key) to the locality's id in the symbol namespace of
+        // this locality, the root. Returns false if the name is bound to
+        // another locality already, which keeps it then. Called on the root
+        // only, while the locality registers.
+        bool assign_name(
+            naming::gid_type const& locality, std::string const& name);
+
+        // Releases the explicit name of the given locality, so that another
+        // locality can take it. Does nothing if the locality has none (any
+        // more), or the name is bound to another locality by now. A locality
+        // that disconnects releases its name when it is freed; one that is
+        // lost doesn't, so each locality that notices calls this.
+        void release_name(naming::gid_type const& locality);
+
+        // Returns the explicit name of the given locality, or an empty string
+        // if it has none
+        std::string get_name(naming::gid_type const& locality);
+
         std::vector<std::uint32_t> localities();
 
         std::uint32_t get_num_localities();
@@ -178,6 +223,8 @@ namespace hpx::agas::server {
     public:
         HPX_DEFINE_COMPONENT_ACTION(locality_namespace, allocate)
         HPX_DEFINE_COMPONENT_ACTION(locality_namespace, free)
+        HPX_DEFINE_COMPONENT_ACTION(locality_namespace, release_name)
+        HPX_DEFINE_COMPONENT_ACTION(locality_namespace, get_name)
         HPX_DEFINE_COMPONENT_ACTION(locality_namespace, localities)
         HPX_DEFINE_COMPONENT_ACTION(locality_namespace, resolve_locality)
         HPX_DEFINE_COMPONENT_ACTION(locality_namespace, get_num_localities)
@@ -197,7 +244,21 @@ HPX_ACTION_USES_MEDIUM_STACK(hpx::agas::server::locality_namespace::free_action)
 
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::locality_namespace::free_action,
-    locality_namespace_allocate_action)
+    locality_namespace_free_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::locality_namespace::release_name_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::locality_namespace::release_name_action,
+    locality_namespace_release_name_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::locality_namespace::get_name_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::locality_namespace::get_name_action,
+    locality_namespace_get_name_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::locality_namespace::localities_action)

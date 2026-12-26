@@ -13,6 +13,7 @@
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/threading_base/scoped_annotation.hpp>
@@ -143,6 +144,18 @@ namespace hpx {
     }
 #endif
 }    // namespace hpx
+
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+namespace hpx::traits {
+
+    // only the function is saved
+    template <typename F>
+    struct needs_preprocessing<hpx::detail::annotated_function<F>>
+      : std::bool_constant<needs_preprocessing_v<hpx::util::decay_unwrap_t<F>>>
+    {
+    };
+}    // namespace hpx::traits
+#endif
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 

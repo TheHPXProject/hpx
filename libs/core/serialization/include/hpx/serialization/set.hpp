@@ -11,11 +11,13 @@
 #include <hpx/serialization/detail/serialize_collection.hpp>
 #include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <set>
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -67,3 +69,18 @@ namespace hpx::serialization {
         detail::save_collection(ar, set);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename T, typename Compare, typename Allocator>
+    struct needs_preprocessing<std::set<T, Compare, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T>>
+    {
+    };
+
+    template <typename T, typename Compare, typename Allocator>
+    struct needs_preprocessing<std::multiset<T, Compare, Allocator>>
+      : std::bool_constant<detail::elements_need_preprocessing_v<T>>
+    {
+    };
+}    // namespace hpx::traits

@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 Hartmut Kaiser
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -23,6 +24,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -33,13 +35,15 @@ namespace mailbox = hpx::parcelset::policies::mailbox;
 
 ////////////////////////////////////////////////////////////////////////////////
 // The memory of all localities. The counters written to another locality arrive
-// there once that locality makes progress, the pages arrive at once.
+// there once that locality makes progress, the pages arrive at once. shared_tx:
+// whether the pages are sent from this memory, see private_tx_transport.
 struct network
 {
     static constexpr std::size_t scratch_bytes = 64;
 
-    network(std::size_t num_pes, std::size_t slots, std::size_t mtu)
-      : layout{num_pes, 0, slots, mtu, scratch_bytes}
+    network(
+        std::size_t num_pes, std::size_t slots, std::size_t mtu, bool shared_tx)
+      : layout{num_pes, 0, slots, mtu, scratch_bytes, shared_tx}
       , memory(num_pes, std::vector<unsigned char>(layout.bytes()))
       , inbound(num_pes)
     {
@@ -166,6 +170,15 @@ public:
         {
             HPX_TEST_EQ(k, num_pages_++);
             HPX_TEST_LTE(count, transport_.net_.layout.mtu);
+
+            // the page is staged in the mailbox, or in memory of the
+            // mailbox_array if the transport has private_tx
+            auto const& mine = transport_.net_.memory[transport_.my_pe_];
+            std::less<unsigned char const*> const before;
+            bool const in_mailbox = !before(from, mine.data()) &&
+                before(from, mine.data() + mine.size());
+            HPX_TEST_EQ(in_mailbox, transport_.net_.layout.shared_tx);
+
             std::memcpy(transport_.net_.remote(transport_.my_pe_, dst_, to),
                 from, count);
         }
@@ -178,7 +191,30 @@ public:
             transport_.sending_[dst_] = transport_.delay_;
         }
 
-    private:
+    protected:
+        // the place of to in its page of the receiving ring: the pages
+        // follow each other from rx_offset() on
+        std::size_t offset_in_page(unsigned char const* to) const
+        {
+            auto const& layout = transport_.net_.layout;
+            auto const& mine = transport_.net_.memory[transport_.my_pe_];
+            return (static_cast<std::size_t>(to - mine.data()) -
+                       layout.rx_offset()) %
+                layout.mtu;
+        }
+
+        std::size_t mtu() const noexcept
+        {
+            return transport_.net_.layout.mtu;
+        }
+
+        // writes to the same place in the memory of the destination
+        void write(unsigned char* to, void const* from, std::size_t count)
+        {
+            std::memcpy(transport_.net_.remote(transport_.my_pe_, dst_, to),
+                from, count);
+        }
+
         test_transport& transport_;
         std::size_t dst_;
         std::size_t num_pages_ = 0;
@@ -226,7 +262,66 @@ private:
     std::vector<int> returning_;
 };
 
-using test_mailbox = mailbox::mailbox_array<test_transport>;
+// A transport that can send from memory the other localities can't reach, the
+// pages are staged outside the mailbox then. test_transport doesn't say, it
+// gets the default: they are staged in the mailbox.
+class private_tx_transport : public test_transport
+{
+public:
+    static constexpr bool private_tx = true;
+
+    using test_transport::test_transport;
+};
+
+// A transport that writes words into a page from any memory: the pages aren't
+// staged at all, the mailbox array writes them from the pieces of a message.
+class direct_tx_transport : public test_transport
+{
+public:
+    static constexpr bool direct_tx = true;
+
+    using test_transport::test_transport;
+
+    class batch : public test_transport::batch
+    {
+    public:
+        using test_transport::batch::batch;
+
+        void put_words(std::size_t k, unsigned char* to,
+            std::uint64_t const* words, std::size_t n)
+        {
+            // the pages one after the other, each in one or more calls
+            HPX_TEST(k + 1 == num_pages_ || k == num_pages_);
+            if (k == num_pages_)
+                ++num_pages_;
+            HPX_TEST_NEQ(n, std::size_t(0));
+            HPX_TEST_EQ(
+                reinterpret_cast<std::uintptr_t>(words) % 8, std::size_t(0));
+            HPX_TEST_EQ(
+                reinterpret_cast<std::uintptr_t>(to) % 8, std::size_t(0));
+
+            // the words are within the page
+            HPX_TEST_LTE(offset_in_page(to) + n * 8, mtu());
+
+            write(to, words, n * 8);
+        }
+    };
+};
+
+// A transport that writes pages from their pieces, but whose memory starts 4
+// bytes after an aligned address, so that its landing pages aren't aligned.
+// The mailbox array refuses it before anything is written to that memory, so
+// the 4 bytes it reaches past the end are never touched.
+class misaligned_transport : public direct_tx_transport
+{
+public:
+    using direct_tx_transport::direct_tx_transport;
+
+    unsigned char* allocate(mailbox::mailbox_layout const& layout)
+    {
+        return direct_tx_transport::allocate(layout) + 4;
+    }
+};
 
 class test_locality
 {
@@ -279,17 +374,22 @@ private:
     std::int32_t rank_ = -1;
 };
 
-// The two parcelports use one of the two policies each.
-template <bool Deferred>
+// The two parcelports use one of the two policies each, with either transport.
+template <bool Deferred, typename Transport = test_transport>
 struct test_policy
 {
-    using mailbox_type = test_mailbox;
+    using mailbox_type = mailbox::mailbox_array<Transport>;
     using locality_type = test_locality;
 
     static constexpr char const* name = "test";
     static constexpr char const* verbose_variable = "HPX_TEST_PP_VERBOSE";
     static constexpr bool deferred_dispatch = Deferred;
     static constexpr bool needs_poll = !Deferred;
+
+    // where the network expects the pages to be sent from
+    static constexpr bool shared_tx =
+        !mailbox::detail::private_tx<Transport>() &&
+        !mailbox::detail::direct_tx<Transport>();
 
     static void poll() noexcept
     {
@@ -302,9 +402,10 @@ struct test_policy
     inline static std::atomic<bool> discard_received{true};
 };
 
+template <typename Mailbox>
 struct test_parcelport
 {
-    test_mailbox& get_mailboxes() noexcept
+    Mailbox& get_mailboxes() noexcept
     {
         return mailboxes;
     }
@@ -324,7 +425,7 @@ struct test_parcelport
     {
     }
 
-    test_mailbox& mailboxes;
+    Mailbox& mailboxes;
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -332,9 +433,10 @@ using buffer_type = hpx::parcelset::parcel_buffer<>;
 
 // Every byte depends on its position and on the message, so that bytes that end
 // up in the wrong place are noticed.
-std::vector<char> make_data(std::size_t const size, std::uint32_t const message)
+hpx::parcelset::parcel_data_type make_data(
+    std::size_t const size, std::uint32_t const message)
 {
-    std::vector<char> data(size);
+    hpx::parcelset::parcel_data_type data(size);
     for (std::size_t i = 0; i != size; ++i)
     {
         std::uint32_t const n = static_cast<std::uint32_t>(i) + message * 7919;
@@ -343,7 +445,7 @@ std::vector<char> make_data(std::size_t const size, std::uint32_t const message)
     return data;
 }
 
-std::vector<char> zero_copy_data = make_data(11000, 0);
+hpx::parcelset::parcel_data_type zero_copy_data = make_data(11000, 0);
 
 // A message of size bytes, plus zero-copy chunks of the given sizes.
 buffer_type make_message(
@@ -379,12 +481,14 @@ std::size_t num_pages(std::size_t size, std::size_t mtu,
 template <typename Policy>
 struct fixture
 {
+    using mailbox_type = typename Policy::mailbox_type;
+    using parcelport_type = test_parcelport<mailbox_type>;
     using sender_type = mailbox::sender<Policy>;
     using receiver_connection_type =
-        mailbox::receiver_connection<Policy, test_parcelport>;
+        mailbox::receiver_connection<Policy, parcelport_type>;
 
     fixture(std::size_t slots, std::size_t mtu, int delay)
-      : net(2, slots, mtu)
+      : net(2, slots, mtu, Policy::shared_tx)
       , mailboxes0(2, 0, mtu, slots, true, 0, net, delay)
       , mailboxes1(2, 1, mtu, slots, true, 0, net, delay)
       , pp{mailboxes1}
@@ -422,7 +526,7 @@ struct fixture
 
     struct message
     {
-        std::vector<char> data;
+        hpx::parcelset::parcel_data_type data;
         std::vector<hpx::serialization::serialization_chunk> chunks;
     };
 
@@ -484,9 +588,9 @@ struct fixture
     }
 
     network net;
-    test_mailbox mailboxes0;
-    test_mailbox mailboxes1;
-    test_parcelport pp;
+    mailbox_type mailboxes0;
+    mailbox_type mailboxes1;
+    parcelport_type pp;
     sender_type sender;
     std::deque<message> expected;    // sent, but not received yet
     int num_sent = 0;
@@ -645,6 +749,67 @@ void test_bad_destination()
     }
 }
 
+// A transport that writes pages from their pieces needs pages that end at a
+// word, the others take any multiple of 4 bytes.
+template <typename Policy>
+void test_mtu_words()
+{
+    using mailbox_type = typename Policy::mailbox_type;
+    constexpr std::size_t odd_mtu = mtu + 4;
+    static_assert(odd_mtu % 8 == 4);
+
+    network net(2, 1, odd_mtu, Policy::shared_tx);
+    bool caught = false;
+    try
+    {
+        mailbox_type mailboxes(2, 0, odd_mtu, 1, true, 0, net, 0);
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::bad_parameter;
+    }
+    HPX_TEST_EQ(caught, mailbox_type::direct_tx);
+
+    // An mtu that isn't even a multiple of 4 gets the same exception, and not
+    // the assertion the other transports have for it. It is checked only with
+    // a transport that writes pages from their pieces: the others assert.
+    if constexpr (mailbox_type::direct_tx)
+    {
+        constexpr std::size_t odd_byte_mtu = mtu + 1;
+
+        network odd_net(2, 1, odd_byte_mtu, Policy::shared_tx);
+        bool odd_caught = false;
+        try
+        {
+            mailbox_type mailboxes(2, 0, odd_byte_mtu, 1, true, 0, odd_net, 0);
+        }
+        catch (hpx::exception const& e)
+        {
+            odd_caught = e.get_error() == hpx::error::bad_parameter;
+        }
+        HPX_TEST(odd_caught);
+    }
+}
+
+// The landing pages of a transport that writes pages from their pieces have to
+// be aligned, wherever its memory is: a misaligned one is refused at once.
+void test_misaligned_pages()
+{
+    // no staging pages in the mailbox, as for every direct_tx transport
+    network net(2, 1, mtu, false);
+    bool caught = false;
+    try
+    {
+        mailbox::mailbox_array<misaligned_transport> mailboxes(
+            2, 0, mtu, 1, true, 0, net, 0);
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::internal_server_error;
+    }
+    HPX_TEST(caught);
+}
+
 // The calling thread sends what fits into the mailbox, if nothing else is being
 // sent to the destination. It doesn't call the handlers.
 template <typename Policy>
@@ -682,19 +847,21 @@ void test_queues(std::size_t slots, int delay, bool send_now)
     constexpr int num_messages = 20;
 
     using sender_type = mailbox::sender<Policy>;
-    using receiver_type = mailbox::receiver<Policy, test_parcelport>;
+    using mailbox_type = typename Policy::mailbox_type;
+    using parcelport_type = test_parcelport<mailbox_type>;
+    using receiver_type = mailbox::receiver<Policy, parcelport_type>;
 
-    network net(num_pes, slots, mtu);
-    std::vector<std::unique_ptr<test_mailbox>> mailboxes;
-    std::vector<std::unique_ptr<test_parcelport>> pps;
+    network net(num_pes, slots, mtu, Policy::shared_tx);
+    std::vector<std::unique_ptr<mailbox_type>> mailboxes;
+    std::vector<std::unique_ptr<parcelport_type>> pps;
     std::vector<std::unique_ptr<sender_type>> senders;
     std::vector<std::unique_ptr<receiver_type>> receivers;
     for (std::size_t pe = 0; pe != num_pes; ++pe)
     {
-        mailboxes.push_back(std::make_unique<test_mailbox>(
+        mailboxes.push_back(std::make_unique<mailbox_type>(
             num_pes, pe, mtu, slots, true, 0, net, delay));
-        pps.push_back(std::unique_ptr<test_parcelport>(
-            new test_parcelport{*mailboxes.back()}));
+        pps.push_back(std::unique_ptr<parcelport_type>(
+            new parcelport_type{*mailboxes.back()}));
         senders.push_back(
             std::make_unique<sender_type>(mailboxes.back().get()));
         receivers.push_back(std::make_unique<receiver_type>(*pps.back()));
@@ -774,6 +941,7 @@ void test_all()
     }
     test_too_large<Policy>();
     test_bad_destination<Policy>();
+    test_mtu_words<Policy>();
 
     HPX_TEST_EQ(Policy::num_polls != 0, Policy::needs_poll);
 }
@@ -782,6 +950,11 @@ int main()
 {
     test_all<test_policy<false>>();
     test_all<test_policy<true>>();
+    test_all<test_policy<false, private_tx_transport>>();
+    test_all<test_policy<true, private_tx_transport>>();
+    test_all<test_policy<false, direct_tx_transport>>();
+    test_all<test_policy<true, direct_tx_transport>>();
+    test_misaligned_pages();
     return hpx::util::report_errors();
 }
 #else

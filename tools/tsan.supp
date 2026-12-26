@@ -3,13 +3,3 @@
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
-
-# The background work durations of the scheduled_thread_pool are plain
-# integers that the worker threads update while the performance counters read
-# them. The races are benign: a reader may see a slightly stale value.
-race:scheduled_thread_pool*::get_background_work_duration
-race:scheduled_thread_pool*::get_background_overhead
-race:scheduled_thread_pool*::get_background_send_duration
-race:scheduled_thread_pool*::get_background_send_overhead
-race:scheduled_thread_pool*::get_background_receive_duration
-race:scheduled_thread_pool*::get_background_receive_overhead

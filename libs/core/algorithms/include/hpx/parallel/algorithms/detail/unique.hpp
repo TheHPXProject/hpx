@@ -25,6 +25,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -32,34 +33,74 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////
+    // Emit each run's first element only after its last comparison. Even
+    // a value projection (e.g. string_view) may refer to that element.
+    template <typename Iter, typename Sent, typename Pred, typename Proj,
+        typename Emit>
+    constexpr void for_each_unique(
+        Iter& first, Sent last, Pred& pred, Proj& proj, Emit emit)
+    {
+        if (first == last)
+            return;
+
+        Iter base = first;
+        if (++first != last)
+        {
+            using reference = std::iter_reference_t<Iter>;
+            using key_type = std::invoke_result_t<Proj&, reference>;
+            // A cached key must be a valid optional payload, and both
+            // arguments must be usable as lvalues without consuming them.
+            using value_type = std::remove_cv_t<key_type>;
+            if constexpr (!std::is_reference_v<key_type> &&
+                !std::is_same_v<value_type, std::nullopt_t> &&
+                !std::is_same_v<value_type, std::in_place_t> &&
+                std::is_invocable_v<Pred&, key_type&, key_type&> &&
+                std::is_move_constructible_v<key_type> &&
+                std::is_lvalue_reference_v<reference>)
+            {
+                std::optional<key_type> key(HPX_INVOKE(proj, *base));
+                do
+                {
+                    key_type current = HPX_INVOKE(proj, *first);
+                    if (!HPX_INVOKE(pred, *key, current))
+                    {
+                        // Assignment could write through a tuple of references.
+                        key.emplace(HPX_MOVE(current));
+                        emit(base);
+                        base = first;
+                    }
+                } while (++first != last);
+            }
+            else
+            {
+                do
+                {
+                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *base),
+                            HPX_INVOKE(proj, *first)))
+                    {
+                        emit(base);
+                        base = first;
+                    }
+                } while (++first != last);
+            }
+        }
+        emit(base);
+    }
+
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent,
         typename Pred, typename Proj>
     constexpr util::in_out_result<FwdIter, FwdIter> sequential_unique_result(
         FwdIter first, Sent last, Pred&& pred, Proj&& proj)
     {
-        if (first == last)
-            return {first, first};
-
-        using projected_type = std::decay_t<std::invoke_result_t<Proj,
-            typename std::iterator_traits<FwdIter>::reference>>;
-
         FwdIter result = first;
-        projected_type result_projected = HPX_INVOKE(proj, *result);
-        while (++first != last)
-        {
-            if (!HPX_INVOKE(pred, result_projected, HPX_INVOKE(proj, *first)))
-            {
-                if (++result != first)
-                {
-                    *result = std::ranges::iter_move(first);
-                }
-                result_projected = HPX_INVOKE(proj, *result);
-            }
-        }
-        return {++result, first};
+        for_each_unique(first, last, pred, proj, [&](FwdIter& base) {
+            if (result != base)
+                *result = std::ranges::iter_move(base);
+            ++result;
+        });
+        return {HPX_MOVE(result), HPX_MOVE(first)};
     }
 
-    ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_unique_t final
       : hpx::detail::tag_dispatch<sequential_unique_t<ExPolicy>,
@@ -97,28 +138,8 @@ namespace hpx::parallel::detail {
             InIter first, Sent last, OutIter dest, Pred&& pred, Proj&& proj,
             std::true_type)
         {
-            if (first == last)
-            {
-                return util::in_out_result<InIter, OutIter>{
-                    HPX_MOVE(first), HPX_MOVE(dest)};
-            }
-
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<InIter>::reference>>;
-
-            InIter base = first;
-            *dest++ = *first;
-            projected_type base_projected = HPX_INVOKE(proj, *base);
-
-            while (++first != last)
-            {
-                if (!HPX_INVOKE(pred, base_projected, HPX_INVOKE(proj, *first)))
-                {
-                    base = first;
-                    *dest++ = *first;
-                    base_projected = HPX_INVOKE(proj, *base);
-                }
-            }
+            for_each_unique(first, last, pred, proj,
+                [&](InIter& base) { *dest++ = *base; });
             return util::in_out_result<InIter, OutIter>{
                 HPX_MOVE(first), HPX_MOVE(dest)};
         }
@@ -137,20 +158,17 @@ namespace hpx::parallel::detail {
 
             using element_type =
                 typename std::iterator_traits<InIter>::value_type;
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<InIter>::reference>>;
+            // Project the saved element directly in each comparison. Copying
+            // its projected value would reject move-only keys.
             element_type base_val = *first;
-            projected_type base_projected = HPX_INVOKE(proj, base_val);
-
             *dest++ = base_val;
-
             while (++first != last)
             {
-                if (!HPX_INVOKE(pred, base_projected, HPX_INVOKE(proj, *first)))
+                if (!HPX_INVOKE(pred, HPX_INVOKE(proj, base_val),
+                        HPX_INVOKE(proj, *first)))
                 {
                     base_val = *first;
                     *dest++ = base_val;
-                    base_projected = HPX_INVOKE(proj, base_val);
                 }
             }
             return util::in_out_result<InIter, OutIter>{

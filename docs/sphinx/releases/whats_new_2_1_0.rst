@@ -28,6 +28,20 @@ repositories with additional modules that are built as a part of |hpx|, includin
 parcelports. The script ``libs/create_external_module_skeleton.py`` generates the
 skeleton of such a module. See :ref:`external_modules`.
 
+Explicit names of localities
+============================
+
+A locality can be given an explicit name when it is started, with the
+configuration setting ``hpx.locality_name`` (e.g.
+``--hpx:ini=hpx.locality_name=model``) or the environment variable
+``HPX_LOCALITY_NAME`` (:hpx-issue:`8859`). The name is registered with AGAS on
+the root locality, as ``/0/locality#<name>``, before ``hpx_main`` runs, also for
+localities that connect later. ``hpx::find_locality(name)`` returns the id of
+the locality with the given name, and ``hpx::get_locality_name()`` returns the
+name. A name belongs to one locality at a time: a locality whose name is taken
+doesn't start. The name is free again once its locality has disconnected or is
+found lost, so that a locality replacing it can take it.
+
 Checkpoints of a component storage
 ==================================
 
@@ -37,9 +51,11 @@ A ``hpx::components::component_storage`` can be saved with
 (:hpx-issue:`8858`). Components that the stored ones refer to are saved with
 it and go on living, if they can be saved: migratable components with a
 serialization function that don't opt out (another ``component_storage`` does,
-see ``traits::component_supports_checkpoint``). Other references, including
-those to localities other than the console, are listed in the checkpoint;
-``bind_restored`` needs a translation for each of them.
+see ``traits::component_supports_checkpoint``). Other references are listed
+in the checkpoint; ``bind_restored`` needs a translation for each of them,
+except for the console and for localities with an explicit name
+(``hpx.locality_name``), which stand for the locality with the same name in
+the restoring run.
 ``component_storage::bind_restored`` gives the restored components new ids and
 makes them refer to each other as before.
 ``hpx::components::migrate_from_storage`` without a template argument re-creates
@@ -79,6 +95,18 @@ registered with the same macros as the kinds of plugins |hpx| knows, such as
 binary filters. ``Factory`` defaults to ``hpx::plugins::plugin_factory_base``;
 a plugin that isn't loaded, is disabled, or whose factory isn't a ``Factory``
 is reported as ``hpx::error::bad_plugin_type``.
+
+Resident part of recycled stacks
+================================
+
+The new configuration setting ``hpx.stacks.keep_resident`` (environment
+variable ``HPX_STACKS_KEEP_RESIDENT``) gives the number of bytes at the top of
+a recycled thread stack that ``hpx.stacks.unbind_on_reset`` never advises. The
+check that decides whether a stack is advised at all moves to the bottom of
+that part: a thread that stays within it costs nothing when it is recycled,
+and for a deeper thread only the pages below it are advised. The default,
+``0``, keeps one page, as before. Larger values help where ``madvise`` and the
+page faults after it are expensive.
 
 Breaking changes
 ================

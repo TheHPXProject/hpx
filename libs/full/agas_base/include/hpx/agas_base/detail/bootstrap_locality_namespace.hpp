@@ -27,8 +27,8 @@ namespace hpx::agas::detail {
 
     struct bootstrap_locality_namespace : locality_namespace
     {
-        explicit bootstrap_locality_namespace(
-            server::primary_namespace* primary);
+        bootstrap_locality_namespace(server::primary_namespace* primary,
+            server::symbol_namespace* symbol);
 
         naming::address::address_type ptr() const override
         {
@@ -42,6 +42,9 @@ namespace hpx::agas::detail {
             naming::gid_type const& suggested_prefix) override;
 
         bool free(naming::gid_type const& locality) override;
+
+        void release_name(naming::gid_type const& locality) override;
+        std::string get_name(naming::gid_type const& locality) override;
 
         std::vector<std::uint32_t> localities() override;
 
