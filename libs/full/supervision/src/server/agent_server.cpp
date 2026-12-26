@@ -62,17 +62,23 @@ namespace hpx::supervision::server {
                 return false;
             }
 
-            // An outdated non-terminal event, see the header: dropped, the
-            // agent stays registered.
+            // An outdated non-terminal event of this target, see the header:
+            // dropped, the agent stays registered. The latch is per target,
+            // so the end of one target doesn't hide the events of another
+            // one the same agent observes.
+            auto const it = terminal_epochs_.find(notify.actor);
             if (is_terminal(notify.event))
             {
-                if (!terminal_seen_ || notify.epoch > terminal_epoch_)
+                if (it == terminal_epochs_.end())
                 {
-                    terminal_seen_ = true;
-                    terminal_epoch_ = notify.epoch;
+                    terminal_epochs_.emplace(notify.actor, notify.epoch);
+                }
+                else if (notify.epoch > it->second)
+                {
+                    it->second = notify.epoch;
                 }
             }
-            else if (terminal_seen_ && notify.epoch <= terminal_epoch_)
+            else if (it != terminal_epochs_.end() && notify.epoch <= it->second)
             {
                 return true;
             }

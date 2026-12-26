@@ -15,6 +15,9 @@
 //     observers never get a non-terminal event of that epoch after it;
 //   - a synchronous publication that opens a new epoch is delivered after the
 //     stuck event of the old epoch.
+// And, without a stuck observer: an agent that observes two targets (through
+// supervision_manager::register_observer()) still gets the events of one
+// after the other has ended.
 //
 // All observers live on this locality. The stuck observer is registered
 // first, so it is notified before the recording one.
@@ -26,6 +29,7 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/supervision.hpp>
+#include <hpx/supervision/server/agent.hpp>
 
 #include "supervision_test_helpers.hpp"
 
@@ -274,11 +278,71 @@ void test_new_epoch_after_old_terminal()
     hpx::supervision::unregister_observer(recorder_handle);
 }
 
+// An agent that observes two targets: the end of one doesn't hide the
+// events of the other, as the agent drops outdated events per target.
+void test_terminal_latch_per_target()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::id_type const first = make_test_target();
+    hpx::id_type const second = make_test_target();
+    reach_running(here, first);
+    reach_running(here, second);
+
+    // The events the agent got, with the target each came from.
+    struct recorded
+    {
+        hpx::spinlock mtx;
+        std::vector<lifecycle_event_notification> events;
+
+        bool got(hpx::id_type const& target, event const ev)
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            return std::ranges::any_of(
+                events, [&](lifecycle_event_notification const& n) {
+                    return n.actor == target && n.event == ev && n.epoch == 0;
+                });
+        }
+    };
+    auto const recorder = std::make_shared<recorded>();
+
+    // One agent, registered for both targets through the low-level API,
+    // which allows this (the high-level one creates an agent per call).
+    hpx::id_type const agent = hpx::supervision::server::create_agent(
+        [recorder](lifecycle_event_notification const& n) {
+            std::scoped_lock<hpx::spinlock> l(recorder->mtx);
+            recorder->events.push_back(n);
+            return true;
+        });
+    auto const& manager = hpx::supervision::get_supervision_manager();
+    manager.register_observer(first, agent);
+    manager.register_observer(second, agent);
+    HPX_TEST(wait_until([&] { return recorder->got(second, event::running); },
+        arrival_timeout));
+
+    // the first target ends
+    HPX_TEST(
+        hpx::supervision::publish_event(hpx::launch::sync, here, first,
+            event::completed) == hpx::supervision::publish_result::applied);
+    HPX_TEST(recorder->got(first, event::completed));
+
+    // the second one, in the same epoch, is still reported
+    HPX_TEST(hpx::supervision::publish_event(
+                 hpx::launch::sync, here, second, event::losing_locality) ==
+        hpx::supervision::publish_result::applied);
+    HPX_TEST(wait_until(
+        [&] { return recorder->got(second, event::losing_locality); },
+        arrival_timeout));
+
+    // the agent is the handle of both registrations
+    manager.unregister_observer(agent);
+}
+
 int hpx_main()
 {
     test_changing_heartbeat_is_delivered();
     test_no_event_after_terminal();
     test_new_epoch_after_old_terminal();
+    test_terminal_latch_per_target();
     return hpx::local::finalize();
 }
 
