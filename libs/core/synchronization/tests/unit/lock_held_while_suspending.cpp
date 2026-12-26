@@ -48,7 +48,7 @@ int hpx_main()
     }
     HPX_TEST_EQ(errors_reported, 1);
 
-#if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE)
+#if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE) && defined(HPX_HAVE_STACKTRACES)
     // Where the lock was taken, resolved for the report: a backtrace follows
     // the header. Which frames it shows, and how they are named, depends on
     // the platform (and on inlining), so only that there is one is checked.
@@ -63,9 +63,11 @@ int hpx_main()
     {
         std::cerr << "the report of the held lock:" << where_taken << "\n";
     }
-#else
+#elif !defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE)
     HPX_TEST(where_taken.empty());
 #endif
+    // (without stacktraces a backtrace records nothing: the report says
+    // where locks are held, without a trace)
 
     // the lock is released, and nothing is held anymore
     HPX_TEST(hpx::util::held_locks_backtrace().empty());
@@ -75,9 +77,11 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    // lock detection is off by default in some configurations
+    // Lock detection is off by default in some configurations. The depth of
+    // the backtraces it records is set, as HPX_TRACE_DEPTH=0 would record
+    // none.
     hpx::local::init_params init_args;
-    init_args.cfg = {"hpx.lock_detection=1"};
+    init_args.cfg = {"hpx.lock_detection=1", "hpx.trace_depth=20"};
 
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
     return hpx::util::report_errors();
