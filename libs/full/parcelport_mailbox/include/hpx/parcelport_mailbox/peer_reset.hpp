@@ -71,12 +71,14 @@ namespace hpx::parcelset::policies::mailbox {
 
     // A peer that is gone (e.g. as a new run of it has greeted this one) is
     // started over, so that its new run can become a member. Its messages
-    // stop where they are (see membership::reachable); once no message to or
+    // stop where they are (see membership::reachable); once its old run
+    // can't write here anymore (the transport tells) and no message to or
     // from it is in progress, its counters are reset (mailbox_array::
     // reset_pair) and it is absent again, which the transport sees and
     // answers it. Both reservations of the peer are held meanwhile, so that
     // no sender or receiver uses its counters. Returns false if a peer is
-    // left whose messages haven't stopped yet: it is to be tried again.
+    // left whose run or messages haven't stopped yet: it is to be tried
+    // again.
     //
     // on_reset(pe) is called for each peer that is started over, after its
     // reservations are released and before it is absent: its run is over,
@@ -93,6 +95,18 @@ namespace hpx::parcelset::policies::mailbox {
         {
             if (members.state(pe) != member_state::gone)
             {
+                continue;
+            }
+
+            // Not before the old run can't write here anymore (the transport
+            // tells, see mailbox_array::peer_stopped): a write of it that
+            // arrives after the reset would change the counters the next run
+            // starts from. Being gone says only that nothing is exchanged
+            // with it, e.g. HPX has disconnected it, also when its stop
+            // timed out. It is looked at again next time.
+            if (!mailboxes.peer_stopped(pe))
+            {
+                settled = false;
                 continue;
             }
 
@@ -152,8 +166,9 @@ namespace hpx::parcelset::policies::mailbox {
     public:
         // Looks at the states only when they have changed since all peers
         // that left were ended and all gone peers started over, one thread
-        // at a time, and costs a load otherwise. While a peer leaves it
-        // looks every time: that it has finished is no change of a state.
+        // at a time, and costs a load otherwise. While a peer leaves, or is
+        // gone and its run hasn't stopped, it looks every time: that it has
+        // finished or stopped is no change of a state.
         // on_reset is called for each peer that was started over (see
         // reset_gone_peers).
         template <typename Mailboxes, typename Sender, typename Receiver,

@@ -133,8 +133,18 @@ namespace hpx::parcelset::policies::mailbox {
     // mailbox then keeps the state of each peer (see membership.hpp), and
     // only members are reached through it. Its allocate() gets the
     // membership as well, allocate(layout, membership), and changes the
-    // states as it learns about its peers. A transport without it has all
-    // PEs from start to end, and nothing is kept or checked.
+    // states as it learns about its peers. It also tells, for a peer that
+    // leaves or has gone:
+    //  - finished(pe): the peer has sent all it will send (it leaves, and
+    //    what it has published is read before it is gone);
+    //  - stopped(pe): the run of the peer can't write into this PE's memory
+    //    anymore (its process has ended, a new run of it has started, or it
+    //    has finished and writes nothing but what the transport ignores).
+    //    The counters of a gone peer are reset only then: a write of the
+    //    old run that arrives later would change what its next run starts
+    //    from. That HPX has disconnected a locality doesn't tell this.
+    // A transport without it has all PEs from start to end, and nothing is
+    // kept or checked.
     namespace detail {
 
         template <typename Transport>
@@ -655,6 +665,14 @@ namespace hpx::parcelset::policies::mailbox {
         bool peer_finished(std::size_t const pe) noexcept
         {
             return transport_.finished(pe);
+        }
+
+        // Whether the run of a peer that is gone can't write into this
+        // memory anymore: the transport tells (see stopped(pe) above). Only
+        // for a transport whose peers come and go.
+        bool peer_stopped(std::size_t const pe) noexcept
+        {
+            return transport_.stopped(pe);
         }
 
         // Whether every page that a peer has published has been read. Only

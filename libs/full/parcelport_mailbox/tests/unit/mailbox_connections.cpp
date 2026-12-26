@@ -345,6 +345,15 @@ public:
         return pe < finished_pes.size() && finished_pes[pe];
     }
     inline static std::array<bool, 2> finished_pes{};
+
+    // Whether the run of a peer can't write anymore, as the tests say (the
+    // Blackhole parcelport: a new run of it has started, its heartbeat has
+    // stood still, or it has finished). A peer is reset only then.
+    static bool stopped(std::size_t const pe) noexcept
+    {
+        return pe < stopped_pes.size() && stopped_pes[pe];
+    }
+    inline static std::array<bool, 2> stopped_pes{{true, true}};
 };
 
 class test_locality
@@ -1121,6 +1130,18 @@ void test_receiver_starts_again(std::size_t slots)
 
         // what the first run wrote has arrived before it ended
         f.net.deliver(0);
+
+        // While the transport doesn't say that the run can't write here
+        // anymore (e.g. HPX has disconnected it, but its process still
+        // runs), the pair isn't started over: a late write of it would
+        // change the counters the next run starts from.
+        dynamic_transport::stopped_pes[1] = false;
+        HPX_TEST(!mailbox::reset_gone_peers(
+            run0.mailboxes, run0.sender, run0.receiver, record_reset));
+        HPX_TEST(
+            run0.mailboxes.get_membership().state(1) == member_state::gone);
+        HPX_TEST(reset_pes.empty());
+        dynamic_transport::stopped_pes[1] = true;
     }
 
     // locality 0 starts the pair over, and says so once
