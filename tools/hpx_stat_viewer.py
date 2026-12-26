@@ -25,7 +25,7 @@ def extract_locality(name):
     return int(match.group(1)) if match else 0
 
 def draw_bar(val, max_val, max_width=35):
-    if max_val == 0:
+    if max_val <= 0 or val <= 0:
         return ""
     scaled = (val / max_val) * max_width
     full_blocks = int(scaled)
@@ -150,7 +150,10 @@ def read_counters(stream):
 
     for line in stream:
         # names with a comma are quoted
-        fields = next(csv.reader([line.strip()]), [])
+        try:
+            fields = next(csv.reader([line.strip()]), [])
+        except csv.Error:  # e.g. a very long line of the application
+            continue
         if not fields:
             continue
 
@@ -175,6 +178,9 @@ def read_counters(stream):
             counters = zip(header, fields)
         else:
             last_text = fields
+            # full counter names can't be anything else than a new header
+            if all(f.startswith('/') and '{' in f for f in fields):
+                header = fields
             continue
 
         for name, text in counters:

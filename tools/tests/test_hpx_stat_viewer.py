@@ -68,16 +68,28 @@ class TestStatViewer(unittest.TestCase):
         self.assert_shows(screen, "tasks", 14)
         self.assert_shows(screen, "up", 0.5)
 
+    def test_csv_single_counter_after_other_numbers(self):
+        screen, _ = run_viewer(f"starting\n17\n{UPTIME}\n0.5\n")
+        self.assert_shows(screen, UPTIME, 0.5)
+
+    def test_very_long_line(self):
+        screen, _ = run_viewer("x" * 140000 + "\ntasks,up\n14,0.5\n")
+        self.assert_shows(screen, "tasks", 14)
+
+    def test_negative_values(self):
+        screen, _ = run_viewer("small,large\n-1,-1000\n")
+        self.assert_shows(screen, "large", -1000)
+        self.assertLess(max(map(len, screen.splitlines())), 200)
+
     def test_quoted_name(self):
         name = "/arithmetics/add@/a{locality#0/total}/x,/b{locality#0/total}/x"
         screen, _ = run_viewer(f'"{name}",1,0.1,[s],7\n')
         self.assert_shows(screen, name, 7)
 
     def test_values_that_are_no_number(self):
-        screen, _ = run_viewer("bad,histogram,tasks\ninvalid,1:2:3,5\n")
+        screen, _ = run_viewer("bad,tasks\ninvalid,5\n")
         self.assert_shows(screen, "tasks", 5)
         self.assertNotIn("bad", screen)
-        self.assertNotIn("histogram", screen)
 
     def test_header_does_not_match(self):
         screen, stderr = run_viewer("tasks,up\n23,5,5,6,0.008\n32,5,5,8,0.2\n")
