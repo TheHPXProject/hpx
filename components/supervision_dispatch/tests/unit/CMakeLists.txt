@@ -68,6 +68,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(failure_detection_lost_results_FLAGS DEPENDENCIES process_component)
   # cmake-format: on
 
+  # a parcelport's hint that it has lost a locality, uses the worker of the
+  # failure_detection_lost_results test
+  list(APPEND tests failure_detection_suspected)
+  # cmake-format: off
+  set(failure_detection_suspected_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      TIMEOUT 300
+      --launch=$<TARGET_FILE:failure_detection_lost_results_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(failure_detection_suspected_FLAGS DEPENDENCIES process_component)
+  # cmake-format: on
+
   # uses the worker of the failure_detection_lost_results test
   # cmake-format: off
   set(registry_name_lost_locality_PARAMETERS
@@ -364,6 +380,11 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   add_hpx_pseudo_dependencies(
     tests.unit.components.supervision_dispatch.registry_name_lost_locality
+    failure_detection_lost_results_worker
+  )
+
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.supervision_dispatch.failure_detection_suspected
     failure_detection_lost_results_worker
   )
 

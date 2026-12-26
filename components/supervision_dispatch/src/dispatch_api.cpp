@@ -202,6 +202,22 @@ namespace {
         // it publishes no other data, a join that raced with finalize() is
         // refused by the supervision manager (refuse_new_observers()).
         std::atomic<bool> refusing_joins_{false};
+
+        // A parcelport's hint that it has lost a peer (see
+        // on_locality_suspected): per locality id, a future that becomes
+        // ready once the locality is suspected. The probe of a suspected
+        // peer doesn't wait for a terminal event first, it looks at once
+        // whether the peer is silent (see failure_detection_loop). An entry
+        // is made by the first probe or hint for a locality, and goes once a
+        // probe has used its suspicion. Guarded by suspicions_mtx_.
+        struct suspicion
+        {
+            hpx::promise<void> promise;
+            hpx::shared_future<void> future = promise.get_future();
+            bool set = false;
+        };
+        hpx::spinlock suspicions_mtx_;
+        std::unordered_map<std::uint32_t, suspicion> suspicions_;
     };
 
     // Singleton constructed on first use and shared by every
@@ -718,6 +734,68 @@ namespace {
             runtime_is_shutting_down();
     }
 
+    // The future that becomes ready once the given locality is suspected
+    // (see dispatch_state::suspicions_).
+    hpx::shared_future<void> suspicion_of(std::uint32_t const locality_id)
+    {
+        dispatch_state& ds = get_dispatch_state();
+        std::lock_guard<hpx::spinlock> l(ds.suspicions_mtx_);
+        return ds.suspicions_[locality_id].future;
+    }
+
+    // A probe has used the suspicion of the given locality: a later hint
+    // makes it suspected again.
+    void forget_suspicion(std::uint32_t const locality_id)
+    {
+        dispatch_state& ds = get_dispatch_state();
+        std::lock_guard<hpx::spinlock> l(ds.suspicions_mtx_);
+        ds.suspicions_.erase(locality_id);
+    }
+
+    // Makes the given locality suspected. The promise is set without holding
+    // the lock: setting it runs the continuations of the probe that waits
+    // for it.
+    void suspect(std::uint32_t const locality_id)
+    {
+        hpx::promise<void> promise;
+        {
+            dispatch_state& ds = get_dispatch_state();
+            std::lock_guard<hpx::spinlock> l(ds.suspicions_mtx_);
+            auto& s = ds.suspicions_[locality_id];
+            if (s.set)
+            {
+                return;
+            }
+            s.set = true;
+            // the entry's future keeps the shared state
+            promise = HPX_MOVE(s.promise);
+        }
+        promise.set_value();
+    }
+
+    // The handler of parcelset::detail::locality_suspected: a parcelport
+    // has lost its connection to the locality, e.g. as its transport's
+    // heartbeat has stood still. Failure detection looks at once whether
+    // the locality is silent, instead of after its next wait for a terminal
+    // event (see failure_detection_loop): the hint only shortens that wait,
+    // the peer is fenced only if it is found silent for the same grace
+    // period as without it, so a locality that runs on isn't fenced for it.
+    // Invoked on the thread that reports the hint, which may progress a
+    // transport: the work is done on an HPX thread of its own.
+    void on_locality_suspected(std::uint32_t const locality_id)
+    {
+        dispatch_state const& ds = get_dispatch_state();
+        if (needs_stopping(ds.stop_failure_detection_))
+        {
+            return;
+        }
+        LRT_(info).format(
+            "supervision failure detection: a parcelport has lost locality "
+            "{}, it is probed at once",
+            locality_id);
+        hpx::post(&suspect, locality_id);
+    }
+
     // Active-probing complement to the reactive eviction path (evict_peer/
     // cleanup_peer). While that path fences a peer when its lifecycle observer
     // receives a terminal callback, this loop catches the case where a peer
@@ -1120,6 +1198,27 @@ namespace {
 
         dispatch_state& ds = get_dispatch_state();
 
+        // A parcelport that loses a peer tells failure detection (see
+        // on_locality_suspected). Handlers can't be removed: added once per
+        // process, it does nothing while detection doesn't run.
+        static std::once_flag suspected_handler_added;
+        std::call_once(suspected_handler_added, [] {
+            hpx::parcelset::detail::add_locality_suspected_handler(
+                &on_locality_suspected);
+        });
+
+        // Suspicions left by an earlier cycle say nothing about this one.
+        // Destroyed without holding the lock: a promise that wasn't set
+        // breaks, which runs what waits for it (a probe of that cycle,
+        // which ignores it).
+        {
+            std::unordered_map<std::uint32_t, dispatch_state::suspicion> old;
+            {
+                std::lock_guard<hpx::spinlock> l(ds.suspicions_mtx_);
+                old.swap(ds.suspicions_);
+            }
+        }
+
         // Consecutive query_state failure count per peer. Persists across
         // sweeps (unlike everything else in this loop) so a peer that is
         // genuinely unreachable - not just transiently slow - can be
@@ -1408,10 +1507,63 @@ namespace {
                     return hpx::async(HPX_MOVE(cont), HPX_MOVE(f));
                 };
 
+                // A peer that a parcelport has lost (see
+                // on_locality_suspected), before or while the probe waits
+                // for a terminal event: whether it is silent is looked at
+                // right away, for the same grace period as after the wait.
+                // The silence counts from now: the heartbeats that arrived
+                // since the probe started (before the peer died, if it did)
+                // would make it look alive otherwise.
+                auto suspected_cont = [publish_failed_event, peer,
+                                          epoch = state.epoch, poll_timeout]() {
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    auto const now =
+                        hpx::supervision::query_state(peer.peer_locality, ec);
+                    if (ec || now.ec || now.epoch != epoch)
+                    {
+                        return;
+                    }
+                    if (stalled_after_grace(now.event_sequence_number, peer,
+                            epoch, poll_timeout))
+                    {
+                        publish_failed_event(peer.peer_locality, epoch);
+                    }
+                };
+
+                // Whichever comes first: the wait for a terminal event, or
+                // the suspicion. The wait that loses goes on by itself and
+                // ends after poll_timeout, and nothing waits for it.
+                std::uint32_t const peer_id =
+                    hpx::naming::get_locality_id_from_id(peer.peer_locality);
+                auto either = [&ds, peer_id,
+                                  guarded_cont = HPX_MOVE(guarded_cont),
+                                  suspected_cont = HPX_MOVE(suspected_cont)](
+                                  auto&& any) mutable -> hpx::future<void> {
+                    auto result = any.get();
+                    if (result.index == 0)
+                    {
+                        return guarded_cont(
+                            HPX_MOVE(hpx::get<0>(result.futures)));
+                    }
+
+                    // A suspicion of an earlier cycle is broken (its promise
+                    // went with finalize()), it says nothing.
+                    forget_suspicion(peer_id);
+                    if (hpx::get<1>(result.futures).has_exception() ||
+                        needs_stopping(ds.stop_failure_detection_) ||
+                        !hpx::is_running())
+                    {
+                        return hpx::make_ready_future();
+                    }
+                    return hpx::async(HPX_MOVE(suspected_cont));
+                };
+
                 start_probe(peer,
-                    hpx::supervision::await_terminal(
-                        peer.peer_locality, state.epoch, poll_timeout)
-                        .then(hpx::launch::sync, HPX_MOVE(guarded_cont)));
+                    hpx::when_any(
+                        hpx::supervision::await_terminal(
+                            peer.peer_locality, state.epoch, poll_timeout),
+                        suspicion_of(peer_id))
+                        .then(hpx::launch::sync, HPX_MOVE(either)));
             }
 
             // Testing support: mark the sweep in flight while probes run

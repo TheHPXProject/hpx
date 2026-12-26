@@ -285,6 +285,10 @@ namespace hpx::parcelset {
         ///                   isn't known here without asking AGAS, and a
         ///                   choice that is made again finds the same
         ///                   parcelport if nothing has changed for it.
+        ///
+        /// If \a pp can't reach \a endpoint anymore, the localities whose
+        /// parcels went through \a pp to \a endpoint are reported as
+        /// suspected (see detail::locality_suspected): they may have died.
         void reachability_changed(
             parcelport const& pp, locality const& endpoint, bool reachable);
 
