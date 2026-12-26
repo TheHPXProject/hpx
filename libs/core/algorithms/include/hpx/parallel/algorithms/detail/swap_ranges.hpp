@@ -12,7 +12,9 @@
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
+#endif
 
 namespace hpx::parallel::detail {
 
