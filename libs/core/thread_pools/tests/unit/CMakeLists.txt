@@ -15,6 +15,10 @@ set(tests
     thread_pool_startup
 )
 
+if(HPX_WITH_THREAD_IDLE_RATES)
+  set(tests ${tests} idle_rate_no_data)
+endif()
+
 if(HPX_WITH_THREAD_IDLE_RATES AND HPX_WITH_THREAD_CREATION_AND_CLEANUP_RATES)
   set(tests ${tests} creation_cleanup_idle_rate_reset)
 endif()

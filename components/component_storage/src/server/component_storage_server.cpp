@@ -7,20 +7,66 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/agas.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include <hpx/components/component_storage/server/component_storage.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace hpx::components {
+
+    namespace {
+
+        // see testing::set_store_hook
+        struct store_hook
+        {
+            hpx::spinlock mtx;
+            hpx::function<void(testing::store_stage)> hook;
+        };
+
+        store_hook& get_store_hook()
+        {
+            static store_hook hook;
+            return hook;
+        }
+
+        void call_store_hook(testing::store_stage const stage)
+        {
+            hpx::function<void(testing::store_stage)> hook;
+            {
+                auto& h = get_store_hook();
+                std::lock_guard<hpx::spinlock> l(h.mtx);
+                hook = h.hook;
+            }
+
+            // called without holding the lock, the hook may wait
+            if (hook)
+            {
+                hook(stage);
+            }
+        }
+    }    // namespace
+
+    void testing::set_store_hook(hpx::function<void(store_stage)> hook)
+    {
+        auto& h = get_store_hook();
+        std::lock_guard<hpx::spinlock> l(h.mtx);
+        h.hook = HPX_MOVE(hook);
+    }
+}    // namespace hpx::components
 
 namespace hpx::components::server {
 
@@ -89,8 +135,13 @@ namespace hpx::components::server {
             component_data data;
             std::vector<naming::gid_type> credits;
             stored_info info;
+            std::uint64_t attempt;
+            naming::address addr;
+            bool bound;
         };
         std::vector<saved> entries;
+        std::set<std::uint64_t> failed;
+        std::set<std::uint64_t> abandoned;
         std::uint64_t last_generation = 0;
         {
             std::unique_lock<mutex_type> l(mtx_);
@@ -105,21 +156,27 @@ namespace hpx::components::server {
             }
 
             last_generation = last_generation_;
+            failed = failed_;
+            abandoned = abandoned_;
             entries.reserve(data_.size());
             for (auto const& [gid, e] : data_)
             {
-                entries.push_back({gid, e.data, e.credits, e.info});
+                entries.push_back({gid, e.data, e.credits, e.info, e.attempt,
+                    e.addr, e.bound});
             }
         }
 
         // The credits are written as plain gids: they are handed over to the
         // new instance, nothing is split. See the destructor. The generations
         // stay as they are: a component may be re-created from this storage
-        // while it migrates (see stored_info::generation).
-        ar << last_generation << static_cast<std::uint64_t>(entries.size());
+        // while it migrates (see stored_info::generation). The same holds for
+        // the attempts: confirm_store may ask the new instance.
+        ar << last_generation << failed << abandoned
+           << static_cast<std::uint64_t>(entries.size());
         for (saved const& e : entries)
         {
-            ar << e.gid << e.data << e.credits << e.info;
+            ar << e.gid << e.data << e.credits << e.info << e.attempt << e.addr
+               << e.bound;
         }
     }
 
@@ -127,10 +184,14 @@ namespace hpx::components::server {
     {
         std::uint64_t last_generation = 0;
         std::uint64_t size = 0;
-        ar >> last_generation >> size;
+        std::set<std::uint64_t> failed;
+        std::set<std::uint64_t> abandoned;
+        ar >> last_generation >> failed >> abandoned >> size;
 
         std::lock_guard<mutex_type> l(mtx_);
         last_generation_ = last_generation;
+        failed_ = HPX_MOVE(failed);
+        abandoned_ = HPX_MOVE(abandoned);
 
         // The credits read below are still owned by the instance this one is
         // migrated from, see on_migrated. Set first: reading may throw.
@@ -139,7 +200,8 @@ namespace hpx::components::server {
         {
             naming::gid_type gid;
             entry e;
-            ar >> gid >> e.data >> e.credits >> e.info;
+            ar >> gid >> e.data >> e.credits >> e.info >> e.attempt >> e.addr >>
+                e.bound;
 
             // the host is set once this instance has its id, see on_migrated
             data_.emplace(gid, HPX_MOVE(e));
@@ -163,11 +225,53 @@ namespace hpx::components::server {
         }
     }
 
+    std::uint64_t component_storage::next_store_attempt() noexcept
+    {
+        constexpr int count_bits = 40;
+        static std::atomic<std::uint64_t> count(0);
+
+        // the locality is counted from one, so the result is never zero
+        return ((static_cast<std::uint64_t>(agas::get_locality_id()) + 1)
+                   << count_bits) |
+            (++count & ((std::uint64_t(1) << count_bits) - 1));
+    }
+
     naming::gid_type component_storage::store(component_data data,
         std::vector<naming::gid_type> credits,
         std::optional<std::vector<std::uint64_t>> id_positions,
-        hpx::id_type const& id, naming::address const& current_lva)
+        hpx::id_type const& id, naming::address const& current_lva,
+        std::uint64_t const attempt)
     {
+        // confirm_store waits until it is known whether this call succeeds
+        if (attempt != 0)
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+            if (abandoned_.erase(attempt) != 0)
+            {
+                // The caller has given up and uses the object again. It has
+                // got its credits back already.
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "component_storage::store",
+                    "the caller doesn't store the id {} here anymore", id);
+            }
+
+            // Assume the worst first, so that nothing has to be allocated
+            // when this call fails.
+            failed_.insert(attempt);
+            running_.insert(attempt);
+        }
+        auto const done = hpx::experimental::scope_exit([this, attempt]() {
+            if (attempt != 0)
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                running_.erase(attempt);
+                store_done_.notify_all();
+            }
+        });
+
+        call_store_hook(testing::store_stage::received);
+
         naming::gid_type const gid(
             naming::detail::get_stripped_gid(id.get_gid()));
 
@@ -177,17 +281,26 @@ namespace hpx::components::server {
         // before the map changes, so that a failure leaves an entry that is
         // already there as it was. The type is that of the address: it is the
         // actual one also if the caller only knew a base class.
+        // The address the object is rebound to keeps the locality the object
+        // was living on, this is where it is re-created by default.
+        naming::address addr(current_lva);
+        addr.address_ = nullptr;    // invalidate lva
+
         entry added{.data = HPX_MOVE(data),
             .credits = HPX_MOVE(credits),
             .info = {.type = current_lva.type_,
                 .id_positions = HPX_MOVE(id_positions)},
-            .host = this->get_id()};
+            .host = this->get_id(),
+            .attempt = attempt,
+            .addr = addr};
+
         entry replaced;
         {
             std::lock_guard<mutex_type> l(mtx_);
             added.info.generation = ++last_generation_;
             entry& e = data_[gid];
             replaced = std::exchange(e, HPX_MOVE(added));
+            failed_.erase(attempt);
         }
 
         // An entry for the same id is left over from a re-creation that
@@ -195,24 +308,18 @@ namespace hpx::components::server {
         // and are not needed anymore.
         return_credits(replaced.credits);
 
-        // Rebind the object to this storage. The address keeps the locality the
-        // object was living on, this is where it is re-created by default.
-        naming::address addr(current_lva);
-        addr.address_ = nullptr;    // invalidate lva
-
+        // Rebind the object to this storage.
         std::string reason = "AGAS refused the binding";
+        bool bound = false;
         try
         {
-            if (agas::bind(launch::sync, gid, addr, this->gid_))
-            {
-                return naming::invalid_gid;
-            }
+            bound = agas::bind(launch::sync, gid, addr, this->gid_);
         }
         catch (hpx::exception const& e)
         {
             // AGAS may have bound the id although the answer was lost: keep
-            // the data and pass the error on as it is. The caller keeps the
-            // credits then, see component_storage_policy.
+            // the data and pass the error on as it is. The caller asks what
+            // became of it, see confirm_store.
             if (e.get_error() == hpx::error::network_error ||
                 parcelset::is_locality_lost_error(e))
             {
@@ -223,6 +330,23 @@ namespace hpx::components::server {
         catch (std::exception const& e)
         {
             reason = e.what();
+        }
+
+        if (bound)
+        {
+            // Here a test can make it look as if the answer of AGAS was lost.
+            call_store_hook(testing::store_stage::bound);
+
+            if (attempt != 0)
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                auto const it = data_.find(gid);
+                if (it != data_.end() && it->second.attempt == attempt)
+                {
+                    it->second.bound = true;
+                }
+            }
+            return naming::invalid_gid;
         }
 
         // The storage refuses the data, whether AGAS refused the binding or
@@ -237,11 +361,56 @@ namespace hpx::components::server {
             "failed to rebind id {} to storage {}: {}", id, gid_, reason);
     }
 
+    bool component_storage::confirm_store(
+        naming::gid_type const& id, std::uint64_t const attempt)
+    {
+        call_store_hook(testing::store_stage::confirming);
+
+        naming::gid_type const gid(naming::detail::get_stripped_gid(id));
+        naming::address addr;
+        {
+            std::unique_lock<mutex_type> l(mtx_);
+            store_done_.wait(l, [&]() { return running_.count(attempt) == 0; });
+
+            auto const it = data_.find(gid);
+            if (it == data_.end() || it->second.attempt != attempt)
+            {
+                // The call has failed, or it has not arrived (yet). It is
+                // refused if it arrives later.
+                if (failed_.erase(attempt) == 0)
+                {
+                    abandoned_.insert(attempt);
+                }
+                return false;
+            }
+            if (it->second.bound)
+            {
+                // Don't bind the id again: if the locality migrating the
+                // object is lost, the object may be re-created elsewhere at
+                // any time, and its id is bound to the new address then.
+                return true;
+            }
+            addr = it->second.addr;
+        }
+
+        // The answer of AGAS was lost, the id may be bound or not. AGAS
+        // can't be asked where the id is bound: it holds back such requests
+        // until the migration has ended. Binding the id once more changes
+        // nothing if it is bound to this storage already.
+        if (!agas::bind(launch::sync, gid, addr, this->gid_))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "component_storage::confirm_store",
+                "failed to rebind id {} to storage {}", id, gid_);
+        }
+        return true;
+    }
+
     naming::gid_type component_storage::migrate_to_here(std::vector<char> data,
         hpx::id_type id, naming::address const& current_lva)
     {
-        return store(
-            component_data(HPX_MOVE(data)), {}, std::nullopt, id, current_lva);
+        return store(component_data(HPX_MOVE(data)), {}, std::nullopt, id,
+            current_lva, 0);
     }
 
     // Any reference held by the returned entry is released by the caller, i.e.

@@ -334,11 +334,12 @@ namespace hpx::threads::coroutines {
                     thread_local alt_stack segv_stack;
                     segv_stack.install();
 
-                    // With SA_RESETHAND a fault while the handler reports one
-                    // gets the default action and ends the process, instead
-                    // of entering the handler again.
+                    // The handler stays installed for a second SIGSEGV:
+                    // terminate_on_signal waits for the reporting thread, or
+                    // restores the default action for a fault on the thread
+                    // that reports.
                     std::memset(&action, '\0', sizeof(action));
-                    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+                    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
                     action.sa_sigaction =
                         &ucontext_context_impl::sigsegv_handler;
 

@@ -278,6 +278,8 @@ namespace hpx::threads {
         std::int64_t get_cumulative_thread_duration(bool reset) const;
         std::int64_t get_cumulative_thread_overhead(bool reset) const;
 #endif
+        std::int64_t get_num_stack_allocations(bool reset) const;
+        std::int64_t get_num_stack_cache_overflows(bool reset) const;
 #endif
 
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS
