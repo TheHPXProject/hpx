@@ -233,12 +233,11 @@ namespace hpx::threads::detail {
     // util::hardware::timestamp() (a few ns, no system call), in ticks of the
     // time stamp counter. Without rdtscp, timestamp() is cpuid + rdtsc on x86
     // (the cpuid costs more than the steady clock, much more in a virtual
-    // machine), and linux_generic.hpp reads the same clock as the steady
-    // clock, so the steady clock is read there, in nanoseconds. A busy worker
-    // reads it once every 8 threads only. A
-    // worker that moves to another core may see a counter that is a bit off
-    // where the cores' counters are not in sync; that makes one poll come
-    // early or late.
+    // machine), and linux_generic.hpp calls clock_gettime, which is no cheaper
+    // than the steady clock. So the steady clock is read there, in
+    // nanoseconds. A busy worker reads it once every 8 threads only. A worker
+    // that moves to another core may see a counter that is a bit off where the
+    // cores' counters are not in sync; that makes one poll come early or late.
 #if defined(HPX_HAVE_RDTSCP) && !defined(HPX_MSVC)
     inline std::int64_t busy_poll_clock() noexcept
     {
