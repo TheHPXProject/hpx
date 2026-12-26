@@ -872,7 +872,9 @@ namespace hpx::supervision::server {
                 {
                     auto owner = registry_owners_.find(target);
                     if (owner != registry_owners_.end() &&
-                        owner->second.rollback_cleanup_epoch)
+                        !owner->second.explicitly_removed &&
+                        (!had_state_before ||
+                            owner->second.rollback_cleanup_epoch == current_ep))
                         owner->second.rollback_cleanup_epoch = epoch;
                 }
                 notification = HPX_MOVE(result.notification);
@@ -2048,10 +2050,10 @@ namespace hpx::supervision::server {
             snapshot = it->second;
 
         auto& owner = registry_owners_[target];
-        if (owner.count++ == 0 &&
-            (!snapshot || snapshot->last_event == event::unknown))
+        if (owner.count++ == 0 && snapshot &&
+            snapshot->last_event == event::unknown)
         {
-            owner.rollback_cleanup_epoch = snapshot ? snapshot->epoch : 0;
+            owner.rollback_cleanup_epoch = snapshot->epoch;
         }
         return snapshot;
     }
@@ -2155,12 +2157,20 @@ namespace hpx::supervision::server {
                 // rollback may retire only the lifecycle the leave observed.
                 if (mode == target_cleanup::release &&
                     !owner->second.explicitly_removed)
-                    owner->second.rollback_cleanup_epoch = epoch;
+                {
+                    if (state == states_.end())
+                        owner->second.rollback_cleanup_epoch.reset();
+                    else
+                        owner->second.rollback_cleanup_epoch =
+                            state->second.epoch;
+                }
                 if (--owner->second.count != 0)
                     return;
 
                 bool const retire =
-                    owner->second.rollback_cleanup_epoch == epoch;
+                    owner->second.rollback_cleanup_epoch == epoch ||
+                    (mode == target_cleanup::release &&
+                        !owner->second.explicitly_removed);
                 registry_owners_.erase(owner);
                 if (!retire ||
                     (state != states_.end() &&
