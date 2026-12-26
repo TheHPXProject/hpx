@@ -35,6 +35,14 @@ struct explicitly_static_transport
     static constexpr bool dynamic_membership = false;
 };
 
+// The run of peer pe with the given generation joins and becomes a member.
+void make_member(
+    mailbox::membership<true>& m, std::size_t pe, std::uint64_t generation)
+{
+    HPX_TEST(m.join(pe, generation));
+    HPX_TEST(m.change(pe, member_state::joining, member_state::member));
+}
+
 static_assert(!mailbox::detail::dynamic_membership<static_transport>());
 static_assert(mailbox::detail::dynamic_membership<dynamic_transport>());
 static_assert(
@@ -125,8 +133,7 @@ void test_join_and_leave()
 void test_first_news_wins()
 {
     mailbox::membership<true> m(2, 0);
-    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
-    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    make_member(m, 1, 11);
 
     // Two sources tell that the peer died (e.g. the driver and HPX): the
     // first one changes the state, the second one finds it changed.
@@ -168,8 +175,7 @@ void test_make_leaving()
     mailbox::membership<true> m(4, 0);
 
     // a member leaves: no member anymore, but still reached
-    HPX_TEST(m.change(1, member_state::absent, member_state::joining));
-    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    make_member(m, 1, 11);
     std::uint64_t const version = m.version();
     HPX_TEST(m.make_leaving(1));
     HPX_TEST(m.state(1) == member_state::leaving);
@@ -206,13 +212,11 @@ void test_make_gone()
     HPX_TEST(m.state(1) == member_state::gone);
     HPX_TEST(!m.make_gone(1));
 
-    HPX_TEST(m.change(2, member_state::absent, member_state::joining));
-    HPX_TEST(m.change(2, member_state::joining, member_state::member));
+    make_member(m, 2, 11);
     HPX_TEST(m.make_gone(2));
     HPX_TEST(m.state(2) == member_state::gone);
 
-    HPX_TEST(m.change(3, member_state::absent, member_state::joining));
-    HPX_TEST(m.change(3, member_state::joining, member_state::member));
+    make_member(m, 3, 11);
     HPX_TEST(m.change(3, member_state::member, member_state::leaving));
     HPX_TEST(m.make_gone(3));
     HPX_TEST(m.state(3) == member_state::gone);
@@ -286,8 +290,7 @@ void test_generations()
 void test_change_named_run()
 {
     mailbox::membership<true> m(3, 0);
-    HPX_TEST(m.join(1, 11));
-    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    make_member(m, 1, 11);
 
     // the wrong run changes nothing
     HPX_TEST(!m.make_leaving(1, 12));
@@ -299,8 +302,7 @@ void test_change_named_run()
     HPX_TEST(m.state(1) == member_state::leaving);
     HPX_TEST(m.make_gone(1, 11));
     HPX_TEST(m.change(1, member_state::gone, member_state::absent));
-    HPX_TEST(m.join(1, 12));
-    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    make_member(m, 1, 12);
 
     // late notifications for run 11 leave run 12 alone
     std::uint64_t const version = m.version();
@@ -326,8 +328,7 @@ void test_snapshot()
     HPX_TEST(s.state == member_state::absent);
     HPX_TEST_EQ(s.generation, std::uint64_t(0));
 
-    HPX_TEST(m.join(1, 11));
-    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    make_member(m, 1, 11);
     s = m.snapshot(1);
     HPX_TEST(s.state == member_state::member);
     HPX_TEST_EQ(s.generation, std::uint64_t(11));

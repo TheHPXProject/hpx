@@ -142,10 +142,9 @@ namespace hpx::parcelset::policies::mailbox {
             HPX_ASSERT(my_pe < num_pes);
             for (std::size_t pe = 0; pe != num_pes; ++pe)
             {
-                states_[pe].store(
-                    with_state(0,
-                        pe == my_pe ? member_state::member :
-                                      member_state::absent),
+                states_[pe].store(with_state(0,
+                                      pe == my_pe ? member_state::member :
+                                                    member_state::absent),
                     std::memory_order_relaxed);
             }
         }
@@ -348,7 +347,8 @@ namespace hpx::parcelset::policies::mailbox {
         static constexpr std::uint64_t state_mask = 0xff;
         static constexpr std::uint64_t one_join = state_mask + 1;
 
-        static constexpr member_state state_of(std::uint64_t const word) noexcept
+        static constexpr member_state state_of(
+            std::uint64_t const word) noexcept
         {
             return static_cast<member_state>(word & state_mask);
         }
@@ -445,6 +445,19 @@ namespace hpx::parcelset::policies::mailbox {
         {
             return true;
         }
+    }
+
+    // Whether messages are still exchanged with the run a locality names:
+    // it is the rank's current run, and that is reachable (see
+    // membership::reachable). False for a rank outside the job. Always true
+    // without dynamic membership.
+    template <typename Membership, typename Locality>
+    bool reaches_run(
+        Membership const& members, Locality const& locality) noexcept
+    {
+        // is_current_run first: it checks the rank's range
+        return is_current_run(members, locality) &&
+            members.reachable(static_cast<std::size_t>(locality.rank()));
     }
 }    // namespace hpx::parcelset::policies::mailbox
 

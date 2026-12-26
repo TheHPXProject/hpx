@@ -338,31 +338,26 @@ namespace hpx::parcelset::policies::mailbox {
             return environment::get_processor_name();
         }
 
-        // A destination whose run is over (see membership::reachable) isn't
-        // connected to anymore: the parcels queued for it complete with
-        // locality_was_disconnected (parcelport_impl::
-        // get_connection_and_send_parcels does that with the error), instead
-        // of going into a connection whose message fails at its first step.
+        // A destination whose run is over (see membership::reachable), or
+        // whose rank a later run has taken, isn't connected to anymore: the
+        // parcels queued for it complete with locality_was_disconnected
+        // (parcelport_impl::get_connection_and_send_parcels does that with
+        // the error), instead of going into a connection whose message fails
+        // at its first step. A rank outside the job is a bad_parameter
+        // (sender::create_connection).
         std::shared_ptr<sender_connection<Policy>> create_connection(
             parcelset::locality const& l, error_code& ec)
         {
+            auto connection = sender_.create_connection(l);
             locality_type const& loc = l.template get<locality_type>();
-            std::int32_t const rank = loc.rank();
-            if constexpr (mailbox_type::dynamic_membership)
+            if (!reaches_run(mailboxes_.get_membership(), loc))
             {
-                // the run is over, or a later run is there now
-                if (rank >= 0 &&
-                    (!mailboxes_.get_membership().reachable(
-                         static_cast<std::size_t>(rank)) ||
-                        !is_current_run(loc)))
-                {
-                    HPX_THROWS_IF(ec, hpx::error::locality_was_disconnected,
-                        "mailbox::parcelport_base::create_connection",
-                        "{}: the run of peer {} is over", Policy::name, rank);
-                    return {};
-                }
+                HPX_THROWS_IF(ec, hpx::error::locality_was_disconnected,
+                    "mailbox::parcelport_base::create_connection",
+                    "{}: the run of peer {} is over", Policy::name, loc.rank());
+                return {};
             }
-            return sender_.create_connection(l);
+            return connection;
         }
 
         // The run of peer pe is over (its heartbeat has stopped, a new run of
@@ -391,22 +386,12 @@ namespace hpx::parcelset::policies::mailbox {
         bool can_connect(parcelset::locality const& l,
             bool const use_alternative_parcelport) override
         {
-            if (!base_type::can_connect(l, use_alternative_parcelport))
-            {
-                return false;
-            }
-            if constexpr (mailbox_type::dynamic_membership)
-            {
-                locality_type const& loc = l.template get<locality_type>();
-                return loc.rank() >= 0 &&
-                    mailboxes_.get_membership().is_member(
-                        static_cast<std::size_t>(loc.rank())) &&
-                    is_current_run(loc);
-            }
-            else
-            {
-                return true;
-            }
+            // is_current_run first: it checks the rank's range
+            locality_type const& loc = l.template get<locality_type>();
+            return base_type::can_connect(l, use_alternative_parcelport) &&
+                is_current_run(loc) &&
+                mailboxes_.get_membership().is_member(
+                    static_cast<std::size_t>(loc.rank()));
         }
 
         // HPX calls this on every other locality once a locality has been
@@ -605,25 +590,18 @@ namespace hpx::parcelset::policies::mailbox {
             return has_work;
         }
 
-        // progress() for any thread: if the library allows only one thread at a
-        // time, a thread that finds another one driving progress returns right
-        // away.
-        // Ends the runs of the peers that have left and starts the peers that
-        // are gone over, failing the parcels still queued for them (see
-        // peer_reset.hpp and fail_parcels_to). By whoever progresses the
-        // transport: the worker threads (progress_gated) or the io drivers
-        // (io_service_work, worker_progress = 0), which call progress()
-        // directly. Nothing for a transport whose peers are all there from
-        // start to end.
+        // Ends the runs of the peers that have left and starts the gone ones
+        // over (see peer_reset.hpp). By whoever progresses the transport:
+        // the worker threads (progress_gated) or the io drivers
+        // (io_service_work, worker_progress = 0).
         //
-        // What of it calls the transport (e.g. received_all progresses it)
-        // is serialized with progress() as progress() is: with 'gated', for
-        // a library that allows only one thread at a time, under
-        // serialized_mtx_, and skipped (to be done again) if another thread
-        // holds it. Not for the io drivers, which call progress() without
-        // the lock as well. Completing the parcels of a peer that was
-        // started over is done outside of the lock: their handlers may
-        // suspend, or send more.
+        // What of it calls the transport is serialized as progress() is:
+        // with 'gated', for a library that allows only one thread at a
+        // time, under serialized_mtx_, and skipped (to be done again) if
+        // another thread holds it; not for the io drivers, which call
+        // progress() without the lock as well. The parcels of a peer that
+        // was started over are failed (fail_parcels_to) outside of the
+        // lock: their handlers may suspend, or send more.
         void reset_peers(bool const gated)
         {
             auto const gate = [this, gated](auto&& f) {
@@ -642,6 +620,9 @@ namespace hpx::parcelset::policies::mailbox {
                 [this](std::size_t const pe) { fail_parcels_to(pe); });
         }
 
+        // progress() for any thread: if the library allows only one thread
+        // at a time, a thread that finds another one driving progress
+        // returns right away.
         bool progress_gated(
             std::size_t arena_idx, parcelport_background_mode mode)
         {

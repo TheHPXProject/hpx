@@ -19,11 +19,9 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/parcelport_mailbox/membership.hpp>
+#include <hpx/parcelport_mailbox/version_gate.hpp>
 
-#include <atomic>
 #include <cstddef>
-#include <cstdint>
-#include <mutex>
 
 namespace hpx::parcelset::policies::mailbox {
 
@@ -70,29 +68,22 @@ namespace hpx::parcelset::policies::mailbox {
                     receiver.release(p);
                 }
             });
-            if (!all)
-            {
-                settled = false;
-            }
+            settled = settled && all;
         }
         return settled;
     }
 
     // A peer that is gone (e.g. as a new run of it has greeted this one) is
-    // started over, so that its new run can become a member. Its messages
-    // stop where they are (see membership::reachable); once its old run
-    // can't write here anymore (the transport tells) and no message to or
-    // from it is in progress, its counters are reset (mailbox_array::
-    // reset_pair) and it is absent again, which the transport sees and
-    // answers it. Both reservations of the peer are held meanwhile, so that
-    // no sender or receiver uses its counters. Returns false if a peer is
-    // left whose run or messages haven't stopped yet: it is to be tried
-    // again.
+    // started over, so that its new run can become a member: once its old
+    // run can't write here anymore and no message to or from it is in
+    // progress (both reservations of the peer are held), its counters are
+    // reset (mailbox_array::reset_pair) and it is absent again, which the
+    // transport sees and answers it. Returns false if a peer is left whose
+    // run or messages haven't stopped yet: it is to be tried again.
     //
     // on_reset(pe) is called for each peer that is started over, after its
-    // reservations are released and before it is absent: its run is over,
-    // and what still waits to be sent to it never will be (the parcelport
-    // completes it, see parcelport_base::fail_parcels_to).
+    // reservations are released and before it is absent: what still waits
+    // to be sent to it never will be (see parcelport_base::fail_parcels_to).
     //
     // gate(f) as for finish_leaving_peers: what calls the transport
     // (peer_stopped, reset_pair) runs inside of it, on_reset outside, as it
@@ -111,13 +102,11 @@ namespace hpx::parcelset::policies::mailbox {
                 continue;
             }
 
-            // Not before the old run can't write here anymore (the transport
-            // tells, see mailbox_array::peer_stopped): a write of it that
-            // arrives after the reset would change the counters the next run
-            // starts from. Being gone says only that nothing is exchanged
-            // with it, e.g. HPX has disconnected it, also when its stop
-            // timed out. It is looked at again next time, as it is if a
-            // reservation isn't free or the gate is taken.
+            // Not before the old run can't write here anymore (see
+            // mailbox_array::peer_stopped): a write of it that arrives after
+            // the reset would change the counters the next run starts from.
+            // Being gone says only that nothing is exchanged with it (e.g.
+            // HPX has disconnected it, also when its stop timed out).
             int const p = static_cast<int>(pe);
             bool reset = false;
             gate([&] {
@@ -137,9 +126,9 @@ namespace hpx::parcelset::policies::mailbox {
                 sender.release(p);
                 reset = true;
             });
+            settled = settled && reset;
             if (!reset)
             {
-                settled = false;
                 continue;
             }
 
@@ -149,9 +138,9 @@ namespace hpx::parcelset::policies::mailbox {
             // a parcel to a new run, put once that run has joined, would be
             // failed with the old run's. Nothing is queued for the old run
             // meanwhile that would stay: the peer isn't reachable, a parcel
-            // to it fails when it looks for a connection. Its counters stay
-            // untouched until then: no sender or receiver uses the counters
-            // of a peer that isn't reachable.
+            // to it fails when it looks for a connection. Nor are its
+            // counters used once the reservations are released: no sender
+            // or receiver uses those of a peer that isn't reachable.
             on_reset(pe);
             members.change(pe, member_state::gone, member_state::absent);
         }
@@ -159,10 +148,9 @@ namespace hpx::parcelset::policies::mailbox {
     }
 
     // When to end and start peers over: called by whoever progresses the
-    // transport
-    // (parcelport_base::progress_gated). Dynamic is false for a transport
-    // whose peers are all there from start to end: nothing is kept or done
-    // then.
+    // transport (parcelport_base::progress_gated). Dynamic is false for a
+    // transport whose peers are all there from start to end: nothing is
+    // kept or done then.
     template <bool Dynamic>
     class peer_reset
     {
@@ -180,42 +168,28 @@ namespace hpx::parcelset::policies::mailbox {
     {
     public:
         // Looks at the states only when they have changed since all peers
-        // that left were ended and all gone peers started over, one thread
-        // at a time, and costs a load otherwise. While a peer leaves, or is
-        // gone and its run hasn't stopped, it looks every time: that it has
-        // finished or stopped is no change of a state.
-        // on_reset is called for each peer that was started over, gate
-        // runs what calls the transport (see reset_gone_peers).
+        // that left were ended and all gone peers started over (see
+        // version_gate). While a peer leaves, or is gone and its run hasn't
+        // stopped, it looks every time: that it has finished or stopped is
+        // no change of a state. on_reset and gate as for reset_gone_peers.
         template <typename Mailboxes, typename Sender, typename Receiver,
             typename Gate, typename OnReset>
         void run(Mailboxes& mailboxes, Sender& sender, Receiver& receiver,
             Gate&& gate, OnReset&& on_reset) noexcept
         {
-            std::uint64_t const version = mailboxes.get_membership().version();
-            if (version == settled_version_.load(std::memory_order_relaxed))
-            {
-                return;
-            }
-
-            std::unique_lock l(mtx_, std::try_to_lock);
-            if (!l.owns_lock())
-            {
-                return;
-            }
-
-            // the peers that have finished leaving are gone, and are
-            // started over in the same pass
-            bool const left = finish_leaving_peers(mailboxes, receiver, gate);
-            if (reset_gone_peers(mailboxes, sender, receiver, gate, on_reset) &&
-                left)
-            {
-                settled_version_.store(version, std::memory_order_relaxed);
-            }
+            gate_.run(mailboxes.get_membership().version(), [&] {
+                // the peers that have finished leaving are gone, and are
+                // started over in the same pass
+                bool const left =
+                    finish_leaving_peers(mailboxes, receiver, gate);
+                return reset_gone_peers(
+                           mailboxes, sender, receiver, gate, on_reset) &&
+                    left;
+            });
         }
 
     private:
-        std::mutex mtx_;
-        std::atomic<std::uint64_t> settled_version_{0};
+        version_gate gate_;
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

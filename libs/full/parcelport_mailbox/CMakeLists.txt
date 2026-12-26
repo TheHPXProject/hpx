@@ -18,6 +18,7 @@ set(parcelport_mailbox_headers
     hpx/parcelport_mailbox/receiver_connection.hpp
     hpx/parcelport_mailbox/sender.hpp
     hpx/parcelport_mailbox/sender_connection.hpp
+    hpx/parcelport_mailbox/version_gate.hpp
 )
 
 include(HPX_AddModule)
