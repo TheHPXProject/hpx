@@ -576,9 +576,21 @@ namespace hpx {
 
             using type = typename std::iterator_traits<FwdIter1>::value_type;
 
-            return hpx::remove_copy_if(HPX_FORWARD(ExPolicy, policy), first,
-                last, dest,
-                [value](type const& a) -> bool { return value == a; });
+#if defined(HPX_HAVE_DATAPAR)
+            if constexpr (std::contiguous_iterator<FwdIter1> &&
+                std::is_integral_v<T> && std::is_same_v<T, type>)
+            {
+                return hpx::remove_copy_if(HPX_FORWARD(ExPolicy, policy), first,
+                    last, dest,
+                    hpx::simd_safe([value]<typename U>(U const& a)
+                            requires requires { a == std::declval<T const&>(); }
+                        { return a == value; }));
+            }
+            else
+#endif
+                return hpx::remove_copy_if(HPX_FORWARD(ExPolicy, policy), first,
+                    last, dest,
+                    [value](type const& a) -> bool { return value == a; });
         }
     } remove_copy{};
 }    // namespace hpx

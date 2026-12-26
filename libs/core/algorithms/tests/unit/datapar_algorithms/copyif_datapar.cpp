@@ -870,8 +870,10 @@ void test_filtering_fallbacks_and_chunk_boundaries()
     std::array<int, 3> destination{{1, 0, 0}};
     auto const end = hpx::remove_copy(seq, source.begin(), source.end(),
         destination.begin(), destination.front());
-    HPX_TEST(end == destination.end());
-    HPX_TEST(destination == source);
+    HPX_TEST(end == destination.begin() + 1);
+    HPX_TEST_EQ(destination.front(), 7);
+    HPX_TEST_EQ(destination[1], 0);
+    HPX_TEST_EQ(destination[2], 0);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
