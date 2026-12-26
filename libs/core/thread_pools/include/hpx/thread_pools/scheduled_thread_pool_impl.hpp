@@ -1037,6 +1037,9 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         num_phases -= reset_num_phases;
 
+        if (num_phases == 0)    // avoid division by zero
+            return 0;
+
         return static_cast<std::int64_t>(
             (static_cast<double>(exec_total) * timestamp_scale_) /
             static_cast<double>(num_phases));
@@ -1090,6 +1093,9 @@ namespace hpx::threads::detail {
 
         exec_total -= reset_exec_total;
         num_threads -= reset_num_threads;
+
+        if (num_threads == 0)    // avoid division by zero
+            return 0;
 
         return static_cast<std::int64_t>(
             (static_cast<double>(exec_total) * timestamp_scale_) /
@@ -1170,7 +1176,9 @@ namespace hpx::threads::detail {
         if (num_phases == 0)    // avoid division by zero
             return 0;
 
-        HPX_ASSERT(tfunc_total >= exec_total);
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. The result is then zero.
+        exec_total = (std::min) (exec_total, tfunc_total);
 
         return static_cast<std::int64_t>(
             static_cast<double>(tfunc_total - exec_total) * timestamp_scale_ /
@@ -1246,7 +1254,9 @@ namespace hpx::threads::detail {
         if (num_threads == 0)    // avoid division by zero
             return 0;
 
-        HPX_ASSERT(tfunc_total >= exec_total);
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. The result is then zero.
+        exec_total = (std::min) (exec_total, tfunc_total);
 
         return static_cast<std::int64_t>(
             static_cast<double>(tfunc_total - exec_total) * timestamp_scale_ /
@@ -1408,11 +1418,11 @@ namespace hpx::threads::detail {
         HPX_ASSERT(bg_total >= reset_bg_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 1000LL;
-
         tfunc_total -= reset_tfunc_total;
         bg_total -= reset_bg_total;
+
+        if (tfunc_total == 0)    // avoid division by zero
+            return 1000LL;
 
         // this is now a 0.1 %
         return std::int64_t((double(bg_total) / tfunc_total) * 1000);
@@ -1505,11 +1515,11 @@ namespace hpx::threads::detail {
         HPX_ASSERT(bg_total >= reset_bg_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 1000LL;
-
         tfunc_total -= reset_tfunc_total;
         bg_total -= reset_bg_total;
+
+        if (tfunc_total == 0)    // avoid division by zero
+            return 1000LL;
 
         // this is now a 0.1 %
         return std::int64_t((double(bg_total) / tfunc_total) * 1000);
@@ -1607,11 +1617,11 @@ namespace hpx::threads::detail {
         HPX_ASSERT(bg_total >= reset_bg_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 1000LL;
-
         tfunc_total -= reset_tfunc_total;
         bg_total -= reset_bg_total;
+
+        if (tfunc_total == 0)    // avoid division by zero
+            return 1000LL;
 
         // this is now a 0.1 %
         return std::int64_t((double(bg_total) / tfunc_total) * 1000);
