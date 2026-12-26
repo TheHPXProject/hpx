@@ -664,11 +664,11 @@ void make_heap_projection_and_rvalue_test()
     static_assert(
         !std::invocable<decltype(hpx::ranges::make_heap), std::vector<int>>);
     static_assert(!std::invocable<decltype(hpx::ranges::make_heap),
-                  std::vector<int>, std::greater<>>);
+        std::vector<int>, std::greater<>>);
     static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
-                  std::vector<int>>);
+        std::vector<int>>);
     static_assert(!std::invocable<decltype(hpx::ranges::make_heap), par_task_t,
-                  std::vector<int>, std::greater<>>);
+        std::vector<int>, std::greater<>>);
 
     // 4. Disambiguate a comparator that is also unary-callable (defaulted 2nd
     //    argument) from the projection-only overloads
