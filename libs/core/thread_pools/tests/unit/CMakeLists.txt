@@ -8,6 +8,7 @@ set(tests
     bound_thread_yield
     create_background_thread
     fast_idle_cap
+    reset_counters_concurrently
     scheduler_utilization
     scheduling_counters_concurrent_reads
     stop_background_thread
@@ -23,6 +24,7 @@ if(HPX_WITH_THREAD_IDLE_RATES AND HPX_WITH_THREAD_CREATION_AND_CLEANUP_RATES)
 endif()
 
 set(bound_thread_yield_PARAMETERS THREADS_PER_LOCALITY 4)
+set(reset_counters_concurrently_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_pool_startup_PARAMETERS TIMEOUT 30)
 
 # needs a second worker to create a background thread for
