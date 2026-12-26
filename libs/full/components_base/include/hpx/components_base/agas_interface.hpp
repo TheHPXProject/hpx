@@ -321,6 +321,21 @@ namespace hpx::agas {
         std::string const& name, bool call_for_past_events);
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Cancel a pending listener for the given symbol namespace event.
+    ///
+    /// Removes the listener identified by \a name and \a lco if it is still
+    /// pending. A listener that has already been triggered or cancelled is not
+    /// affected.
+    ///
+    /// \param name [in] The global name the listener was registered for.
+    /// \param lco  [in] The id of the LCO that was registered as the listener.
+    ///
+    /// \returns A future instance encapsulating whether a pending listener was
+    ///          removed.
+    HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> cancel_symbol_namespace_event(
+        std::string const& name, hpx::id_type const& lco);
+
+    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT HPX_EXPORT
         hpx::future<std::pair<hpx::id_type, naming::address>>
         begin_migration(hpx::id_type const& id);

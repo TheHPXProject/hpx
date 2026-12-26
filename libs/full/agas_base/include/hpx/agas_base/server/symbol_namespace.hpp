@@ -146,12 +146,15 @@ namespace hpx::agas::server {
         bool on_event(std::string const& name, bool call_for_past_events,
             hpx::id_type const& lco);
 
+        bool cancel_on_event(std::string const& name, hpx::id_type const& lco);
+
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, bind)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, resolve)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, unbind)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, unbind_if_equals)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, iterate)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, on_event)
+        HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, cancel_on_event)
     };
 }    // namespace hpx::agas::server
 
@@ -194,5 +197,12 @@ HPX_ACTION_USES_MEDIUM_STACK(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::symbol_namespace::on_event_action,
     symbol_namespace_on_event_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::symbol_namespace::cancel_on_event_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::symbol_namespace::cancel_on_event_action,
+    symbol_namespace_cancel_on_event_action)
 
 #include <hpx/config/warnings_suffix.hpp>

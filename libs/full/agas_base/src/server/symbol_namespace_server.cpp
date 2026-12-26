@@ -515,6 +515,35 @@ namespace hpx::agas::server {
         return true;
     }
 
+    bool symbol_namespace::cancel_on_event(
+        std::string const& name, hpx::id_type const& lco)
+    {
+        std::unique_lock<mutex_type> l(mutex_);
+
+        bool removed = false;
+        auto const [first, last] = on_event_data_.equal_range(name);
+        for (auto it = first; it != last;)
+        {
+            if (it->second == lco)
+            {
+                it = on_event_data_.erase(it);
+                removed = true;
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        l.unlock();
+
+        LAGAS_(info).format(
+            "symbol_namespace::cancel_on_event: name({1}), removed({2})", name,
+            removed);
+
+        return removed;
+    }
+
     // access current counter values
     std::int64_t symbol_namespace::counter_data::get_bind_count(bool reset)
     {

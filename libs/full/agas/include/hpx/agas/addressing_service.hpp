@@ -1309,6 +1309,9 @@ namespace hpx::agas {
         future<hpx::id_type> on_symbol_namespace_event(
             std::string const& name, bool call_for_past_events = false) const;
 
+        future<bool> cancel_symbol_namespace_event(
+            std::string const& name, hpx::id_type const& lco) const;
+
         /// \warning This function is for internal use only. It is dangerous and
         ///          may break your code if you use it.
         void update_cache_entry(naming::gid_type const& gid, gva const& gva,

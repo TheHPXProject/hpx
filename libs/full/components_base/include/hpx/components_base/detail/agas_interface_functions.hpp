@@ -221,6 +221,10 @@ namespace hpx::agas::detail {
             *on_symbol_namespace_event)(
             std::string const& name, bool call_for_past_events);
 
+    HPX_CXX_EXPORT extern HPX_EXPORT hpx::future<bool> (
+        *cancel_symbol_namespace_event)(
+        std::string const& name, hpx::id_type const& lco);
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT extern HPX_EXPORT
         hpx::future<std::pair<hpx::id_type, naming::address>> (
