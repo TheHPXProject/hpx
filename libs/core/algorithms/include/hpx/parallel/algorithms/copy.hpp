@@ -574,17 +574,29 @@ namespace hpx::parallel {
 
                 std::shared_ptr<bool[]> flags(new bool[count]);
 
-                // For forward outputs, advance from the previous chunk's
-                // position instead of walking the entire prefix each time.
+                // For forward outputs, step 1 supplies a match count and
+                // step 2 advances the previous output position by that count.
                 struct output_position
                 {
                     std::size_t matches = 0;
                     FwdIter3 out{};
                 };
+
+                struct advance_output
+                {
+                    output_position operator()(output_position const& prev,
+                        output_position const& part) const
+                    {
+                        return {0, std::next(prev.out, part.matches)};
+                    }
+                };
+
                 constexpr bool random_access =
                     std::random_access_iterator<FwdIter3>;
                 using scan_result = std::conditional_t<random_access,
                     std::size_t, output_position>;
+                using combine = std::conditional_t<random_access,
+                    std::plus<std::size_t>, advance_output>;
 
                 scan_result init{};
                 if constexpr (!random_access)
@@ -601,28 +613,24 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1, Proj>>(pred, first);
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](
-                              zip_iterator part_begin,
-                              std::size_t part_size) -> scan_result {
+                              zip_iterator part_begin, std::size_t part_size,
+                              auto const&... start)
+                    requires(sizeof...(start) == 0 ||
+                        !std::random_access_iterator<FwdIter3>)
+                {
+                    if constexpr (sizeof...(start) != 0)
+                    {
+                        // A single chunk can copy directly to the output.
+                        auto const in = get<0>(part_begin.get_iterator_tuple());
+                        output_position const initial(start...);
+                        return output_position{0,
+                            sequential_copy_if<ExPolicy>(in,
+                                std::next(in, part_size), initial.out, pred,
+                                proj)
+                                .out};
+                    }
                     return scan_result{sequential_copy_if<ExPolicy>(
                         part_begin, part_size, pred, proj)};
-                };
-
-                auto f2 = [](scan_result const& prev,
-                              scan_result const& part) -> scan_result {
-                    if constexpr (random_access)
-                        return prev + part;
-                    else
-                        return {0, std::next(prev.out, part.matches)};
-                };
-
-                auto output_at = [dest](scan_result const& prefix) {
-                    if constexpr (random_access)
-                        return std::next(dest, prefix);
-                    else
-                    {
-                        HPX_UNUSED(dest);
-                        return prefix.out;
-                    }
                 };
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -632,32 +640,39 @@ namespace hpx::parallel {
 #else
                 using loop_policy_type = std::decay_t<ExPolicy>;
 #endif
-                auto f3 = [output_at, flags](zip_iterator part_begin,
-                              std::size_t part_size,
-                              scan_result const& prefix) {
+                auto f3 = [dest, flags](zip_iterator part_begin,
+                              std::size_t part_size, scan_result val) mutable {
                     HPX_UNUSED(flags);
-                    auto out = output_at(prefix);
-                    util::const_loop_n<loop_policy_type>(
-                        part_begin, part_size, [&out](zip_iterator it) mutable {
+                    if constexpr (random_access)
+                        std::advance(dest, val);
+                    else
+                        dest = val.out;
+                    util::const_loop_n<loop_policy_type>(part_begin, part_size,
+                        [&dest](zip_iterator it) mutable {
                             if (get<1>(*it))
-                                *out++ = get<0>(*it);
+                                *dest++ = get<0>(*it);
                         });
                 };
 
-                auto f4 = [first, count, output_at, flags](
+                auto f4 = [first, count, dest, flags](
                               std::vector<scan_result>&& items,
                               std::vector<hpx::future<void>>&& data) mutable
                     -> util::in_out_result<FwdIter1, FwdIter3> {
                     HPX_UNUSED(flags);
 
+                    auto dist = items.back();
                     std::advance(first, count);
+                    if constexpr (random_access)
+                        std::advance(dest, dist);
+                    else
+                        dest = dist.out;
 
                     // make sure iterators embedded in function object that is
                     // attached to futures are invalidated
                     util::detail::clear_container(data);
 
                     return util::in_out_result<FwdIter1, FwdIter3>{
-                        HPX_MOVE(first), output_at(items.back())};
+                        HPX_MOVE(first), HPX_MOVE(dest)};
                 };
 
                 return result::get(scan_partitioner_type::call(
@@ -667,7 +682,7 @@ namespace hpx::parallel {
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size1),
                     // step 2 propagates the partition results from left
                     // to right
-                    f2,
+                    combine(),
                     // step 3 runs final accumulation on each partition
                     HPX_MOVE(f3),
                     // step 4 use this return value
