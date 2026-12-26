@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <ostream>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -120,3 +121,13 @@ namespace hpx::iostreams::detail {
         HPX_SERIALIZATION_SPLIT_MEMBER();
     };
 }    // namespace hpx::iostreams::detail
+
+namespace hpx::traits {
+
+    // a flag and the characters written
+    template <>
+    struct needs_preprocessing<hpx::iostreams::detail::data_buffer>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits

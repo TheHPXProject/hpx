@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -504,6 +505,127 @@ void test_forwarding()
     HPX_TEST_EQ(calls.load(), 4);
 }
 
+// Root nodes with fewer jobs than there are workers: their jobs run at the
+// same time, not one after the other on the worker that owns the node. Each
+// root job waits until all root jobs have started (for at most 10 seconds,
+// so that a serial run fails instead of hanging). Needs three cores or more:
+// a node of two jobs on two workers is split anyway.
+template <typename Executor>
+void test_small_nodes(Executor const& exec, std::string const& name)
+{
+    auto const cores = static_cast<size_type>(hpx::get_num_worker_threads());
+    if (cores < 3)
+    {
+        return;
+    }
+    std::cout << name << ", small nodes" << std::endl;
+
+    auto run = [&](dependency_graph const& g, size_type const root_jobs) {
+        std::atomic<size_type> started{0};
+        std::atomic<bool> timed_out{false};
+        std::atomic<std::size_t> combined{0};
+        hpx::parallel::execution::bulk_sync_execute_dependent(
+            exec,
+            [&](size_type const job) {
+                if (job >= root_jobs)
+                {
+                    ++combined;
+                    return;
+                }
+                ++started;
+                auto const deadline =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                // a wait, not a loop over data: no algorithm fits
+                while (started.load() != root_jobs)
+                {
+                    if (std::chrono::steady_clock::now() > deadline)
+                    {
+                        timed_out = true;
+                        return;
+                    }
+                    hpx::execution_base::this_thread::yield();
+                }
+            },
+            g);
+        HPX_TEST(!timed_out.load());
+        HPX_TEST_EQ(combined.load(), std::size_t(1));
+    };
+
+    // a root of one job fewer than the cores, and a node that waits for it
+    // (the jobs of the graph outnumber the cores, those of its widest level
+    // don't)
+    {
+        dependency_graph g;
+        size_type const root = g.add_node(cores - 1, {});
+        g.add_node(1, {root});
+        g.finish();
+        run(g, cores - 1);
+    }
+
+    // two roots of half the cores each, and a node that waits for both
+    if (cores >= 4)
+    {
+        dependency_graph g;
+        size_type const first = g.add_node(cores / 2, {});
+        size_type const second = g.add_node(cores - cores / 2, {});
+        g.add_node(1, {first, second});
+        g.finish();
+        run(g, cores);
+    }
+}
+
+// A graph narrower than the executor's cores, on an executor whose cores
+// wrap around at the end of the pool, called from each worker thread: the
+// workers limited to the width of the graph must be the ones that run its
+// jobs (the caller's among them or not).
+void test_wrapped_cores()
+{
+    auto const cores = static_cast<size_type>(hpx::get_num_worker_threads());
+    if (cores < 3)
+    {
+        return;
+    }
+    std::cout << "parallel_executor, wrapped cores" << std::endl;
+
+    namespace ex = hpx::execution::experimental;
+
+    // a parameter sweep: the caller's worker thread, the first core, the
+    // width of the graph
+    for (size_type caller = 0; caller != cores; ++caller)
+    {
+        hpx::execution::parallel_executor const caller_exec(
+            hpx::threads::thread_priority::bound,
+            hpx::threads::thread_stacksize::default_,
+            hpx::threads::thread_schedule_hint(
+                static_cast<std::int16_t>(caller)));
+
+        hpx::async(caller_exec, [&] {
+            for (size_type first_core = 1; first_core != cores; ++first_core)
+            {
+                auto const exec =
+                    ex::with_first_core(hpx::execution::parallel_executor(),
+                        static_cast<std::size_t>(first_core));
+                for (size_type width = 2; width != cores; ++width)
+                {
+                    // two levels of width jobs and one of one job: more
+                    // jobs than cores, but narrower
+                    dependency_graph g;
+                    size_type const first = g.add_node(width, {});
+                    size_type const second = g.add_node(width, {first});
+                    g.add_node(1, {second});
+                    g.finish();
+
+                    std::vector<std::atomic<int>> calls(2 * width + 1);
+                    hpx::parallel::execution::bulk_sync_execute_dependent(
+                        exec, [&](size_type const job) { ++calls[job]; }, g);
+                    HPX_TEST(std::ranges::all_of(calls,
+                        [](std::atomic<int> const& c) { return c == 1; }));
+                }
+            }
+        }).get();
+    }
+}
+
 // The jobs must not be combined: each gets a task of its own, and its own
 // copies of the arguments.
 template <typename Executor>
@@ -563,6 +685,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_independent(
         hpx::execution::experimental::shared_suspending_fork_join_executor(),
         "shared_suspending_fork_join_executor, independent jobs");
+    test_small_nodes(hpx::execution::parallel_executor(), "parallel_executor");
+    test_small_nodes(
+        hpx::execution::experimental::shared_suspending_fork_join_executor(),
+        "shared_suspending_fork_join_executor");
+    test_wrapped_cores();
     test_forwarding();
 
     return hpx::local::finalize();

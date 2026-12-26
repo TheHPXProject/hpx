@@ -53,9 +53,9 @@ def convert(inspect8_log_fh):
     suite = doc.createElement('testsuite')
     doc.appendChild(suite)
     suite.setAttribute('name', 'inspect')
-    suite.setAttribute('errors', str(len(errors)))
-    suite.setAttribute('failures', '0')
-    suite.setAttribute('tests', str(len(errors)))
+    suite.setAttribute('errors', '0')
+    suite.setAttribute('failures', str(len(errors)))
+    suite.setAttribute('tests', str(max(1, len(errors))))
 
     if len(errors) == 0:
         case = doc.createElement('testcase')

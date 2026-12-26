@@ -36,6 +36,10 @@ if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)
   set(tests ${tests} suspended_thread_backtrace)
 endif()
 
+if(HPX_WITH_THREAD_IDLE_RATES)
+  set(tests ${tests} idle_rate_tracker)
+endif()
+
 set(thread_description_concurrent_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})

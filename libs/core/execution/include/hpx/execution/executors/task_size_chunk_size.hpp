@@ -514,3 +514,15 @@ namespace hpx::execution::experimental {
     };
     /// \endcond
 }    // namespace hpx::execution::experimental
+
+/// \cond NOINTERNAL
+namespace hpx::traits {
+
+    // saves a duration and a count
+    template <>
+    struct needs_preprocessing<
+        hpx::execution::experimental::task_size_chunk_size> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+/// \endcond
