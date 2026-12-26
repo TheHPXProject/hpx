@@ -62,6 +62,8 @@ static_assert(!needs_preprocessing_v<hpx::execution::sequenced_executor>);
 static_assert(!needs_preprocessing_v<hpx::execution::parallel_executor>);
 static_assert(!needs_preprocessing_v<hpx::execution::sequenced_policy>);
 static_assert(
+    !needs_preprocessing_v<hpx::execution::experimental::default_parameters>);
+static_assert(
     !needs_preprocessing_v<hpx::execution::detail::parallel_policy_shim<
         hpx::execution::parallel_executor,
         hpx::execution::experimental::default_parameters>>);
