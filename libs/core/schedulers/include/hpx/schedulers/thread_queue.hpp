@@ -551,6 +551,18 @@ namespace hpx::threads::policies {
                 }
                 else
                 {
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+                    // Counted as recycle_thread counts a full pool, but only
+                    // if the configured limit was reached: room missing below
+                    // it (the capacity erase kept was used meanwhile) isn't
+                    // an overflow of the cache. The stacks released here are
+                    // never those of stackless objects.
+                    if (heap->size() >= parameters_.cached_threads_count_)
+                    {
+                        stack_cache_overflows_.fetch_add(
+                            1, std::memory_order_relaxed);
+                    }
+#endif
                     deallocate(get_thread_id_data(thrd));
                 }
             }

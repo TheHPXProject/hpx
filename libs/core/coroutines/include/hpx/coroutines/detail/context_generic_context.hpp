@@ -291,6 +291,12 @@ namespace hpx::threads::coroutines {
             // clears the mark, so a suspended coroutine is never dirty)
             bool release_stack() noexcept
             {
+                // A coroutine that never ran has no stack yet (stack_pointer_
+                // is null, and it is never dirty then): check the mark before
+                // computing the stack's start from stack_pointer_.
+                if (!stack_dirty_)
+                    return false;
+
                 if (!posix::release_stack(
                         static_cast<char*>(stack_pointer_) - stack_size_,
                         stack_size_, stack_dirty_))
