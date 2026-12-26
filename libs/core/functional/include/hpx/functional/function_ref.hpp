@@ -230,7 +230,9 @@ namespace hpx {
         [[nodiscard]] char const* get_function_annotation() const
         {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
-            return vptr->get_function_annotation(object);
+            // null for a function of a type that can't have a name
+            auto const get = vptr->get_function_annotation;
+            return get != nullptr ? get(object) : nullptr;
 #else
             return nullptr;
 #endif

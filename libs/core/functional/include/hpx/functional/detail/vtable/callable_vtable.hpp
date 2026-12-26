@@ -79,8 +79,11 @@ namespace hpx::util::detail {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
           : get_function_address(
                 &callable_info_vtable::_get_function_address<T>)
+          // a function of a type that can't have a name isn't asked for one
           , get_function_annotation(
-                &callable_info_vtable::_get_function_annotation<T>)
+                traits::has_function_annotation_v<std::remove_cv_t<T>> ?
+                    &callable_info_vtable::_get_function_annotation<T> :
+                    nullptr)
           , get_function_annotation_tracing(
                 &callable_info_vtable::_get_function_annotation_tracing<T>)
           , get_task_size(&callable_info_vtable::_get_task_size<T>)

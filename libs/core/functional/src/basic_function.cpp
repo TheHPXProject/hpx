@@ -135,15 +135,6 @@ namespace hpx::util::detail {
 #endif
     }
 
-    char const* function_base::get_function_annotation() const
-    {
-#if defined(HPX_HAVE_THREAD_DESCRIPTION)
-        return vptr->get_function_annotation(object);
-#else
-        return nullptr;
-#endif
-    }
-
     hpx::tracing::annotation_handle
     function_base::get_function_annotation_tracing() const
     {
