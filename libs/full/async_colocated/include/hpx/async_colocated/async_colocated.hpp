@@ -31,6 +31,83 @@
 
 namespace hpx::detail {
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    HPX_CXX_EXPORT template <typename Action>
+    struct pinned_colocated_action;
+
+    template <typename Action>
+    struct pinned_colocated_invocation
+    {
+        using result_type = typename Action::local_result_type;
+        using arguments_type = typename Action::arguments_type;
+
+        static result_type call(hpx::id_type anchor, arguments_type arguments)
+        {
+            naming::address addr;
+            std::pair<bool, components::pinned_ptr> state;
+            if (agas::is_local_address_cached(anchor, addr, state,
+                    [&anchor](naming::address const& local) {
+                        return agas::was_object_migrated(
+                            anchor.get_gid(), local.address_, [&local] {
+                                auto const pin =
+                                    components::pinner(local.type_);
+                                if (!pin)
+                                    HPX_THROW_EXCEPTION(
+                                        hpx::error::bad_component_type,
+                                        "async_colocated",
+                                        "anchor has no migration pin");
+                                return pin(local.address_);
+                            });
+                    }))
+            {
+                auto const here =
+                    naming::get_id_from_locality_id(agas::get_locality_id());
+                auto work = hpx::invoke_fused(
+                    [&here](auto&&... args) {
+                        return hpx::async<Action>(
+                            here, HPX_FORWARD(decltype(args), args)...);
+                    },
+                    HPX_MOVE(arguments));
+                if constexpr (traits::is_future_v<result_type> ||
+                    traits::is_client_v<result_type>)
+                {
+                    auto result = work.get();
+                    if (result.valid())
+                        traits::detail::get_shared_state(result)
+                            ->set_on_completed(
+                                [pin = HPX_MOVE(state.second)] {});
+                    return result;
+                }
+                else
+                    return work.get();
+            }
+
+            // The anchor moved after the colocation lookup. Ask its AGAS
+            // home again without using the old cached address.
+            hpx::id_type home(
+                agas::primary_namespace::get_service_instance(anchor.get_gid()),
+                hpx::id_type::management_type::unmanaged);
+            auto host =
+                hpx::async<agas::server::primary_namespace::colocate_action>(
+                    home, anchor.get_gid())
+                    .get();
+            return hpx::async<pinned_colocated_action<Action>>(
+                util::functional::extract_locality{}(host, anchor),
+                HPX_MOVE(anchor), HPX_MOVE(arguments))
+                .get();
+        }
+    };
+
+    template <typename Action>
+    struct pinned_colocated_action
+      : hpx::actions::make_action<
+            decltype(&pinned_colocated_invocation<Action>::call),
+            &pinned_colocated_invocation<Action>::call,
+            pinned_colocated_action<Action>>::type
+    {
+    };
+#endif
+
     HPX_CXX_EXPORT template <typename Action,
         typename Ts = Action::arguments_type>
     struct async_colocated_bound_action;
@@ -47,13 +124,29 @@ namespace hpx::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    template <typename Action, typename F, typename... Ts>
+    auto dispatch_colocated_action(
+        hpx::id_type const& id, F&& dispatch, Ts&&... vs)
+    {
+        auto host = hpx::bind(
+            util::functional::extract_locality(), placeholders::_2, id);
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        if (naming::detail::is_migratable(id.get_gid()))
+        {
+            return dispatch(
+                hpx::bind<pinned_colocated_action<Action>>(HPX_MOVE(host), id,
+                    typename Action::arguments_type(HPX_FORWARD(Ts, vs)...)));
+        }
+#endif
+        return dispatch(
+            hpx::bind<Action>(HPX_MOVE(host), HPX_FORWARD(Ts, vs)...));
+    }
+
     // The promise of a call colocated with an object: the call is executed on
     // the locality the object lives on. The reply comes from there, so the
     // call is tracked as a call to that locality, or as a call to the object
     // if it can be migrated (see parcelset::detail::outstanding_call). The
-    // call doesn't pin the object, so the object may migrate while the call
-    // runs, and the call is then tracked on the object's new locality
-    // instead of the one it runs on (see #8815).
+    // receiving locality pins a migratable anchor until the action finishes.
     HPX_CXX_EXPORT template <typename Result, typename RemoteResult>
     class colocated_promise
       : public hpx::distributed::promise<Result, RemoteResult>
@@ -143,12 +236,15 @@ namespace hpx::detail {
             hpx::traits::extract_action<Action>::remote_result_type;
         using action_type = agas::server::primary_namespace::colocate_action;
 
-        using placeholders::_2;
-        return detail::async_colocated_r<action_type, remote_result_type>(
-            util::functional::async_continuation(hpx::bind<Action>(
-                hpx::bind(util::functional::extract_locality(), _2, id),
-                HPX_FORWARD(Ts, vs)...)),
-            service_target, id.get_gid());
+        return dispatch_colocated_action<Action>(
+            id,
+            [&](auto&& bound) {
+                return detail::async_colocated_r<action_type,
+                    remote_result_type>(
+                    util::functional::async_continuation(HPX_MOVE(bound)),
+                    service_target, id.get_gid());
+            },
+            HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Component, typename Signature,
@@ -180,14 +276,16 @@ namespace hpx::detail {
             hpx::traits::extract_action<Action>::remote_result_type;
         using action_type = agas::server::primary_namespace::colocate_action;
 
-        using placeholders::_2;
-        return detail::async_colocated_r<action_type, remote_result_type>(
-            util::functional::async_continuation(
-                hpx::bind<Action>(
-                    hpx::bind(util::functional::extract_locality(), _2, id),
-                    HPX_FORWARD(Ts, vs)...),
-                HPX_FORWARD(Continuation, cont)),
-            service_target, id.get_gid());
+        return dispatch_colocated_action<Action>(
+            id,
+            [&](auto&& bound) {
+                return detail::async_colocated_r<action_type,
+                    remote_result_type>(
+                    util::functional::async_continuation(
+                        HPX_MOVE(bound), HPX_FORWARD(Continuation, cont)),
+                    service_target, id.get_gid());
+            },
+            HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <typename Continuation, typename Component,

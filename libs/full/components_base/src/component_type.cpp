@@ -54,6 +54,7 @@ namespace hpx::components {
 
                 bool enabled_;
                 util::atomic_count instance_count_;
+                component_pinner_type pinner_ = nullptr;
                 component_deleter_type deleter_;
                 component_saver_type saver_;
                 component_loader_type loader_;
@@ -124,6 +125,11 @@ namespace hpx::components {
     util::atomic_count& instance_count(component_type type)
     {
         return detail::component_database::get_entry(type).instance_count_;
+    }
+
+    component_pinner_type& pinner(component_type type)
+    {
+        return detail::component_database::get_entry(type).pinner_;
     }
 
     component_deleter_type& deleter(component_type type)
