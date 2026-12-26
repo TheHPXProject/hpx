@@ -415,14 +415,19 @@ namespace hpx::components::server {
             // Serialize cleanup with commit. The old source can disappear
             // after committing but before its reply reaches this coordinator.
             agas::detail::end_migration(to_migrate, attempt);
-            if (receipt && receipt->load(std::memory_order_acquire))
-                return hpx::make_ready_future(to_migrate);
             try
             {
                 fut.get();    // rethrow exception
             }
             catch (hpx::exception const& e)
             {
+                // A receipt proves the binding changed. A surviving source
+                // can still report a failure while retiring its old instance.
+                if (receipt && receipt->load(std::memory_order_acquire) &&
+                    parcelset::is_locality_lost_error(
+                        e, naming::get_locality_id_from_id(id)))
+                    return hpx::make_ready_future(to_migrate);
+
                 // The object was pinned. The migration was ended above, so
                 // it is started again from step 1 on the locality the object
                 // lives on ('id'): that begins a new migration in AGAS, by
