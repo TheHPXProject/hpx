@@ -63,7 +63,8 @@ namespace hpx::parallel::traits {
         }
 #if !defined(HPX_HAVE_DATAPAR_EMULATION) && !defined(HPX_HAVE_DATAPAR_SVE) &&  \
     !defined(HPX_HAVE_DATAPAR_RVV)
-        else if constexpr (sizeof(bool) == 1 && msk.size() <= 64 &&
+        else if constexpr (sizeof(bool) == 1 &&
+            detail::ts_simd::simd_mask<T, Abi>::size() <= 64 &&
             std::endian::native == std::endian::little)
         {
             // store the lanes as bytes, then collect the bits of eight bytes
