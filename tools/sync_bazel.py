@@ -486,37 +486,45 @@ _ALLOWED_CMAKE_ONLY_ROOT_DEFINES = {
 
 _ALLOWED_BAZEL_ONLY_ROOT_DEFINES = {
     "HPX_HAVE_STATIC_LINKING",  # Bazel links statically by default
-    "HPX_HAVE_MORE_THAN_64_THREADS",  # Paired with HPX_HAVE_MAX_CPU_COUNT=256
 }
 
 
-def _parse_defines_hpp(path: Path) -> set[str]:
-    names: set[str] = set()
+def _parse_defines_hpp(path: Path) -> dict[str, str]:
+    defines: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\b", line)
+        m = re.match(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(.*))?$", line)
         if m:
-            names.add(m.group(1))
-    return names
+            defines[m.group(1)] = (m.group(2) or "").strip()
+    return defines
 
 
-def _load_default_defines_bzl(path: Path) -> tuple[set[str], dict[str, set[str]]]:
+def _split_define_entry(entry: str) -> tuple[str, str]:
+    if "=" in entry:
+        name, val = entry.split("=", 1)
+        return name.strip(), val.strip()
+    return entry.strip(), ""
+
+
+def _load_default_defines_bzl(
+    path: Path,
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     values: dict[str, object] = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             values[node.targets[0].id] = ast.literal_eval(node.value)
 
-    root_names = {
-        entry.split("=", 1)[0]
+    root_defines = dict(
+        _split_define_entry(entry)
         for entry in (
             list(values.get("CORE_DEFAULT_DEFINES", []))  # type: ignore[arg-type]
             + list(values.get("DISTRIBUTED_DEFAULT_DEFINES", []))  # type: ignore[arg-type]
         )
-    }
-    mod_names: dict[str, set[str]] = {}
+    )
+    mod_defines: dict[str, dict[str, str]] = {}
     for mod, entries in dict(values.get("MODULE_DEFAULT_DEFINES", {})).items():  # type: ignore[arg-type]
-        mod_names[mod] = {e.split("=", 1)[0] for e in entries}
-    return root_names, mod_names
+        mod_defines[mod] = dict(_split_define_entry(e) for e in entries)
+    return root_defines, mod_defines
 
 
 def _is_probe_macro(name: str) -> bool:
@@ -534,13 +542,18 @@ def _check_cmake_defines(root: Path, cmake_build_dir: Path) -> int:
 
     missing_root = sorted(
         d
-        for d in cmake_root - bazel_root
+        for d in cmake_root.keys() - bazel_root.keys()
         if d not in _ALLOWED_CMAKE_ONLY_ROOT_DEFINES and not _is_probe_macro(d)
     )
     extra_root = sorted(
         d
-        for d in bazel_root - cmake_root
+        for d in bazel_root.keys() - cmake_root.keys()
         if d not in _ALLOWED_BAZEL_ONLY_ROOT_DEFINES and not _is_probe_macro(d)
+    )
+    value_mismatches_root = sorted(
+        d
+        for d in cmake_root.keys() & bazel_root.keys()
+        if not _is_probe_macro(d) and cmake_root[d] != bazel_root[d]
     )
 
     errors: list[str] = []
@@ -550,9 +563,15 @@ def _check_cmake_defines(root: Path, cmake_build_dir: Path) -> int:
     if extra_root:
         errors.append("Root defines present in bazel/default_defines.bzl but not in CMake:")
         errors.extend(f"  - {d}" for d in extra_root)
+    if value_mismatches_root:
+        errors.append("Root define value mismatches between CMake and bazel/default_defines.bzl:")
+        errors.extend(
+            f"  ~ {d}: CMake={cmake_root[d]!r} vs Bazel={bazel_root[d]!r}"
+            for d in value_mismatches_root
+        )
 
     excluded_mods = OPTIONAL_SDK_MODULES | OPTIONAL_FULL_SDK_MODULES
-    cmake_mods: dict[str, set[str]] = {}
+    cmake_mods: dict[str, dict[str, str]] = {}
     for lib_kind in ("core", "full"):
         lib_dir = cmake_build_dir / "libs" / lib_kind
         if not lib_dir.is_dir():
@@ -567,14 +586,19 @@ def _check_cmake_defines(root: Path, cmake_build_dir: Path) -> int:
                     cmake_mods[mod_dir.name] = defs
 
     for mod in sorted(set(cmake_mods) | set(bazel_mods)):
-        c_defs = cmake_mods.get(mod, set())
-        b_defs = bazel_mods.get(mod, set())
+        c_defs = cmake_mods.get(mod, {})
+        b_defs = bazel_mods.get(mod, {})
         if c_defs != b_defs:
             errors.append(f"Module '{mod}' config/defines.hpp mismatch:")
-            for d in sorted(c_defs - b_defs):
+            for d in sorted(c_defs.keys() - b_defs.keys()):
                 errors.append(f"  + {d} (in CMake, missing from bazel/default_defines.bzl)")
-            for d in sorted(b_defs - c_defs):
+            for d in sorted(b_defs.keys() - c_defs.keys()):
                 errors.append(f"  - {d} (in bazel/default_defines.bzl, not in CMake)")
+            for d in sorted(c_defs.keys() & b_defs.keys()):
+                if c_defs[d] != b_defs[d]:
+                    errors.append(
+                        f"  ~ {d}: CMake={c_defs[d]!r} vs Bazel={b_defs[d]!r}"
+                    )
 
     if errors:
         print("\n".join(errors), file=sys.stderr)

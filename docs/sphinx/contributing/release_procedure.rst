@@ -55,8 +55,9 @@ are completed to avoid confusion.
      *   Update collaborators
      *   Update grant information
 
-#. Make sure ``HPX_VERSION_MAJOR/MINOR/SUBMINOR`` in ``CMakeLists.txt`` contain
-   the correct values. Change them if needed.
+#. Make sure ``HPX_VERSION_MAJOR/MINOR/SUBMINOR`` in ``CMakeLists.txt`` and
+   ``version`` in ``MODULE.bazel`` contain the correct values. Change them if
+   needed.
 
 #. Change version references in CITATION.cff. There are two occurrences. Change
    year in the copyright file under ``/libs/core/version/src/version.cpp``.
@@ -87,8 +88,9 @@ are completed to avoid confusion.
 
 #. Repeat the following steps until satisfied with the release.
 
-   #. Change ``HPX_VERSION_TAG`` in ``CMakeLists.txt`` to ``-rcN``, where ``N``
-      is the current iteration of this step. Start with ``-rc1``.
+   #. Change ``HPX_VERSION_TAG`` in ``CMakeLists.txt`` (and ``_VERSION_TAG`` in
+      ``bazel/codegen.bzl``) to ``-rcN``, where ``N`` is the current iteration
+      of this step. Start with ``-rc1``.
 
    #. Create a pre-release on GitHub using the script ``tools/roll_release.sh``.
       This script automatically tag with the corresponding release number.
@@ -115,11 +117,12 @@ are completed to avoid confusion.
 #. Add a new entry to the RPM changelog (``cmake/packaging/rpm/Changelog.txt``)
    with the new version number and a link to the corresponding changelog.
 
-#. Change ``HPX_VERSION_TAG`` in ``CMakeLists.txt`` to an empty string.
+#. Change ``HPX_VERSION_TAG`` in ``CMakeLists.txt`` (and ``_VERSION_TAG`` in
+   ``bazel/codegen.bzl``) to an empty string.
 
 #. Add the release date to the caption of the current "What's New" section in
    the docs, and change the value of ``HPX_VERSION_DATE`` in
-   ``CMakeLists.txt``.
+   ``CMakeLists.txt`` (and ``_VERSION_DATE`` in ``bazel/codegen.bzl``).
 
 #. Create a release on GitHub using the script ``tools/roll_release.sh``. This
    script automatically tag the with the corresponding release number. The
@@ -143,9 +146,11 @@ are completed to avoid confusion.
 
    #. Modify the release procedure if necessary.
 
-   #. Change ``HPX_VERSION_TAG`` in ``CMakeLists.txt`` back to ``-trunk``.
+   #. Change ``HPX_VERSION_TAG`` in ``CMakeLists.txt`` (and ``_VERSION_TAG`` in
+      ``bazel/codegen.bzl``) back to ``-trunk``.
 
-   #. Increment ``HPX_VERSION_MINOR`` in ``CMakeLists.txt``.
+   #. Increment ``HPX_VERSION_MINOR`` in ``CMakeLists.txt`` (and ``version`` in
+      ``MODULE.bazel``).
 
 #. Update Vcpkg (``https://github.com/Microsoft/vcpkg``) to pull from latest
    release.
