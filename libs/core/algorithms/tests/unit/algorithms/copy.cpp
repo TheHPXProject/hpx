@@ -8,6 +8,7 @@
 #include <hpx/init.hpp>
 
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -81,6 +82,20 @@ void copy_bad_alloc_test()
     test_copy_bad_alloc<std::forward_iterator_tag>();
 }
 
+void copy_back_inserter_test()
+{
+    std::vector<int> const src = {1, 2, 3, 4, 5};
+    std::vector<int> out_nopol;
+    std::vector<int> out_seq;
+
+    hpx::copy(src.begin(), src.end(), std::back_inserter(out_nopol));
+    HPX_TEST(out_nopol == src);
+
+    hpx::copy(hpx::execution::seq, src.begin(), src.end(),
+        std::back_inserter(out_seq));
+    HPX_TEST(out_seq == src);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -90,6 +105,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     gen.seed(seed);
 
     copy_test();
+    copy_back_inserter_test();
     copy_exception_test();
     copy_bad_alloc_test();
     return hpx::local::finalize();

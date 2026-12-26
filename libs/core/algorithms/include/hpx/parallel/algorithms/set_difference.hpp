@@ -348,9 +348,12 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
-                hpx::traits::is_iterator_v<FwdIter3> &&
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2> &&
+                (std::forward_iterator<FwdIter3> ||
+                    (hpx::is_sequenced_execution_policy_v<ExPolicy> &&
+                        std::output_iterator<FwdIter3,
+                            hpx::traits::iter_value_t<FwdIter1>>)) &&
                 hpx::is_invocable_v<Pred,
                     typename std::iterator_traits<FwdIter1>::value_type,
                     typename std::iterator_traits<FwdIter2>::value_type
@@ -368,7 +371,7 @@ namespace hpx {
             static_assert(std::forward_iterator<FwdIter3> ||
                     (hpx::is_sequenced_execution_policy_v<ExPolicy> &&
                         std::output_iterator<FwdIter3,
-                            hpx::traits::iter_value_t<FwdIter2>>),
+                            hpx::traits::iter_value_t<FwdIter1>>),
                 "Requires at least forward iterator or sequential execution.");
 
             using is_seq = std::integral_constant<bool,
@@ -407,7 +410,7 @@ namespace hpx {
             static_assert(std::input_iterator<FwdIter2>,
                 "Requires at least input iterator.");
             static_assert(std::output_iterator<FwdIter3,
-                              hpx::traits::iter_value_t<FwdIter2>>,
+                              hpx::traits::iter_value_t<FwdIter1>>,
                 "Requires at least output iterator.");
 
             using result_type =

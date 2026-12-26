@@ -6,7 +6,9 @@
 
 #include <hpx/init.hpp>
 
+#include <cstddef>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -91,6 +93,190 @@ int hpx_main(hpx::program_options::variables_map& vm)
     transform_bad_alloc_test();
     return hpx::local::finalize();
 }
+
+struct gh8638_proxy_ref
+{
+    int* p;
+};
+
+struct gh8638_proxy_iter
+{
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = gh8638_proxy_ref;
+
+    int* p = nullptr;
+    gh8638_proxy_ref operator*() const
+    {
+        return gh8638_proxy_ref{p};
+    }
+    gh8638_proxy_ref operator[](difference_type n) const
+    {
+        return gh8638_proxy_ref{p + n};
+    }
+    gh8638_proxy_iter& operator++()
+    {
+        ++p;
+        return *this;
+    }
+    gh8638_proxy_iter operator++(int)
+    {
+        auto t = *this;
+        ++p;
+        return t;
+    }
+    gh8638_proxy_iter& operator--()
+    {
+        --p;
+        return *this;
+    }
+    gh8638_proxy_iter operator--(int)
+    {
+        auto t = *this;
+        --p;
+        return t;
+    }
+    gh8638_proxy_iter& operator+=(difference_type n)
+    {
+        p += n;
+        return *this;
+    }
+    gh8638_proxy_iter& operator-=(difference_type n)
+    {
+        p -= n;
+        return *this;
+    }
+    friend gh8638_proxy_iter operator+(gh8638_proxy_iter it, difference_type n)
+    {
+        return {it.p + n};
+    }
+    friend gh8638_proxy_iter operator+(difference_type n, gh8638_proxy_iter it)
+    {
+        return {it.p + n};
+    }
+    friend gh8638_proxy_iter operator-(gh8638_proxy_iter it, difference_type n)
+    {
+        return {it.p - n};
+    }
+    friend difference_type operator-(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p - b.p;
+    }
+    friend bool operator==(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p == b.p;
+    }
+    friend bool operator!=(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p != b.p;
+    }
+    friend bool operator<(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p < b.p;
+    }
+    friend bool operator>(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p > b.p;
+    }
+    friend bool operator<=(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p <= b.p;
+    }
+    friend bool operator>=(gh8638_proxy_iter a, gh8638_proxy_iter b)
+    {
+        return a.p >= b.p;
+    }
+};
+
+template <typename It>
+concept gh8638_can_transform = requires(It it, int* out) {
+    hpx::transform(hpx::execution::par, it, it, out, [](auto&&) { return 0; });
+};
+template <typename It>
+concept gh8638_can_equal =
+    requires(It it) { hpx::equal(hpx::execution::par, it, it, it); };
+template <typename It>
+concept gh8638_can_copy =
+    requires(It it, int* out) { hpx::copy(hpx::execution::par, it, it, out); };
+template <typename It>
+concept gh8638_can_transform_binary = requires(It it, int* out) {
+    hpx::transform(
+        hpx::execution::par, it, it, it, out, [](auto&&, auto&&) { return 0; });
+};
+template <typename It>
+concept gh8638_can_transform_binary_nopol = requires(It it, int* out) {
+    hpx::transform(it, it, it, out, [](auto&&, auto&&) { return 0; });
+};
+template <typename It>
+concept gh8638_can_equal_4 =
+    requires(It it) { hpx::equal(hpx::execution::par, it, it, it, it); };
+template <typename It>
+concept gh8638_can_equal_nopol = requires(It it) { hpx::equal(it, it, it); };
+template <typename It>
+concept gh8638_can_equal_4_nopol =
+    requires(It it) { hpx::equal(it, it, it, it); };
+template <typename It>
+concept gh8638_can_copy_nopol =
+    requires(It it, int* out) { hpx::copy(it, it, out); };
+template <typename It>
+concept gh8638_can_copy_n =
+    requires(It it, int* out) { hpx::copy_n(hpx::execution::par, it, 1, out); };
+template <typename It>
+concept gh8638_can_copy_n_nopol =
+    requires(It it, int* out) { hpx::copy_n(it, 1, out); };
+template <typename It>
+concept gh8638_can_copy_if_nopol = requires(It it, int* out) {
+    hpx::copy_if(it, it, out, [](auto&&) { return true; });
+};
+static_assert(!gh8638_can_transform<gh8638_proxy_iter>);
+static_assert(!gh8638_can_transform_binary<gh8638_proxy_iter>);
+static_assert(!gh8638_can_transform_binary_nopol<gh8638_proxy_iter>);
+static_assert(!gh8638_can_equal<gh8638_proxy_iter>);
+static_assert(!gh8638_can_equal_4<gh8638_proxy_iter>);
+static_assert(!gh8638_can_equal_nopol<gh8638_proxy_iter>);
+static_assert(!gh8638_can_equal_4_nopol<gh8638_proxy_iter>);
+static_assert(!gh8638_can_copy<gh8638_proxy_iter>);
+static_assert(!gh8638_can_copy_nopol<gh8638_proxy_iter>);
+template <typename It>
+concept gh8638_can_copy_to_vec_bool = requires(It first, It last,
+    std::vector<bool>::iterator dest) { hpx::copy(first, last, dest); };
+static_assert(gh8638_can_copy_to_vec_bool<bool*>);
+static_assert(!gh8638_can_copy_n<gh8638_proxy_iter>);
+static_assert(!gh8638_can_copy_n_nopol<gh8638_proxy_iter>);
+static_assert(!gh8638_can_copy_if_nopol<gh8638_proxy_iter>);
+template <typename Out>
+concept gh8638_can_transform_out_seq = requires(int* first, Out out) {
+    hpx::transform(
+        hpx::execution::seq, first, first, out, [](int x) { return x; });
+};
+template <typename Out>
+concept gh8638_can_transform_out_par = requires(int* first, Out out) {
+    hpx::transform(
+        hpx::execution::par, first, first, out, [](int x) { return x; });
+};
+template <typename Out>
+concept gh8638_can_transform_out_nopol = requires(int* first, Out out) {
+    hpx::transform(first, first, out, [](int x) { return x; });
+};
+template <typename Out>
+concept gh8638_can_transform_binary_out_par = requires(int* first, Out out) {
+    hpx::transform(hpx::execution::par, first, first, first, out,
+        [](int a, int b) { return a + b; });
+};
+static_assert(
+    gh8638_can_transform_out_seq<std::back_insert_iterator<std::vector<int>>>);
+static_assert(gh8638_can_transform_out_nopol<
+    std::back_insert_iterator<std::vector<int>>>);
+static_assert(
+    !gh8638_can_transform_out_par<std::back_insert_iterator<std::vector<int>>>);
+static_assert(!gh8638_can_transform_binary_out_par<
+    std::back_insert_iterator<std::vector<int>>>);
+static_assert(!gh8638_can_transform_out_seq<std::istream_iterator<int>>);
+static_assert(gh8638_can_transform<int*>);
+static_assert(gh8638_can_equal<int*>);
+static_assert(gh8638_can_copy<int*>);
 
 int main(int argc, char* argv[])
 {
