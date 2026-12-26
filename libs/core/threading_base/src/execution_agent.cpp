@@ -233,7 +233,7 @@ namespace hpx::threads {
         {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
             [[maybe_unused]] threads::detail::reset_lco_description reset_desc(
-                id, threads::thread_description(desc));
+                thrd_data, threads::thread_description(desc));
 #endif
 #if defined(HPX_HAVE_THREAD_BACKTRACE_ON_SUSPENSION)
             [[maybe_unused]] threads::detail::reset_backtrace reset_bt(id);
@@ -247,10 +247,12 @@ namespace hpx::threads {
 #ifdef HPX_HAVE_MODULE_LIKWID
             hpx::likwid::suspend_region region;
 #endif
+#if defined(HPX_HAVE_TRACING)
             // The zone lasts until the task runs again, on whichever worker,
             // so the fiber row shows how long the task was suspended. It uses
             // only the fiber, as the OS-thread zone belongs to the scheduler.
             hpx::tracing::fiber_suspend_region tracy_suspend(desc);
+#endif
 
             HPX_ASSERT(thrd_data != nullptr &&
                 thrd_data->get_state().state() ==

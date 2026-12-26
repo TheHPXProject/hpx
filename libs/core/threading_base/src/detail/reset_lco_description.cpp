@@ -23,7 +23,7 @@ namespace hpx::threads::detail {
         old_desc_ = threads::set_thread_lco_description(id_, description, ec_);
     }
 
-    reset_lco_description::~reset_lco_description()
+    void reset_lco_description::reset()
     {
         threads::set_thread_lco_description(id_, old_desc_, ec_);
     }
