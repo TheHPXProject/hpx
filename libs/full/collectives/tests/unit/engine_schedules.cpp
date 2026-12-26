@@ -531,6 +531,17 @@ namespace {
                 HPX_TEST_EQ(acc[site], values[root]);
             }
 
+            // Every site except the root receives exactly once.
+            for (engine::program const& p : table)
+            {
+                std::size_t receives = 0;
+                for (engine::step const& st : p.rounds)
+                {
+                    receives += st.recv_from.size();
+                }
+                HPX_TEST_EQ(receives, std::size_t(p.this_site == root ? 0 : 1));
+            }
+
             // Every aligned block of sites (e.g. the localities of one node)
             // is entered by one message only, for any root.
             for (std::uint32_t block : {2u, 4u, 8u, 16u})
