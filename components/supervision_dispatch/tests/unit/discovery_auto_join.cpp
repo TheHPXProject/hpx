@@ -40,6 +40,7 @@
 #include <hpx/supervision_dispatch.hpp>
 
 #include "discovery_worker_actions.hpp"
+#include "discovery_workers.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -108,12 +109,6 @@ namespace {
             [&](auto const& peer) { return peer.peer_locality == locality; });
     }
 
-    struct worker
-    {
-        process::child child;
-        hpx::id_type locality;
-    };
-
     // Launches a worker locality with the given options and returns it
     // together with its locality id.
     worker launch_worker(std::string const& exe, std::uint64_t const spawn_id,
@@ -144,10 +139,16 @@ namespace {
     void test_auto_join(
         hpx::supervision::registry const& registry, std::string const& exe)
     {
+        // let go on every way out of here, see release()
+        launched_workers<3> launched;
+        worker& first = launched.workers[0];
+        worker& second = launched.workers[1];
+        worker& third = launched.workers[2];
+
         // Joins the worker once its init() registered its registry. It
         // discovers only locality 0, so its init() doesn't wait for the
         // registry of any other worker.
-        worker first = launch_worker(exe, 1, {"--discovery=root"});
+        first = launch_worker(exe, 1, {"--discovery=root"});
         if (!first.locality)
         {
             return;
@@ -177,8 +178,7 @@ namespace {
         // A worker that runs init() only later: it doesn't announce itself
         // until then, so it isn't joined before (wait a bit, a join would
         // take a few milliseconds).
-        worker second =
-            launch_worker(exe, 2, {"--discovery=root", "--init=later"});
+        second = launch_worker(exe, 2, {"--discovery=root", "--init=later"});
         if (!second.locality)
         {
             return;
@@ -216,7 +216,7 @@ namespace {
 
         // A worker that discovers nobody doesn't announce itself to locality
         // 0, so it isn't joined.
-        worker third = launch_worker(exe, 3, {"--discovery=none"});
+        third = launch_worker(exe, 3, {"--discovery=none"});
         if (!third.locality)
         {
             return;
@@ -273,11 +273,7 @@ namespace {
         HPX_TEST(!in_registry(registry, first.locality));
 
         // let the workers go
-        for (worker* w : {&first, &second, &third})
-        {
-            hpx::async<leave_action>(w->locality).get();
-            HPX_TEST_EQ(w->child.wait_for_exit(hpx::launch::sync), 0);
-        }
+        std::ranges::for_each(launched.workers, release);
     }
 }    // namespace
 
