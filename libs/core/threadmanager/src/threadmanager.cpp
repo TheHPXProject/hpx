@@ -1792,6 +1792,23 @@ namespace hpx::threads {
         return result;
     }
 #endif
+
+    std::int64_t threadmanager::get_num_stack_allocations(bool reset) const
+    {
+        std::int64_t result = 0;
+        for (auto const& pool_iter : pools_)
+            result += pool_iter->get_num_stack_allocations(all_threads, reset);
+        return result;
+    }
+
+    std::int64_t threadmanager::get_num_stack_cache_overflows(bool reset) const
+    {
+        std::int64_t result = 0;
+        for (auto const& pool_iter : pools_)
+            result +=
+                pool_iter->get_num_stack_cache_overflows(all_threads, reset);
+        return result;
+    }
 #endif
 
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS
