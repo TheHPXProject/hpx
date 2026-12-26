@@ -321,6 +321,29 @@ namespace hpx::parcelset::policies::mailbox {
 
         std::atomic<std::uint64_t> version_{0};
     };
+
+    // Whether a locality names the run of its peer that is there now (or
+    // was last): of a transport whose peers come and go, its generation is
+    // that of the rank's current run, or 0 for whichever run is there (see
+    // membership::is_run). The locality of a run that has ended still names
+    // the same rank: a connection, a parcel or a disconnect notification for
+    // it must not reach the next run. Always true without dynamic
+    // membership, whose localities have no generation.
+    template <typename Membership, typename Locality>
+    bool is_current_run(
+        Membership const& members, Locality const& locality) noexcept
+    {
+        if constexpr (Membership::dynamic)
+        {
+            return locality.rank() >= 0 &&
+                members.is_run(static_cast<std::size_t>(locality.rank()),
+                    locality.generation());
+        }
+        else
+        {
+            return true;
+        }
+    }
 }    // namespace hpx::parcelset::policies::mailbox
 
 #endif

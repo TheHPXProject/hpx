@@ -48,18 +48,16 @@ namespace hpx::parcelset::policies::mailbox {
         {
         }
 
-        // Calls tell(pe, generation, member) for each run of a peer that
-        // has become a member, or stopped being one, since it was last
-        // told, except for my_pe. A run is told by its generation (see
-        // membership::generation): that a run stopped being a member is
-        // told with the generation that was told when it became one, also
-        // if the next run of the peer has joined meanwhile, and a next run
-        // that is a member already is told as well, also if the earlier one
-        // left in between two looks (the member flag alone wouldn't have
-        // changed). The loss is told before the gain. Looks only when the
-        // states have changed (see membership::version), one thread at a
-        // time, and costs a load otherwise. By whoever progresses the
-        // transport (see parcelport_base::reset_peers).
+        // Calls tell(pe, generation, member) for each run of a peer, except
+        // my_pe, that has become a member or stopped being one since it was
+        // last told. A run is named by its generation (see
+        // membership::generation): its loss is told with the generation
+        // told at its gain, also if the peer's next run has joined
+        // meanwhile, and a peer whose run was replaced between two looks is
+        // told both, the loss first, though it is a member at both. Looks
+        // only when the states have changed (see membership::version), one
+        // thread at a time, and costs a load otherwise. By whoever
+        // progresses the transport (see parcelport_base::reset_peers).
         template <typename Membership, typename Tell>
         void run(
             Membership const& members, std::size_t const my_pe, Tell&& tell)

@@ -1580,23 +1580,24 @@ namespace hpx::parcelset {
             // the parcel directly to the destination.
             if (resolved_locally)
             {
+                // All parcels of the batch go to the same locality, through
+                // one parcelport: the destination is looked up once. A
+                // parcelport may change what it reaches meanwhile (see
+                // reachability_changed), and a second lookup could choose
+                // another one.
+                if (!resolved_dest)
+                {
+                    resolved_dest =
+                        find_destination_or_complete(addr.locality_, p, f);
+                    if (!resolved_dest)
+                    {
+                        continue;    // the parcel was completed already
+                    }
+                }
+                destination_type const& dest = *resolved_dest;
+
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
-                //
-                // All parcels of the batch go to the same locality, and they
-                // go through one parcelport: the destination is looked up
-                // once, for the first parcel. A parcelport may change what it
-                // reaches meanwhile (see reachability_changed), and a second
-                // lookup could choose another one.
-                destination_ptr const destination = resolved_dest ?
-                    resolved_dest :
-                    find_destination_or_complete(addr.locality_, p, f);
-                if (!destination)
-                {
-                    continue;    // the parcel was completed already
-                }
-                destination_type const& dest = *destination;
-
                 if (load_message_handlers_)
                 {
                     if (policies::message_handler* mh =
@@ -1609,10 +1610,6 @@ namespace hpx::parcelset {
 
                 resolved_parcels.emplace_back(HPX_MOVE(p));
                 resolved_handlers.emplace_back(HPX_MOVE(f));
-                if (!resolved_dest)
-                {
-                    resolved_dest = destination;
-                }
             }
             else
             {
