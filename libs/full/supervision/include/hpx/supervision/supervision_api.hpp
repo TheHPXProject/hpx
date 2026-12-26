@@ -155,8 +155,13 @@ namespace hpx::supervision {
     /// \a publish_event() are still being delivered (e.g. the \c completed
     /// of a locality that left and joins again) is delivered after them, in
     /// the background, and this function doesn't wait for its observers
-    /// then. Every observer gets the end of the earlier epoch before the
-    /// start of the new one.
+    /// then. An observer that gets both gets the earlier epoch's events
+    /// before the new one's. This says nothing about events an observer
+    /// doesn't get: one whose epoch filter selects the new epoch gets only
+    /// its \c started, and a new epoch may open without a terminal event of
+    /// the earlier one. Code that needs an observer's reaction before it goes
+    /// on must have that observer acknowledge it, rather than rely on this
+    /// function returning.
     ///
     /// \param locality [in] The locality on which the supervision manager
     ///                 responsible for \a target is running.

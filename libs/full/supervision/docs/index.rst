@@ -75,8 +75,11 @@ Publishing events
     overloads return only once all observers were notified, except for an
     event that opens a new epoch while events of an earlier epoch published
     in the background are still being delivered: it is delivered after them,
-    in the background as well, so that every observer gets the end of the
-    earlier epoch first, and the call doesn't wait for it.
+    in the background as well, so that an observer that gets both gets the
+    earlier epoch's events first, and the call doesn't wait for it. An
+    observer whose epoch filter selects the new epoch gets only its
+    ``started``, and a new epoch may open without a terminal event of the
+    earlier one.
 
 .. _supervision_query_state:
 
