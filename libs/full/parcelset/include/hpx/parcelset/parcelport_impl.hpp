@@ -617,7 +617,7 @@ namespace hpx::parcelset {
                 }
             }
 
-            // Finish the failed batch before another connection can reserve this slot.
+            // Complete this batch before releasing the connection slot.
             connection_cache_.clear(loc, reserved);
 
             bool retry_queued = false;
@@ -1242,9 +1242,21 @@ namespace hpx::parcelset {
                 {
                     return;
                 }
-                auto finish = hpx::experimental::scope_exit([this] {
-                    owner->finish_pending_connect_send(this);
+                // Parcel preparation can suspend on an HPX worker. Once that
+                // worker claims the handoff, account for it like any other
+                // worker send: after the thread manager stops it cannot resume.
+                bool const on_worker = threads::get_self_ptr() != nullptr;
+                if (on_worker)
+                {
+                    ++owner->sends_on_hpx_threads_;
                     --owner->operations_in_flight_;
+                }
+                owner->finish_pending_connect_send(this);
+                auto finish = hpx::experimental::scope_exit([this, on_worker] {
+                    if (on_worker)
+                        --owner->sends_on_hpx_threads_;
+                    else
+                        --owner->operations_in_flight_;
                 });
                 owner->send_queued_parcels(
                     destination, HPX_MOVE(sender_connection));
