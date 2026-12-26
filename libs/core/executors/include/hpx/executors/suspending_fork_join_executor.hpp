@@ -720,7 +720,7 @@ namespace hpx::execution::experimental {
             dependent_region(
                 Graph const& graph, Body& body_, std::uint32_t const shares)
               : layout(graph)
-              , remaining(graph.jobs())
+              , finish(graph.jobs())
             {
                 body.set_body(body_);
                 layout.lay_out(shares);
@@ -773,7 +773,7 @@ namespace hpx::execution::experimental {
             // region_body::work_done).
             std::atomic<bool> const* done_flag() const noexcept
             {
-                return &done.data_;
+                return &finish.done;
             }
 
         private:
@@ -811,10 +811,10 @@ namespace hpx::execution::experimental {
                                 }
                             });
                         count != 0 &&
-                        remaining.fetch_sub(count, std::memory_order_acq_rel) ==
-                            count)
+                        finish.remaining.fetch_sub(
+                            count, std::memory_order_acq_rel) == count)
                     {
-                        done.data_.store(true, std::memory_order_release);
+                        finish.done.store(true, std::memory_order_release);
                     }
 
                     if (ready_owner != layout_type::no_entry)
@@ -860,13 +860,12 @@ namespace hpx::execution::experimental {
                     {
                         hpx::util::yield_while(
                             [&] {
-                                if (remaining.load(std::memory_order_acquire) ==
-                                    0)
+                                if (finish.done.load(std::memory_order_acquire))
                                 {
                                     return false;
                                 }
                                 found =
-                                    layout.find_entry(self, true, &done.data_);
+                                    layout.find_entry(self, true, &finish.done);
                                 return !found;
                             },
                             "suspending_fork_join_executor::"
@@ -892,19 +891,40 @@ namespace hpx::execution::experimental {
                 skip_jobs.store(true, std::memory_order_relaxed);
             }
 
+            // Read by every share for every job and search, changed only after
+            // an exception (skip_jobs).
             layout_type layout;
             hpx::parallel::execution::detail::erased_body body;
-
-            // the jobs that haven't been released yet (run or skipped)
-            std::atomic<std::uint32_t> remaining;
             std::atomic<bool> skip_jobs{false};
 
-            // Set by the release that brings remaining to 0: the searches of
-            // the other shares stop (see find_entry), and so does the region
-            // (see region_body::work_done). On a cache line of its own, as
-            // the searches of all shares read it while the releases change
-            // remaining.
-            hpx::util::cache_aligned_data<std::atomic<bool>> done{false};
+            // The two fields that all shares change or poll, each on a cache
+            // line of its own, so that the reads above don't wait for their
+            // changes. (The state lives on the caller's stack: it is padded,
+            // not aligned to cache lines.)
+            struct padded_end
+            {
+                explicit padded_end(std::uint32_t const jobs) noexcept
+                  : remaining(jobs)
+                {
+                }
+
+                char remaining_padding[threads::get_cache_line_size()];
+
+                // The jobs that haven't been released yet (run or skipped),
+                // changed by every share that leaves an entry.
+                std::atomic<std::uint32_t> remaining;
+
+                char done_padding[threads::get_cache_line_size()];
+
+                // Set by the release that brings remaining to 0: the waiting
+                // shares (see wait_for_entry) and their searches (see
+                // find_entry) stop, and so does the region (see
+                // region_body::work_done). Written once, read by all shares.
+                std::atomic<bool> done{false};
+
+                char done_end_padding[threads::get_cache_line_size()];
+            };
+            padded_end finish;
 
             // never yields: a yield could throw an interruption out of the
             // noexcept store_exception
