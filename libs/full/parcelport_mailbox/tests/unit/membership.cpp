@@ -228,6 +228,56 @@ void test_make_gone()
     HPX_TEST(!m.make_gone(4));
 }
 
+// Every run of a peer has a generation, which the localities of the run
+// carry: a run that joined last keeps it while it leaves and is gone, the
+// next run brings its own.
+void test_generations()
+{
+    mailbox::membership<true> m(3, 0);
+    HPX_TEST_EQ(m.generation(0), std::uint64_t(0));
+    m.set_my_generation(7);
+    HPX_TEST_EQ(m.generation(0), std::uint64_t(7));
+
+    // a peer that never joined has none; generation 0 names whichever run
+    // is there (the AGAS locality), any other none yet
+    HPX_TEST_EQ(m.generation(1), std::uint64_t(0));
+    HPX_TEST(m.is_run(1, 0));
+    HPX_TEST(!m.is_run(1, 11));
+
+    // the first run of peer 1 joins with its generation
+    HPX_TEST(m.join(1, 11));
+    HPX_TEST(m.state(1) == member_state::joining);
+    HPX_TEST_EQ(m.generation(1), std::uint64_t(11));
+    HPX_TEST(m.is_run(1, 11));
+    HPX_TEST(!m.is_run(1, 12));
+
+    // only an absent peer joins: the run that is there keeps its generation
+    HPX_TEST(!m.join(1, 12));
+    HPX_TEST_EQ(m.generation(1), std::uint64_t(11));
+
+    // it stays that of the run while it is a member and gone, so that what
+    // is left of the run is found by it
+    HPX_TEST(m.change(1, member_state::joining, member_state::member));
+    HPX_TEST(m.make_gone(1));
+    HPX_TEST(!m.join(1, 12));
+    HPX_TEST_EQ(m.generation(1), std::uint64_t(11));
+
+    // the next run joins once the peer is absent again
+    HPX_TEST(m.change(1, member_state::gone, member_state::absent));
+    HPX_TEST(m.join(1, 12));
+    HPX_TEST_EQ(m.generation(1), std::uint64_t(12));
+    HPX_TEST(m.is_run(1, 12));
+    HPX_TEST(!m.is_run(1, 11));
+
+    // a pe out of range has no run, and no generation
+    HPX_TEST_EQ(m.generation(3), std::uint64_t(0));
+    HPX_TEST(!m.is_run(3, 0));
+
+    // nor has any pe of a parcelport that isn't enabled
+    mailbox::membership<true> const not_enabled;
+    HPX_TEST_EQ(not_enabled.generation(0), std::uint64_t(0));
+}
+
 void test_names()
 {
     HPX_TEST_EQ(std::string(mailbox::name(member_state::absent)), "absent");
@@ -246,6 +296,7 @@ int main()
     test_reachable_and_version();
     test_make_leaving();
     test_make_gone();
+    test_generations();
     test_names();
     return hpx::util::report_errors();
 }

@@ -67,17 +67,17 @@ namespace hpx::parcelset::policies::mailbox {
 
         constexpr static void run() noexcept {}
 
+        // A connection to the destination as the parcels name it (see
+        // sender_connection), or to a rank.
+        connection_ptr create_connection(parcelset::locality const& there)
+        {
+            check_destination(there.get<locality_type>().rank());
+            return std::make_shared<connection_type>(this, there, mailboxes_);
+        }
+
         connection_ptr create_connection(int dest)
         {
-            if (dest < 0 ||
-                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "mailbox::sender::create_connection",
-                    "{}: destination rank {} is outside the job [0, {})",
-                    Policy::name, dest, mailboxes_->num_pes());
-            }
-            return std::make_shared<connection_type>(this, dest, mailboxes_);
+            return create_connection(parcelset::locality(locality_type(dest)));
         }
 
         // Enqueue a connection to be driven by any progress thread.
@@ -253,8 +253,7 @@ namespace hpx::parcelset::policies::mailbox {
             parcel_buffer_type buffer, callback_fn_type&& callbackFn,
             bool const send_now = false)
         {
-            int dest_rank = dest.get<locality_type>().rank();
-            auto connection = create_connection(dest_rank);
+            auto connection = create_connection(dest);
             connection->buffer_ = HPX_MOVE(buffer);
             connection->async_write(HPX_MOVE(callbackFn), nullptr);
             add(connection, send_now);
@@ -262,6 +261,18 @@ namespace hpx::parcelset::policies::mailbox {
         }
 
     private:
+        void check_destination(int const dest) const
+        {
+            if (dest < 0 ||
+                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "mailbox::sender::create_connection",
+                    "{}: destination rank {} is outside the job [0, {})",
+                    Policy::name, dest, mailboxes_->num_pes());
+            }
+        }
+
         mailbox_type* mailboxes_;
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         parcelset::parcelport* pp_;

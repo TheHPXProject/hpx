@@ -126,7 +126,10 @@ namespace hpx::parcelset::policies::mailbox {
         // leave.
         membership(std::size_t const num_pes, std::size_t const my_pe)
           : num_pes_(num_pes)
+          , my_pe_(my_pe)
           , states_(std::make_unique<std::atomic<member_state>[]>(num_pes))
+          , generations_(
+                std::make_unique<std::atomic<std::uint64_t>[]>(num_pes))
         {
             HPX_ASSERT(my_pe < num_pes);
             for (std::size_t pe = 0; pe != num_pes; ++pe)
@@ -186,6 +189,62 @@ namespace hpx::parcelset::policies::mailbox {
             }
             version_.fetch_add(1, std::memory_order_release);
             return true;
+        }
+
+        // The generation of a peer's run: a number that tells its runs
+        // apart, never 0 (for the Blackhole parcelport, its token). It is
+        // that of the run that joined last, and stays while that run leaves
+        // and is gone, until the next run joins: what is left of the old run
+        // is found by it (see parcelport_base::fail_parcels_to). 0 for a
+        // peer that has never joined, and for a pe out of range (also every
+        // pe of a parcelport that isn't enabled, which still says where it
+        // is). This PE's own generation is set by the transport while it
+        // allocates (set_my_generation).
+        std::uint64_t generation(std::size_t const pe) const noexcept
+        {
+            return pe < num_pes_ ?
+                generations_[pe].load(std::memory_order_acquire) :
+                0;
+        }
+
+        // Whether a locality of the given generation is the run of a peer
+        // that is there now (or was last). Generation 0 stands for the run
+        // that is there, whichever it is: it is used for a locality whose
+        // generation can't be known yet (the AGAS locality, which a
+        // locality reaches before it has registered). A pe out of range
+        // has no run.
+        bool is_run(
+            std::size_t const pe, std::uint64_t const generation) const noexcept
+        {
+            return pe < num_pes_ &&
+                (generation == 0 || generation == this->generation(pe));
+        }
+
+        // Called by the transport once, while it allocates, before the
+        // parcelport says where this PE is (its locality carries the
+        // generation, see parcelport_base::here).
+        void set_my_generation(std::uint64_t const generation) noexcept
+        {
+            HPX_ASSERT(generation != 0);
+            generations_[my_pe_].store(generation, std::memory_order_release);
+        }
+
+        // A new run of a peer starts to join: absent -> joining, with its
+        // generation. Returns false if the peer isn't absent: an earlier run
+        // isn't over yet, or the same news was told first. The generation is
+        // stored before the state changes, so whoever sees it joining sees
+        // the generation as well; an absent peer's generation is used by
+        // nobody (what was left of its earlier run is completed before it
+        // is absent, see reset_gone_peers).
+        bool join(std::size_t const pe, std::uint64_t const generation) noexcept
+        {
+            HPX_ASSERT(pe < num_pes_ && pe != my_pe_ && generation != 0);
+            if (state(pe) != member_state::absent)
+            {
+                return false;
+            }
+            generations_[pe].store(generation, std::memory_order_release);
+            return change(pe, member_state::absent, member_state::joining);
         }
 
         // A peer that HPX has disconnected (hpx::disconnect, or
@@ -250,10 +309,15 @@ namespace hpx::parcelset::policies::mailbox {
 
     private:
         std::size_t num_pes_ = 0;
+        std::size_t my_pe_ = 0;
 
         // std::atomic can't be moved, so not a std::vector; written by
         // whoever learns about a peer, read by every thread that sends
         std::unique_ptr<std::atomic<member_state>[]> states_;
+
+        // see generation(); written by the transport when a peer joins, read
+        // by every thread that sends
+        std::unique_ptr<std::atomic<std::uint64_t>[]> generations_;
 
         std::atomic<std::uint64_t> version_{0};
     };

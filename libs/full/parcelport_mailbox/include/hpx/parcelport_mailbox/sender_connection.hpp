@@ -50,11 +50,22 @@ namespace hpx::parcelset::policies::mailbox {
         using locality_type = typename Policy::locality_type;
 
     public:
-        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+        // there is the destination as the parcels name it: the parcelport's
+        // connection cache files the connection under it, so it is kept as
+        // it is (of a transport whose peers come and go, it names a run, not
+        // only a rank, see parcelport_base::make_here).
+        sender_connection(
+            sender_type* s, parcelset::locality there, mailbox_type* mailboxes)
           : sender_(s)
-          , dst_(dst)
+          , dst_(there.get<locality_type>().rank())
           , mailboxes_(mailboxes)
-          , there_(parcelset::locality(locality_type(dst_)))
+          , there_(HPX_MOVE(there))
+        {
+        }
+
+        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+          : sender_connection(
+                s, parcelset::locality(locality_type(dst)), mailboxes)
         {
         }
 

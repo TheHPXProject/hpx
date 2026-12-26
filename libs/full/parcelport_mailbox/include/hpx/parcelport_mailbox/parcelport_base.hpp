@@ -87,6 +87,45 @@ namespace hpx::parcelset::policies::mailbox {
                 locality_type(static_cast<std::int32_t>(my_pe)));
         }
 
+        // Where this PE is. A transport whose peers come and go adds the
+        // generation of this run (see membership::generation): a locality
+        // then names a run of a PE, not only the PE, so that what is meant
+        // for an earlier run never reaches a later one on the same rank.
+        // Its locality type has a constructor (rank, generation) and
+        // generation() then.
+        parcelset::locality make_here() const
+        {
+            auto const rank = static_cast<std::int32_t>(my_pe_);
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                return parcelset::locality(locality_type(
+                    rank, mailboxes_.get_membership().generation(my_pe_)));
+            }
+            else
+            {
+                return parcelset::locality(locality_type(rank));
+            }
+        }
+
+        // Whether a locality names the run of its PE that is there now: of
+        // a transport whose peers come and go, the generation is that of
+        // the rank's current run (or 0, see membership::is_run). The
+        // locality of a run that has ended, e.g. from an earlier
+        // registration, still names the same rank.
+        bool is_current_run(locality_type const& l) const noexcept
+        {
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                return l.rank() >= 0 &&
+                    mailboxes_.get_membership().is_run(
+                        static_cast<std::size_t>(l.rank()), l.generation());
+            }
+            else
+            {
+                return true;
+            }
+        }
+
         // The value of hpx.parcel.<name>.<key>
         template <typename T>
         static T get_setting(util::runtime_configuration const& ini,
@@ -148,7 +187,9 @@ namespace hpx::parcelset::policies::mailbox {
             // The flag is process-global, do_stop() of an earlier runtime of
             // this process has set it.
             Policy::discard_received.store(false, std::memory_order_release);
-            this->here_ = here(my_pe_);
+            // after the mailboxes: the transport has set this run's
+            // generation while it allocated them
+            this->here_ = make_here();
         }
 
         ~parcelport_base() override = default;
@@ -318,12 +359,15 @@ namespace hpx::parcelset::policies::mailbox {
         std::shared_ptr<sender_connection<Policy>> create_connection(
             parcelset::locality const& l, error_code& ec)
         {
-            std::int32_t const rank = l.template get<locality_type>().rank();
+            locality_type const& loc = l.template get<locality_type>();
+            std::int32_t const rank = loc.rank();
             if constexpr (mailbox_type::dynamic_membership)
             {
+                // the run is over, or a later run is there now
                 if (rank >= 0 &&
-                    !mailboxes_.get_membership().reachable(
-                        static_cast<std::size_t>(rank)))
+                    (!mailboxes_.get_membership().reachable(
+                         static_cast<std::size_t>(rank)) ||
+                        !is_current_run(loc)))
                 {
                     HPX_THROWS_IF(ec, hpx::error::locality_was_disconnected,
                         "mailbox::parcelport_base::create_connection",
@@ -331,7 +375,7 @@ namespace hpx::parcelset::policies::mailbox {
                     return {};
                 }
             }
-            return sender_.create_connection(rank);
+            return sender_.create_connection(l);
         }
 
         // The run of peer pe is over (its heartbeat has stopped, a new run of
@@ -345,10 +389,22 @@ namespace hpx::parcelset::policies::mailbox {
         // disconnects a locality (see remove_from_connection_cache). Parcels
         // to it that are put later take another parcelport: it isn't a
         // member anymore (see can_connect).
+        //
+        // The queue is that of the old run's locality: the membership still
+        // has its generation, the next run hasn't joined yet.
         void fail_parcels_to(std::size_t const pe)
         {
-            this->fail_pending_parcels(parcelset::locality(
-                locality_type(static_cast<std::int32_t>(pe))));
+            auto const rank = static_cast<std::int32_t>(pe);
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                this->fail_pending_parcels(parcelset::locality(locality_type(
+                    rank, mailboxes_.get_membership().generation(pe))));
+            }
+            else
+            {
+                this->fail_pending_parcels(
+                    parcelset::locality(locality_type(rank)));
+            }
         }
 
         // A destination is reached through this parcelport only while it is
@@ -364,11 +420,11 @@ namespace hpx::parcelset::policies::mailbox {
             }
             if constexpr (mailbox_type::dynamic_membership)
             {
-                std::int32_t const rank =
-                    l.template get<locality_type>().rank();
-                return rank >= 0 &&
+                locality_type const& loc = l.template get<locality_type>();
+                return loc.rank() >= 0 &&
                     mailboxes_.get_membership().is_member(
-                        static_cast<std::size_t>(rank));
+                        static_cast<std::size_t>(loc.rank())) &&
+                    is_current_run(loc);
             }
             else
             {
@@ -395,10 +451,18 @@ namespace hpx::parcelset::policies::mailbox {
         {
             if constexpr (mailbox_type::dynamic_membership)
             {
-                std::int32_t const rank =
-                    loc.template get<locality_type>().rank();
+                // Only for the run that HPX has disconnected: the
+                // notification may come late, or be retried, after the
+                // transport has learned that the run is over and a new run
+                // has joined on the same rank, which it mustn't drop.
+                // Generation 0 names no run here.
+                locality_type const& l = loc.template get<locality_type>();
+                std::int32_t const rank = l.rank();
                 if (rank >= 0 &&
-                    static_cast<std::size_t>(rank) != mailboxes_.my_pe())
+                    static_cast<std::size_t>(rank) != mailboxes_.my_pe() &&
+                    l.generation() != 0 &&
+                    mailboxes_.get_membership().generation(
+                        static_cast<std::size_t>(rank)) == l.generation())
                 {
                     auto& members = mailboxes_.get_membership();
                     if (forced)
@@ -414,9 +478,17 @@ namespace hpx::parcelset::policies::mailbox {
             base_type::remove_from_connection_cache(loc, forced);
         }
 
+        // PE 0. Its generation isn't known before it has registered: the
+        // locality says 'whichever run is there' (0, see
+        // membership::is_run). PE 0 itself knows its own: the runtime
+        // checks there that the AGAS locality is here().
         parcelset::locality agas_locality(
             util::runtime_configuration const&) const override
         {
+            if (my_pe_ == 0)
+            {
+                return make_here();
+            }
             return parcelset::locality(locality_type(0));
         }
 
