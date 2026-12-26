@@ -8,6 +8,7 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <iomanip>
 #include <random>
 #include <utility>
@@ -534,6 +535,8 @@ void test_reduce_by_key_single_group()
     HPX_TEST_EQ(n_groups, std::ptrdiff_t(1));
     HPX_TEST_EQ(out_k[0], 5);
     HPX_TEST_EQ(out_v[0], 150);
+    HPX_TEST(
+        std::all_of(r.out, out_v.end(), [](int value) { return value == 0; }));
 
     // Verify seq produces the same result
     std::vector<int> out_k2(5, 0), out_v2(5, 0);
@@ -542,6 +545,8 @@ void test_reduce_by_key_single_group()
     HPX_TEST_EQ(std::distance(out_v2.begin(), r2.out), n_groups);
     HPX_TEST_EQ(out_k2[0], out_k[0]);
     HPX_TEST_EQ(out_v2[0], out_v[0]);
+    HPX_TEST(std::all_of(
+        r2.out, out_v2.end(), [](int value) { return value == 0; }));
 }
 
 // Edge 3: all keys unique - N output groups, each value equals its input

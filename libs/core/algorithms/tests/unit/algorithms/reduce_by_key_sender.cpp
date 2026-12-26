@@ -31,6 +31,8 @@ void test(Policy policy)
         HPX_TEST(hpx::get<0>(*result).in == out_keys.begin() + result_offset);
         HPX_TEST(
             hpx::get<0>(*result).out == out_values.begin() + result_offset);
+        HPX_TEST(std::all_of(hpx::get<0>(*result).out, out_values.end(),
+            [](int value) { return value == -1; }));
         for (std::size_t j = 0; j != count; ++j)
         {
             HPX_TEST_EQ(out_keys[j], static_cast<int>(j % 17));
