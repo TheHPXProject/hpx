@@ -111,7 +111,7 @@ phases (default values in parentheses):
        that don't get to the few they have (see
        :ref:`thread_scheduler_staged_steal`). The same threshold also
        applies to yields by a lone polling thread, counted separately
-       from empty iterations.
+       from empty iterations, except in fast idle mode.
    * * after ``hpx.max_idle_loop_count`` (200000)
      * Goes to sleep for a while (idle backoff, see
        :ref:`thread_scheduler_idle_backoff`), then starts counting again.
@@ -193,7 +193,9 @@ scheduler therefore also counts yields without adding work. Once this count
 exceeds the same threshold as for empty iterations, the worker checks for
 other local work before putting the yielding thread back on its queue. If
 there is none, it tries to steal staged tasks using the usual minima below.
-The yield count starts over at this check or when work is added.
+The yield count starts over at this check or when the worker adds work
+while handling a yield. In fast idle mode a yielding worker tries to steal
+staged tasks right away, without waiting for the yield count.
 
 This does not help when two threads keep polling on the same worker, or
 when the busy worker has already converted the task into a pending thread.
