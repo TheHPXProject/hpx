@@ -44,58 +44,72 @@ namespace hpx::detail {
 
         static result_type call(hpx::id_type anchor, arguments_type arguments)
         {
+            auto const here =
+                naming::get_id_from_locality_id(agas::get_locality_id());
+            auto pin_if_current = [&anchor](naming::address const& local) {
+                return agas::was_object_migrated(
+                    anchor.get_gid(), local.address_, [&local] {
+                        auto const pin = components::pinner(local.type_);
+                        if (!pin || !local.address_)
+                            HPX_THROW_EXCEPTION(hpx::error::bad_component_type,
+                                "async_colocated",
+                                "anchor has no live instance to pin");
+                        return pin(local.address_);
+                    });
+            };
             naming::address addr;
             std::pair<bool, components::pinned_ptr> state;
-            if (agas::is_local_address_cached(anchor, addr, state,
-                    [&anchor](naming::address const& local) {
-                        return agas::was_object_migrated(
-                            anchor.get_gid(), local.address_, [&local] {
-                                auto const pin =
-                                    components::pinner(local.type_);
-                                if (!pin)
-                                    HPX_THROW_EXCEPTION(
-                                        hpx::error::bad_component_type,
-                                        "async_colocated",
-                                        "anchor has no migration pin");
-                                return pin(local.address_);
-                            });
-                    }))
+            if (!agas::is_local_address_cached(
+                    anchor, addr, state, pin_if_current))
             {
-                auto const here =
-                    naming::get_id_from_locality_id(agas::get_locality_id());
-                auto work = hpx::invoke_fused(
-                    [&here](auto&&... args) {
-                        return hpx::async<Action>(
-                            here, HPX_FORWARD(decltype(args), args)...);
-                    },
-                    HPX_MOVE(arguments));
-                if constexpr (traits::is_future_v<result_type> ||
-                    traits::is_client_v<result_type>)
+                // Migratable components disable address caching. A local miss
+                // can mean the object lives here but its id is managed elsewhere.
+                auto const home =
+                    hpx::id_type(agas::primary_namespace::get_service_instance(
+                                     anchor.get_gid()),
+                        hpx::id_type::management_type::unmanaged);
+                do
                 {
-                    auto result = work.get();
-                    if (result.valid())
-                        traits::detail::get_shared_state(result)
-                            ->set_on_completed(
-                                [pin = HPX_MOVE(state.second)] {});
-                    return result;
-                }
-                else
-                    return work.get();
+                    auto const resolution = hpx::async<
+                        agas::server::primary_namespace::resolve_gid_action>(
+                        home, anchor.get_gid())
+                                                .get();
+                    auto const& owner = hpx::get<2>(resolution);
+                    if (!owner || !naming::is_locality(owner))
+                        HPX_THROW_EXCEPTION(hpx::error::no_success,
+                            "async_colocated",
+                            "anchor has no executing locality");
+                    hpx::id_type host(
+                        owner, hpx::id_type::management_type::unmanaged);
+                    if (host != here)
+                        return hpx::async<pinned_colocated_action<Action>>(
+                            host, HPX_MOVE(anchor), HPX_MOVE(arguments))
+                            .get();
+                    auto const gva =
+                        hpx::get<1>(resolution)
+                            .resolve(anchor.get_gid(), hpx::get<0>(resolution));
+                    state = pin_if_current(
+                        naming::address(gva.prefix, gva.type, gva.lva()));
+                } while (state.first);
             }
 
-            // The anchor moved after the colocation lookup. Ask its AGAS
-            // home again without using the old cached address.
-            hpx::id_type home(
-                agas::primary_namespace::get_service_instance(anchor.get_gid()),
-                hpx::id_type::management_type::unmanaged);
-            auto host =
-                hpx::async<agas::server::primary_namespace::colocate_action>(
-                    home, anchor.get_gid())
-                    .get();
-            return hpx::async<pinned_colocated_action<Action>>(
-                util::functional::extract_locality{}(host, anchor),
-                HPX_MOVE(anchor), HPX_MOVE(arguments))
-                .get();
+            auto work = hpx::invoke_fused(
+                [&here](auto&&... args) {
+                    return hpx::async<Action>(
+                        here, HPX_FORWARD(decltype(args), args)...);
+                },
+                HPX_MOVE(arguments));
+            if constexpr (traits::is_future_v<result_type> ||
+                traits::is_client_v<result_type>)
+            {
+                auto result = work.get();
+                if (result.valid())
+                    traits::detail::get_shared_state(result)->set_on_completed(
+                        [pin = HPX_MOVE(state.second)] {});
+                return result;
+            }
+            else
+                return work.get();
         }
     };
 
