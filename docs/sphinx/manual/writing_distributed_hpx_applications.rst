@@ -276,7 +276,9 @@ a single macro instead of the three-step process described above::
 The resulting ``some_member_action`` type can be used exactly like an action
 type created with :c:macro:`HPX_DEFINE_COMPONENT_ACTION`, with :hpx:func:`hpx::post`,
 :hpx:func:`hpx::async`, and :hpx:func:`hpx::sync`, or by invoking it directly. No
-separate registration step is required in the source file.
+separate registration step is required if the executable also sends the action.
+An executable that only receives it still needs :c:macro:`HPX_REGISTER_ACTION`
+for it.
 
 .. _action_invocation:
 

@@ -323,8 +323,8 @@ namespace hpx::actions {
             return func_ptr(HPX_FORWARD(Ts, vs)...);
         }
 
-        /// Automatic invocation count registration -- eliminates the need
-        /// for HPX_REGISTER_ACTION for reflection-based plain actions.
+        /// Automatic invocation count registration, so that the counts of
+        /// reflection-based plain actions don't need HPX_REGISTER_ACTION.
         static detail::register_action_invocation_count<
             detail::action_type_t<reflect_action, Derived>>
             invocation_count_registrar_;

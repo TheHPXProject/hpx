@@ -9,7 +9,7 @@
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 
-#include <hpx/modules/actions_base.hpp>
+#include <hpx/include/actions.hpp>
 
 #include <cstddef>
 #include <string>
