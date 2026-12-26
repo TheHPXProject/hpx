@@ -256,11 +256,12 @@ namespace hpx::components::server {
         // It also carries the time limit for handing it on in this probe
         // (\a send_timeout_ms, in milliseconds, chosen by the initiator, see
         // detail::dijkstra_extended_send_timeout()), and whether a locality
-        // it passed was black because one of its token sends had timed out
+        // it passed reported a timed-out token send
         // (\a send_timed_out, see dijkstra_send_timed_out_), so that the
         // initiator can grow that limit for its next probe.
         void dijkstra_termination(std::uint32_t initiating_locality_id,
             std::uint64_t probe, std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::int64_t send_timeout_ms, bool dijkstra_token,
             bool send_timed_out);
 #endif
@@ -493,6 +494,7 @@ namespace hpx::components::server {
             std::uint32_t target_locality_id,
             std::uint32_t initiating_locality_id, std::uint64_t probe,
             std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::chrono::milliseconds send_timeout, bool dijkstra_token,
             bool send_timed_out);
 
@@ -538,25 +540,22 @@ namespace hpx::components::server {
         // promise the token fulfills (dijkstra_token_arrived_).
         std::uint64_t dijkstra_awaited_probe_ = 0;
 
+        // On the initiator, observations from the last accepted return. On
+        // workers, the generation advanced when a token samples black.
+        // Guarded by dijkstra_mtx_.
+        std::vector<std::uint32_t> dijkstra_confirmed_ring_;
+        std::vector<std::uint64_t> dijkstra_confirmed_activity_;
+        detail::dijkstra_worker_activity dijkstra_worker_activity_;
+
         // On the other localities: the highest probe number whose token this
         // locality has forwarded. A token whose probe number is not higher is
         // a duplicate or belongs to an earlier probe, and is dropped.
         std::atomic<std::uint64_t> dijkstra_forwarded_probe_ = 0;
 
-        // Whether this locality is black (see dijkstra_color_) because one
-        // of its token sends timed out. It goes along with the color: it is
-        // taken together with it when the token is handed on, and reported
-        // with the token then (see send_dijkstra_termination_token()). A
-        // timed-out send makes the probe it belongs to unsuccessful, and,
-        // through the color it leaves behind, the next probe that passes
-        // this locality as well, even if that probe's sends complete in
-        // time. The report keeps the initiator from taking such a probe for
-        // one without a timed-out send (see
-        // detail::dijkstra_count_send_timeouts()).
-        //
-        // On the initiator, it also records that the token of the awaited
-        // probe came back with such a report; the initiator clears it at the
-        // start of every probe, along with its color.
+        // A timed-out send is reported separately from work. The initiator
+        // clears this flag at the start of each probe and combines its own
+        // send results with the returned token's report to set the timeout
+        // for the next probe and count timeout-only failures.
         std::atomic<bool> dijkstra_send_timed_out_ = false;
 #endif
 

@@ -834,8 +834,39 @@ void test_send_error_to_live_locality()
     HPX_TEST(second_reached);
 }
 
+// An older probe consumed the color and was then abandoned. Its private
+// observation cannot advance the baseline of the probe the root accepts.
+void test_abandoned_probe_color()
+{
+    hpx::components::server::detail::dijkstra_worker_activity worker;
+    std::uint64_t abandoned = 0;
+    std::uint64_t current = 0;
+    HPX_TEST(worker.observe(true, abandoned));
+    HPX_TEST(worker.observe(false, current));
+    HPX_TEST(!worker.observe(false, current));
+
+    // A delayed retry of the abandoned probe samples fresh activity after
+    // the newer probe passed. The next probe still sees that activity.
+    HPX_TEST(worker.observe(true, abandoned));
+    HPX_TEST(worker.observe(false, current));
+    HPX_TEST(!worker.observe(false, current));
+}
+
+void test_timeout_only_probe_budget()
+{
+    hpx::components::server::detail::dijkstra_probe_bound bound;
+    HPX_TEST(bound.retry(false, true));
+    HPX_TEST_EQ(bound.uncertain, std::size_t{1});
+    HPX_TEST(bound.retry(true, true));
+    HPX_TEST_EQ(bound.uncertain, std::size_t{0});
+    HPX_TEST(bound.retry(false, true));
+    HPX_TEST(!bound.retry(false, false));
+}
+
 int main()
 {
+    test_abandoned_probe_color();
+    test_timeout_only_probe_budget();
     test_immediate_neighbor_alive();
     test_one_dead_intermediate_locality();
     test_all_intermediates_dead_reaches_initiator();

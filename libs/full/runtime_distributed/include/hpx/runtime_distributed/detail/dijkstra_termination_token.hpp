@@ -26,6 +26,50 @@
 
 namespace hpx::components::server::detail {
 
+    // Each token starts with the observations from the last token the
+    // initiator accepted. Sampling a black worker advances its generation:
+    // an abandoned token can clear the color bit but cannot acknowledge
+    // that generation on behalf of another token.
+    HPX_CXX_EXPORT struct dijkstra_worker_activity
+    {
+        std::uint64_t generation = 0;
+
+        constexpr bool observe(bool black, std::uint64_t& observed) noexcept
+        {
+            if (black)
+                ++generation;
+            return std::exchange(observed, generation) != generation;
+        }
+    };
+
+    HPX_CXX_EXPORT struct dijkstra_probe_bound
+    {
+        std::size_t uncertain = 0;
+
+        // Work takes precedence over a timeout in the same probe.
+        constexpr bool retry(bool black, bool timed_out) noexcept
+        {
+            if (black)
+            {
+                uncertain = 0;
+                return true;
+            }
+            if (timed_out)
+            {
+                ++uncertain;
+                return true;
+            }
+            return false;
+        }
+    };
+
+#if defined(HPX_HAVE_NETWORKING)
+    HPX_CXX_EXPORT HPX_EXPORT void dijkstra_drop_token_for_testing(
+        bool) noexcept;
+    HPX_CXX_EXPORT HPX_EXPORT std::uint32_t
+    dijkstra_timeout_bound_hits_for_testing() noexcept;
+#endif
+
     /// \brief Whether the initiator should initiate another termination probe.
     ///
     /// A probe that leaves the initiator black means some locality was still
@@ -213,9 +257,10 @@ namespace hpx::components::server::detail {
     ///
     /// \return true if the locality is black after the failed send.
     HPX_CXX_EXPORT constexpr bool dijkstra_color_after_failed_send(
-        bool const was_black, bool const destination_gone) noexcept
+        bool const was_black, bool const destination_gone,
+        bool const timed_out = false) noexcept
     {
-        return was_black || !destination_gone;
+        return was_black || (!destination_gone && !timed_out);
     }
 
     /// \brief Whether a token send that completed with the given error
