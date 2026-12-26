@@ -44,12 +44,19 @@ namespace hpx::parcelset::policies::mailbox {
     {
     public:
         explicit reach_report(std::size_t const num_pes)
-          : told_member_(num_pes, false)
+          : told_generation_(num_pes, 0)
         {
         }
 
-        // Calls tell(pe, member) for each peer whose being a member has
-        // changed since it was last told, except my_pe. Looks only when the
+        // Calls tell(pe, generation, member) for each run of a peer that
+        // has become a member, or stopped being one, since it was last
+        // told, except for my_pe. A run is told by its generation (see
+        // membership::generation): that a run stopped being a member is
+        // told with the generation that was told when it became one, also
+        // if the next run of the peer has joined meanwhile, and a next run
+        // that is a member already is told as well, also if the earlier one
+        // left in between two looks (the member flag alone wouldn't have
+        // changed). The loss is told before the gain. Looks only when the
         // states have changed (see membership::version), one thread at a
         // time, and costs a load otherwise. By whoever progresses the
         // transport (see parcelport_base::reset_peers).
@@ -73,17 +80,30 @@ namespace hpx::parcelset::policies::mailbox {
             // the version again, and is looked at next time.
             told_version_.store(version, std::memory_order_relaxed);
 
-            for (std::size_t pe = 0; pe != told_member_.size(); ++pe)
+            for (std::size_t pe = 0; pe != told_generation_.size(); ++pe)
             {
                 if (pe == my_pe)
                 {
                     continue;
                 }
-                bool const member = members.is_member(pe);
-                if (member != told_member_[pe])
+                // The generation of a member is that of its run: it is
+                // stored before the run joins (see membership::join) and
+                // doesn't change while the run is a member.
+                std::uint64_t const generation =
+                    members.is_member(pe) ? members.generation(pe) : 0;
+                std::uint64_t const told = told_generation_[pe];
+                if (generation == told)
                 {
-                    told_member_[pe] = member;
-                    tell(pe, member);
+                    continue;
+                }
+                told_generation_[pe] = generation;
+                if (told != 0)
+                {
+                    tell(pe, told, false);
+                }
+                if (generation != 0)
+                {
+                    tell(pe, generation, true);
                 }
             }
         }
@@ -92,8 +112,9 @@ namespace hpx::parcelset::policies::mailbox {
         std::mutex mtx_;
         std::atomic<std::uint64_t> told_version_{0};
 
-        // what was told last for each peer: guarded by mtx_
-        std::vector<bool> told_member_;
+        // for each peer, the generation of the run that was told to be a
+        // member, 0 if none (a generation is never 0): guarded by mtx_
+        std::vector<std::uint64_t> told_generation_;
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

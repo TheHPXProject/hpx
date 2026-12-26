@@ -674,14 +674,13 @@ namespace hpx::parcelset::policies::mailbox {
 
             if constexpr (mailbox_type::dynamic_membership)
             {
-                auto const& members = mailboxes_.get_membership();
-                reach_report_.run(members, my_pe_,
-                    [&](std::size_t const pe, bool const member) {
+                reach_report_.run(mailboxes_.get_membership(), my_pe_,
+                    [&](std::size_t const pe, std::uint64_t const generation,
+                        bool const member) {
                         parcelset::get_parcel_handler().reachability_changed(
                             *this,
-                            parcelset::locality(
-                                locality_type(static_cast<std::int32_t>(pe),
-                                    members.generation(pe))),
+                            parcelset::locality(locality_type(
+                                static_cast<std::int32_t>(pe), generation)),
                             member);
                     });
             }
