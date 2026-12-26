@@ -260,10 +260,21 @@ set(HPX_CXX_COMPILER_VERSION
 # Setup the imported libraries (publicly linked) #
 
 # Propagate Amplifier settings, if needed
-if(HPX_WITH_ITTNOTIFY)
+if(HPX_WITH_ITTNOTIFY AND NOT HPX_WITH_APEX)
   set(Amplifier_INCLUDE_DIR "@Amplifier_INCLUDE_DIR@")
   set(Amplifier_LIBRARY "@Amplifier_LIBRARY@")
   set(Amplifier_ROOT "@Amplifier_ROOT@")
+
+  # creates the target Amplifier::amplifier the HPX targets link to, unless the
+  # application has created it already
+  if(NOT TARGET Amplifier::amplifier)
+    find_package(Amplifier)
+    if(NOT Amplifier_FOUND)
+      hpx_error(
+        "Intel Amplifier could not be found, but HPX was built with HPX_WITH_ITTNOTIFY=On, please specify Amplifier_ROOT to point to the root of your Amplifier installation"
+      )
+    endif()
+  endif()
 endif()
 
 # Allocator
