@@ -81,6 +81,14 @@ namespace hpx::parcelset::policies::mailbox {
         return false;
     }
 
+    // A peer's state together with the generation of its run, read as one
+    // observation (see membership::snapshot).
+    struct run_state
+    {
+        member_state state = member_state::absent;
+        std::uint64_t generation = 0;
+    };
+
     // The states of all peers. Dynamic is false for a transport whose PEs are
     // all there from start to end: every peer is a member then, and nothing
     // is stored or checked, so that its fast path doesn't change.
@@ -127,15 +135,16 @@ namespace hpx::parcelset::policies::mailbox {
         membership(std::size_t const num_pes, std::size_t const my_pe)
           : num_pes_(num_pes)
           , my_pe_(my_pe)
-          , states_(std::make_unique<std::atomic<member_state>[]>(num_pes))
+          , states_(std::make_unique<std::atomic<std::uint64_t>[]>(num_pes))
           , generations_(
                 std::make_unique<std::atomic<std::uint64_t>[]>(num_pes))
         {
             HPX_ASSERT(my_pe < num_pes);
             for (std::size_t pe = 0; pe != num_pes; ++pe)
             {
-                states_[pe].store(
-                    pe == my_pe ? member_state::member : member_state::absent,
+                states_[pe].store(with_state(0,
+                                      pe == my_pe ? member_state::member :
+                                                    member_state::absent),
                     std::memory_order_relaxed);
             }
         }
@@ -146,7 +155,38 @@ namespace hpx::parcelset::policies::mailbox {
         member_state state(std::size_t const pe) const noexcept
         {
             HPX_ASSERT(pe < num_pes_);
-            return states_[pe].load(std::memory_order_acquire);
+            return state_of(states_[pe].load(std::memory_order_acquire));
+        }
+
+        // A peer's state and the generation of its run, from the same run:
+        // state() and generation() one after the other may see a run that
+        // leaves and the generation of the next one that joins in between.
+        // The generation changes only while the peer is absent, and every
+        // change of the state changes its word, so a generation read between
+        // two equal words belongs to that state. Of an absent peer the
+        // generation is that of its last run, or of the next one that is
+        // about to join; nobody uses it. A pe out of range is absent.
+        run_state snapshot(std::size_t const pe) const noexcept
+        {
+            if (pe >= num_pes_)
+            {
+                return {};
+            }
+            std::uint64_t word = states_[pe].load(std::memory_order_acquire);
+            for (;;)
+            {
+                // acquire: the second load of the word isn't done before
+                // the generation's
+                std::uint64_t const generation =
+                    generations_[pe].load(std::memory_order_acquire);
+                std::uint64_t const again =
+                    states_[pe].load(std::memory_order_acquire);
+                if (again == word)
+                {
+                    return {state_of(word), generation};
+                }
+                word = again;    // a change came in between: look again
+            }
         }
 
         // The parcelport is asked this for each destination it is to reach
@@ -182,13 +222,19 @@ namespace hpx::parcelset::policies::mailbox {
         {
             HPX_ASSERT(pe < num_pes_);
             HPX_ASSERT(allowed_change(from, to));
-            if (!states_[pe].compare_exchange_strong(from, to,
-                    std::memory_order_acq_rel, std::memory_order_acquire))
+            std::uint64_t word = states_[pe].load(std::memory_order_acquire);
+            while (state_of(word) == from)
             {
-                return false;
+                // on failure word is what came in between, and the loop
+                // looks at that one
+                if (states_[pe].compare_exchange_weak(word, next(word, to),
+                        std::memory_order_acq_rel, std::memory_order_acquire))
+                {
+                    version_.fetch_add(1, std::memory_order_release);
+                    return true;
+                }
             }
-            version_.fetch_add(1, std::memory_order_release);
-            return true;
+            return false;
         }
 
         // The generation of a peer's run: a number that tells its runs
@@ -253,67 +299,123 @@ namespace hpx::parcelset::policies::mailbox {
         // (see finish_leaving_peers in peer_reset.hpp). After
         // hpx::disconnect it still answers the calls it received, as the
         // runtime's stop does. A joining peer has exchanged nothing yet and
-        // becomes gone at once. Returns whether this call changed its state:
-        // false if it was leaving, gone or absent already. A pe out of range
-        // is ignored.
-        bool make_leaving(std::size_t const pe) noexcept
+        // becomes gone at once. Only the run of the given generation is
+        // changed, 0 stands for whichever run is there (see change_run).
+        // Returns whether this call changed its state: false if it was
+        // leaving, gone or absent already, or is another run now. A pe out
+        // of range is ignored.
+        bool make_leaving(
+            std::size_t const pe, std::uint64_t const generation = 0) noexcept
         {
-            if (pe >= num_pes_)
-            {
-                return false;
-            }
-            member_state s = states_[pe].load(std::memory_order_acquire);
-            while (s == member_state::member || s == member_state::joining)
-            {
-                member_state const to = s == member_state::member ?
-                    member_state::leaving :
-                    member_state::gone;
-                // on failure s is the state that came in between
-                if (states_[pe].compare_exchange_weak(s, to,
-                        std::memory_order_acq_rel, std::memory_order_acquire))
+            return change_run(pe, generation, [](member_state const s) {
+                switch (s)
                 {
-                    version_.fetch_add(1, std::memory_order_release);
-                    return true;
+                case member_state::joining:
+                    return member_state::gone;
+                case member_state::member:
+                    return member_state::leaving;
+                default:
+                    return s;    // no change
                 }
-            }
-            return false;
+            });
         }
 
         // Makes a peer gone that is joining, a member or leaving: someone
         // has learned that its run is over (HPX has disconnected it, its
         // heartbeat has stopped, a new run of it has greeted this one).
-        // Returns whether this call made it gone: false if it was gone or
-        // absent already, or another source told the same news first. A pe
+        // Only the run of the given generation is made gone, 0 stands for
+        // whichever run is there (see change_run). Returns whether this call
+        // made it gone: false if it was gone or absent already, another
+        // source told the same news first, or it is another run now. A pe
         // out of range is ignored, it was never a peer.
-        bool make_gone(std::size_t const pe) noexcept
+        bool make_gone(
+            std::size_t const pe, std::uint64_t const generation = 0) noexcept
+        {
+            return change_run(pe, generation, [](member_state const s) {
+                return s == member_state::absent ? s : member_state::gone;
+            });
+        }
+
+    private:
+        // Each peer's state is kept in one word together with the number of
+        // times it has joined: the low 8 bits are the state, the rest count
+        // the joins. A run that ends and the next one that joins on the same
+        // pe so always change the word, even where the state is the same
+        // again (member -> gone -> absent -> joining -> member), and a
+        // compare-exchange from a word seen earlier fails if any of that came
+        // in between.
+        static constexpr std::uint64_t state_mask = 0xff;
+        static constexpr std::uint64_t one_join = state_mask + 1;
+
+        static constexpr member_state state_of(
+            std::uint64_t const word) noexcept
+        {
+            return static_cast<member_state>(word & state_mask);
+        }
+
+        static constexpr std::uint64_t with_state(
+            std::uint64_t const word, member_state const s) noexcept
+        {
+            return (word & ~state_mask) | static_cast<std::uint64_t>(s);
+        }
+
+        // the word after a change to state 'to': a join counts
+        static constexpr std::uint64_t next(
+            std::uint64_t const word, member_state const to) noexcept
+        {
+            return with_state(
+                to == member_state::joining ? word + one_join : word, to);
+        }
+
+        // Changes the state of a peer's run of the given generation (0: of
+        // whichever run is there) to to(state), unless that returns the same
+        // state. The generation is checked between reading the word and
+        // writing it: it changes only while the peer is absent (see join),
+        // and both getting there and joining again change the word, so if
+        // the compare-exchange succeeds the generation that was checked is
+        // still that of the run that is changed. Checking the generation
+        // before and changing the state after, separately, could change a
+        // new run that joined in between (a late disconnect notification of
+        // the run before).
+        template <typename To>
+        bool change_run(std::size_t const pe, std::uint64_t const generation,
+            To&& to) noexcept
         {
             if (pe >= num_pes_)
             {
                 return false;
             }
-            member_state s = states_[pe].load(std::memory_order_acquire);
-            while (s == member_state::joining || s == member_state::member ||
-                s == member_state::leaving)
+            std::uint64_t word = states_[pe].load(std::memory_order_acquire);
+            for (;;)
             {
-                // on failure s is the state that came in between, and the
-                // loop looks at that one
-                if (states_[pe].compare_exchange_weak(s, member_state::gone,
+                member_state const s = state_of(word);
+                member_state const t = to(s);
+                if (t == s ||
+                    (generation != 0 &&
+                        generations_[pe].load(std::memory_order_acquire) !=
+                            generation))
+                {
+                    return false;
+                }
+                HPX_ASSERT(allowed_change(s, t));
+                // on failure word is what came in between, and the loop
+                // looks at that one
+                if (states_[pe].compare_exchange_weak(word, next(word, t),
                         std::memory_order_acq_rel, std::memory_order_acquire))
                 {
                     version_.fetch_add(1, std::memory_order_release);
                     return true;
                 }
             }
-            return false;
         }
 
-    private:
         std::size_t num_pes_ = 0;
         std::size_t my_pe_ = 0;
 
-        // std::atomic can't be moved, so not a std::vector; written by
-        // whoever learns about a peer, read by every thread that sends
-        std::unique_ptr<std::atomic<member_state>[]> states_;
+        // the state and number of joins of each peer, see state_of; written
+        // by whoever learns about a peer, read by every thread that sends.
+        // std::atomic can't be moved, so not a std::vector.
+        std::unique_ptr<std::atomic<std::uint64_t>[]> states_;
 
         // see generation(); written by the transport when a peer joins, read
         // by every thread that sends
@@ -343,6 +445,19 @@ namespace hpx::parcelset::policies::mailbox {
         {
             return true;
         }
+    }
+
+    // Whether messages are still exchanged with the run a locality names:
+    // it is the rank's current run, and that is reachable (see
+    // membership::reachable). False for a rank outside the job. Always true
+    // without dynamic membership.
+    template <typename Membership, typename Locality>
+    bool reaches_run(
+        Membership const& members, Locality const& locality) noexcept
+    {
+        // is_current_run first: it checks the rank's range
+        return is_current_run(members, locality) &&
+            members.reachable(static_cast<std::size_t>(locality.rank()));
     }
 }    // namespace hpx::parcelset::policies::mailbox
 

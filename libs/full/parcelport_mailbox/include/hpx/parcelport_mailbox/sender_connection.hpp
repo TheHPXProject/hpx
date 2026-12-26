@@ -63,12 +63,6 @@ namespace hpx::parcelset::policies::mailbox {
         {
         }
 
-        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
-          : sender_connection(
-                s, parcelset::locality(locality_type(dst)), mailboxes)
-        {
-        }
-
         constexpr parcelset::locality const& destination() const noexcept
         {
             return there_;
@@ -77,19 +71,6 @@ namespace hpx::parcelset::policies::mailbox {
         constexpr int dst() const noexcept
         {
             return dst_;
-        }
-
-        // Whether the destination's run is still the one this connection
-        // was made for. Of a transport whose peers come and go, a rank may
-        // be reset and a new run join on it while a connection of the old
-        // run waits (e.g. one promoted while the reset held the destination,
-        // see sender::hand_over): its pages must not reach the new run.
-        // Generation 0 (e.g. the AGAS locality during bootstrap) stands for
-        // whichever run is there, see membership::is_run.
-        bool for_current_run() const noexcept
-        {
-            return is_current_run(
-                mailboxes_->get_membership(), there_.get<locality_type>());
         }
 
         static constexpr void verify_(
@@ -380,13 +361,15 @@ namespace hpx::parcelset::policies::mailbox {
             // message fails, finish() hands the error to the handlers (as
             // for a broken connection of another parcelport, which reports
             // that its peer went away as locality_was_disconnected as well).
-            // Pages that were sent are found by nobody (always reachable
-            // without dynamic membership). The same for a connection of a
-            // run that has ended while a new run of the rank is reachable
-            // (see for_current_run): checked before each batch, as the
-            // rank may be reset between two of them.
-            if (!mailboxes.get_membership().reachable(dst) ||
-                !for_current_run())
+            // Pages that were sent are found by nobody. The same for a
+            // connection of a run that has ended while a new run of the rank
+            // is reachable: a rank may be reset and a new run join on it
+            // while a connection of the old run waits (e.g. one promoted
+            // while the reset held the destination, see sender::hand_over),
+            // its pages must not reach the new run. Checked before each
+            // batch, as the rank may be reset between two of them.
+            if (!reaches_run(
+                    mailboxes.get_membership(), there_.get<locality_type>()))
             {
                 error_ = error_code(hpx::error::locality_was_disconnected,
                     hpx::throwmode::lightweight);
