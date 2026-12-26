@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -152,10 +153,12 @@ namespace hpx::parallel::execution::detail {
     // parallel_executor's tasks return and are spawned again when a node they
     // own is released (see release), the shares of a fork-join region poll.
     //
-    // All arrays are in one allocation. The block of entries of each worker
-    // and the data of each worker start on a cache line of their own, so that
-    // the workers don't share cache lines for their own jobs; the entries of
-    // a block are packed.
+    // All arrays are in one allocation. The block of entries of each worker,
+    // its ready mask (for multi-level graphs), and its data start on cache
+    // lines of their own. The entries and mask words of a block are packed
+    // apart from padding between workers. Each bit in ready_mask_ marks an
+    // entry whose node has all predecessors finished; bits are set before
+    // waking workers and cleared with fetch_and when an entry is found empty.
     template <typename Graph>
     class dependent_jobs_layout
     {
@@ -382,11 +385,15 @@ namespace hpx::parallel::execution::detail {
                 std::uint32_t const owner = owners_[successor];
                 if (owner != all_workers)
                 {
+                    set_ready_bit(owner, node_entry_[successor]);
                     wake(owner);
                     continue;
                 }
+                std::size_t const base =
+                    static_cast<std::size_t>(node_entry_[successor]) * workers_;
                 for (std::uint32_t w = 0; w != workers_; ++w)
                 {
+                    set_ready_bit(w, wide_entries_[base + w]);
                     wake(w);
                 }
             }
@@ -443,9 +450,22 @@ namespace hpx::parallel::execution::detail {
         }
 
         // The first entry of a worker that may still have jobs; moves its
-        // cursor past the empty ones. An entry never gets jobs back, so any
-        // thread may move a cursor forward.
+        // cursor past the empty ones.
         std::uint32_t first_entry(std::uint32_t worker) noexcept;
+
+        // Find the lowest-level ready non-empty entry in worker's block with
+        // level < max_level, or no_entry if none exists.
+        std::uint32_t find_in_worker(
+            std::uint32_t worker, std::uint32_t max_level) noexcept;
+
+        void set_ready_bit(
+            std::uint32_t worker, std::uint32_t local_entry) noexcept
+        {
+            std::size_t const word_idx =
+                mask_start_[worker] + (local_entry >> 6);
+            std::uint64_t const bit = std::uint64_t(1) << (local_entry & 63);
+            ready_mask_[word_idx].fetch_or(bit, std::memory_order_seq_cst);
+        }
 
         // The owners of the nodes (see the class comment), given the nodes
         // in level order (nullptr for a graph of one level).
@@ -453,9 +473,8 @@ namespace hpx::parallel::execution::detail {
             std::uint32_t const* order, std::uint32_t const* level_start);
 
         // Allocate the arrays: the entries of the workers, given the number
-        // of entries of each worker in entry_end_ (which the arrays don't
-        // exist for yet: in counts).
-        void allocate(std::uint32_t const* counts);
+        // of entries of each worker in counts and the number of wide nodes.
+        void allocate(std::uint32_t const* counts, std::uint32_t wide_nodes);
 
         Graph const& graph_;
         std::uint32_t workers_ = 0;
@@ -465,6 +484,12 @@ namespace hpx::parallel::execution::detail {
         std::unique_ptr<std::byte[]> buffer_;
 
         entry* entries_ = nullptr;
+        // Per-worker 64-bit word bitmask of ready entries for multi-level
+        // graphs (nullptr for single-level and per_worker_graph).
+        std::atomic<std::uint64_t>* ready_mask_ = nullptr;
+        std::size_t* mask_start_ = nullptr;
+        std::uint32_t* node_entry_ = nullptr;
+        std::uint32_t* wide_entries_ = nullptr;
         padded_worker_data* workers_data_ = nullptr;
         node_counters* counters_ = nullptr;
 
@@ -477,6 +502,79 @@ namespace hpx::parallel::execution::detail {
     };
 
     template <typename Graph>
+    std::uint32_t dependent_jobs_layout<Graph>::find_in_worker(
+        std::uint32_t const worker, std::uint32_t const max_level) noexcept
+    {
+        if (ready_mask_ == nullptr)
+        {
+            std::uint32_t const end = entry_end_[worker];
+            for (std::uint32_t i = first_entry(worker);
+                i != end && entries_[i].level < max_level; ++i)
+            {
+                entry const& e = entries_[i];
+                if (!e.range.empty() && entry_ready(e))
+                {
+                    return i;
+                }
+            }
+            return no_entry;
+        }
+
+        std::uint32_t const first = first_entry(worker);
+        std::uint32_t const end = entry_end_[worker];
+        if (first == end)
+        {
+            return no_entry;
+        }
+        entry const& first_e = entries_[first];
+        if (first_e.level >= max_level)
+        {
+            return no_entry;
+        }
+        if (!first_e.range.empty() && entry_ready(first_e))
+        {
+            return first;
+        }
+
+        std::uint32_t const start = entry_start_[worker];
+        std::uint32_t const count = end - start;
+        std::size_t const words = (static_cast<std::size_t>(count) + 63) >> 6;
+        std::size_t const first_word =
+            static_cast<std::size_t>(first - start) >> 6;
+        std::size_t const mask_base = mask_start_[worker];
+        std::uint64_t low_mask = ~std::uint64_t(0) << ((first - start) & 63);
+
+        for (std::size_t w = first_word; w != words; ++w)
+        {
+            std::uint64_t word =
+                ready_mask_[mask_base + w].load(std::memory_order_seq_cst) &
+                low_mask;
+            low_mask = ~std::uint64_t(0);
+            while (word != 0)
+            {
+                unsigned const bit =
+                    static_cast<unsigned>(std::countr_zero(word));
+                std::uint32_t const i =
+                    start + static_cast<std::uint32_t>((w << 6) + bit);
+                entry const& e = entries_[i];
+                if (e.level >= max_level)
+                {
+                    return no_entry;
+                }
+                if (!e.range.empty())
+                {
+                    HPX_ASSERT(entry_ready(e));
+                    return i;
+                }
+                ready_mask_[mask_base + w].fetch_and(
+                    ~(std::uint64_t(1) << bit), std::memory_order_relaxed);
+                word &= word - 1;
+            }
+        }
+        return no_entry;
+    }
+
+    template <typename Graph>
     hpx::optional<std::pair<std::uint32_t, bool>>
     dependent_jobs_layout<Graph>::find_entry(std::uint32_t const self,
         bool const steal, std::atomic<bool> const* const stop) noexcept
@@ -486,16 +584,10 @@ namespace hpx::parallel::execution::detail {
 
         if (self != no_entry)
         {
-            std::uint32_t const end = entry_end_[self];
-            for (std::uint32_t i = first_entry(self); i != end; ++i)
+            best = find_in_worker(self, no_entry);
+            if (best != no_entry)
             {
-                entry const& e = entries_[i];
-                if (!e.range.empty() && entry_ready(e))
-                {
-                    best = i;
-                    best_level = e.level;
-                    break;
-                }
+                best_level = entries_[best].level;
             }
         }
         bool own = best != no_entry;
@@ -517,20 +609,15 @@ namespace hpx::parallel::execution::detail {
                     return {};
                 }
 
-                // The entries are in level order: stop at the level of the
-                // best entry found so far.
-                std::uint32_t const end = entry_end_[worker];
-                for (std::uint32_t i = first_entry(worker);
-                    i != end && entries_[i].level < best_level; ++i)
+                // Entries are ordered by level, so nothing at or beyond
+                // the best level can improve the current result.
+                std::uint32_t const candidate =
+                    find_in_worker(worker, best_level);
+                if (candidate != no_entry)
                 {
-                    entry const& e = entries_[i];
-                    if (!e.range.empty() && entry_ready(e))
-                    {
-                        best = i;
-                        best_level = e.level;
-                        own = false;
-                        break;
-                    }
+                    best = candidate;
+                    best_level = entries_[candidate].level;
+                    own = false;
                 }
                 if (best_level == 0)
                 {
@@ -656,28 +743,43 @@ namespace hpx::parallel::execution::detail {
     }
 
     template <typename Graph>
-    void dependent_jobs_layout<Graph>::allocate(std::uint32_t const* counts)
+    void dependent_jobs_layout<Graph>::allocate(
+        std::uint32_t const* counts, std::uint32_t const wide_nodes)
     {
         static_assert(std::is_trivially_destructible_v<entry> &&
             std::is_trivially_destructible_v<padded_worker_data> &&
-            std::is_trivially_destructible_v<node_counters>);
+            std::is_trivially_destructible_v<node_counters> &&
+            std::is_trivially_destructible_v<std::atomic<std::uint64_t>>);
 
         constexpr std::size_t line = threads::get_cache_line_size();
         static_assert(line % sizeof(entry) == 0 &&
             sizeof(padded_worker_data) % line == 0);
+        static_assert(line % sizeof(std::atomic<std::uint64_t>) == 0);
         constexpr std::size_t entries_per_line = line / sizeof(entry);
+        constexpr std::size_t words_per_line =
+            line / sizeof(std::atomic<std::uint64_t>);
 
         std::uint32_t const nodes = graph_.nodes();
         std::uint32_t const workers = workers_;
+
+        bool const use_mask = !one_node_per_worker && !single_level_;
 
         // the block of each worker starts on a cache line of its own
         // (counted in std::uint64_t, the padding may overflow a 32-bit
         // std::size_t)
         std::uint64_t entries = 0;
+        std::uint64_t mask_words = 0;
         for (std::uint32_t w = 0; w != workers; ++w)
         {
             entries += (std::uint64_t(counts[w]) + entries_per_line - 1) /
                 entries_per_line * entries_per_line;
+            if (use_mask)
+            {
+                std::uint64_t const words_w =
+                    (std::uint64_t(counts[w]) + 63) / 64;
+                mask_words += (words_w + words_per_line - 1) / words_per_line *
+                    words_per_line;
+            }
         }
 
         // the entries are numbered with std::uint32_t, no_entry excluded
@@ -688,9 +790,9 @@ namespace hpx::parallel::execution::detail {
                 "the graph needs more entries than the layout can number");
         }
 
-        // the arrays, the first two on cache lines of their own (the
-        // allocation is aligned for std::max_align_t only); counted in
-        // std::uint64_t, the total may not fit a 32-bit size_t
+        // the arrays, the first two (plus ready_mask_ when present) on cache
+        // lines of their own (the allocation is aligned for std::max_align_t
+        // only); counted in std::uint64_t, the total may not fit a 32-bit size_t
         std::uint64_t total = 0;
         auto const place = [&total](std::uint64_t const align,
                                std::uint64_t const bytes) {
@@ -701,14 +803,29 @@ namespace hpx::parallel::execution::detail {
         };
         std::uint64_t const entries_at =
             place(line, std::uint64_t(sizeof(entry)) * entries);
+        std::uint64_t const mask_at = mask_words == 0 ?
+            0 :
+            place(line,
+                std::uint64_t(sizeof(std::atomic<std::uint64_t>)) * mask_words);
         std::uint64_t const workers_at =
             place(line, std::uint64_t(sizeof(padded_worker_data)) * workers);
         std::uint64_t const counters_at = place(alignof(node_counters),
             std::uint64_t(sizeof(node_counters)) * nodes);
         std::uint64_t const owners_at = place(alignof(std::uint32_t),
             std::uint64_t(sizeof(std::uint32_t)) * nodes);
-        std::uint64_t const starts_at = place(alignof(std::uint32_t),
-            2 * std::uint64_t(sizeof(std::uint32_t)) * workers);
+        std::uint64_t const node_entry_at = !use_mask ?
+            0 :
+            place(alignof(std::uint32_t),
+                std::uint64_t(sizeof(std::uint32_t)) * nodes);
+        std::uint64_t const wide_entries_at = (!use_mask || wide_nodes == 0) ?
+            0 :
+            place(alignof(std::uint32_t),
+                std::uint64_t(sizeof(std::uint32_t)) * wide_nodes * workers);
+        std::uint64_t const starts_at = place(alignof(std::size_t),
+            2 * std::uint64_t(sizeof(std::uint32_t)) * workers +
+                (mask_words == 0 ?
+                        0 :
+                        std::uint64_t(sizeof(std::size_t)) * workers));
         if (total > (std::numeric_limits<std::size_t>::max)() - (line - 1))
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
@@ -735,6 +852,19 @@ namespace hpx::parallel::execution::detail {
             ::new (static_cast<void*>(entries_ + i)) entry();
         }
 
+        if (mask_words != 0)
+        {
+            ready_mask_ =
+                static_cast<std::atomic<std::uint64_t>*>(array_at(mask_at));
+            HPX_ASSERT(
+                reinterpret_cast<std::uintptr_t>(ready_mask_) % line == 0);
+            for (std::size_t i = 0; i != mask_words; ++i)
+            {
+                ::new (static_cast<void*>(ready_mask_ + i))
+                    std::atomic<std::uint64_t>(0);
+            }
+        }
+
         workers_data_ = static_cast<padded_worker_data*>(array_at(workers_at));
         for (std::uint32_t w = 0; w != workers; ++w)
         {
@@ -752,19 +882,49 @@ namespace hpx::parallel::execution::detail {
 
         // arrays of std::uint32_t need no construction
         owners_ = static_cast<std::uint32_t*>(array_at(owners_at));
+        if (use_mask)
+        {
+            node_entry_ = static_cast<std::uint32_t*>(array_at(node_entry_at));
+            if (wide_nodes != 0)
+            {
+                wide_entries_ =
+                    static_cast<std::uint32_t*>(array_at(wide_entries_at));
+            }
+        }
         entry_start_ = static_cast<std::uint32_t*>(array_at(starts_at));
         entry_end_ = entry_start_ + workers;
+        if (mask_words != 0)
+        {
+            mask_start_ = reinterpret_cast<std::size_t*>(entry_end_ + workers);
+        }
 
-        // the start of each block, which is also the end of its entries until
-        // they are added
+        // Each worker's entry and ready_mask_ blocks start on cache lines of
+        // their own.
         std::uint32_t start = 0;
+        std::size_t mask_start = 0;
         for (std::uint32_t w = 0; w != workers; ++w)
         {
             entry_start_[w] = start;
             entry_end_[w] = start;
-            start +=
-                static_cast<std::uint32_t>((counts[w] + entries_per_line - 1) /
-                    entries_per_line * entries_per_line);
+            std::uint64_t const entry_count =
+                (std::uint64_t(counts[w]) + entries_per_line - 1) /
+                entries_per_line * entries_per_line;
+            start += static_cast<std::uint32_t>(entry_count);
+
+            if (mask_words != 0)
+            {
+                mask_start_[w] = mask_start;
+                HPX_ASSERT(
+                    reinterpret_cast<std::uintptr_t>(ready_mask_ + mask_start) %
+                        line ==
+                    0);
+                std::uint64_t const words_w =
+                    (std::uint64_t(counts[w]) + 63) / 64;
+                std::uint64_t const padded_words =
+                    (words_w + words_per_line - 1) / words_per_line *
+                    words_per_line;
+                mask_start += static_cast<std::size_t>(padded_words);
+            }
         }
     }
 
@@ -836,32 +996,65 @@ namespace hpx::parallel::execution::detail {
             count += wide_nodes;
         }
 
-        allocate(counts.data());
+        allocate(counts.data(), wide_nodes);
         std::copy_n(owners, nodes, owners_);
 
         // the entries, in level order
+        std::uint32_t wide_idx = 0;
         auto const add_entries = [&](std::uint32_t const node) {
             std::uint32_t const first = graph_.first_job(node);
             std::uint32_t const level = graph_.level(node);
             if (owners_[node] != all_workers)
             {
-                entry& e = entries_[entry_end_[owners_[node]]++];
+                std::uint32_t const w = owners_[node];
+                std::uint32_t const global_idx = entry_end_[w]++;
+                entry& e = entries_[global_idx];
                 e.range.reset(first, graph_.last_job(node));
                 e.node = node;
                 e.level = level;
+                if (ready_mask_ != nullptr)
+                {
+                    std::uint32_t const local_idx =
+                        global_idx - entry_start_[w];
+                    node_entry_[node] = local_idx;
+                    if (level == 0)
+                    {
+                        set_ready_bit(w, local_idx);
+                    }
+                }
                 return;
             }
 
+            if (ready_mask_ != nullptr)
+            {
+                node_entry_[node] = wide_idx;
+            }
             std::uint64_t const size = jobs_of(node);
             for (std::uint32_t w = 0; w != workers; ++w)
             {
-                entry& e = entries_[entry_end_[w]++];
+                std::uint32_t const global_idx = entry_end_[w]++;
+                entry& e = entries_[global_idx];
                 e.range.reset(
                     static_cast<std::uint32_t>(first + w * size / workers),
                     static_cast<std::uint32_t>(
                         first + (w + 1) * size / workers));
                 e.node = node;
                 e.level = level;
+                if (ready_mask_ != nullptr)
+                {
+                    std::uint32_t const local_idx =
+                        global_idx - entry_start_[w];
+                    wide_entries_[static_cast<std::size_t>(wide_idx) * workers +
+                        w] = local_idx;
+                    if (level == 0)
+                    {
+                        set_ready_bit(w, local_idx);
+                    }
+                }
+            }
+            if (ready_mask_ != nullptr)
+            {
+                ++wide_idx;
             }
         };
         for (std::uint32_t i = 0; i != nodes; ++i)
