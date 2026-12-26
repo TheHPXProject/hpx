@@ -2478,6 +2478,28 @@ namespace hpx::components::server {
         // concurrent hpx::disconnect() may run them, which must not be
         // aborted). Once, without waiting for the aborted threads to end:
         // the shutdown functions that depend on them wait for them.
+        //
+        // The batched reference count changes are sent first, as the rounds
+        // of abort_suspended_threads_until() do: the abort below may abort
+        // the thread that would send them otherwise. Outside of the lock
+        // (sending them suspends), and only if the abort is going to be done
+        // (it is checked again under the lock); sending them twice does no
+        // harm.
+        if (after_error)
+        {
+            bool abort_pending = false;
+            {
+                std::lock_guard<abort_rounds_mtx_type> l(abort_rounds_mtx_);
+                abort_pending = !abort_rounds_stopped_ && !abort_round_done_;
+            }
+            if (abort_pending)
+            {
+                flush_agas_reference_counts(std::chrono::duration_cast<
+                    std::chrono::steady_clock::duration>(
+                    abort_refcount_flush_limit));
+            }
+        }
+
         {
             std::lock_guard<abort_rounds_mtx_type> l(abort_rounds_mtx_);
             if (after_error && !abort_rounds_stopped_ && !abort_round_done_)
