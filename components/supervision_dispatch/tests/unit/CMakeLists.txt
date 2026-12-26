@@ -35,6 +35,7 @@ if(HPX_WITH_NETWORKING)
     finalize_notifies_observers
     migrate_component_fenced_rejoin
     register_fenced_action
+    registry_join_during_reinit
     registry_mirror_overtaken_terminal
     registry_name_repair
   )
@@ -250,6 +251,13 @@ set(register_fenced_action_PARAMETERS LOCALITIES 2)
 set(registry_mirror_overtaken_terminal_PARAMETERS
     LOCALITIES 2 THREADS_PER_LOCALITY 4
     --hpx:ini=hpx.supervision.failure_detection_timeout=60000
+)
+
+# a short failure-detection timeout: the heartbeat interval (a fourth of it)
+# bounds how long the peer's finalize() waits for the stuck observer
+set(registry_join_during_reinit_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
 )
 
 set(registry_mirroring_PARAMETERS LOCALITIES 2)

@@ -1764,6 +1764,11 @@ namespace hpx::supervision::server {
         // see reserve_activity_notification_locked()
         std::optional<activity_slot> slot;
 
+        // The delivery of the last event of target published in the background
+        // to the observers on agent's locality, if it isn't done yet: the
+        // initial notification is sent after it, see below.
+        hpx::shared_future<void> earlier_background;
+
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
@@ -1876,6 +1881,29 @@ namespace hpx::supervision::server {
                     initial_delivered_future = initial_delivery->delivered;
                     pending_initial_notifications_.insert_or_assign(
                         std::make_pair(target, agent), initial_delivery);
+
+                    // The observers on agent's locality may still be busy
+                    // with events of target published in the background
+                    // before (see fire_events()). The initial notification
+                    // tells the state after them, and goes to agent's
+                    // locality after them as well. Sent right away, it could
+                    // overtake them there: e.g. two registries on one
+                    // locality share the state they mirror for a peer, and a
+                    // registry that joins the peer while the end of its
+                    // previous epoch (completed) is still being delivered to
+                    // the other one would mirror the new epoch first. The end
+                    // of the previous one would then arrive outdated, and
+                    // the observers of the mirrored state would never get it.
+                    if (auto const outstanding_it =
+                            outstanding_deliveries_.find(std::make_pair(target,
+                                naming::get_locality_id_from_gid(
+                                    agent.get_gid())));
+                        outstanding_it != outstanding_deliveries_.end() &&
+                        outstanding_it->second.background.valid() &&
+                        !outstanding_it->second.background.is_ready())
+                    {
+                        earlier_background = outstanding_it->second.background;
+                    }
                 }
             }
         }
@@ -1899,14 +1927,27 @@ namespace hpx::supervision::server {
             auto const initial_sequence =
                 initial_notification->event_sequence_number;
 
-            hpx::future<void> f = hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    return fire_event(
-                        target, agent, HPX_MOVE(*initial_notification));
-                },
-                [&](std::exception_ptr const& e) {
-                    return hpx::make_exceptional_future<void>(e);
-                });
+            // After the events published in the background before, if their
+            // delivery to agent's locality isn't done yet (see above). Not
+            // waited for here either. If that delivery never ends (an observer
+            // there is stuck for good), neither does this one: an event
+            // published later completes the initial notification then, see
+            // wait_for_initial_notification().
+            auto send = [this, target, agent,
+                            notification = HPX_MOVE(*initial_notification)](
+                            auto&&...) mutable -> hpx::future<void> {
+                return hpx::detail::try_catch_exception_ptr(
+                    [&]() {
+                        return fire_event(
+                            target, agent, HPX_MOVE(notification));
+                    },
+                    [&](std::exception_ptr const& e) {
+                        return hpx::make_exceptional_future<void>(e);
+                    });
+            };
+            hpx::future<void> f = earlier_background.valid() ?
+                earlier_background.then(hpx::launch::sync, HPX_MOVE(send)) :
+                send();
 
             // Runs where the delivery completes: the bookkeeping below only
             // takes mtx_ briefly, and the events that
