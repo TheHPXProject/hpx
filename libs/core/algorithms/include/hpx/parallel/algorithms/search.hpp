@@ -25,8 +25,10 @@
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <type_traits>
+#endif
 
 #if defined(DOXYGEN)
 

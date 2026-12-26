@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace ranges {
     /// Removes all elements for which predicate \a pred returns true
@@ -483,10 +485,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 

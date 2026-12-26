@@ -12,9 +12,13 @@
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::ranges {
 
