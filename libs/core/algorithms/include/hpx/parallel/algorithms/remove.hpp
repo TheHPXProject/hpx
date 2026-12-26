@@ -325,14 +325,13 @@ namespace hpx::parallel {
                 }
                 else if constexpr (std::is_same_v<Iter, Sent>)
                 {
-                    Iter new_end = sequential_remove_if<ExPolicy>(
-                        first, last, pred, proj);
+                    Iter new_end =
+                        sequential_remove_if<ExPolicy>(first, last, pred, proj);
                     return {new_end, last};
                 }
                 else
                 {
-                    return sequential_remove_if_result(
-                        first, last, pred, proj);
+                    return sequential_remove_if_result(first, last, pred, proj);
                 }
             }
 
