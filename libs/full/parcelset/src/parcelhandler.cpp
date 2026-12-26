@@ -1582,7 +1582,14 @@ namespace hpx::parcelset {
             {
                 // dispatch to the message handler which is associated with the
                 // encapsulated action
-                destination_ptr const destination =
+                //
+                // All parcels of the batch go to the same locality, and they
+                // go through one parcelport: the destination is looked up
+                // once, for the first parcel. A parcelport may change what it
+                // reaches meanwhile (see reachability_changed), and a second
+                // lookup could choose another one.
+                destination_ptr const destination = resolved_dest ?
+                    resolved_dest :
                     find_destination_or_complete(addr.locality_, p, f);
                 if (!destination)
                 {
@@ -1605,10 +1612,6 @@ namespace hpx::parcelset {
                 if (!resolved_dest)
                 {
                     resolved_dest = destination;
-                }
-                else
-                {
-                    HPX_ASSERT(*resolved_dest == dest);
                 }
             }
             else

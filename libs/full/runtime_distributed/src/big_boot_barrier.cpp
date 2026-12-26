@@ -286,10 +286,14 @@ namespace hpx::agas {
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         Action act, Args&&... args)
     {    // {{{
-        auto handler = [](std::error_code const& ec,
+        // Captured here, while the runtime is there: the handler may run
+        // during a nonblocking stop, after the runtime pointer is cleared
+        // (the threads of the parcelports are stopped then, not joined). The
+        // parcel handler lives as long as the runtime object.
+        parcelset::parcelhandler& ph = parcelset::get_parcel_handler();
+        auto handler = [&ph](std::error_code const& ec,
                            parcelset::parcel const& p) -> void {
-            bool const handled =
-                parcelset::get_parcel_handler().invoke_write_handler(ec, p);
+            bool const handled = ph.invoke_write_handler(ec, p);
             if (ec && !handled)
             {
                 hpx::detail::report_exception_and_continue(
