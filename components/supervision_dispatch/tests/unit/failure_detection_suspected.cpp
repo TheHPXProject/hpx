@@ -6,17 +6,23 @@
 
 // A parcelport that loses its connection to a locality tells failure
 // detection (parcelset::detail::locality_suspected). The probe of that
-// locality then doesn't wait for a terminal event first: it looks at once
-// whether the locality is silent, for the same grace period as otherwise.
+// locality then doesn't wait for a terminal event first: it suspects the
+// locality at once (event::losing_locality on the state mirrored for it),
+// and looks whether it is silent, for the same grace period as otherwise.
 //
-//  1. A hint for a worker that runs doesn't fence it: its heartbeats go on.
-//  2. A worker that crashes, followed by a hint, is fenced within one
-//     failure-detection timeout (plus some slack) of the hint. Without the
-//     hint it takes between one and two: a probe that has just started
-//     waits a whole timeout for a terminal event before the grace period.
+//  1. A hint for a worker that runs suspects it, but doesn't fence it: its
+//     next heartbeat clears the suspicion (losing_locality -> running).
+//  2. A worker that crashes, followed by a hint, is suspected again, and
+//     fenced within one failure-detection timeout (plus some slack) of the
+//     hint. Without the hint it takes between one and two: a probe that has
+//     just started waits a whole timeout for a terminal event before the
+//     grace period.
 //
 // The host's timeout is longer than the worker's (whose heartbeat is sent
-// every fourth of it), so that the two cases are far apart.
+// every fourth of it), so that the two cases are far apart. For the same
+// reason the worker is never suspected for missing two of the host's
+// heartbeat intervals while it runs: any suspicion before the crash comes
+// from the hint.
 
 #include <hpx/config.hpp>
 
@@ -36,11 +42,16 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <iterator>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace process = hpx::components::process;
+using hpx::supervision::event;
 
 namespace {
 
@@ -65,6 +76,37 @@ namespace {
         }
         return true;
     }
+
+    // The events an observer of the worker's state got, in the order it got
+    // them.
+    struct event_recorder
+    {
+        mutable hpx::spinlock mtx;
+        std::vector<event> events;
+
+        void record(hpx::supervision::lifecycle_event_notification const& n)
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            events.push_back(n.event);
+        }
+
+        std::size_t count(event const ev) const
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            return static_cast<std::size_t>(std::ranges::count(events, ev));
+        }
+
+        // The event got right after the last ev, or unknown.
+        event after_last(event const ev) const
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx);
+            auto const it =
+                std::ranges::find(events.rbegin(), events.rend(), ev);
+            return it == events.rend() || it == events.rbegin() ?
+                event::unknown :
+                *std::prev(it);
+        }
+    };
 }    // namespace
 
 int hpx_main(hpx::program_options::variables_map& vm)
@@ -110,10 +152,27 @@ int hpx_main(hpx::program_options::variables_map& vm)
         hpx::supervision::await_terminal(
             target, peer->join_epoch, std::chrono::hours(1));
 
-    // 1. a hint for a worker that runs: it isn't fenced, it still answers
+    // a hub watching the worker through the state mirrored here
+    event_recorder hub;
+    hpx::id_type const hub_handle = hpx::supervision::register_observer(
+        target,
+        [&hub](hpx::supervision::lifecycle_event_notification const& n) {
+            hub.record(n);
+            return true;
+        });
+
+    // 1. a hint for a worker that runs: it is suspected, and its next
+    // heartbeat clears that; it isn't fenced, it still answers. The hint is
+    // taken by the probe that waits, or by the next one.
     hpx::parcelset::detail::locality_suspected(target_id);
+    HPX_TEST(wait_until(
+        [&] { return hub.count(event::losing_locality) == 1; }, host_timeout));
+    HPX_TEST(wait_until(
+        [&] { return hub.after_last(event::losing_locality) == event::running; },
+        std::chrono::seconds(5)));
     hpx::this_thread::sleep_for(2 * host_timeout + slack);
     HPX_TEST(!fenced.is_ready());
+    HPX_TEST_EQ(hub.count(event::losing_locality), static_cast<std::size_t>(1));
     HPX_TEST(hpx::async<worker_is_supervised_action>(target).get());
 
     // 2. it crashes, and is suspected right after: fenced within one timeout
@@ -130,6 +189,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
               << took.count() << " ms of the hint (timeout "
               << host_timeout.count() << " ms)" << std::endl;
     HPX_TEST(in_time);
+
+    // ... and it was suspected again before (the fence isn't ordered against
+    // the suspicion's notification, which may come later)
+    HPX_TEST(wait_until(
+        [&] { return hub.count(event::losing_locality) == 2; }, slack));
+    hpx::supervision::unregister_observer(hub_handle);
 
     // shutting down would wait for the crashed locality otherwise
     HPX_TEST_EQ(hpx::force_disconnect(target), 0);

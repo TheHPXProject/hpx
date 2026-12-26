@@ -222,8 +222,8 @@ namespace {
         // A parcelport's hint that it has lost a peer (see
         // on_locality_suspected): per locality id, a future that becomes
         // ready once the hint has come. The probe of such a peer doesn't
-        // wait for a terminal event first, it looks at once whether the
-        // peer is silent (see failure_detection_loop). An entry
+        // wait for a terminal event first: it suspects the peer at once and
+        // looks whether it is silent (see failure_detection_loop). An entry
         // is made by the first probe or hint for a locality, and goes once a
         // probe has used its hint. Guarded by hints_mtx_, a spinlock: it is
         // never held across a suspension (unlike suspicions_mtx_).
@@ -830,11 +830,13 @@ namespace {
 
     // The handler of parcelset::detail::locality_suspected: a parcelport
     // has lost its connection to the locality, e.g. as its transport's
-    // heartbeat has stood still. Failure detection looks at once whether
-    // the locality is silent, instead of after its next wait for a terminal
-    // event (see failure_detection_loop): the hint only shortens that wait,
-    // the peer is fenced only if it is found silent for the same grace
-    // period as without it, so a locality that runs on isn't fenced for it.
+    // heartbeat has stood still. Failure detection suspects the locality at
+    // once (losing_locality, see suspect_peer()) and looks whether it is
+    // silent, instead of after its next wait for a terminal event (see
+    // failure_detection_loop). The hint only shortens that wait: the peer is
+    // fenced only if it is found silent for the same grace period as
+    // without it, so a locality that runs on isn't fenced for it, and its
+    // next heartbeat clears the suspicion.
     // Invoked on the thread that reports the hint, which may progress a
     // transport: the work is done on an HPX thread of its own.
     void on_locality_suspected(std::uint32_t const locality_id)
@@ -846,7 +848,7 @@ namespace {
         }
         LRT_(info).format(
             "supervision failure detection: a parcelport has lost locality "
-            "{}, it is probed at once",
+            "{}, it is suspected and probed at once",
             locality_id);
         hpx::post(&take_hint, locality_id);
     }
@@ -1283,12 +1285,97 @@ namespace {
     // observers see the peer suspected until its next heartbeat clears it,
     // one heartbeat interval later. The probes are not misled by it, they
     // count the heartbeat all the same.
+    //
+    // A parcelport's hint that it has lost a peer (see on_locality_suspected)
+    // suspects the peer the same way, without waiting for the two heartbeat
+    // intervals first (see suspect_peer()).
+    //
+    // Suspects the given peer if its state mirrored here hasn't changed for
+    // at least `silence`, as described above. Returns whether the suspicion
+    // was published. `reason` ends the log message.
+    bool suspect_peer(hpx::id_type const& peer_locality,
+        std::chrono::steady_clock::duration const silence,
+        char const* reason)
+    {
+        dispatch_state& ds = get_dispatch_state();
+
+        // see above
+        std::scoped_lock<hpx::mutex> l(ds.suspicions_mtx_);
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const state = hpx::supervision::query_state(peer_locality, ec);
+        if (ec || state.ec ||
+            (state.last_event != hpx::supervision::event::running &&
+                state.last_event != hpx::supervision::event::suspending))
+        {
+            return false;
+        }
+
+        if (std::chrono::steady_clock::now() - state.timestamp < silence)
+        {
+            return false;
+        }
+
+        // Still the state checked above? A heartbeat may have been
+        // mirrored meanwhile (see above for the window that remains).
+        {
+            hpx::error_code ec_current(hpx::throwmode::lightweight);
+            auto const current =
+                hpx::supervision::query_state(peer_locality, ec_current);
+            if (ec_current || current.ec || current.epoch != state.epoch ||
+                current.event_sequence_number != state.event_sequence_number)
+            {
+                return false;
+            }
+        }
+
+        // Published with the asynchronous publish_event(): for this
+        // locality it records the suspicion in this thread, before it
+        // returns, and notifies the observers in the background, so a
+        // stuck observer can't hold up the detection. The observers get
+        // the suspicion, and the change that clears it (running or
+        // completed, mirrored by the registry the same way, see
+        // server::registry::register_observers()), in the order they were
+        // recorded. The fence (failed, published by fence_unresponsive_peer()
+        // with the synchronous publish_event()) is not ordered against
+        // them.
+        //
+        // Best effort: a publication that fails (e.g. the peer was fenced
+        // or left meanwhile, which makes the transition invalid) is no
+        // suspicion.
+        hpx::error_code ec_publish(hpx::throwmode::lightweight);
+        auto const result = hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                return hpx::supervision::publish_event(hpx::find_here(),
+                    peer_locality, hpx::supervision::event::losing_locality,
+                    state.epoch)
+                    .get(ec_publish);
+            },
+            [](std::exception_ptr const&) {
+                return hpx::supervision::publish_result::stale_epoch;
+            });
+        if (ec_publish || result != hpx::supervision::publish_result::applied)
+        {
+            return false;
+        }
+
+        // counted for the probes, see above
+        std::uint32_t const peer_id =
+            hpx::naming::get_locality_id_from_id(peer_locality);
+        ++ds.suspicions_[peer_id];
+
+        LRT_(info).format(
+            "supervision failure detection: locality {} {}, it is suspected "
+            "(losing_locality)",
+            peer_id, reason);
+        return true;
+    }
+
     void suspect_silent_peers(
         std::vector<hpx::supervision::server::peer_snapshot> const& peers)
     {
         auto const silence = 2 * current_heartbeat_interval();
         std::uint32_t const here = hpx::get_locality_id();
-        dispatch_state& ds = get_dispatch_state();
 
         for (auto const& peer : peers)
         {
@@ -1297,78 +1384,8 @@ namespace {
             {
                 continue;
             }
-
-            // see above
-            std::scoped_lock<hpx::mutex> l(ds.suspicions_mtx_);
-
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const state =
-                hpx::supervision::query_state(peer.peer_locality, ec);
-            if (ec || state.ec ||
-                (state.last_event != hpx::supervision::event::running &&
-                    state.last_event != hpx::supervision::event::suspending))
-            {
-                continue;
-            }
-
-            if (std::chrono::steady_clock::now() - state.timestamp < silence)
-            {
-                continue;
-            }
-
-            // Still the state checked above? A heartbeat may have been
-            // mirrored meanwhile (see above for the window that remains).
-            {
-                hpx::error_code ec_current(hpx::throwmode::lightweight);
-                auto const current = hpx::supervision::query_state(
-                    peer.peer_locality, ec_current);
-                if (ec_current || current.ec || current.epoch != state.epoch ||
-                    current.event_sequence_number !=
-                        state.event_sequence_number)
-                {
-                    continue;
-                }
-            }
-
-            // Published with the asynchronous publish_event(): for this
-            // locality it records the suspicion in this thread, before it
-            // returns, and notifies the observers in the background, so a
-            // stuck observer can't hold up the detection. The observers get
-            // the suspicion, and the change that clears it (running or
-            // completed, mirrored by the registry the same way, see
-            // server::registry::register_observers()), in the order they were
-            // recorded. The fence (failed, published by fence_unresponsive_peer()
-            // with the synchronous publish_event()) is not ordered against
-            // them.
-            //
-            // Best effort: a publication that fails (e.g. the peer was fenced
-            // or left meanwhile, which makes the transition invalid) is no
-            // suspicion.
-            hpx::error_code ec_publish(hpx::throwmode::lightweight);
-            auto const result = hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    return hpx::supervision::publish_event(hpx::find_here(),
-                        peer.peer_locality,
-                        hpx::supervision::event::losing_locality, state.epoch)
-                        .get(ec_publish);
-                },
-                [](std::exception_ptr const&) {
-                    return hpx::supervision::publish_result::stale_epoch;
-                });
-            if (ec_publish ||
-                result != hpx::supervision::publish_result::applied)
-            {
-                continue;
-            }
-
-            // counted for the probes, see above
-            ++ds.suspicions_[hpx::naming::get_locality_id_from_id(
-                peer.peer_locality)];
-
-            LRT_(info).format(
-                "supervision failure detection: locality {} has missed two "
-                "heartbeat intervals, it is suspected (losing_locality)",
-                hpx::naming::get_locality_id_from_id(peer.peer_locality));
+            suspect_peer(peer.peer_locality, silence,
+                "has missed two heartbeat intervals");
         }
     }
 
@@ -1779,14 +1796,21 @@ namespace {
 
                 // A peer that a parcelport has lost (see
                 // on_locality_suspected), before or while the probe waits
-                // for a terminal event: whether it is silent is looked at
+                // for a terminal event: it is suspected right away (see
+                // suspect_peer()), and whether it is silent is looked at
                 // right away, for the same grace period as after the wait.
                 // The silence counts from now: the heartbeats that arrived
                 // since the probe started (before the peer died, if it did)
-                // would make it look alive otherwise. The state is read with
-                // the suspicions published so far (see observe_peer()).
+                // would make it look alive otherwise. The state and the
+                // suspicions are read after the suspicion, together (see
+                // observe_peer()), so the probe doesn't take the suspicion
+                // for a sign of life.
                 auto suspected_cont = [publish_failed_event, peer,
                                           epoch = state.epoch, poll_timeout]() {
+                    suspect_peer(peer.peer_locality,
+                        std::chrono::steady_clock::duration::zero(),
+                        "was lost by a parcelport");
+
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     auto const now = observe_peer(peer.peer_locality, ec);
                     if (ec || now.state.ec || now.state.epoch != epoch)
