@@ -1501,8 +1501,11 @@ namespace hpx::parcelset {
                 {
                     if (ec)
                     {
-                        auto release_reservation = hpx::experimental::scope_exit(
-                            [&] { connection_cache_.clear(locality_id, sender_connection); });
+                        auto release_reservation =
+                            hpx::experimental::scope_exit([&] {
+                                connection_cache_.clear(
+                                    locality_id, sender_connection);
+                            });
                         std::vector<parcel> parcels;
                         std::vector<write_handler_type> handlers;
                         if (dequeue_parcels(

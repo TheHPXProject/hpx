@@ -649,8 +649,7 @@ namespace hpx::parcelset::policies::tcp {
                 ++attempts_;
             }
             if (endpoints_.empty() || attempts_ >= HPX_MAX_NETWORK_RETRIES ||
-                (next_endpoint_ == 0 &&
-                    retries_.exhausted(last_error_)))
+                (next_endpoint_ == 0 && retries_.exhausted(last_error_)))
             {
                 complete(last_error_);
                 return;
