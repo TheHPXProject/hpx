@@ -556,6 +556,16 @@ namespace hpx::supervision {
     ///                 was killed), the observer is unregistered. Any other
     ///                 delivery failure, including an exception thrown by
     ///                 the callback itself, is logged.
+    /// \note           Events published synchronously aren't ordered against
+    ///                 those published in the background, so a terminal
+    ///                 event may overtake an earlier event of its epoch. A
+    ///                 non-terminal event of an epoch that arrives after the
+    ///                 terminal event of that epoch is dropped. A callback
+    ///                 that was already entered, or admitted just before the
+    ///                 terminal event arrived, may still run after the
+    ///                 callback for the terminal event: a terminal event
+    ///                 doesn't wait for callbacks, which may block. The
+    ///                 terminal event stays final (see \a query_state()).
     /// \note           A failed send is told apart from an exception thrown
     ///                 by the callback by the locality the error was raised
     ///                 on. A callback that rethrows a

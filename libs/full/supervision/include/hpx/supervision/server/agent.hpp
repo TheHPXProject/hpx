@@ -43,8 +43,17 @@ namespace hpx::supervision::server {
         // ordered against those published in the background (see
         // supervision_manager::publish_event_in_background()), so a fence
         // (failed) may overtake a suspicion or a heartbeat of the same epoch
-        // that was recorded before it. The callback never sees such an event
-        // after the terminal one. Returns whether the agent stays registered.
+        // that was recorded before it. Such an event is dropped if it arrives
+        // after the terminal one. The check is made when the callback is
+        // entered, not for its whole run: a delivery that passed it before
+        // the terminal event arrived may still be in its callback, or about
+        // to enter it, when the terminal one is delivered, and then runs
+        // after it. Ordering callback entries would mean holding a delivery
+        // back until an earlier one has returned, and a fence must not wait
+        // for a callback that blocks. The terminal event stays final either
+        // way: the state of the target is terminal, and the callback can
+        // check it with query_state(). Returns whether the agent stays
+        // registered.
         bool invoke_if_active(lifecycle_event_notification const& notify);
 
         struct invoke_if_active_action

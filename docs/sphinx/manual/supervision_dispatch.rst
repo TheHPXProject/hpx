@@ -769,9 +769,11 @@ that clears a suspicion) isn't skipped, it is passed on in order with the
 other changes. The fence is not part of that ordered stream: failure detection
 publishes it synchronously, so it may reach an observer before a suspicion (or
 the heartbeat that cleared it) of the same epoch that was recorded earlier.
-An observer never gets such an event after the fence, though, it is dropped
-for that observer: once an observer got the terminal event of an epoch, it
-gets no other event of that epoch. The shadow of a registry that joined its
+Such an event is dropped for an observer once that observer got the terminal
+event of the epoch, unless its callback was already entered (or admitted)
+before: such a callback may still run after the fence's, as the fence doesn't
+wait for callbacks that may block. The fence stays final, the shadow is
+``failed``. The shadow of a registry that joined its
 own locality is the locality's own state: its observers were told already,
 nothing is passed on then.
 

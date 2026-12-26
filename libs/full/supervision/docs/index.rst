@@ -184,9 +184,13 @@ Registering observers
     first, as the sequence numbers start again with each new epoch. Events
     published synchronously aren't ordered against those published in the
     background either, so a terminal event may overtake an earlier one of
-    its epoch. An observer never gets a non-terminal event of an epoch after
-    the terminal event of that epoch, though: such an event is dropped for
-    it.
+    its epoch. A non-terminal event of an epoch that arrives after the
+    terminal event of that epoch is dropped for the observer. This applies
+    to events whose callback hasn't started yet: a callback that was already
+    entered, or admitted just before the terminal event arrived, may still
+    run after the callback for the terminal event, as a terminal event
+    doesn't wait for callbacks that may block. The terminal event stays
+    final: :hpx:func:`hpx::supervision::query_state` reports it.
 
     A failed send is told apart from an exception thrown by ``callback`` by
     the locality the error was raised on: an exception thrown by a remote

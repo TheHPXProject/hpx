@@ -63,7 +63,9 @@ namespace hpx::supervision::server {
             }
 
             // An outdated non-terminal event of this target, see the header:
-            // dropped, the agent stays registered. The latch is per target,
+            // dropped, the agent stays registered. A delivery that passed this
+            // check already is not held back by a terminal event that arrives
+            // later (see the header), so mtx_ isn't held during the callback. The latch is per target,
             // so the end of one target doesn't hide the events of another
             // one the same agent observes.
             auto const it = terminal_epochs_.find(notify.actor);
