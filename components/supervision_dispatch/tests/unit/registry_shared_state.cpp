@@ -1,0 +1,307 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The supervision state a locality keeps for a joined peer is shared by all
+// registries on that locality that joined the peer, including the registry
+// of a later init() cycle while the joins of the previous one are still
+// being left. A registry that is done with the peer must not undo the state
+// another registry's join relies on:
+//   - a leave of one registry keeps the state while another registry still
+//     holds a join of the peer (e.g. the deferred leave finalize() schedules
+//     for an automatic join that completes only after the next cycle joined
+//     the peer);
+//   - a failed join of one registry neither removes the state another
+//     registry's join seeded meanwhile, nor fences the epoch that join
+//     started over a tombstone.
+//
+// Locality 0 runs the test, its registries join locality 1. Where a mirrored
+// lifecycle notification could rebuild a state a registry removed by mistake,
+// the notifications locality 1 sends are held until the checks are done.
+// That test runs first: an event published on locality 1 is delivered to
+// every observer still registered there, also to those of registries that
+// left already (their observers are unregistered without waiting), and the
+// publication waits for the delivery, which the hold would delay.
+
+#include <hpx/config.hpp>
+
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+
+#include <hpx/hpx_init.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/supervision.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <hpx/supervision_dispatch.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+    // Holds every lifecycle notification a registry of this locality receives
+    // until release() is called or this goes out of scope. Bounded, so that a
+    // notification something waits for cannot hold the test forever; a hold
+    // that ends before the release fails the test (see timed_out()). The hook
+    // may run after this is gone, so the state it uses is shared with it.
+    struct hold_notifications
+    {
+        hold_notifications()
+        {
+            hpx::supervision::testing::set_lifecycle_observer_hook_for_testing(
+                [released = released_f, timed_out = timed_out_flag] {
+                    if (released.wait_for(std::chrono::seconds(10)) !=
+                        hpx::future_status::ready)
+                    {
+                        timed_out->store(true);
+                    }
+                });
+        }
+
+        hold_notifications(hold_notifications const&) = delete;
+        hold_notifications& operator=(hold_notifications const&) = delete;
+
+        ~hold_notifications()
+        {
+            release();
+        }
+
+        void release()
+        {
+            if (!release_done)
+            {
+                release_done = true;
+                hpx::supervision::testing::
+                    set_lifecycle_observer_hook_for_testing({});
+                released.set_value();
+            }
+        }
+
+        bool timed_out() const
+        {
+            return timed_out_flag->load();
+        }
+
+        hpx::promise<void> released;
+        hpx::shared_future<void> released_f = released.get_future().share();
+        std::shared_ptr<std::atomic<bool>> timed_out_flag =
+            std::make_shared<std::atomic<bool>>(false);
+        bool release_done = false;
+    };
+
+    // Holds the first registry::join() that reads the peer's state (see
+    // hpx::supervision::testing::set_join_hook_for_testing()) until release()
+    // is called. If `fail` is set, that join fails once released, before it
+    // registers its observers, as a join whose registration fails does.
+    struct hold_first_join
+    {
+        explicit hold_first_join(bool fail)
+        {
+            hpx::supervision::testing::set_join_hook_for_testing([this, fail] {
+                if (!held.exchange(true))
+                {
+                    announced.set_value();
+                    released_f.wait();
+                    if (fail)
+                    {
+                        throw std::runtime_error("the join failed");
+                    }
+                }
+            });
+        }
+
+        hold_first_join(hold_first_join const&) = delete;
+        hold_first_join& operator=(hold_first_join const&) = delete;
+
+        ~hold_first_join()
+        {
+            release();
+        }
+
+        void wait_until_held()
+        {
+            announced_f.get();
+        }
+
+        void release()
+        {
+            if (!release_done)
+            {
+                release_done = true;
+                hpx::supervision::testing::set_join_hook_for_testing({});
+                released.set_value();
+            }
+        }
+
+        std::atomic<bool> held{false};
+        hpx::promise<void> announced;
+        hpx::future<void> announced_f = announced.get_future();
+        hpx::promise<void> released;
+        hpx::shared_future<void> released_f = released.get_future().share();
+        bool release_done = false;
+    };
+
+    // the state this locality keeps for peer
+    hpx::supervision::lifecycle_state state_of(hpx::id_type const& peer)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        return hpx::supervision::query_state(peer, ec);
+    }
+
+    // starts a test with no state kept for peer
+    void forget(hpx::id_type const& peer)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::supervision::remove_target(peer, ec);
+        HPX_TEST(state_of(peer).last_event == hpx::supervision::event::unknown);
+    }
+}    // namespace
+
+///////////////////////////////////////////////////////////////////////////////
+// The join of r1 reads the peer's state first, but completes only after r2
+// joined the peer as well; leaving it keeps the state, which r2's join
+// relies on. Leaving r2 as well removes it.
+//
+// The notifications are not held here: r1's join publishes event::started on
+// the peer, which waits until r2's observer got the notification of the
+// peer's state, so none is left for r2 once r1's join completed, and those
+// for r1 are no longer mirrored once r1 left.
+void test_leave_keeps_state_held_by_other_join(hpx::id_type const& peer)
+{
+    using hpx::supervision::event;
+
+    forget(peer);
+
+    hpx::supervision::registry const r1(hpx::find_here());
+    hpx::supervision::registry const r2(hpx::find_here());
+
+    hold_first_join holding(false);
+    hpx::future<hpx::supervision::joined_peer> f1 = r1.join(peer);
+    holding.wait_until_held();
+
+    hpx::supervision::joined_peer const j2 = r2.join(hpx::launch::sync, peer);
+    HPX_TEST(state_of(peer).last_event == event::started);
+
+    holding.release();
+    hpx::supervision::joined_peer const j1 = f1.get();
+
+    r1.leave(peer, j1).get();
+    HPX_TEST(state_of(peer).last_event == event::started);
+
+    r2.leave(peer, j2).get();
+    HPX_TEST(state_of(peer).last_event == event::unknown);
+}
+
+// The join of r1 reads the peer's state (there is none) first, and fails
+// only after r2 joined the peer and seeded it; the state stays.
+void test_failed_join_keeps_state_of_other_join(hpx::id_type const& peer)
+{
+    using hpx::supervision::event;
+
+    forget(peer);
+
+    hold_notifications notifications;
+    hpx::supervision::registry const r1(hpx::find_here());
+    hpx::supervision::registry const r2(hpx::find_here());
+
+    hold_first_join failing(true);
+    hpx::future<hpx::supervision::joined_peer> f1 = r1.join(peer);
+    failing.wait_until_held();
+
+    hpx::supervision::joined_peer const j2 = r2.join(hpx::launch::sync, peer);
+    auto const seeded = state_of(peer);
+    HPX_TEST(seeded.last_event == event::started);
+
+    failing.release();
+    f1.wait();
+    HPX_TEST(f1.has_exception());
+
+    auto const state = state_of(peer);
+    HPX_TEST(state.last_event == event::started);
+    HPX_TEST_EQ(state.epoch, seeded.epoch);
+
+    HPX_TEST(!notifications.timed_out());
+    notifications.release();
+
+    r2.leave(peer, j2).get();
+}
+
+// The same over a tombstone: both joins read the terminal state of an epoch,
+// r2 starts the next epoch, and the failed join of r1 doesn't fence it.
+//
+// The notifications are not held here: a fence of r2's epoch latches, no
+// mirrored notification can undo it.
+void test_failed_join_keeps_epoch_of_other_join(hpx::id_type const& peer)
+{
+    using hpx::supervision::event;
+
+    forget(peer);
+
+    // the tombstone of an earlier, fenced lifecycle of the peer
+    constexpr std::uint64_t fenced_epoch = 5;
+    hpx::supervision::publish_event_no_notify(
+        peer, event::started, fenced_epoch);
+    hpx::supervision::publish_event_no_notify(
+        peer, event::failed, fenced_epoch);
+
+    hpx::supervision::registry const r1(hpx::find_here());
+    hpx::supervision::registry const r2(hpx::find_here());
+
+    hold_first_join failing(true);
+    hpx::future<hpx::supervision::joined_peer> f1 = r1.join(peer);
+    failing.wait_until_held();
+
+    hpx::supervision::joined_peer const j2 = r2.join(hpx::launch::sync, peer);
+    auto const seeded = state_of(peer);
+    HPX_TEST(seeded.last_event == event::started);
+    HPX_TEST_EQ(seeded.epoch, fenced_epoch + 1);
+
+    failing.release();
+    f1.wait();
+    HPX_TEST(f1.has_exception());
+
+    auto const state = state_of(peer);
+    HPX_TEST(state.last_event == event::started);
+    HPX_TEST_EQ(state.epoch, fenced_epoch + 1);
+
+    r2.leave(peer, j2).get();
+}
+
+int hpx_main()
+{
+    std::vector<hpx::id_type> const peers = hpx::find_remote_localities();
+    HPX_TEST_EQ(peers.size(), static_cast<std::size_t>(1));
+    if (!peers.empty())
+    {
+        // first, see the comment at the top
+        test_failed_join_keeps_state_of_other_join(peers.front());
+        test_leave_keeps_state_held_by_other_join(peers.front());
+        test_failed_join_keeps_epoch_of_other_join(peers.front());
+    }
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    HPX_TEST_EQ(hpx::init(argc, argv), 0);
+    return hpx::util::report_errors();
+}
+
+#else
+
+int main(int, char*[])
+{
+    return 0;
+}
+
+#endif

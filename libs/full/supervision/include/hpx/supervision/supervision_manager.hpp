@@ -88,8 +88,8 @@ namespace hpx::supervision {
         ///
         /// \returns The result of applying \p ev to target's state.
         publish_result publish_event_no_notify(hpx::id_type const& target,
-            event ev, std::uint64_t epoch = 0,
-            hpx::error_code& ec = throws) const;
+            event ev, std::uint64_t epoch = 0, hpx::error_code& ec = throws,
+            bool registry_mirror = false) const;
 
         lifecycle_state query_state(
             hpx::id_type const& target, hpx::error_code& ec = throws) const;
@@ -108,6 +108,28 @@ namespace hpx::supervision {
         /// \param ec Error code receiving the operation result.
         void remove_target(
             hpx::id_type const& target, hpx::error_code& ec = throws) const;
+
+        /// Reserve the shared local shadow for a registry entry before
+        /// registering its observers. Repeated joins of that entry share
+        /// the reservation.
+        /// Return the lifecycle observed while acquiring this reservation.
+        std::optional<lifecycle_state> acquire_registry_target(
+            hpx::id_type const& target) const;
+
+        /// A successful join supersedes a pending rollback of its epoch.
+        void commit_registry_target(
+            hpx::id_type const& target, std::uint64_t epoch) const;
+
+        /// Fence the failed join only while it is the peer's sole registry.
+        bool fail_exclusive_registry_target(
+            hpx::id_type const& target, std::uint64_t epoch) const;
+
+        /// Release a registry entry's reservation. The last release removes
+        /// a nonterminal shadow. Rollback can preserve a record that
+        /// predated the first reservation. Terminal shadows retain the last
+        /// epoch for a later rejoin.
+        void release_registry_target(hpx::id_type const& target,
+            bool preserve_record, hpx::error_code& ec = throws) const;
 
         // Register an agent to be notified of activation/deactivation
         // transitions across all targets tracked by this locality's supervision
