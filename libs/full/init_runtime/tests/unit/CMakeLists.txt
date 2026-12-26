@@ -48,6 +48,24 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME AND HPX_WITH_NETWORKING)
       NO_PARCELPORT_GASNET
       NO_PARCELPORT_OPENSHMEM
   )
+
+  # The same while a normal shutdown is in progress already: one locality has
+  # asked for it, another waits in a barrier when the root locality throws from
+  # hpx_main (see the test).
+  set(tests ${tests} hpx_main_exception_during_shutdown)
+
+  set(hpx_main_exception_during_shutdown_PARAMETERS
+      LOCALITIES
+      3
+      FAILURE_EXPECTED
+      TIMEOUT
+      120
+      NO_PARCELPORT_MPI
+      NO_PARCELPORT_LCI
+      NO_PARCELPORT_LCW
+      NO_PARCELPORT_GASNET
+      NO_PARCELPORT_OPENSHMEM
+  )
 endif()
 
 if(HPX_WITH_SUPERVISION)
@@ -199,12 +217,12 @@ endif()
 
 # hpxrun.py sees the exit code of each locality only if it starts them itself.
 # CI may choose a launcher (HPXRUN_RUNWRAPPER=srun, etc.) that reports a single
-# exit code, which would let remote_test_failure and the
-# hpx_main_exception_in_barrier tests pass even without the fix. With
-# HPXRUN_NODES, the localities would be started over ssh, whose failures the
-# tests would take for the expected ones.
-foreach(_test remote_test_failure hpx_main_exception_in_barrier
-              hpx_main_exception_in_barrier_root
+# exit code, which would let remote_test_failure and the hpx_main_exception_*
+# tests pass even without the fix. With HPXRUN_NODES, the localities would be
+# started over ssh, whose failures the tests would take for the expected ones.
+foreach(_test
+        remote_test_failure hpx_main_exception_in_barrier
+        hpx_main_exception_in_barrier_root hpx_main_exception_during_shutdown
 )
   set(_test_name tests.unit.modules.init_runtime.distributed.tcp.${_test})
   if(TEST ${_test_name})

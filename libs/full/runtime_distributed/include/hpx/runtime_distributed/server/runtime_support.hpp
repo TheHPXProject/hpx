@@ -551,6 +551,14 @@ namespace hpx::components::server {
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
 
+        // Set (on the root locality) once hpx_main has thrown on some
+        // locality, i.e. once shutdown_all() was asked to shut down after an
+        // error (see runtime::finalize_after_error()). Kept apart from
+        // shutdown_all_invoked_: the error may be reported while a normal
+        // shutdown is in progress already, which then switches to the
+        // shutdown after an error (see shutdown_all()).
+        std::atomic<bool> application_failed_;
+
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;
         dijkstra_mtx_type dijkstra_mtx_;

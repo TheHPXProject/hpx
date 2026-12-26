@@ -145,6 +145,7 @@ namespace hpx::components::server {
       , force_disconnected_(false)
       , main_thread_id_(std::this_thread::get_id())
       , shutdown_all_invoked_(false)
+      , application_failed_(false)
 #if defined(HPX_HAVE_NETWORKING)
       , dijkstra_color_(false)
 #endif
@@ -1289,7 +1290,22 @@ namespace hpx::components::server {
                 reprobe = detail::dijkstra_should_reprobe(dijkstra_color_,
                     undeliverable_probes, max_undeliverable_probes);
 
-                if (reprobe)
+                // Once hpx_main has thrown on some locality (reported while
+                // this termination detection runs, see shutdown_all()), the
+                // application's work may never end, and probing would go on
+                // forever. Stop probing, shutdown_all() switches to the
+                // shutdown after an error then. Acquire pairs with the
+                // release store in shutdown_all().
+                if (application_failed_.load(std::memory_order_acquire))
+                {
+                    LRT_(info).format(
+                        "runtime_support::dijkstra_termination_detection: "
+                        "the application has failed, stop probing (trial "
+                        "{}).",
+                        count);
+                    reprobe = false;
+                }
+                else if (reprobe)
                 {
                     LRT_(info).format(
                         "runtime_support::dijkstra_termination_detection: "
@@ -1335,6 +1351,20 @@ namespace hpx::components::server {
                 "shutdown_all should be invoked on the root locality only");
         }
 
+        // Record a failed application before anything else, also if the
+        // shutdown is in progress already: hpx_main may throw on some
+        // locality after another locality has asked for a normal shutdown.
+        // That shutdown may wait for the application's work to end, which,
+        // after the failure, may never happen (e.g. a thread waiting for the
+        // failed locality in a barrier). The shutdown in progress checks the
+        // flag (in its termination detection and before each of its steps)
+        // and switches to the shutdown after an error. Release pairs with the
+        // acquire loads of these checks.
+        if (abort_suspended_threads)
+        {
+            application_failed_.store(true, std::memory_order_release);
+        }
+
         // make sure shutdown_all is invoked only once
         if (bool flag = false;
             !shutdown_all_invoked_.compare_exchange_strong(flag, true))
@@ -1371,8 +1401,20 @@ namespace hpx::components::server {
         // threads must have ended before the shutdown functions tear down
         // what they use (e.g. the global barrier). The localities abort the
         // threads that are suspended again before they stop, see shutdown().
+        //
+        // A normal shutdown switches to this if the application fails while
+        // it runs (see above): its termination detection stops probing then.
+        auto const application_failed = [this] {
+            return application_failed_.load(std::memory_order_acquire);
+        };
+
         std::size_t count = 0;
-        if (abort_suspended_threads)
+        if (!application_failed())
+        {
+            count = dijkstra_termination_detection();
+        }
+
+        if (application_failed())
         {
             LRT_(info).format(
                 "runtime_support::shutdown_all: the application has failed, "
@@ -1380,10 +1422,6 @@ namespace hpx::components::server {
                 "threads");
 
             abort_suspended_threads_on_all_localities(timeout);
-        }
-        else
-        {
-            count = dijkstra_termination_detection();
         }
 
         LRT_(info).format("runtime_support::shutdown_all: passed first "
@@ -1403,7 +1441,12 @@ namespace hpx::components::server {
         // Do a second round of termination detection to synchronize with all
         // work that was triggered by the invocation of the shutdown
         // functions.
-        count = abort_suspended_threads ? 0 : dijkstra_termination_detection();
+        count = application_failed() ? 0 : dijkstra_termination_detection();
+
+        // The application may have failed during the second round as well,
+        // see above. Decide once, so that all localities are shut down the
+        // same way.
+        bool const shutdown_after_error = application_failed();
 
         LRT_(info).format("runtime_support::shutdown_all: passed second "
                           "termination detection (count: {}).",
@@ -1423,7 +1466,7 @@ namespace hpx::components::server {
             {
                 using components::stubs::runtime_support;
                 lazy_actions.emplace_back(runtime_support::shutdown_async(
-                    id, timeout, false, abort_suspended_threads));
+                    id, timeout, false, shutdown_after_error));
             }
         }
 
@@ -1434,7 +1477,7 @@ namespace hpx::components::server {
 
         // Now make sure this local locality gets shut down as well.
         // There is no need to respond...
-        if (abort_suspended_threads)
+        if (shutdown_after_error)
         {
             abort_suspended_threads_and_wait(timeout);
         }
@@ -1553,6 +1596,9 @@ namespace hpx::components::server {
         terminated_ = false;
         force_disconnected_ = false;
         shutdown_all_invoked_.store(false);
+
+        // Relaxed is enough, see shutdown_sequence_ below.
+        application_failed_.store(false, std::memory_order_relaxed);
 
         // A runtime that runs again runs its shutdown functions again.
         // Relaxed is enough: nothing runs them before the runtime has been
