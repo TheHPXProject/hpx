@@ -227,7 +227,8 @@ namespace hpx::execution::experimental {
 
                 // The slots of the shares (see slot): num_shares of them
                 // from first_slot on, wrapping around at num_slots (a region
-                // claimed by claim_range), or those in slots (claim_any).
+                // claimed by claim_range, or by claim_any if its slots are
+                // consecutive), or those in slots (claim_any otherwise).
                 // The share of the calling thread (or none), and whether the
                 // indices are taken from queues.
                 std::size_t num_shares = 0;
