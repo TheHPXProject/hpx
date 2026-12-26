@@ -58,7 +58,8 @@ void test_copy_if_output_traversal()
         std::copy_if(input.begin(), input.end(), expected.begin(), pred);
     auto const matches = std::distance(expected.begin(), end);
 
-    auto check = [&](auto const& execution_policy, std::size_t max_increments) {
+    auto check_copy = [&](auto const& execution_policy,
+                          std::size_t max_increments) {
         std::fill(output.begin(), output.end(), -1);
         counting_output_iterator::increments = 0;
         auto const result = hpx::copy_if(execution_policy, input.begin(),
@@ -70,10 +71,10 @@ void test_copy_if_output_traversal()
             counting_output_iterator::increments.load(), max_increments);
     };
 
-    check(policy, 2 * static_cast<std::size_t>(matches));
+    check_copy(policy, 2 * static_cast<std::size_t>(matches));
     auto const single_chunk =
         par.with(hpx::execution::experimental::static_chunk_size(4096));
-    check(single_chunk, static_cast<std::size_t>(matches));
+    check_copy(single_chunk, static_cast<std::size_t>(matches));
 }
 
 void test_copy_if_seq()
