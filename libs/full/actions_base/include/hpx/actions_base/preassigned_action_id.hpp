@@ -207,6 +207,12 @@ namespace hpx::actions {
 
         symbol_namespace_unbind_if_equals_action_id,
 
+        // New ids go here, at the end (before last_action_id): inserting one
+        // further up would renumber the ids after it.
+
+        // supervision_manager
+        supervision_manager_publish_event_in_background_action_id,
+
         last_action_id
     };
     /// \endcond

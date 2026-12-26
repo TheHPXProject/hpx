@@ -66,6 +66,21 @@ Publishing events
     publication for that target is a no-op that returns
     ``publish_result::already_terminal``.
 
+    The future returned by the asynchronous overload becomes ready once the
+    event is recorded by the supervision manager on ``locality`` (before the
+    call returns if that is the calling locality); the observers are notified
+    in the background then, in the order the events were recorded, the
+    observers on each locality after the events published before in the
+    background or as heartbeats. A failed delivery is logged. The synchronous
+    overloads return only once all observers were notified, except for an
+    event that opens a new epoch while events of an earlier epoch published
+    in the background are still being delivered: it is delivered after them,
+    in the background as well, so that an observer that gets both gets the
+    earlier epoch's events first, and the call doesn't wait for it. An
+    observer whose epoch filter selects the new epoch gets only its
+    ``started``, and a new epoch may open without a terminal event of the
+    earlier one.
+
 .. _supervision_query_state:
 
 Querying lifecycle state
@@ -113,8 +128,11 @@ Registering observers
     the observers on its own locality. The heartbeats a locality publishes
     for itself (see ``hpx::supervision::init``) aren't delivered to a locality
     that hasn't replied to all earlier events yet, so its observers may see a
-    gap in the sequence numbers. A callback that handles a heartbeat must not
-    call ``publish_event`` for the same target and wait for it: that event is
+    gap in the sequence numbers. A heartbeat that changes the state of the
+    target (e.g. ``running`` after ``losing_locality``) is not skipped, it is
+    delivered in order with the events published in the background. A callback that handles a heartbeat must not
+    call ``publish_event`` for the same target and wait for it (the
+    synchronous overloads do): that event is
     delivered to the observers on the callback's locality only after the
     callback has returned. The same holds for a callback that handles the
     state the target had when the observer was registered. If the observers
@@ -122,6 +140,18 @@ Registering observers
     they don't, and the target lives on the callback's locality, the callback
     can use ``publish_event_no_notify``, which notifies nobody and is available
     on the target's locality only.
+
+    The supervision dispatcher passes the changes of the state it mirrors for
+    a peer it supervises on to the observers registered for that state, with
+    the asynchronous ``publish_event``, so it doesn't wait for them. A
+    locality that leaves (``hpx::supervision::finalize``) records
+    ``event::completed`` before it goes on, and waits for its observers to get
+    it at most one heartbeat interval, the delivery goes on in the
+    background. The dispatcher also publishes
+    ``event::losing_locality`` into the mirrored state of a peer that has
+    missed two heartbeat intervals, as a suspicion before it fences the peer;
+    the peer's next heartbeat clears it (``event::running``), and a suspected
+    peer may still leave normally (``event::completed``).
 
     A new observer is told the current state of the target right away, without
     waiting for the other observers on its locality: one that doesn't return
@@ -151,7 +181,16 @@ Registering observers
     Events that are published for one target at the same time, by different
     threads, may reach an observer in any order. Their epochs and sequence
     numbers tell the order in which they were applied: compare the epochs
-    first, as the sequence numbers start again with each new epoch.
+    first, as the sequence numbers start again with each new epoch. Events
+    published synchronously aren't ordered against those published in the
+    background either, so a terminal event may overtake an earlier one of
+    its epoch. A non-terminal event of an epoch that arrives after the
+    terminal event of that epoch is dropped for the observer. This applies
+    to events whose callback hasn't started yet: a callback that was already
+    entered, or admitted just before the terminal event arrived, may still
+    run after the callback for the terminal event, as a terminal event
+    doesn't wait for callbacks that may block. The terminal event stays
+    final: :hpx:func:`hpx::supervision::query_state` reports it.
 
     A failed send is told apart from an exception thrown by ``callback`` by
     the locality the error was raised on: an exception thrown by a remote
