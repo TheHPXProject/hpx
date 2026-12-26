@@ -2556,12 +2556,15 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool const scalar = vm["scalar"].as<bool>();
     pairwise_threshold_option = vm["pairwise_threshold"].as<int>();
 
+    // test_size is ignored with --scalar
     if (iterations <= 0 || warmup_iterations < 0 || cooldown_iterations < 0 ||
-        test_size <= 0 || lpn <= 0 || pairwise_threshold_option < -1)
+        (!scalar && test_size <= 0) || lpn <= 0 ||
+        pairwise_threshold_option < -1)
     {
-        std::cout << "error: iterations and test_size and lpn must be > 0; "
-                     "warmup_iterations and cooldown_iterations must be >= 0; "
-                     "pairwise_threshold must be >= -1\n";
+        std::cout << "error: iterations and lpn must be > 0; test_size must "
+                     "be > 0 unless --scalar is set; warmup_iterations and "
+                     "cooldown_iterations must be >= 0; pairwise_threshold "
+                     "must be >= -1\n";
         return hpx::finalize();
     }
 
