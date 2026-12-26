@@ -258,6 +258,12 @@ namespace hpx::supervision::server {
         /// want to reclaim that local state instead of letting it accumulate
         /// indefinitely.
         void remove_target(hpx::id_type const& target);
+        bool fail_exclusive_registry_target(
+            hpx::id_type const& target, std::uint64_t epoch);
+        std::optional<lifecycle_state> acquire_registry_target(
+            hpx::id_type const& target);
+        void release_registry_target(
+            hpx::id_type const& target, bool preserve_record);
 
         /// \cond NOINTERNAL
         struct remove_target_action
@@ -466,8 +472,9 @@ namespace hpx::supervision::server {
         };
 
         // Shared implementation of publish_event() and publish_heartbeat().
-        publish_result publish_and_notify(hpx::id_type const& target, event ev,
-            std::uint64_t epoch, delivery_mode mode);
+        std::optional<publish_result> publish_and_notify(
+            hpx::id_type const& target, event ev, std::uint64_t epoch,
+            delivery_mode mode, bool exclusive_registry = false);
 
         // Sends `notification` to all observers of `target`, and returns one
         // future for each locality that has some of them. The observers on
@@ -688,7 +695,7 @@ namespace hpx::supervision::server {
         // observers_/activity_observers_ once result == applied.
         struct apply_event_outcome
         {
-            publish_result result;
+            std::optional<publish_result> result;
             lifecycle_event_notification notification;
             bool had_state_before = false;
             std::vector<observer_entry> activity_observers_snapshot;
@@ -705,7 +712,8 @@ namespace hpx::supervision::server {
         // observers_/activity_observers_, which is left to the caller.
         // mode tells how the caller delivers the notifications.
         apply_event_outcome apply_event_and_resolve(hpx::id_type const& target,
-            event ev, std::uint64_t epoch, delivery_mode mode);
+            event ev, std::uint64_t epoch, delivery_mode mode,
+            bool exclusive_registry = false);
 
         // A waiter that was swept because its deadline passed, together with
         // the (target, epoch) it was registered for; unlike stale_waiters_t,
@@ -852,6 +860,22 @@ namespace hpx::supervision::server {
 
         // registered events: targets -> states
         std::map<hpx::id_type, lifecycle_state> states_;
+        struct registry_ownership
+        {
+            std::size_t count = 0;
+            std::optional<std::uint64_t> rollback_cleanup_epoch;
+        };
+        std::map<hpx::id_type, registry_ownership> registry_owners_;
+
+        enum class target_cleanup
+        {
+            unconditional,
+            release,
+            preserve_record_on_release
+        };
+
+        void remove_target_impl(
+            hpx::id_type const& target, target_cleanup mode);
         // registered observers: targets -> observer entries (agent +
         // optional epoch filter)
         std::map<hpx::id_type, std::vector<observer_entry>> observers_;

@@ -32,6 +32,7 @@ if(HPX_WITH_NETWORKING)
     migrate_component_fenced_rejoin
     register_fenced_action
     registry_name_repair
+    registry_shared_state
   )
 
   # several runtimes one after the other in the same process; MPI can't be
@@ -219,6 +220,8 @@ set(registry_mirroring_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(registry_name_repair_PARAMETERS LOCALITIES 2)
 set(registry_name_repair_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+set(registry_shared_state_PARAMETERS LOCALITIES 2)
 
 # The root_locality_failed test runs one executable (locality 0) for each of its
 # scenarios (see root_locality_failed.cpp), with a worker it launches as a

@@ -110,6 +110,7 @@ namespace hpx::supervision::server {
     {
     public:
         registry();
+        ~registry();
 
         /// Joins a peer locality and creates or reuses its local supervision
         /// state.

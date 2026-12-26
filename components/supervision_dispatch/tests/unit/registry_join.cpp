@@ -22,7 +22,9 @@
 #include <hpx/supervision_dispatch.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 // ============================================================================
@@ -46,6 +48,99 @@ void reset_shared_shadow_state()
     hpx::error_code ec(hpx::throwmode::lightweight);
     hpx::supervision::remove_target(hpx::find_here(), ec);
     HPX_TEST(!ec);
+}
+
+// Each registry owns the peer independently even though both mirror it onto
+// the same locality-wide state. Wait for each leave action to finish before
+// inspecting the shadow, since the public leave operation is fire-and-forget.
+void test_registry_leave_preserves_other_registry()
+{
+    reset_shared_shadow_state();
+
+    auto const here = hpx::find_here();
+    hpx::supervision::registry const first(here);
+    hpx::supervision::registry const second(here);
+    auto const a = first.join(hpx::launch::sync, here);
+    auto const b = second.join(hpx::launch::sync, here);
+
+    using leave_action = hpx::supervision::server::registry::leave_action;
+    hpx::async<leave_action>(first.get_id(), here, a.generation).get();
+    HPX_TEST(hpx::supervision::query_state(here).last_event ==
+        hpx::supervision::event::started);
+
+    // A delayed leave from the first generation must not release its
+    // replacement or the second registry's reservation.
+    auto const next = first.join(hpx::launch::sync, here);
+    hpx::async<leave_action>(first.get_id(), here, a.generation).get();
+    hpx::async<leave_action>(second.get_id(), here, b.generation).get();
+    HPX_TEST(hpx::supervision::query_state(here).last_event ==
+        hpx::supervision::event::started);
+    hpx::async<leave_action>(first.get_id(), here, next.generation).get();
+    HPX_TEST(hpx::supervision::query_state(here).last_event ==
+        hpx::supervision::event::unknown);
+}
+
+void test_last_registry_rollback()
+{
+    reset_shared_shadow_state();
+    auto const here = hpx::find_here();
+    auto& manager = hpx::supervision::get_supervision_manager();
+    using hpx::supervision::event;
+
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 0);
+    manager.acquire_registry_target(here);
+    manager.release_registry_target(here, false);
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::unknown);
+
+    // A second registry reused the restarted epoch before the first join
+    // rolled back. Only its last owner may fence that epoch.
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 1);
+    manager.acquire_registry_target(here);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, 1));
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    HPX_TEST(manager.fail_exclusive_registry_target(here, 1));
+    HPX_TEST(manager.query_state(here).last_event == event::failed);
+    manager.release_registry_target(here, true);
+    reset_shared_shadow_state();
+
+    // A graceful leave defers removal of epoch 0. Its pending join rolls
+    // back after an independent publisher has already started epoch 1.
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 0);
+    auto const reused = manager.acquire_registry_target(here);
+    HPX_TEST(reused && reused->last_event == event::started);
+    manager.release_registry_target(here, false);
+    manager.publish_event(here, event::started, 1);
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    HPX_TEST_EQ(manager.query_state(here).epoch, std::uint64_t(1));
+    reset_shared_shadow_state();
+
+    // Terminal eviction may arrive after a successor has opened its epoch.
+    manager.acquire_registry_target(here);
+    manager.publish_event(here, event::started, 0);
+    manager.publish_event(here, event::failed, 0);
+    manager.publish_event(here, event::started, 1);
+    auto terminal = manager.await_terminal(here, 1, std::chrono::seconds(10));
+    manager.release_registry_target(here, true);
+    HPX_TEST(!terminal.is_ready());
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    HPX_TEST_EQ(manager.query_state(here).epoch, std::uint64_t(1));
+    manager.publish_event(here, event::failed, 1);
+    HPX_TEST(terminal.get().last_event == event::failed);
+    reset_shared_shadow_state();
+
+    // A shadow present before either reservation survives two failed joins.
+    manager.publish_event(here, event::started, 0);
+    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here);
+    manager.release_registry_target(here, true);
+    manager.release_registry_target(here, true);
+    HPX_TEST(manager.query_state(here).last_event == event::started);
 }
 
 // Joining a peer locality must create or reuse local mirrored state and return
@@ -322,6 +417,8 @@ void test_registry_join_rejects_non_locality()
 // ============================================================================
 int hpx_main()
 {
+    test_registry_leave_preserves_other_registry();
+    test_last_registry_rollback();
     test_registry_join_creates_state();
     test_registry_join_idempotent();
     test_registry_join_async();
