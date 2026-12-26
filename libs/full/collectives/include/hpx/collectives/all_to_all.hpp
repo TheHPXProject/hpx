@@ -292,6 +292,12 @@ namespace hpx::traits {
                 which, generation,
                 // step function (invoked for each get)
                 [&payload](auto& data, std::size_t which) {
+                    if constexpr (hpx::collectives::detail::is_ragged_rows_v<
+                                      payload_type>)
+                    {
+                        payload.validate_for_exchange(
+                            data.size(), "hpx::collectives::all_to_all");
+                    }
                     data[which] = HPX_FORWARD(Payload, payload);
                 },
                 // finalizer (invoked after all data has been received)
