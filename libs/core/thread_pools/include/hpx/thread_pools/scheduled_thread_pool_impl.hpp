@@ -1294,7 +1294,7 @@ namespace hpx::threads::detail {
                         reset_thread_overhead_times_total_);
                 copy_projected(counter_data_.begin(), counter_data_.end(),
                     counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
+                    &scheduling_counter_data::executed_threads_,
                     &scheduling_counter_data::reset_thread_overhead_);
             }
         }
