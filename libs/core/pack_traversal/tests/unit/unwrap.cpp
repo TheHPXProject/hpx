@@ -16,7 +16,11 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <deque>
+#include <forward_list>
+#include <map>
 #include <numeric>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -327,6 +331,79 @@ void test_development_regressions(FutureProvider&& futurize)
     }
 }
 
+/// Containers which hold no futures, such as a std::vector<std::string> or a
+/// std::deque<int>, are passed through unchanged. AppleClang 17 failed to
+/// compile these, see #8752.
+template <template <typename> class FutureType, typename FutureProvider>
+void test_unwrap_containers_without_futures(FutureProvider&& futurize)
+{
+    // Containers of containers, as rvalue, lvalue and const lvalue
+    {
+        std::vector<std::string> res =
+            unwrap(std::vector<std::string>{"a", "b"});
+        HPX_TEST((res == std::vector<std::string>{"a", "b"}));
+    }
+    {
+        std::vector<std::string> in{"a", "b"};
+        std::vector<std::string> res = unwrap(in);
+        HPX_TEST((res == std::vector<std::string>{"a", "b"}));
+        HPX_TEST((in == std::vector<std::string>{"a", "b"}));
+    }
+    {
+        std::vector<std::string> const in{"a", "b"};
+        std::vector<std::string> res = unwrap(in);
+        HPX_TEST((res == std::vector<std::string>{"a", "b"}));
+    }
+    {
+        std::vector<std::deque<int>> res =
+            unwrap(std::vector<std::deque<int>>{{1, 2}, {3}});
+        HPX_TEST((res == std::vector<std::deque<int>>{{1, 2}, {3}}));
+    }
+
+    // Other kinds of containers
+    {
+        std::deque<int> res = unwrap(std::deque<int>{1, 2});
+        HPX_TEST((res == std::deque<int>{1, 2}));
+    }
+    {
+        std::forward_list<int> res = unwrap(std::forward_list<int>{1, 2});
+        HPX_TEST((res == std::forward_list<int>{1, 2}));
+    }
+    {
+        std::set<std::string> res = unwrap(std::set<std::string>{"a", "b"});
+        HPX_TEST((res == std::set<std::string>{"a", "b"}));
+    }
+    {
+        std::map<int, std::string> res =
+            unwrap(std::map<int, std::string>{{1, "a"}, {2, "b"}});
+        HPX_TEST((res == std::map<int, std::string>{{1, "a"}, {2, "b"}}));
+    }
+    {
+        std::array<std::string, 2> res =
+            unwrap(std::array<std::string, 2>{{"a", "b"}});
+        HPX_TEST((res == std::array<std::string, 2>{{"a", "b"}}));
+    }
+
+    // Together with a future
+    {
+        tuple<std::vector<std::string>, int> res =
+            unwrap(std::vector<std::string>{"a", "b"}, futurize(1));
+        HPX_TEST((get<0>(res) == std::vector<std::string>{"a", "b"}));
+        HPX_TEST_EQ(get<1>(res), 1);
+    }
+
+    // Passed to an unwrapping callable object
+    {
+        auto callable = unwrapping([](std::deque<std::string> in) {
+            // ...
+            return in;
+        });
+
+        HPX_TEST((callable(std::deque<std::string>{"a", "b"}) ==
+            std::deque<std::string>{"a", "b"}));
+    }
+}
+
 /// The unit test for the original impleementation `unwrapped`
 /// which was overtaken by `unwrap` and `unwrapping`.
 /// Most of this functionality was taken and adapted from
@@ -572,6 +649,7 @@ void test_all()
     test_unwrapping_all<FutureType>(provider);
 
     test_development_regressions<FutureType>(provider);
+    test_unwrap_containers_without_futures<FutureType>(provider);
 
     legacy_tests::test_legacy_requirements<FutureType>(provider);
 }
