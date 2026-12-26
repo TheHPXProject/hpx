@@ -27,6 +27,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -149,9 +150,38 @@ void test_buffered_parcel_fails(hpx::id_type const& there)
     // Only the parcels before it arrived.
     wait_for_received(there, 2);
 
-    // Sending works on after the failure.
-    ph.sync_put_parcel(make_parcel(there, false));
+    // The same once more through parcelhandler::sync_put_parcel, which hung
+    // before (#8965): it waits for the write handler, and its handler
+    // ignores the error code. Again a parcel that goes out right away, then
+    // the failing one, buffered.
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    ph.put_parcel(make_parcel(there, false),
+        [](std::error_code const&, hpx::parcelset::parcel const&) {});
+
+    hpx::future<void> synced = hpx::async(
+        [&ph, &there]() { ph.sync_put_parcel(make_parcel(there, true)); });
+    if (synced.wait_for(std::chrono::seconds(10)) != hpx::future_status::ready)
+    {
+        HPX_TEST_MSG(false, "sync_put_parcel didn't return");
+        hpx::util::report_errors();
+        std::exit(1);
+    }
+
+    // The error may also come as an exception
+    try
+    {
+        synced.get();
+    }
+    catch (std::exception const& e)
+    {
+        HPX_TEST(std::string(e.what()).find("failing_argument") !=
+            std::string::npos);
+    }
     wait_for_received(there, 3);
+
+    // Sending works on after the failures.
+    ph.sync_put_parcel(make_parcel(there, false));
+    wait_for_received(there, 4);
 }
 
 int hpx_main()
