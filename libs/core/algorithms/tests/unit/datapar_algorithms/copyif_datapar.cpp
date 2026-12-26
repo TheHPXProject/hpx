@@ -681,6 +681,82 @@ void test_copy_if_non_const_pack_pred()
     run_test(par_simd(task));
 }
 
+void test_copy_if_bounded_stores()
+{
+    using namespace hpx::execution;
+
+    for (int const density : {0, 1, 2})
+    {
+        std::vector<int> input(257);
+        std::vector<int> expected;
+        for (std::size_t i = 0; i != input.size(); ++i)
+        {
+            int const x = static_cast<int>(i) + 1;
+            input[i] = density == 2 || (density == 1 && i % 3 == 0) ? x : -x;
+            if (input[i] > 0)
+            {
+                expected.push_back(x);
+            }
+        }
+
+        auto const pred = [](auto const& x) { return x > 0; };
+        auto const check = [&](auto const& policy) {
+            std::vector<int> output(expected.size() + 2, -999);
+            auto const first = output.begin() + 1;
+            auto const end =
+                hpx::copy_if(policy, input.cbegin(), input.cend(), first, pred);
+            HPX_TEST(end == output.end() - 1);
+            HPX_TEST(std::equal(first, end, expected.begin(), expected.end()));
+            HPX_TEST_EQ(output.front(), -999);
+            HPX_TEST_EQ(output.back(), -999);
+        };
+
+        check(simd);
+        check(par_simd);
+    }
+}
+
+void test_copy_if_automatic_dispatch()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    using backend = traits::policy_datapar_backend_t<decltype(seq)>;
+    using pack = traits::vector_pack_type_t<int>;
+    constexpr bool expect_packs =
+        traits::datapar_backend_traits<backend>::has_fast_pack_operations &&
+        traits::vector_pack_size_v<pack> > 1;
+
+    std::vector<int> input(4097, 1);
+    std::vector<int> output(input.size());
+    std::atomic<unsigned> pack_calls{0};
+    auto pred = [&pack_calls](auto const& x) {
+        if constexpr (traits::is_vector_pack_v<std::decay_t<decltype(x)>>)
+        {
+            ++pack_calls;
+        }
+        return x > 0;
+    };
+
+    auto const check = [&](auto const& policy) {
+        pack_calls = 0;
+        auto end = hpx::copy_if(
+            policy, input.begin(), input.end(), output.begin(), pred);
+        HPX_TEST(end == output.end());
+        HPX_TEST_EQ(pack_calls.load(), 0u);
+
+        pack_calls = 0;
+        end = hpx::copy_if(policy, input.begin(), input.end(), output.begin(),
+            hpx::simd_safe(pred));
+        HPX_TEST(end == output.end());
+        HPX_TEST_EQ(pack_calls.load() != 0, expect_packs);
+        HPX_TEST(input == output);
+    };
+
+    check(seq);
+    check(par.with(hpx::execution::experimental::static_chunk_size(127)));
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -709,6 +785,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_copy_if_uses_simd_path(simd(task));
     test_copy_if_uses_simd_path(par_simd(task));
 
+    test_copy_if_bounded_stores();
+    test_copy_if_automatic_dispatch();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();
