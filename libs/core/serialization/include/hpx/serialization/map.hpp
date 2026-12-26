@@ -167,12 +167,22 @@ namespace hpx::traits {
     struct needs_preprocessing<std::map<Key, T, Compare, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
     {
+        static constexpr bool call(
+            std::map<Key, T, Compare, Allocator> const& m) noexcept
+        {
+            return detail::entries_need_preprocessing_for<Key, T>(m);
+        }
     };
 
     template <typename Key, typename T, typename Compare, typename Allocator>
     struct needs_preprocessing<std::multimap<Key, T, Compare, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<Key, T>>
     {
+        static constexpr bool call(
+            std::multimap<Key, T, Compare, Allocator> const& m) noexcept
+        {
+            return detail::entries_need_preprocessing_for<Key, T>(m);
+        }
     };
 
     template <typename T1, typename T2>

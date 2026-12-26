@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -213,4 +214,44 @@ namespace hpx::traits {
             return true;
         }
     }
+
+    namespace detail {
+
+        // The answer for the elements [first, last) of a container of Ts, for
+        // its call(): one by one if T answers for a value, otherwise for
+        // the type T (complete where a container of it is saved, so this is
+        // sharper than the container's own answer for its type).
+        template <typename T, typename Iterator>
+        constexpr bool elements_need_preprocessing_for(
+            Iterator first, Iterator last) noexcept
+        {
+            if constexpr (has_needs_preprocessing_call_v<T>)
+            {
+                return std::any_of(first, last,
+                    [](T const& t) { return needs_preprocessing_for(t); });
+            }
+            else
+            {
+                return needs_preprocessing_v<T>;
+            }
+        }
+
+        // the same for the keys and values of a map
+        template <typename Key, typename T, typename Map>
+        constexpr bool entries_need_preprocessing_for(Map const& m) noexcept
+        {
+            if constexpr (has_needs_preprocessing_call_v<Key> ||
+                has_needs_preprocessing_call_v<T>)
+            {
+                return std::any_of(m.begin(), m.end(), [](auto const& entry) {
+                    return needs_preprocessing_for(entry.first) ||
+                        needs_preprocessing_for(entry.second);
+                });
+            }
+            else
+            {
+                return any_needs_preprocessing_v<Key, T>;
+            }
+        }
+    }    // namespace detail
 }    // namespace hpx::traits

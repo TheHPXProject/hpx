@@ -58,5 +58,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::valarray<T>>
       : std::bool_constant<needs_preprocessing_v<T>>
     {
+        static bool call(std::valarray<T> const& v) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                std::begin(v), std::end(v));
+        }
     };
 }    // namespace hpx::traits

@@ -21,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <algorithm>
 #include <type_traits>
 #include <vector>
 #endif
@@ -170,19 +169,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::vector<T, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
-        // T is complete where a vector of it is saved: the elements answer
-        // for their type, or one by one if they can answer for a value
         static constexpr bool call(std::vector<T, Allocator> const& v) noexcept
         {
-            if constexpr (detail::has_needs_preprocessing_call_v<T>)
-            {
-                return std::any_of(v.begin(), v.end(),
-                    [](T const& t) { return needs_preprocessing_for(t); });
-            }
-            else
-            {
-                return needs_preprocessing_v<T>;
-            }
+            return detail::elements_need_preprocessing_for<T>(
+                v.begin(), v.end());
         }
     };
 }    // namespace hpx::traits
