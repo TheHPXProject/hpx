@@ -214,6 +214,7 @@ void test_nesting()
 void test_set_stack_size()
 {
     using hpx::threads::detail::set_stack_size;
+    using hpx::threads::detail::set_stack_size_except_nostack;
     using hpx::threads::detail::set_stack_size_keep_stack;
 
     auto lambda = [] {};
@@ -248,6 +249,17 @@ void test_set_stack_size()
                  large_stack(lambda)) == thread_stacksize::large);
     HPX_TEST(set_stack_size_keep_stack(thread_stacksize::medium, lambda) ==
         thread_stacksize::medium);
+
+    // set_stack_size_except_nostack ignores only the function's nostack, a
+    // given nostack stays
+    HPX_TEST(set_stack_size_except_nostack(thread_stacksize::medium,
+                 no_stack(lambda)) == thread_stacksize::medium);
+    HPX_TEST(set_stack_size_except_nostack(thread_stacksize::nostack, lambda) ==
+        thread_stacksize::nostack);
+    HPX_TEST(set_stack_size_except_nostack(thread_stacksize::nostack,
+                 no_stack(lambda)) == thread_stacksize::nostack);
+    HPX_TEST(set_stack_size_except_nostack(thread_stacksize::nostack,
+                 huge_stack(lambda)) == thread_stacksize::huge);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
