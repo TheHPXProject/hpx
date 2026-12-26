@@ -14,6 +14,7 @@
 #include <hpx/modules/lcos_local.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 
 #include <hpx/modules/actions.hpp>
@@ -270,7 +271,14 @@ namespace hpx::parcelset::detail {
             {
                 if (complete)
                 {
-                    this->done();
+                    // The parcel layer accepted the parcel(s) when the send
+                    // returned (this object holds them), so nobody is left
+                    // to throw to: if handing them on fails, the write
+                    // handlers that weren't taken get the error.
+                    hpx::detail::try_catch_exception_ptr([&] { this->done(); },
+                        [&](std::exception_ptr const& ep) {
+                            complete_with_error(parcel_, handler_, ep);
+                        });
                 }
                 return;
             }
@@ -379,7 +387,13 @@ namespace hpx::parcelset::detail {
                 // none of them is sent (not inside the handler: returning a
                 // credit may suspend this thread)
                 return_split_credits();
-                std::rethrow_exception(error);
+
+                // The caller of put_parcels may hold the parcels on behalf of
+                // the code that sent them (a message handler flushing its
+                // buffer): it can't pass an exception on, the write handlers
+                // get the error instead.
+                complete_with_error(parcel_, handler_, error);
+                return;
             }
             if (complete)
             {
@@ -401,6 +415,46 @@ namespace hpx::parcelset::detail {
 
         std::size_t idx_;
     };
+
+    ///////////////////////////////////////////////////////////////////////////
+    namespace {
+
+        void report_handler_error(std::exception_ptr const& ep) noexcept
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] { hpx::detail::report_exception_and_continue(ep); },
+                [](std::exception_ptr const&) {});
+        }
+    }    // namespace
+
+    void complete_with_error(parcelset::parcel const& p,
+        write_handler_type& handler, std::exception_ptr const& ep) noexcept
+    {
+        if (!handler)
+        {
+            return;    // taken by whoever holds the parcel now
+        }
+
+        // moved out first, so that it can't run twice
+        write_handler_type const f = HPX_MOVE(handler);
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                error_code const ec = make_error_code(ep);
+                f(ec, p);
+            },
+            report_handler_error);
+    }
+
+    void complete_with_error(std::vector<parcelset::parcel>& parcels,
+        std::vector<write_handler_type>& handlers,
+        std::exception_ptr const& ep) noexcept
+    {
+        HPX_ASSERT(parcels.size() == handlers.size());
+        for (std::size_t i = 0; i != handlers.size(); ++i)
+        {
+            complete_with_error(parcels[i], handlers[i], ep);
+        }
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     void parcel_await_apply(parcelset::parcel&& p, write_handler_type&& f,

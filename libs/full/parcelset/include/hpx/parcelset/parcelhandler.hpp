@@ -103,6 +103,13 @@ namespace hpx::parcelset {
 
         std::shared_ptr<parcelport> get_bootstrap_parcelport() const;
 
+        /// Return the enabled parcelport of the given type (as returned by
+        /// locality::type()), or nullptr if there is none. A message handler
+        /// that passes parcels on uses the parcelport that matches the
+        /// destination of each parcel.
+        parcelport* find_parcelport(
+            std::string const& type, error_code& = throws) const;
+
         void initialize();
 
         /// Called on each OS thread the runtime starts, before it runs any
@@ -565,9 +572,6 @@ namespace hpx::parcelset {
             endpoints_type const& eps, std::string const& name);
 
     private:
-        parcelport* find_parcelport(
-            std::string const& type, error_code& = throws) const;
-
         /// \brief Attach the given parcel port to this handler
         void attach_parcelport(std::shared_ptr<parcelport> const& pp);
 

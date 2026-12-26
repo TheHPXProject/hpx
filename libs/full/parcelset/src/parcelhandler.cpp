@@ -1086,6 +1086,58 @@ namespace hpx::parcelset {
         }
     }    // namespace detail
 
+    namespace detail {
+
+        // Hand the parcel \a held on to a message handler, a parcelport or
+        // AGAS (for routing) by invoking \a f. \a held is a copy of the
+        // parcel that \a f passes on: copies share the parcel's state, it
+        // tells whether the callee has accepted the parcel (see
+        // parcel::set_accepted).
+        //
+        // An exception from \a f propagates only if the parcel wasn't
+        // accepted: it isn't sent then, and its write handler isn't called,
+        // the caller may react to the failure (an action's continuation sends
+        // the error to its LCO instead of the value). Once the parcel is
+        // accepted, it may be delivered regardless: an exception must not
+        // reach the caller then, it would complete that LCO a second time.
+        //
+        // A parcel is accepted only once something holds it together with its
+        // write handler (a queue, a sender, a message handler's buffer): that
+        // one completes the handler, exactly once, also with an error if
+        // sending fails later (a buffer whose send fails completes the
+        // handlers of all its parcels, see parcelport::put_parcels). So an
+        // exception that comes after acceptance doesn't leave the handler
+        // without an owner. It comes from a component that throws although
+        // the parcel was taken, breaking that contract. Calling the handler
+        // here would run it a second time (and dispatching moved it away), so
+        // the exception is reported, as invoke_if_not_default_handler does for
+        // an error nobody handles.
+        template <typename F>
+        void hand_on_parcel(parcel const held, F&& f)
+        {
+            hpx::detail::try_catch_exception_ptr(
+                HPX_FORWARD(F, f), [&](std::exception_ptr const& ep) {
+                    if (!held.accepted())
+                    {
+                        std::rethrow_exception(ep);
+                    }
+
+                    // reporting must not throw either, nobody is left to
+                    // handle that
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            hpx::detail::report_exception_and_continue(ep);
+                            LPT_(error).format(
+                                "parcelhandler: sending a parcel threw after "
+                                "it was accepted: {}, {}",
+                                hpx::get_error_what(ep),
+                                parcelset::dump_parcel(held));
+                        },
+                        [](std::exception_ptr const&) {});
+                });
+        }
+    }    // namespace detail
+
     void parcelhandler::invoke_if_not_default_handler(
         write_handler_type const& f, std::error_code const& ec, parcel const& p,
         bool const handled)
@@ -1283,14 +1335,18 @@ namespace hpx::parcelset {
                 if (policies::message_handler* mh =
                         p.get_message_handler(dest.second))
                 {
-                    mh->put_parcel(
-                        dest.second, HPX_MOVE(p), HPX_MOVE(wrapped_f));
+                    detail::hand_on_parcel(p, [&] {
+                        mh->put_parcel(
+                            dest.second, HPX_MOVE(p), HPX_MOVE(wrapped_f));
+                    });
                     return;
                 }
             }
 
-            dest.first->put_parcel(
-                dest.second, HPX_MOVE(p), HPX_MOVE(wrapped_f));
+            detail::hand_on_parcel(p, [&] {
+                dest.first->put_parcel(
+                    dest.second, HPX_MOVE(p), HPX_MOVE(wrapped_f));
+            });
             return;
         }
 
@@ -1298,7 +1354,8 @@ namespace hpx::parcelset {
         // to the AGAS managing the destination.
         ++count_routed_;
 
-        agas::route(HPX_MOVE(p), HPX_MOVE(wrapped_f));
+        detail::hand_on_parcel(
+            p, [&] { agas::route(HPX_MOVE(p), HPX_MOVE(wrapped_f)); });
     }
 
     void parcelhandler::put_parcels(std::vector<parcel> parcels)

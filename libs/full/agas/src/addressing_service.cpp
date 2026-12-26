@@ -1598,6 +1598,10 @@ namespace hpx::agas {
                     std::error_code const&, parcelset::parcel const&)>&&,
                 threads::thread_priority) = &addressing_service::route;
 
+            // The parcel object is shared by its copies, this one marks it as
+            // accepted once the thread that routes it is scheduled (see
+            // parcel::set_accepted).
+            parcelset::parcel const held = p;
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(
                     route_ptr, this, HPX_MOVE(p), HPX_MOVE(f), local_priority),
@@ -1606,6 +1610,7 @@ namespace hpx::agas {
                 threads::thread_stacksize::default_,
                 threads::thread_schedule_state::pending, true);
             threads::register_thread(data);
+            held.set_accepted();
             return;
         }
 
