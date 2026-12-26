@@ -1210,6 +1210,25 @@ namespace hpx::parcelset {
         }
     }
 
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+    namespace detail {
+
+        // Report a parcel that was given a new id. A parcel that is routed
+        // through AGAS keeps its id, so that it is reported only once, by the
+        // locality that created it. This is called after trying to resolve the
+        // address: the target locality is known for all parcels that aren't
+        // routed.
+        static void report_parcel_created(parcel const& p)
+        {
+            hpx::tracing::parcel_created(p.parcel_id().get_msb(),
+                p.parcel_id().get_lsb(), p.get_action_name(),
+                p.destination_locality_id(),
+                reinterpret_cast<std::uint64_t>(
+                    p.get_parent_thread_id().get()));
+        }
+    }    // namespace detail
+#endif
+
     void parcelhandler::put_parcel_impl(parcel&& p, write_handler_type&& f)
     {
         HPX_ASSERT(is_networking_enabled_);
@@ -1252,7 +1271,7 @@ namespace hpx::parcelset {
         }
 
         // properly initialize parcel
-        init_parcel(p);
+        [[maybe_unused]] bool const is_new = init_parcel(p);
 
         bool resolved_locally = true;
 
@@ -1260,6 +1279,13 @@ namespace hpx::parcelset {
         {
             resolved_locally = agas::resolve_local(gid, addr);
         }
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        if (is_new)
+        {
+            detail::report_parcel_created(p);
+        }
+#endif
 
         write_handler_type wrapped_f =
             hpx::bind_front(&detail::parcel_sent_handler, HPX_MOVE(f));
@@ -1481,7 +1507,7 @@ namespace hpx::parcelset {
             parcel& p = parcels[i];
 
             // properly initialize parcel
-            init_parcel(p);
+            [[maybe_unused]] bool const is_new = init_parcel(p);
 
             naming::address& addr = p.addr();
             if (!addr)
@@ -1489,6 +1515,13 @@ namespace hpx::parcelset {
                 resolved[i] =
                     agas::resolve_local(p.destination(), addr) ? 1 : 0;
             }
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            if (is_new)
+            {
+                detail::report_parcel_created(p);
+            }
+#endif
         }
 
         for (std::size_t i = 1; i < num_parcels; ++i)
@@ -2120,7 +2153,7 @@ namespace hpx::parcelset {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    void parcelhandler::init_parcel(parcel& p)
+    bool parcelhandler::init_parcel(parcel& p)
     {
         // ensure the source locality id is set (if no component id is given)
         if (!p.source_id())
@@ -2138,8 +2171,10 @@ namespace hpx::parcelset {
             error_code ec(throwmode::lightweight);    // ignore all errors
             std::uint32_t locality_id = agas::get_locality_id(ec);
             p.parcel_id() = parcelset::parcel::generate_unique_id(locality_id);
+            return true;
         }
 #endif
+        return false;
     }
 }    // namespace hpx::parcelset
 

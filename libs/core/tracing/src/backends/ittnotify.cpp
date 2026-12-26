@@ -44,6 +44,10 @@ namespace hpx::tracing {
             util::itt::string_handle parcel_send;
             util::itt::string_handle parcel_recv;
             util::itt::string_handle parcel_scheduled;
+            util::itt::string_handle parcel_created;
+            util::itt::string_handle parcel_action_done;
+            util::itt::string_handle parent_thread;
+            util::itt::string_handle action;
             util::itt::string_handle parcel_id_msb;
             util::itt::string_handle parcel_id_lsb;
             util::itt::string_handle size;
@@ -68,6 +72,10 @@ namespace hpx::tracing {
               , parcel_send("parcel_send")
               , parcel_recv("parcel_recv")
               , parcel_scheduled("parcel_scheduled")
+              , parcel_created("parcel_created")
+              , parcel_action_done("parcel_action_done")
+              , parent_thread("parent_thread")
+              , action("action")
               , parcel_id_msb("parcel_id_msb")
               , parcel_id_lsb("parcel_id_lsb")
               , size("size")
@@ -643,6 +651,39 @@ namespace hpx::tracing {
         add_locality(id, g.source_locality, source_locality_id);
         ::itt_metadata_add(
             g.domain.domain_, &id, g.source_thread.handle_, source_thread_id);
+        ::itt_id_destroy_value(g.domain.domain_, &id);
+    }
+
+    void parcel_created(std::uint64_t tag_msb, std::uint64_t tag_lsb,
+        char const* action_name, std::uint64_t target_locality_id,
+        std::uint64_t parent_thread_id) noexcept
+    {
+        if (!use_ittnotify_api)
+            return;
+
+        auto const& g = get_itt_globals();
+        ___itt_id const id =
+            begin_parcel_marker(g.parcel_created, tag_msb, tag_lsb);
+        add_locality(id, g.target_locality, target_locality_id);
+        ::itt_metadata_add(
+            g.domain.domain_, &id, g.parent_thread.handle_, parent_thread_id);
+        if (action_name != nullptr)
+        {
+            ::itt_metadata_add(
+                g.domain.domain_, &id, g.action.handle_, action_name);
+        }
+        ::itt_id_destroy_value(g.domain.domain_, &id);
+    }
+
+    void parcel_action_done(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept
+    {
+        if (!use_ittnotify_api)
+            return;
+
+        auto const& g = get_itt_globals();
+        ___itt_id const id =
+            begin_parcel_marker(g.parcel_action_done, tag_msb, tag_lsb);
         ::itt_id_destroy_value(g.domain.domain_, &id);
     }
 #endif

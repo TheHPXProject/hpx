@@ -129,6 +129,8 @@ if(HPX_WITH_ITTNOTIFY AND HPX_WITH_PARCEL_PROFILING)
   )
   add_dependencies(itt_parcel_events_test hpx_itt_test_collector)
 
+  # A parcel is routed through AGAS and forwarded only if the localities that
+  # create it, resolve its address and receive it differ, so there are three.
   # The scheduled-marker check needs the large parcels received with zero-copy,
   # so both zero-copy options are pinned on. Lock backtraces
   # (HPX_WITH_VERIFY_LOCKS_BACKTRACE) would make the test take about a minute,
@@ -137,7 +139,7 @@ if(HPX_WITH_ITTNOTIFY AND HPX_WITH_PARCEL_PROFILING)
   add_hpx_unit_test(
     "modules.parcelset" itt_parcel_events
     --collector=$<TARGET_FILE:hpx_itt_test_collector>
-    LOCALITIES 2
+    LOCALITIES 3
     THREADS_PER_LOCALITY 2
     TIMEOUT 300
     RUN_SERIAL

@@ -293,6 +293,22 @@ namespace hpx::tracing {
     {
     }
 
+    /// \brief Parcel-created signal: parcel initialized for sending (no-op
+    ///        stub).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_created(std::uint64_t /*tag_msb*/,
+        std::uint64_t /*tag_lsb*/, char const* /*action_name*/,
+        std::uint64_t /*target_locality_id*/,
+        std::uint64_t /*parent_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-action-done signal: direct action of a received parcel
+    ///        has run (no-op stub).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_action_done(
+        std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/) noexcept
+    {
+    }
+
     HPX_CXX_CORE_EXPORT constexpr void set_enable_parent_task_handler(
         enable_parent_task_handler_type) noexcept
     {

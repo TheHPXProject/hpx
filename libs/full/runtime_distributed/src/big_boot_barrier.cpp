@@ -27,6 +27,7 @@
 #include <hpx/modules/static_reinit.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
+#include <hpx/modules/tracing.hpp>
 
 #include <hpx/runtime_distributed.hpp>
 #include <hpx/runtime_distributed/big_boot_barrier.hpp>
@@ -254,6 +255,12 @@ namespace hpx::agas {
             p.parcel_id() =
                 parcelset::parcel::generate_unique_id(source_locality_id);
         }
+
+        // these parcels do not go through the parcelhandler, which reports
+        // the creation of all others
+        hpx::tracing::parcel_created(p.parcel_id().get_msb(),
+            p.parcel_id().get_lsb(), p.get_action_name(), target_locality_id,
+            reinterpret_cast<std::uint64_t>(p.get_parent_thread_id().get()));
 #else
         HPX_UNUSED(source_locality_id);
 #endif

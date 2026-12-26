@@ -110,11 +110,13 @@ namespace hpx::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The functions post_helper::call return whether the action was executed
+    // right away, as opposed to by a new thread.
     template <typename Action>
     struct post_helper<Action, /*DirectExecute=*/false>
     {
         template <typename... Ts>
-        static void call(threads::thread_init_data&& data,
+        static bool call(threads::thread_init_data&& data,
             hpx::id_type const& target, naming::address::address_type lva,
             naming::address::component_type comptype, Ts&&... vs)
         {
@@ -127,15 +129,17 @@ namespace hpx::detail {
             {
                 call_async<Action>(HPX_MOVE(data), target, lva, comptype,
                     HPX_FORWARD(Ts, vs)...);
+                return false;
             }
             else
             {
                 call_sync<Action>(lva, comptype, HPX_FORWARD(Ts, vs)...);
+                return true;
             }
         }
 
         template <typename Continuation, typename... Ts>
-        static void call(threads::thread_init_data&& data, Continuation&& cont,
+        static bool call(threads::thread_init_data&& data, Continuation&& cont,
             hpx::id_type const& target, naming::address::address_type lva,
             naming::address::component_type comptype, Ts&&... vs)
         {
@@ -149,11 +153,13 @@ namespace hpx::detail {
                 call_async<Action>(HPX_MOVE(data),
                     HPX_FORWARD(Continuation, cont), target, lva, comptype,
                     HPX_FORWARD(Ts, vs)...);
+                return false;
             }
             else
             {
                 call_sync<Action>(HPX_FORWARD(Continuation, cont), lva,
                     comptype, HPX_FORWARD(Ts, vs)...);
+                return true;
             }
         }
     };
@@ -164,7 +170,7 @@ namespace hpx::detail {
     {
         // If local and to be directly executed, just call the function
         template <typename... Ts>
-        HPX_FORCEINLINE static void call(threads::thread_init_data&& data,
+        HPX_FORCEINLINE static bool call(threads::thread_init_data&& data,
             hpx::id_type const& target, naming::address::address_type lva,
             naming::address::component_type comptype, Ts&&... vs)
         {
@@ -174,16 +180,18 @@ namespace hpx::detail {
                 !threads::threadmanager_is_at_least(hpx::state::running))
             {
                 call_sync<Action>(lva, comptype, HPX_FORWARD(Ts, vs)...);
+                return true;
             }
             else
             {
                 call_async<Action>(HPX_MOVE(data), target, lva, comptype,
                     HPX_FORWARD(Ts, vs)...);
+                return false;
             }
         }
 
         template <typename Continuation, typename... Ts>
-        HPX_FORCEINLINE static void call(threads::thread_init_data&& data,
+        HPX_FORCEINLINE static bool call(threads::thread_init_data&& data,
             Continuation&& cont, hpx::id_type const& target,
             naming::address::address_type lva,
             naming::address::component_type comptype, Ts&&... vs)
@@ -195,12 +203,14 @@ namespace hpx::detail {
             {
                 call_sync<Action>(HPX_FORWARD(Continuation, cont), lva,
                     comptype, HPX_FORWARD(Ts, vs)...);
+                return true;
             }
             else
             {
                 call_async<Action>(HPX_MOVE(data),
                     HPX_FORWARD(Continuation, cont), target, lva, comptype,
                     HPX_FORWARD(Ts, vs)...);
+                return false;
             }
         }
     };

@@ -13,11 +13,14 @@
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
+#include <hpx/include/components.hpp>
+#include <hpx/include/runtime.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/tracing.hpp>
 
 #include "itt_test_collector.hpp"
 
@@ -30,6 +33,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -73,6 +77,8 @@ namespace {
     struct parcel_marker
     {
         std::string name;
+        std::size_t position = 0;    // in the list of events
+        std::size_t thread = 0;
         bool destroyed = false;
         std::map<std::string, std::uint64_t> metadata;
     };
@@ -86,8 +92,10 @@ namespace {
         std::vector<parcel_marker> result;
         std::map<std::pair<std::uint64_t, std::uint64_t>, std::size_t> open;
 
-        for (auto const& e : events())
+        std::vector<hpx_itt_test::event> const ev = events();
+        for (std::size_t i = 0; i != ev.size(); ++i)
         {
+            auto const& e = ev[i];
             auto const id = std::make_pair(e.d1, e.d2);
             auto const it = open.find(id);
             switch (e.kind)
@@ -100,7 +108,10 @@ namespace {
                 if (std::strncmp(e.name, "parcel_", 7) == 0)
                 {
                     open[id] = result.size();
-                    result.emplace_back().name = e.name;
+                    auto& m = result.emplace_back();
+                    m.name = e.name;
+                    m.position = i;
+                    m.thread = e.thread;
                 }
                 break;
             case hpx_itt_test::event_kind::metadata:
@@ -141,19 +152,66 @@ namespace {
 void ping() {}
 HPX_PLAIN_ACTION(ping)
 
+hpx::parcelset::parcel ping_parcel(hpx::id_type const& dest)
+{
+    hpx::naming::gid_type gid = dest.get_gid();
+    hpx::naming::address addr;
+    return hpx::parcelset::parcel(hpx::parcelset::detail::create_parcel::call(
+        std::move(gid), std::move(addr), ping_action()));
+}
+
 std::size_t bulk(std::vector<char> const& data)
 {
     return data.size();
 }
 HPX_PLAIN_ACTION(bulk)
 
+// A direct action that records when it has run.
+constexpr char const* direct_action_ran = "direct_action_ran";
+
+void record_run(std::vector<char> const&)
+{
+    // Leave time for a parcel_action_done that comes too early.
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    hpx::tracing::frame_mark(direct_action_ran);
+}
+HPX_PLAIN_DIRECT_ACTION(record_run)
+
+// An object that can move to another locality. Calls through its id are routed
+// through AGAS until the caller knows the new address.
+struct movable
+  : hpx::components::migration_support<hpx::components::component_base<movable>>
+{
+    [[nodiscard]] hpx::id_type where() const
+    {
+        return hpx::find_here();
+    }
+
+    HPX_DEFINE_COMPONENT_ACTION(movable, where, where_action)
+
+    template <typename Archive>
+    void serialize(Archive&, unsigned)
+    {
+    }
+};
+
+using movable_type = hpx::components::component<movable>;
+HPX_REGISTER_COMPONENT(movable_type, movable)
+
+using where_action = movable::where_action;
+HPX_REGISTER_ACTION_DECLARATION(where_action)
+HPX_REGISTER_ACTION(where_action)
+
+constexpr std::uint32_t any_peer = static_cast<std::uint32_t>(-1);
+
 // Parcel ids, as msb/lsb pairs, of this locality's markers named 'name' whose
-// peer locality (target of a send, source otherwise) is 'peer'.
+// peer locality (target of a send or creation, source otherwise) is 'peer'.
 std::vector<std::uint64_t> parcel_ids(
     std::string const& name, std::uint32_t peer)
 {
-    char const* key =
-        name == "parcel_send" ? "target_locality" : "source_locality";
+    char const* key = name == "parcel_send" || name == "parcel_created" ?
+        "target_locality" :
+        "source_locality";
     std::vector<std::uint64_t> ids;
     for (auto const& m : parcel_markers())
     {
@@ -162,8 +220,10 @@ std::vector<std::uint64_t> parcel_ids(
         auto const it = m.metadata.find(key);
         auto const msb = m.metadata.find("parcel_id_msb");
         auto const lsb = m.metadata.find("parcel_id_lsb");
-        if (m.name == name && it != m.metadata.end() && it->second == peer &&
-            msb != m.metadata.end() && lsb != m.metadata.end())
+        bool const matches =
+            peer == any_peer || (it != m.metadata.end() && it->second == peer);
+        if (m.name == name && matches && msb != m.metadata.end() &&
+            lsb != m.metadata.end())
         {
             ids.push_back(msb->second);
             ids.push_back(lsb->second);
@@ -172,6 +232,132 @@ std::vector<std::uint64_t> parcel_ids(
     return ids;
 }
 HPX_PLAIN_ACTION(parcel_ids)
+
+std::int64_t num_routed()
+{
+    return hpx::get_runtime_distributed()
+        .get_parcel_handler()
+        .get_parcel_routed_count(false);
+}
+
+// Returns whether every parcel was reported only once as created, and with its
+// target unless it was routed through AGAS (the locality that creates such a
+// parcel doesn't know where it goes).
+bool check_created()
+{
+    // A parcel is counted as routed shortly after its creation was reported,
+    // so wait for the stragglers.
+    for (auto const end = deadline();;)
+    {
+        std::int64_t no_target = 0;
+        for (auto const& m : parcel_markers())
+        {
+            if (m.name == "parcel_created" && m.destroyed &&
+                m.metadata.count("target_locality") == 0)
+                ++no_target;
+        }
+        if (no_target <= num_routed())
+            break;
+        if (std::chrono::steady_clock::now() > end)
+            return false;
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    std::vector<std::uint64_t> const ids =
+        parcel_ids("parcel_created", any_peer);
+    return to_set(ids).size() * 2 == ids.size();
+}
+HPX_PLAIN_ACTION(check_created)
+
+// Ids of the parcels that were created here for the action record_run, in the
+// order of their creation.
+std::vector<std::uint64_t> record_run_ids()
+{
+    char const* name =
+        hpx::actions::detail::get_action_name<record_run_action>();
+    std::uint64_t const value =
+        hpx_itt_test::string_value(name, std::strlen(name));
+
+    std::vector<std::uint64_t> ids;
+    for (auto const& m : parcel_markers())
+    {
+        auto const it = m.metadata.find("action");
+        if (m.name == "parcel_created" && it != m.metadata.end() &&
+            it->second == value)
+        {
+            ids.push_back(m.metadata.at("parcel_id_msb"));
+            ids.push_back(m.metadata.at("parcel_id_lsb"));
+        }
+    }
+    return ids;
+}
+
+// Returns what is wrong with the parcel_action_done markers of the parcels
+// 'ids', or an empty string. The parcels carried the action record_run and were
+// sent one after the other, so the n-th run belongs to the n-th parcel. The
+// marker has to come after the action has run, and from the same thread. It is
+// missing if the action was run by a new HPX thread.
+std::string check_action_done(std::vector<std::uint64_t> const& ids)
+{
+    std::vector<std::pair<std::size_t, std::size_t>> runs;
+    std::vector<hpx_itt_test::event> const ev = events();
+    for (std::size_t i = 0; i != ev.size(); ++i)
+    {
+        if (ev[i].kind == hpx_itt_test::event_kind::marker &&
+            std::strcmp(ev[i].name, direct_action_ran) == 0)
+            runs.emplace_back(i, ev[i].thread);
+    }
+    if (runs.size() * 2 != ids.size())
+        return "the number of runs and of parcels differ\n";
+
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::size_t> parcels;
+    for (std::size_t i = 0; i != runs.size(); ++i)
+        parcels[std::make_pair(ids[2 * i], ids[2 * i + 1])] = i;
+
+    std::string errors;
+    std::vector<std::size_t> num_done(runs.size(), 0);
+    for (auto const& m : parcel_markers())
+    {
+        auto const msb = m.metadata.find("parcel_id_msb");
+        auto const lsb = m.metadata.find("parcel_id_lsb");
+        if (msb == m.metadata.end() || lsb == m.metadata.end())
+            continue;
+        auto const it = parcels.find(std::make_pair(msb->second, lsb->second));
+        if (it == parcels.end())
+            continue;
+
+        auto const& run = runs[it->second];
+        if (m.name == "parcel_recv" && m.position > run.first)
+            errors += "the action ran before its parcel was received\n";
+        if (m.name != "parcel_action_done")
+            continue;
+        if (++num_done[it->second] != 1)
+            errors += "parcel_action_done was reported twice\n";
+        if (m.position < run.first)
+            errors += "parcel_action_done came before the action has run\n";
+        else if (m.thread != run.second)
+            errors += "parcel_action_done came from another thread\n";
+    }
+
+    // The MPI parcelport handles parcels on HPX threads, which run direct
+    // actions themselves. The parcels were sent alternately without and with
+    // zero-copy data. These two kinds are scheduled on different paths, so
+    // each of them has to report the marker at least once.
+    if (hpx::get_config_entry("hpx.parcel.bootstrap", "") == "mpi")
+    {
+        std::size_t num_done_kind[2] = {0, 0};
+        for (std::size_t i = 0; i != num_done.size(); ++i)
+            num_done_kind[i % 2] += num_done[i];
+
+        if (num_done_kind[0] == 0)
+            errors += "parcel_action_done was not reported for small parcels\n";
+        if (num_done_kind[1] == 0)
+            errors += "parcel_action_done was not reported for parcels with "
+                      "zero-copy data\n";
+    }
+    return errors;
+}
+HPX_PLAIN_ACTION(check_action_done)
 
 // Returns what is wrong with this locality's markers, or an empty string.
 // Markers whose id is not destroyed yet may still be in flight, so wait for
@@ -206,6 +392,15 @@ std::string check_markers()
         if (m.name == "parcel_scheduled" &&
             m.metadata.count("source_thread") == 0)
             errors += m.name + ": source thread missing\n";
+        if (m.name == "parcel_created" &&
+            m.metadata.count("parent_thread") == 0)
+            errors += m.name + ": parent thread missing\n";
+        if (m.name == "parcel_created")
+        {
+            auto const it = m.metadata.find("action");
+            if (it == m.metadata.end() || it->second == 0)
+                errors += m.name + ": action name missing\n";
+        }
     }
     return errors;
 }
@@ -215,8 +410,8 @@ HPX_PLAIN_ACTION(check_markers)
 int hpx_main()
 {
     std::vector<hpx::id_type> const remotes = hpx::find_remote_localities();
-    HPX_TEST(!remotes.empty());
-    if (remotes.empty())
+    HPX_TEST_EQ(remotes.size(), std::size_t(2));
+    if (remotes.size() != 2)
         return hpx::finalize();
 
     hpx::id_type const& peer = remotes.front();
@@ -236,6 +431,14 @@ int hpx_main()
         std::vector<char> const data(std::size_t(1) << 20, 'x');
         for (std::size_t i = 0; i != num_bulk; ++i)
             HPX_TEST_EQ(bulk_action()(peer, data), data.size());
+
+        // Direct actions, received without and with zero-copy, one after the
+        // other.
+        for (std::size_t i = 0; i != 10; ++i)
+        {
+            record_run_action()(peer, std::vector<char>());
+            record_run_action()(peer, data);
+        }
     }
 
     // The peer records a receive before it schedules the same parcel, so
@@ -273,10 +476,70 @@ int hpx_main()
     }
     HPX_TEST_EQ(missing, std::size_t(0));
 
-    std::string const local_errors = check_markers();
-    HPX_TEST_MSG(local_errors.empty(), local_errors.c_str());
-    std::string const peer_errors = check_markers_action()(peer);
-    HPX_TEST_MSG(peer_errors.empty(), peer_errors.c_str());
+    // A parcel is created before it is sent, so every received one has a
+    // creation marker here.
+    id_set const created = to_set(parcel_ids("parcel_created", peer_id));
+    for (auto const& id : received_set)
+        HPX_TEST_EQ(created.count(id), std::size_t(1));
+
+    // Parcels that are sent without the address of their destination: it is
+    // resolved before the creation is reported, on both ways to send parcels.
+    auto& handler = hpx::get_runtime_distributed().get_parcel_handler();
+    std::vector<hpx::parcelset::parcel> parcels;
+    for (std::size_t i = 0; i != 20; ++i)
+    {
+        handler.put_parcel(ping_parcel(peer));
+        parcels.push_back(ping_parcel(peer));
+    }
+    handler.put_parcels(std::move(parcels));
+
+    // The third locality creates objects that move on to the peer. It also
+    // resolves their addresses, so it forwards the parcels that this locality
+    // creates for them.
+    hpx::id_type const& home = remotes.back();
+    for (std::size_t i = 0; i != 10; ++i)
+    {
+        hpx::id_type const id = hpx::new_<movable>(home).get();
+        hpx::components::migrate<movable>(id, peer).get();
+        HPX_TEST_EQ(where_action()(id), peer);
+    }
+
+    id_set const created_here = to_set(parcel_ids("parcel_created", any_peer));
+    std::size_t num_forwarded = 0;
+    for (auto const& id :
+        to_set(parcel_ids_action()(home, "parcel_send", any_peer)))
+        num_forwarded += created_here.count(id);
+    HPX_TEST_LT(std::size_t(0), num_forwarded);
+
+    // Everything that is sent was created before, by exactly one locality. This
+    // includes the parcels of the startup, which do not go through the
+    // parcelhandler.
+    std::vector<hpx::id_type> const localities = hpx::find_all_localities();
+    id_set sent;
+    for (auto const& l : localities)
+        sent.merge(to_set(parcel_ids_action()(l, "parcel_send", any_peer)));
+
+    id_set all_created;
+    for (auto const& l : localities)
+    {
+        HPX_TEST(check_created_action()(l));
+
+        id_set ids = to_set(parcel_ids_action()(l, "parcel_created", any_peer));
+        all_created.merge(ids);
+        HPX_TEST(ids.empty());    // what is left was created twice
+    }
+    for (auto const& id : sent)
+        HPX_TEST_EQ(all_created.count(id), std::size_t(1));
+
+    std::string const done_errors =
+        check_action_done_action()(peer, record_run_ids());
+    HPX_TEST_MSG(done_errors.empty(), done_errors.c_str());
+
+    for (auto const& l : localities)
+    {
+        std::string const errors = check_markers_action()(l);
+        HPX_TEST_MSG(errors.empty(), errors.c_str());
+    }
 
     return hpx::finalize();
 }

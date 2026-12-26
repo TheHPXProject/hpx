@@ -209,6 +209,18 @@ HPX_ITT_TEST_EXPORT void __itt_metadata_add(__itt_domain const*, __itt_id id,
     record(hpx_itt_test::event_kind::metadata, id, name_of(key), value);
 }
 
+// A length of 0 means that the string is zero-terminated.
+HPX_ITT_TEST_EXPORT void __itt_metadata_str_add(__itt_domain const*,
+    __itt_id id, __itt_string_handle* key, char const* data, std::size_t length)
+{
+    if (length == 0 && data != nullptr)
+    {
+        length = std::strlen(data);
+    }
+    record(hpx_itt_test::event_kind::metadata, id, name_of(key),
+        hpx_itt_test::string_value(data, length));
+}
+
 // Query side, looked up by the test with dlsym. The test reads while HPX
 // threads are still recording, and a later push_back may reallocate the list,
 // so it only ever gets a copy taken under the lock, never a pointer into it.
