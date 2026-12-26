@@ -55,8 +55,8 @@ namespace hpx::parcelset::policies::mailbox {
                 if (all)
                 {
                     // fails if something else made it gone meanwhile
-                    members.change(pe, member_state::leaving,
-                        member_state::gone);
+                    members.change(
+                        pe, member_state::leaving, member_state::gone);
                 }
                 receiver.release(p);
                 if (all)
@@ -152,8 +152,7 @@ namespace hpx::parcelset::policies::mailbox {
         void run(Mailboxes& mailboxes, Sender& sender, Receiver& receiver,
             OnReset&& on_reset) noexcept
         {
-            std::uint64_t const version =
-                mailboxes.get_membership().version();
+            std::uint64_t const version = mailboxes.get_membership().version();
             if (version == settled_version_.load(std::memory_order_relaxed))
             {
                 return;
@@ -168,8 +167,7 @@ namespace hpx::parcelset::policies::mailbox {
             // the peers that have finished leaving are gone, and are
             // started over in the same pass
             bool const left = finish_leaving_peers(mailboxes, receiver);
-            if (reset_gone_peers(mailboxes, sender, receiver, on_reset) &&
-                left)
+            if (reset_gone_peers(mailboxes, sender, receiver, on_reset) && left)
             {
                 settled_version_.store(version, std::memory_order_relaxed);
             }

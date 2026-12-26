@@ -427,8 +427,7 @@ namespace hpx::parcelset::policies::mailbox {
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
         // have to wait, and for what a locality sends to itself.
-        if (!error_ &&
-            !mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
+        if (!error_ && !mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
         }

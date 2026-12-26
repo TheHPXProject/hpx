@@ -1103,8 +1103,8 @@ void test_receiver_starts_again(std::size_t slots)
             1, member_state::member, member_state::gone));
         HPX_TEST(!mailbox::reset_gone_peers(
             run0.mailboxes, run0.sender, run0.receiver, record_reset));
-        HPX_TEST(run0.mailboxes.get_membership().state(1) ==
-            member_state::gone);
+        HPX_TEST(
+            run0.mailboxes.get_membership().state(1) == member_state::gone);
         HPX_TEST(reset_pes.empty());
 
         // the message fails at its next step
@@ -1120,8 +1120,7 @@ void test_receiver_starts_again(std::size_t slots)
     // locality 0 starts the pair over, and says so once
     HPX_TEST(mailbox::reset_gone_peers(
         run0.mailboxes, run0.sender, run0.receiver, record_reset));
-    HPX_TEST(
-        run0.mailboxes.get_membership().state(1) == member_state::absent);
+    HPX_TEST(run0.mailboxes.get_membership().state(1) == member_state::absent);
     HPX_TEST(reset_pes == std::vector<std::size_t>{1});
     HPX_TEST(mailbox::reset_gone_peers(
         run0.mailboxes, run0.sender, run0.receiver, record_reset));
@@ -1138,8 +1137,8 @@ void test_receiver_starts_again(std::size_t slots)
     {
         std::uint32_t const produced = f.net.produced(0, 1);
         f.send_and_receive(run0, run1, size);
-        HPX_TEST_EQ(std::size_t(f.net.produced(0, 1) - produced),
-            num_pages(size, mtu));
+        HPX_TEST_EQ(
+            std::size_t(f.net.produced(0, 1) - produced), num_pages(size, mtu));
     }
     HPX_TEST_EQ(f.net.produced(0, 1),
         static_cast<std::uint32_t>(
@@ -1191,8 +1190,7 @@ void test_sender_starts_again(std::size_t slots)
     // its memory are forgotten
     HPX_TEST(mailbox::reset_gone_peers(
         run1.mailboxes, run1.sender, run1.receiver, [](std::size_t) {}));
-    HPX_TEST(
-        run1.mailboxes.get_membership().state(0) == member_state::absent);
+    HPX_TEST(run1.mailboxes.get_membership().state(0) == member_state::absent);
     HPX_TEST_EQ(f.net.produced(0, 1), std::uint32_t(0));
 
     // the new run of locality 0 joins, and its messages arrive

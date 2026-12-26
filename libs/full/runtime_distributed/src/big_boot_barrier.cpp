@@ -276,12 +276,11 @@ namespace hpx::agas {
     // taken for a fatal error of the startup (see apply()).
     template <typename Action, typename... Args>
     void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
-        std::uint32_t const target_locality_id,
-        parcelset::locality const& dest, Action act, Args&&... args)
+        std::uint32_t const target_locality_id, parcelset::locality const& dest,
+        Action act, Args&&... args)
     {    // {{{
         apply_cb(source_locality_id, target_locality_id, dest,
-            &parcelset::default_write_handler, act,
-            HPX_FORWARD(Args, args)...);
+            &parcelset::default_write_handler, act, HPX_FORWARD(Args, args)...);
     }    // }}}
 
     //typedef components::detail::heap_factory<

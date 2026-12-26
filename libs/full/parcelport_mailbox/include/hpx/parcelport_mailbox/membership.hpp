@@ -131,8 +131,8 @@ namespace hpx::parcelset::policies::mailbox {
             HPX_ASSERT(my_pe < num_pes);
             for (std::size_t pe = 0; pe != num_pes; ++pe)
             {
-                states_[pe].store(pe == my_pe ? member_state::member :
-                                                member_state::absent,
+                states_[pe].store(
+                    pe == my_pe ? member_state::member : member_state::absent,
                     std::memory_order_relaxed);
             }
         }

@@ -688,11 +688,11 @@ namespace hpx::parcelset::policies::mailbox {
                 send_stall_[pe] = 0;
                 recv_stall_[pe] = 0;
             }
-            std::atomic_ref<std::uint32_t>(produced_beg_[pe * num_pes() +
-                                               my_pe()])
+            std::atomic_ref<std::uint32_t>(
+                produced_beg_[pe * num_pes() + my_pe()])
                 .store(0, std::memory_order_relaxed);
-            std::atomic_ref<std::uint32_t>(consumed_beg_[my_pe() * num_pes() +
-                                               pe])
+            std::atomic_ref<std::uint32_t>(
+                consumed_beg_[my_pe() * num_pes() + pe])
                 .store(0, std::memory_order_relaxed);
 
             // before the peer is told that it may start (the change of its
@@ -719,8 +719,7 @@ namespace hpx::parcelset::policies::mailbox {
                 std::fprintf(stderr,
                     "%s: PE %zu peer %zu (%s): sent=%u peer_consumed=%u | "
                     "peer_produced=%u consumed=%u%s\n",
-                    Transport::name, my_pe(), pe,
-                    name(membership_.state(pe)),
+                    Transport::name, my_pe(), pe, name(membership_.state(pe)),
                     produced_locals_[pe].load(std::memory_order_relaxed),
                     load(consumed_beg_[my_pe() * num_pes() + pe]),
                     load(produced_beg_[pe * num_pes() + my_pe()]),
