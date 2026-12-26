@@ -1,0 +1,424 @@
+# Copyright (c) 2026 The STE||AR-Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//bazel:codegen.bzl", "hpx_full_generated_files", "hpx_generated_files")
+load(
+    "//bazel:core_modules.bzl",
+    "CORE_MODULES",
+    "CORE_MODULE_INCLUDES",
+    "INCLUDE_LOCAL_GENERATED_HEADERS",
+)
+load(
+    "//bazel:default_defines.bzl",
+    "CORE_DEFAULT_DEFINES",
+    "DISTRIBUTED_DEFAULT_DEFINES",
+)
+load(
+    "//bazel:full_modules.bzl",
+    "FULL_MODULES",
+    "FULL_MODULE_INCLUDES",
+)
+
+package(default_visibility = ["//visibility:public"])
+
+licenses(["notice"])  # BSL-1.0
+
+# ==============================================================================
+# Configuration Flags
+# ==============================================================================
+
+# Consumers pass --@hpx//:std_module=<target> to compile HPX.Core with
+# `import std;` (requires C++23+).
+label_flag(
+    name = "std_module",
+    build_setting_default = ":empty_std_module",
+)
+
+config_setting(
+    name = "config_std_module_empty",
+    flag_values = {":std_module": ":empty_std_module"},
+)
+
+cc_library(
+    name = "empty_std_module",
+)
+
+# Overridable hwloc dependency (defaults to the hermetic source-built @hwloc).
+label_flag(
+    name = "hwloc",
+    build_setting_default = "@hwloc",
+)
+
+# Enable the distributed runtime (matches CMake's HPX_WITH_DISTRIBUTED_RUNTIME=ON).
+bool_flag(
+    name = "with_distributed_runtime",
+    build_setting_default = True,
+)
+
+config_setting(
+    name = "config_distributed_runtime",
+    flag_values = {":with_distributed_runtime": "true"},
+)
+
+_REQUIRES_DISTRIBUTED_RUNTIME = select({
+    ":config_distributed_runtime": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+# ==============================================================================
+# Shared Sources, Headers, and Defines
+# ==============================================================================
+
+_BOOST_DEPS = [
+    "@boost.accumulators",
+    "@boost.bind",
+    "@boost.chrono",
+    "@boost.config",
+    "@boost.context",
+    "@boost.core",
+    "@boost.exception",
+    "@boost.functional",
+    "@boost.fusion",
+    "@boost.icl",
+    "@boost.optional",
+    "@boost.parameter",
+    "@boost.phoenix",
+    "@boost.preprocessor",
+    "@boost.spirit",
+    "@boost.thread",
+    "@boost.variant",
+]
+
+_INCLUDE_LOCAL_TPLS = [
+    "libs/core/include_local/include/" + h + ".in"
+    for h in INCLUDE_LOCAL_GENERATED_HEADERS
+]
+
+_CORE_HDRS = (
+    glob(
+        ["libs/core/" + m + "/include/**/*.hpp" for m in CORE_MODULES],
+        allow_empty = True,
+    ) +
+    glob(
+        ["libs/core/" + m + "/include/**/*.h" for m in CORE_MODULES],
+        allow_empty = True,
+    ) +
+    glob(
+        ["libs/core/" + m + "/include/**/*.ipp" for m in CORE_MODULES],
+        allow_empty = True,
+    )
+)
+
+_CORE_SRCS = (
+    glob(
+        ["libs/core/" + m + "/src/**/*.cpp" for m in CORE_MODULES],
+        allow_empty = True,
+        exclude = [
+            "libs/core/**/tests/**",
+            "libs/core/**/examples/**",
+            "libs/core/iostream/src/bzip2.cpp",
+            "libs/core/iostream/src/zlib.cpp",
+        ],
+    ) +
+    glob(["libs/core/coroutines/src/*.ipp"])
+)
+
+_FULL_HDRS = (
+    glob(
+        ["libs/full/" + m + "/include/**/*.hpp" for m in FULL_MODULES],
+        allow_empty = True,
+    ) +
+    glob(
+        ["libs/full/" + m + "/include/**/*.h" for m in FULL_MODULES],
+        allow_empty = True,
+    ) +
+    glob(
+        ["libs/full/" + m + "/include/**/*.ipp" for m in FULL_MODULES],
+        allow_empty = True,
+    )
+)
+
+_FULL_SRCS = glob(
+    ["libs/full/" + m + "/src/**/*.cpp" for m in FULL_MODULES],
+    allow_empty = True,
+    exclude = [
+        "libs/full/**/tests/**",
+        "libs/full/**/examples/**",
+        # Supervision is OFF by default in CMake (HPX_WITH_SUPERVISION=OFF).
+        "libs/full/supervision/src/**",
+    ],
+)
+
+# ==============================================================================
+# Generated Config Headers, Umbrella Headers, and Module Interfaces
+# ==============================================================================
+
+hpx_generated_files(
+    name = "hpx_core_gen",
+    defines = CORE_DEFAULT_DEFINES + select({
+        ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
+        "//conditions:default": [],
+    }),
+    extra_enabled_modules = select({
+        ":config_distributed_runtime": FULL_MODULES,
+        "//conditions:default": [],
+    }),
+    include_local_tpls = select({
+        ":config_distributed_runtime": [],
+        "//conditions:default": _INCLUDE_LOCAL_TPLS,
+    }),
+    module_hdrs = _CORE_HDRS,
+    modules = CORE_MODULES,
+    out_dir = "gen_headers",
+    version = module_version(),
+    with_cxx_modules = False,
+)
+
+hpx_generated_files(
+    name = "hpx_core_module_gen",
+    defines = CORE_DEFAULT_DEFINES + select({
+        ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
+        "//conditions:default": [],
+    }),
+    extra_enabled_modules = select({
+        ":config_distributed_runtime": FULL_MODULES,
+        "//conditions:default": [],
+    }),
+    include_local_tpls = select({
+        ":config_distributed_runtime": [],
+        "//conditions:default": _INCLUDE_LOCAL_TPLS,
+    }),
+    module_hdrs = _CORE_HDRS,
+    modules = CORE_MODULES,
+    out_dir = "gen_module",
+    version = module_version(),
+    with_cxx_modules = True,
+)
+
+filegroup(
+    name = "hpx_core_cppm",
+    srcs = [":hpx_core_module_gen"],
+    output_group = "cppm",
+    tags = ["manual"],
+)
+
+hpx_full_generated_files(
+    name = "hpx_full_gen",
+    module_hdrs = _FULL_HDRS,
+    modules = FULL_MODULES,
+    out_dir = "gen_full_headers",
+    with_cxx_modules = False,
+)
+
+hpx_full_generated_files(
+    name = "hpx_full_module_gen",
+    module_hdrs = _FULL_HDRS,
+    modules = FULL_MODULES,
+    out_dir = "gen_full_module",
+    with_cxx_modules = True,
+)
+
+filegroup(
+    name = "hpx_full_cppm",
+    srcs = [":hpx_full_module_gen"],
+    output_group = "cppm",
+    tags = ["manual"],
+)
+
+# ==============================================================================
+# Core Library Targets
+# ==============================================================================
+
+cc_library(
+    name = "hpx_core_headers",
+    hdrs = _CORE_HDRS + [":hpx_core_gen"],
+    defines = select({
+        "@rules_cc//cc/compiler:gcc": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "@rules_cc//cc/compiler:clang": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "//conditions:default": [],
+    }),
+    includes = CORE_MODULE_INCLUDES + ["gen_headers"],
+    deps = _BOOST_DEPS + [
+        ":hwloc",
+        "@asio",
+        "@stdexec",
+    ],
+)
+
+cc_library(
+    name = "hpx_core",
+    srcs = _CORE_SRCS,
+    hdrs = _CORE_HDRS + [":hpx_core_gen"],
+    alwayslink = True,
+    defines = select({
+        "@rules_cc//cc/compiler:gcc": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "@rules_cc//cc/compiler:clang": ["_GLIBCXX_USE_TBB_PAR_BACKEND=0"],
+        "//conditions:default": [],
+    }),
+    includes = CORE_MODULE_INCLUDES + ["gen_headers"],
+    linkopts = select({
+        "@platforms//os:linux": [
+            "-lpthread",
+            "-lrt",
+            "-ldl",
+            "-latomic",
+        ],
+        "//conditions:default": [],
+    }),
+    local_defines = [
+        "HPX_CORE_EXPORTS",
+    ],
+    deps = _BOOST_DEPS + [
+        ":hwloc",
+        "@asio",
+        "@stdexec",
+    ],
+)
+
+# ==============================================================================
+# C++20 Module Target (HPX.Core)
+# ==============================================================================
+
+cc_library(
+    name = "hpx_core_module",
+    hdrs = [":hpx_core_module_gen"],
+    defines = ["HPX_HAVE_CXX_MODULES"] + select({
+        ":config_std_module_empty": [],
+        "//conditions:default": ["HPX_HAVE_CXX_MODULE_STD"],
+    }),
+    features = [
+        "cpp_modules",
+    ],
+    includes = ["gen_module"],
+    module_interfaces = [":hpx_core_cppm"],
+    # Prevent users without --experimental_cpp_modules from accidentally building this.
+    tags = ["manual"],
+    deps = [":hpx_core"] + select({
+        ":config_std_module_empty": [],
+        "//conditions:default": [":std_module"],
+    }),
+)
+
+# ==============================================================================
+# Full (Distributed) Library & Init Targets
+# ==============================================================================
+
+cc_library(
+    name = "hpx_full_headers",
+    hdrs = _FULL_HDRS + [":hpx_full_gen"],
+    includes = FULL_MODULE_INCLUDES + ["gen_full_headers"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
+    deps = [
+        ":hpx_core_headers",
+        "@boost.iostreams",
+    ],
+)
+
+cc_library(
+    name = "hpx_full",
+    srcs = _FULL_SRCS,
+    hdrs = _FULL_HDRS + [":hpx_full_gen"],
+    alwayslink = True,
+    includes = FULL_MODULE_INCLUDES + ["gen_full_headers"],
+    local_defines = [
+        "HPX_EXPORTS",
+        "HPX_FULL_EXPORTS",
+    ],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
+    deps = [
+        ":hpx_core",
+        "@boost.iostreams",
+    ],
+)
+
+cc_library(
+    name = "hpx_init",
+    srcs = glob(
+        ["init/src/**/*.cpp"],
+        allow_empty = True,
+    ),
+    hdrs = glob(
+        [
+            "init/include/**/*.hpp",
+            "init/include/**/*.h",
+        ],
+        allow_empty = True,
+    ),
+    includes = ["init/include"],
+    local_defines = ["HPX_LIBRARY_EXPORTS"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
+    deps = [":hpx_full"],
+)
+
+cc_library(
+    name = "hpx_wrap",
+    srcs = glob(
+        ["wrap/src/**/*.cpp"],
+        allow_empty = True,
+    ),
+    hdrs = glob(
+        [
+            "wrap/include/**/*.hpp",
+            "wrap/include/**/*.h",
+        ],
+        allow_empty = True,
+    ),
+    alwayslink = True,
+    includes = ["wrap/include"],
+    linkopts = select({
+        "@platforms//os:linux": ["-Wl,-wrap=main"],
+        "//conditions:default": [],
+    }),
+    linkstatic = True,
+    local_defines = ["HPX_LIBRARY_EXPORTS"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
+    deps = [
+        ":hpx_full",
+        ":hpx_init",
+    ],
+)
+
+# Files consumed by //bazel:standard_headers.bzl and //tests/bazel.
+exports_files([
+    "cmake/standard_headers.inc",
+    "libs/core/lcos_local/tests/unit/channel_local.cpp",
+    "libs/core/lcos_local/tests/unit/split_future.cpp",
+    "libs/core/serialization/tests/unit/serialization_simple.cpp",
+    "libs/core/synchronization/tests/unit/binary_semaphore_cpp20.cpp",
+    "libs/full/init_runtime/tests/unit/handled_exception.cpp",
+    "libs/full/lcos_distributed/tests/unit/promise_allocator.cpp",
+    "libs/full/lcos_distributed/tests/unit/test_allocator.hpp",
+])
+
+# ==============================================================================
+# C++20 Module Target (HPX.Full)
+# ==============================================================================
+
+cc_library(
+    name = "hpx_full_module",
+    hdrs = [":hpx_full_module_gen"],
+    defines = ["HPX_HAVE_CXX_MODULES"] + select({
+        ":config_std_module_empty": [],
+        "//conditions:default": ["HPX_HAVE_CXX_MODULE_STD"],
+    }),
+    features = [
+        "cpp_modules",
+    ],
+    includes = ["gen_full_module"],
+    module_interfaces = [":hpx_full_cppm"],
+    # Prevent users without --experimental_cpp_modules from accidentally building this.
+    tags = ["manual"],
+    target_compatible_with = _REQUIRES_DISTRIBUTED_RUNTIME,
+    deps = [
+        ":hpx_core_module",
+        ":hpx_full",
+    ] + select({
+        ":config_std_module_empty": [],
+        "//conditions:default": [":std_module"],
+    }),
+)

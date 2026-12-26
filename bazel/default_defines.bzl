@@ -1,0 +1,68 @@
+# Copyright (c) 2026 The STE||AR-Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+"""Default HPX configuration defines matching CMake's Linux defaults.
+
+Hand-maintained. To verify against a configured CMake build directory, run:
+  python3 tools/sync_bazel.py --check-cmake-defines <cmake-build-dir>
+"""
+
+CORE_DEFAULT_DEFINES = [
+    "HPX_DEFAULT_COMPONENT_PATH_SUFFIXES=\"/lib/hpx:/bin/hpx\"",
+    "HPX_HAVE_CXX20_ATOMIC_REF",
+    "HPX_HAVE_CXX20_COROUTINES",
+    "HPX_HAVE_CXX20_STD_BIT_CAST",
+    "HPX_HAVE_CXX20_STD_DISABLE_SIZED_RANGE",
+    "HPX_HAVE_CXX20_STD_IDENTITY",
+    "HPX_HAVE_CXX20_STD_RANGES_ITER_SWAP",
+    "HPX_HAVE_CXX20_STD_SOURCE_LOCATION",
+    "HPX_HAVE_CXX20_STD_SPAN",
+    "HPX_HAVE_CXX_ATOMIC_BUILTINS",
+    "HPX_HAVE_IO_POOL",
+    "HPX_HAVE_LOGGING",
+    "HPX_HAVE_MAX_NUMA_DOMAIN_COUNT=8",
+    "HPX_HAVE_MORE_THAN_64_THREADS",
+    "HPX_HAVE_SPINLOCK_POOL_NUM=128",
+    "HPX_HAVE_STACKTRACES",
+    "HPX_HAVE_STACKTRACES_DEMANGLE_SYMBOLS",
+    "HPX_HAVE_STATIC_LINKING",
+    "HPX_HAVE_STDEXEC",
+    "HPX_HAVE_STD_ATOMIC_WAIT",
+    "HPX_HAVE_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT",
+    "HPX_HAVE_TASK_SIZE_DEFAULT_PARAMETERS",
+    "HPX_HAVE_THREAD_CUMULATIVE_COUNTS",
+    "HPX_HAVE_THREAD_GUARD_PAGE",
+    "HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF",
+    "HPX_HAVE_THREAD_STACK_MMAP",
+    "HPX_HAVE_TIMER_POOL",
+    "HPX_HAVE_TUPLE_RVALUE_SWAP",
+    "HPX_HAVE_UNISTD_H",
+    "HPX_HAVE_WORK_REQUESTING_SCHEDULERS",
+    "HPX_ZERO_COPY_SERIALIZATION_THRESHOLD=8192",
+]
+
+# Distributed runtime defines (HPX_HAVE_PARCEL_COALESCING is omitted because
+# components/ are not part of the Bazel build).
+DISTRIBUTED_DEFAULT_DEFINES = [
+    "HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION",
+    "HPX_HAVE_DISTRIBUTED_RUNTIME",
+    "HPX_HAVE_NETWORKING",
+    "HPX_HAVE_PARCELPORT_TCP",
+]
+
+# Per-module defines written to hpx/<mod>/config/defines.hpp.
+MODULE_DEFAULT_DEFINES = {
+    "allocator_support": ["HPX_ALLOCATOR_SUPPORT_HAVE_CACHING"],
+    "contracts": [
+        "HPX_HAVE_CONTRACTS_MODE=HPX_HAVE_CONTRACTS_MODE_IGNORE",
+        "HPX_HAVE_CONTRACTS_MODE_ENFORCE=3",
+        "HPX_HAVE_CONTRACTS_MODE_IGNORE=1",
+        "HPX_HAVE_CONTRACTS_MODE_OBSERVE=2",
+        "HPX_HAVE_CONTRACTS_MODE_QUICK_ENFORCE=4",
+    ],
+    "datastructures": ["HPX_DATASTRUCTURES_HAVE_ADAPT_STD_TUPLE"],
+    "logging": ["HPX_LOGGING_HAVE_SEPARATE_DESTINATIONS"],
+}

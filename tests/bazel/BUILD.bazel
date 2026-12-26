@@ -1,0 +1,139 @@
+# Copyright (c) 2026 The STE||AR-Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("//bazel:codegen.bzl", "hpx_check_generated_templates_test")
+
+hpx_check_generated_templates_test(
+    name = "generated_templates_test",
+    size = "small",
+    deps = [
+        "//:hpx_core_gen",
+        "//:hpx_core_module_gen",
+        "//:hpx_full_gen",
+        "//:hpx_full_module_gen",
+    ],
+)
+
+cc_test(
+    name = "header_local_runtime_test",
+    size = "small",
+    srcs = ["header_local_runtime_test.cpp"],
+    deps = ["//:hpx_core"],
+)
+
+cc_test(
+    name = "header_full_runtime_test",
+    size = "small",
+    srcs = ["header_full_runtime_test.cpp"],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+cc_test(
+    name = "static_full_runtime_test",
+    size = "small",
+    srcs = ["static_full_runtime_test.cpp"],
+    linkstatic = True,
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+# Representative upstream single-locality and hpx_main unit tests.
+# Keep this set small and fast (with no extra dev dependencies) so it can run
+# directly in the BCR presubmit (.bcr/presubmit.yml).
+
+cc_test(
+    name = "serialization_simple_test",
+    size = "small",
+    srcs = ["//:libs/core/serialization/tests/unit/serialization_simple.cpp"],
+    deps = ["//:hpx_core"],
+)
+
+cc_test(
+    name = "binary_semaphore_cpp20_test",
+    size = "small",
+    srcs = ["//:libs/core/synchronization/tests/unit/binary_semaphore_cpp20.cpp"],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+cc_test(
+    name = "channel_local_test",
+    size = "small",
+    srcs = ["//:libs/core/lcos_local/tests/unit/channel_local.cpp"],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+cc_test(
+    name = "split_future_test",
+    size = "small",
+    srcs = ["//:libs/core/lcos_local/tests/unit/split_future.cpp"],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+    ],
+)
+
+cc_test(
+    name = "promise_allocator_hpx_main_test",
+    size = "small",
+    srcs = [
+        "//:libs/full/lcos_distributed/tests/unit/promise_allocator.cpp",
+        "//:libs/full/lcos_distributed/tests/unit/test_allocator.hpp",
+    ],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+        "//:hpx_wrap",
+    ],
+)
+
+cc_test(
+    name = "handled_exception_hpx_main_test",
+    size = "small",
+    srcs = ["//:libs/full/init_runtime/tests/unit/handled_exception.cpp"],
+    deps = [
+        "//:hpx_full",
+        "//:hpx_init",
+        "//:hpx_wrap",
+    ],
+)
+
+cc_test(
+    name = "module_local_runtime_test",
+    size = "small",
+    srcs = ["module_local_runtime_test.cpp"],
+    features = [
+        "cpp_modules",
+    ],
+    tags = ["manual"],
+    deps = ["//:hpx_core_module"],
+)
+
+cc_test(
+    name = "module_full_runtime_test",
+    size = "small",
+    srcs = ["module_full_runtime_test.cpp"],
+    features = [
+        "cpp_modules",
+    ],
+    tags = ["manual"],
+    deps = [
+        "//:hpx_core_module",
+        "//:hpx_full_module",
+        "//:hpx_init",
+    ],
+)

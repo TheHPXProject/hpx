@@ -1,0 +1,135 @@
+# Copyright (c) 2026 The STE||AR Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: Bazel
+
+on:
+  pull_request:
+    branches:
+      - 'release**'
+  push:
+    branches:
+      - 'release**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-bazel-sync:
+    name: Check Bazel Metadata Sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check bazel/{core_modules,full_modules}.bzl
+        run: ./tools/sync_bazel.py --check
+
+  header-test:
+    name: Bazel Header Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: v1.31.0
+          BAZELISK_SHA256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+        run: |
+          curl -fsSL \
+            "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64" \
+            -o /usr/local/bin/bazel
+          echo "${BAZELISK_SHA256}  /usr/local/bin/bazel" | sha256sum -c -
+          chmod +x /usr/local/bin/bazel
+          bazel --version
+
+      - name: Cache Bazel repository and disk cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel-disk
+            ~/.cache/bazel-repo
+          key: bazel-header-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', 'bazel/third_party/hwloc.bzl') }}
+          restore-keys: |
+            bazel-header-${{ runner.os }}-
+
+      - name: Build and test hpx_core, hpx_full, and hpx_wrap (headers)
+        run: |
+          bazel test \
+            --disk_cache=~/.cache/bazel-disk \
+            --repository_cache=~/.cache/bazel-repo \
+            --test_output=errors \
+            //tests/bazel/...
+
+      - name: Build and test hpx_core local-only (with_distributed_runtime=false)
+        run: |
+          bazel test \
+            --disk_cache=~/.cache/bazel-disk \
+            --repository_cache=~/.cache/bazel-repo \
+            --//:with_distributed_runtime=false \
+            --test_output=errors \
+            //tests/bazel:header_local_runtime_test
+
+  module-test:
+    name: Bazel C++20 Module Build & Test (Clang)
+    runs-on: ubuntu-latest
+    container: stellargroup/build_env:24
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check bazel/default_defines.bzl against CMake
+        run: |
+          cmake -S . -B build-cmake-check -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_ASIO_TAG=asio-1-34-2 \
+            -DHPX_WITH_EXAMPLES=OFF \
+            -DHPX_WITH_TESTS=OFF
+          ./tools/sync_bazel.py --check-cmake-defines build-cmake-check
+          rm -rf build-cmake-check
+
+      - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: v1.31.0
+          BAZELISK_SHA256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+        run: |
+          curl -fsSL \
+            "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64" \
+            -o /usr/local/bin/bazel
+          echo "${BAZELISK_SHA256}  /usr/local/bin/bazel" | sha256sum -c -
+          chmod +x /usr/local/bin/bazel
+          bazel --version
+
+      - name: Build and test hpx_core_module (HPX.Core) and hpx_full_module (HPX.Full)
+        env:
+          CC: clang
+        run: |
+          bazel test \
+            --config=cxx_modules \
+            --test_output=errors \
+            //tests/bazel:module_local_runtime_test \
+            //tests/bazel:module_full_runtime_test
+
+      - name: Build and test hpx_core_module local-only (with_distributed_runtime=false)
+        env:
+          CC: clang
+        run: |
+          bazel test \
+            --config=cxx_modules \
+            --//:with_distributed_runtime=false \
+            --test_output=errors \
+            //tests/bazel:module_local_runtime_test

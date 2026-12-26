@@ -1,0 +1,28 @@
+# Copyright (c) 2026 The STE||AR Group
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+matrix:
+  platform:
+    - ubuntu2404
+  bazel:
+    - 9.x
+
+tasks:
+  verify_targets:
+    name: Verify build targets
+    platform: ${{ platform }}
+    bazel: ${{ bazel }}
+    build_flags:
+      - "--cxxopt=-std=c++20"
+    test_flags:
+      - "--cxxopt=-std=c++20"
+    build_targets:
+      - "@hpx//:hpx_core"
+      - "@hpx//:hpx_full"
+      - "@hpx//:hpx_init"
+      - "@hpx//:hpx_wrap"
+    test_targets:
+      - "@hpx//tests/bazel/..."
