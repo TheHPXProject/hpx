@@ -1704,7 +1704,11 @@ namespace hpx::components::server {
         // The other localities abort their threads while this one does, it
         // waits for their answers afterwards: this thread is running, so it
         // isn't aborted (the threads that wait for the answers would be).
-        abort_suspended_threads_and_wait(timeout);
+        // Like the other localities, this one stops aborting threads once
+        // its (pre-)shutdown functions have started: a concurrent
+        // hpx::disconnect() of this locality may run them already, which
+        // must not be aborted.
+        abort_suspended_threads_and_wait(timeout, true);
 
         // what is left of the deadline, nothing if it has passed (the
         // answers that have arrived by now are taken into account still)
