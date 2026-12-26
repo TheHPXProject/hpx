@@ -171,6 +171,10 @@ namespace hpx::threads::policies {
             if (step.spin_rounds != 0)
             {
                 l.unlock();
+                // A polling sentinel spins only if do_some_work has reset its
+                // count: its backoff starts over, and so does the time below.
+                // Otherwise a spin that finds work would be counted twice.
+                data.sentinel_timed = false;
                 spinning_workers_.data_.fetch_add(1, std::memory_order_relaxed);
                 auto const has_own_work = [&] {
                     return get_queue_length(num_thread) != 0;
@@ -226,10 +230,44 @@ namespace hpx::threads::policies {
             // few microseconds on Linux and up to the resolution of the timer,
             // a millisecond or more, on Windows.
             std::size_t no_sentinel = 0;
-            if (sentinel_.data_.worker.compare_exchange_strong(
+            bool const background_work = has_background_work(num_thread);
+            if (data.polling_sentinel ||
+                sentinel_.data_.worker.compare_exchange_strong(
                     no_sentinel, num_thread + 1, std::memory_order_relaxed))
             {
                 l.unlock();
+                if (background_work)
+                {
+                    // Return to the scheduling loop instead of spinning
+                    // through the period as the sentinel: the loop runs the
+                    // background work, which polls the parcelports, in every
+                    // empty round. Keep the sentinel role so the other
+                    // workers can go to sleep; it is given up in
+                    // reset_idle_backoff() once this worker finds work, before
+                    // it suspends, and when its scheduling loop exits.
+                    //
+                    // The step count goes on, but the steps don't last their
+                    // periods anymore. For a tuner, remember when this
+                    // started: the scheduler's on_found_work counts the idle
+                    // period by the time it took.
+                    if constexpr (Rules::counts)
+                    {
+                        if (!data.sentinel_timed)
+                        {
+                            data.sentinel_idle_before =
+                                rules.sleeps_at_once(num_thread) ?
+                                static_cast<double>(count) *
+                                    static_cast<double>(step.period.count()) :
+                                rules.idle_time_before_step(num_thread, count);
+                            data.sentinel_start =
+                                std::chrono::steady_clock::now();
+                            data.sentinel_timed = true;
+                        }
+                    }
+                    data.polling_sentinel = true;
+                    return true;
+                }
+
                 // a period spun through as the sentinel instead of sleeping;
                 // without a spin it is counted in the step it would have
                 // ended in otherwise (see detail::step_of_period)

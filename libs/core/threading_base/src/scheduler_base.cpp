@@ -101,6 +101,7 @@ namespace hpx::threads::policies {
       , thread_queue_init_(thread_queue_init)
       , parent_pool_(nullptr)
       , background_thread_count_(0)
+      , background_work_(num_threads, 0)
     {
         for (std::size_t i = 0; i != num_threads; ++i)
         {

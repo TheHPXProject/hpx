@@ -115,7 +115,9 @@
 //
 // - spin_found_work: in the spin through step i,
 // - woken_up: a notification woke the worker sleeping in step i,
-// - sentinel_found_work: the sentinel found work spinning through step i,
+// - sentinel_found_work: the sentinel found work spinning through step i
+//   (or, if it polls background work instead of spinning, after an idle time
+//   that ends in step i),
 // - rounds_found_work: in the rounds before step i (fast idle mode only;
 //   the scheduling loop reports how many empty rounds it ran when it got
 //   work, see local_priority_queue_scheduler::on_found_work).

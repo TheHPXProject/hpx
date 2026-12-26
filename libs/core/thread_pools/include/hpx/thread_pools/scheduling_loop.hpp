@@ -244,6 +244,13 @@ namespace hpx::threads::detail {
         auto publish_on_exit =
             hpx::experimental::scope_exit(publish_loop_counts);
 
+        // A worker that exits the loop in any way gives up any idle sentinel
+        // role it still holds, so another worker can take over the sentinel.
+        auto release_idle_sentinel_on_exit =
+            hpx::experimental::scope_exit([&scheduler, num_thread] {
+                scheduler.release_idle_sentinel(num_thread);
+            });
+
         background_work_exec_time bg_work_exec_time_init(counters);
 
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
@@ -309,6 +316,7 @@ namespace hpx::threads::detail {
                 policies::scheduler_mode::do_background_work, num_thread) &&
             num_thread < params.max_background_threads_ &&
             !params.background_.empty();
+        scheduler.set_has_background_work(num_thread, do_background_work);
 
         if (do_background_work)
         {
@@ -662,6 +670,10 @@ namespace hpx::threads::detail {
                     {
                         if (can_exit)
                         {
+                            // A worker that suspends gives up any idle sentinel
+                            // role it kept while polling background work, so
+                            // an active worker can take over the sentinel.
+                            scheduler.release_idle_sentinel(num_thread);
                             scheduler.SchedulingPolicy::suspend(num_thread);
                         }
                     }

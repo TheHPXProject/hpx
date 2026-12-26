@@ -8,6 +8,7 @@ set(tests
     bound_thread_yield
     create_background_thread
     fast_idle_cap
+    idle_background_work
     scheduler_utilization
     scheduling_counters_concurrent_reads
     stop_background_thread
