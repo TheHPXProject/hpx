@@ -37,6 +37,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <vector>
 
@@ -145,15 +146,19 @@ void record_terminal_state_of(hpx::id_type const& target)
 }
 HPX_PLAIN_ACTION(record_terminal_state_of, record_terminal_state_of_action)
 
-// Whether the supervision manager of this locality keeps a terminal state of
-// target.
-bool keeps_terminal_state_of(hpx::id_type const& target)
+// The epoch of the terminal state of target the supervision manager of this
+// locality keeps, no_terminal_state if it keeps none.
+constexpr std::uint64_t no_terminal_state = static_cast<std::uint64_t>(-1);
+
+std::uint64_t terminal_state_epoch_of(hpx::id_type const& target)
 {
     hpx::error_code ec(hpx::throwmode::lightweight);
     auto const state = hpx::supervision::query_state(target, ec);
-    return !ec && hpx::supervision::is_terminal(state.last_event);
+    return !ec && hpx::supervision::is_terminal(state.last_event) ?
+        state.epoch :
+        no_terminal_state;
 }
-HPX_PLAIN_ACTION(keeps_terminal_state_of, keeps_terminal_state_of_action)
+HPX_PLAIN_ACTION(terminal_state_epoch_of, terminal_state_epoch_of_action)
 
 ///////////////////////////////////////////////////////////////////////////////
 void test_finalize_refuses_observers(hpx::id_type const& peer)
@@ -285,16 +290,19 @@ void test_refused_join_keeps_terminal_state(hpx::id_type const& peer)
     // The peer keeps a terminal state of this locality, as one that evicted
     // it would. Its join below therefore seeds a new epoch.
     record_terminal_state_of_action()(peer, here);
-    HPX_TEST(keeps_terminal_state_of_action()(peer, here));
+    std::uint64_t const fenced_epoch =
+        terminal_state_epoch_of_action()(peer, here);
+    HPX_TEST_NEQ(fenced_epoch, no_terminal_state);
 
     bool hook_ran = false;
     hpx::supervision::testing::set_finalize_hook_for_testing([&] {
         hook_ran = true;
 
         // this locality is leaving and refuses the join, the peer keeps the
-        // terminal state it had
+        // terminal state it had, in the same epoch: the refused join must not
+        // move the fence on to the epoch it tried to start
         HPX_TEST_EQ(join_from_here_action()(peer, here), service_unavailable);
-        HPX_TEST(keeps_terminal_state_of_action()(peer, here));
+        HPX_TEST_EQ(terminal_state_epoch_of_action()(peer, here), fenced_epoch);
     });
 
     hpx::supervision::finalize();

@@ -60,6 +60,9 @@ namespace hpx::util {
     // (exported by its declaration in io_service_pool_fwd.hpp, which comes
     // first)
     /// A pool of io_service objects.
+    ///
+    /// \note Caller-owned workers must leave \a thread_run before the pool is
+    ///       cleared, restarted, or destroyed.
     HPX_CXX_CORE_EXPORT class io_service_pool
     {
     public:

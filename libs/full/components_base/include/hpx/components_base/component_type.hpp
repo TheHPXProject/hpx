@@ -12,7 +12,9 @@
 #include <hpx/assert.hpp>
 #include <hpx/components_base/components_base_fwd.hpp>
 #include <hpx/components_base/macros.hpp>
+#include <hpx/components_base/traits/component_registers_itself.hpp>
 #include <hpx/components_base/traits/component_type_database.hpp>
+#include <hpx/modules/debugging.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
@@ -22,6 +24,7 @@
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <string>
 #include <vector>
 #endif
@@ -338,6 +341,69 @@ namespace hpx::components {
     // C++ module would have the value it had when the module was compiled.
     HPX_CXX_EXPORT template <typename Component, typename Enable = void>
     HPX_ALWAYS_EXPORT char const* get_component_module_name() noexcept;
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Components that register themselves (see
+    // traits::component_registers_itself) have no registration macro to
+    // define their names, so the overloads below give them default ones.
+    // Being more constrained than the declarations above, they are picked for
+    // these components only.
+    namespace detail {
+
+        // Turns a type name into a component name: plugin and ini names are
+        // lower case, so every character other than [a-z0-9] is hex encoded,
+        // which keeps different type names apart.
+        HPX_EXPORT std::string encode_component_name(char const* type_name);
+
+        // A component instance type (component<T>, managed_component<T>)
+        // wrapping a component that registers itself.
+        template <typename Component>
+        concept wraps_component_registering_itself =
+            requires { typename Component::type_holder; } &&
+            traits::component_registers_itself_v<
+                typename Component::type_holder>;
+    }    // namespace detail
+
+    /// The name of a component that registers itself: its static data member
+    /// \a component_name if it has one, otherwise a name derived from its
+    /// type (the same type name that hpx::async<&f> uses for actions). The
+    /// derived name is only unique within one executable, so all localities
+    /// have to run the same executable.
+    HPX_CXX_EXPORT template <typename Component, typename Enable = void>
+        requires traits::component_registers_itself_v<Component>
+    char const* get_component_name() noexcept
+    {
+        if constexpr (requires {
+                          {
+                              Component::component_name
+                          } -> std::convertible_to<char const*>;
+                      })
+        {
+            return Component::component_name;
+        }
+        else
+        {
+            static std::string const name = detail::encode_component_name(
+                hpx::util::debug::type_id<Component>());
+            return name.c_str();
+        }
+    }
+
+    HPX_CXX_EXPORT template <typename Component, typename Enable = void>
+        requires traits::component_registers_itself_v<Component>
+    char const* get_component_base_name() noexcept
+    {
+        return nullptr;
+    }
+
+    // Components that register themselves always register with HPX's own
+    // module (see hpx/runtime_components/component_registrar.hpp).
+    HPX_CXX_EXPORT template <typename Component, typename Enable = void>
+        requires detail::wraps_component_registering_itself<Component>
+    char const* get_component_module_name() noexcept
+    {
+        return "hpx";
+    }
 
     HPX_CXX_EXPORT template <typename Component>
     component_type get_component_type() noexcept

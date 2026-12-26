@@ -614,6 +614,10 @@ namespace hpx::supervision::server {
         hpx::id_type activity_observer;
         std::uint64_t reported_join_epoch = 0;
 
+        // the epoch this join starts (or continues) in this locality's state
+        // of the peer
+        std::uint64_t seed_epoch = 0;
+
         // the generation of the entry reserve_ownership() created, returned
         // in the joined_peer, so that the caller's leave() finds this entry
         std::uint64_t generation = 0;
@@ -648,7 +652,7 @@ namespace hpx::supervision::server {
                     auto const local_state =
                         hpx::supervision::query_state(peer_locality, ec);
 
-                    std::uint64_t seed_epoch = !ec ? local_state.epoch : 0;
+                    seed_epoch = !ec ? local_state.epoch : 0;
                     if (!ec)
                     {
                         had_local_record = local_state.last_event !=
@@ -730,6 +734,30 @@ namespace hpx::supervision::server {
                 // register_observers()).
                 std::tie(lifecycle_observer, activity_observer) =
                     register_observers(peer_locality, generation);
+
+                // For a remote peer the publish of event::started above
+                // changes the peer's own state only. This locality's state of
+                // the peer is otherwise written by the observer registered
+                // above, once the peer's initial notification arrives, and
+                // register_observer() does not wait for that delivery. Seed it
+                // here, so that the peer reads as started once join()
+                // returns. Only now that the registration succeeded: a join
+                // that fails leaves this locality's state of the peer as it
+                // was, the fence of a terminal record included, and the
+                // rollback below doesn't run anymore once the registration
+                // succeeded. A notification mirrored meanwhile
+                // is not undone: the lifecycle state machine rejects started
+                // after a later event of the same epoch, and any event of an
+                // older epoch. The entry is not ready yet, so evict_fenced()
+                // cannot be looking at it.
+                if (need_publish_started &&
+                    hpx::naming::get_locality_id_from_id(peer_locality) !=
+                        hpx::get_locality_id())
+                {
+                    hpx::error_code ec2(hpx::throwmode::lightweight);
+                    hpx::supervision::publish_event_no_notify(peer_locality,
+                        hpx::supervision::event::started, seed_epoch, ec2);
+                }
             },
             [&](std::exception_ptr const& e) {
                 // Clean up any target state seeded by this failed join *before*
