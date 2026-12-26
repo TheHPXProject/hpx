@@ -13,6 +13,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/threading_base.hpp>
 
@@ -20,7 +21,6 @@
 #include <chrono>
 #include <exception>
 #include <thread>
-#include <type_traits>
 #include <utility>
 #endif
 
@@ -97,23 +97,37 @@ namespace hpx::detail {
         naming::address::address_type lva,
         naming::address::component_type comptype, Ts&&... vs)
     {
-        // Run the action and deliver its result the same way as a scheduled
-        // action does (see basic_action's thread_function): an exception of
-        // the action goes to the destination of the continuation, an
-        // exception while delivering the result doesn't, as the value may
-        // have gone out already (see hpx::actions::trigger).
-        //
-        // The trait is looked up for the action's continuation type, as for a
-        // scheduled action: the continuation may be of a type derived from it
-        // (hpx::post accepts such a continuation, and hpx::async_continue
-        // uses one), which would select the trait's primary template, which
-        // runs nothing. It is passed on as a reference to its base.
-        using continuation_type = traits::action_continuation_t<Action>;
-        traits::action_trigger_continuation<continuation_type>::call(
-            static_cast<continuation_type&&>(cont), [&]() -> decltype(auto) {
-                return Action::execute_function(
-                    lva, comptype, HPX_FORWARD(Ts, vs)...);
-            });
+        // The continuation is used as given: it may be of a type derived
+        // from the action's continuation type (hpx::post accepts such a
+        // continuation, and hpx::async_continue uses one).
+        try
+        {
+            cont.trigger_value(Action::execute_function(
+                lva, comptype, HPX_FORWARD(Ts, vs)...));
+        }
+        catch (...)
+        {
+            std::exception_ptr ep = std::current_exception();
+
+#if defined(HPX_HAVE_NETWORKING)
+            // Delivering the value may have thrown after the parcel carrying
+            // it was handed on, the value may arrive anyway. It isn't
+            // followed by the error then, which would complete the
+            // destination a second time (see hpx::actions::trigger).
+            hpx::id_type const& id = cont.get_id();
+            if (parcelset::detail::report_if_handed_on(ep,
+                    id ? naming::get_locality_id_from_id(id) :
+                         naming::invalid_locality_id))
+            {
+                return;
+            }
+#endif
+            // Make sure hpx::exceptions are propagated back to the client.
+            // Unlike a scheduled action, which has nobody to pass it to (see
+            // hpx::actions::trigger), this runs on behalf of a caller: an
+            // exception from forwarding the error propagates to it.
+            cont.trigger_error(HPX_MOVE(ep));
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

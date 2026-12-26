@@ -257,6 +257,32 @@ void test_derived_continuation(int value)
     HPX_TEST_EQ(ptr->errors(), 0);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// A direct action that fails. Run right away here with a continuation that has
+// no destination, forwarding its exception throws as well: that exception
+// must reach the caller of hpx::post, not end the program.
+test_value produce_throwing(int)
+{
+    throw std::runtime_error("produce_throwing");
+}
+HPX_PLAIN_DIRECT_ACTION(produce_throwing, produce_throwing_direct_action)
+
+void test_forwarding_error_throws()
+{
+    bool caught = false;
+    try
+    {
+        hpx::post<produce_throwing_direct_action>(
+            hpx::actions::typed_continuation<test_value, test_value>(),
+            hpx::find_here(), 0);
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::invalid_status;
+    }
+    HPX_TEST(caught);
+}
+
 #if defined(HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION)
 ///////////////////////////////////////////////////////////////////////////////
 // Actions without a result, for the continuation that only signals completion.
@@ -372,6 +398,10 @@ int hpx_main()
         test_void_callback_throws<touch_direct_action>(target);
     }
 #endif
+
+    // forwarding the exception of a direct action run here throws (last: a
+    // failure ends the program)
+    test_forwarding_error_throws();
 
     return hpx::finalize();
 }
