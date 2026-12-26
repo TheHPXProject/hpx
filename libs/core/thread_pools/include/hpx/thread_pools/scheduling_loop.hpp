@@ -245,9 +245,9 @@ namespace hpx::threads::detail {
     }
 
     // ticks of busy_poll_clock per nanosecond, measured once: the median of
-    // 3 measurements of 200 us each, every end taken as a tick count between
-    // two steady clock reads, so that a thread that is preempted between the
-    // reads doesn't skew it much
+    // 3 measurements of 200 us each. Every end is a tick count between two
+    // steady clock reads, the closest pair of 5 tries, so that a thread that is
+    // preempted between the reads doesn't skew it.
     inline double busy_poll_ticks_per_ns()
     {
         static double const ticks_per_ns = [] {
@@ -258,10 +258,20 @@ namespace hpx::threads::detail {
                 std::int64_t ticks;
             };
             auto const take_sample = [] {
-                auto const before = clock::now();
-                std::int64_t const ticks = busy_poll_clock();
-                auto const after = clock::now();
-                return sample{before + (after - before) / 2, ticks};
+                sample best{};
+                auto best_span = (clock::duration::max) ();
+                for (int i = 0; i != 5; ++i)
+                {
+                    auto const before = clock::now();
+                    std::int64_t const ticks = busy_poll_clock();
+                    auto const span = clock::now() - before;
+                    if (span < best_span)
+                    {
+                        best_span = span;
+                        best = sample{before + span / 2, ticks};
+                    }
+                }
+                return best;
             };
 
             double ratios[3];
