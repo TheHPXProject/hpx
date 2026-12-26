@@ -780,7 +780,7 @@ namespace hpx::supervision::server {
     supervision_manager::apply_event_outcome
     supervision_manager::apply_event_and_resolve(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, delivery_mode const mode,
-        bool const exclusive_registry)
+        registry_change const change)
     {
         sweep_expired_waiters();
 
@@ -815,11 +815,15 @@ namespace hpx::supervision::server {
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
-            if (exclusive_registry)
+            if (change == registry_change::fence ||
+                change == registry_change::deferred_fence)
             {
                 auto const owner = registry_owners_.find(target);
                 if (owner == registry_owners_.end() ||
-                    owner->second.committed_epoch >= epoch)
+                    owner->second.explicitly_removed ||
+                    owner->second.committed_epoch >= epoch ||
+                    (change == registry_change::deferred_fence &&
+                        owner->second.pending_fence != epoch))
                     return {};
                 if (owner->second.count != 1)
                 {
@@ -827,6 +831,8 @@ namespace hpx::supervision::server {
                         owner->second.pending_fence = epoch;
                     return {};
                 }
+                if (owner->second.pending_fence <= epoch)
+                    owner->second.pending_fence.reset();
             }
             auto const it = states_.find(target);
 
@@ -862,6 +868,13 @@ namespace hpx::supervision::server {
                 stale = drain_stale_waiters_locked(l, target, epoch);
 
                 auto&& result = apply_new_epoch_locked(l, target, ev, epoch);
+                if (change == registry_change::mirror)
+                {
+                    auto owner = registry_owners_.find(target);
+                    if (owner != registry_owners_.end() &&
+                        owner->second.rollback_cleanup_epoch)
+                        owner->second.rollback_cleanup_epoch = epoch;
+                }
                 notification = HPX_MOVE(result.notification);
                 to_resolve = HPX_MOVE(result.to_resolve);
 
@@ -988,11 +1001,18 @@ namespace hpx::supervision::server {
     bool supervision_manager::fail_exclusive_registry_target(
         hpx::id_type const& target, std::uint64_t epoch)
     {
+        return fail_registry_target(target, epoch, registry_change::fence);
+    }
+
+    bool supervision_manager::fail_registry_target(
+        hpx::id_type const& target, std::uint64_t epoch, registry_change change)
+    {
         bool const applied =
             publish_and_notify(target, event::failed, epoch,
-                delivery_mode::wait, true) == publish_result::applied;
+                delivery_mode::wait, change) == publish_result::applied;
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        if (applied && naming::is_locality(target))
+        if (applied && naming::is_locality(target) &&
+            naming::get_locality_id_from_id(target) != agas::get_locality_id())
         {
             parcelset::detail::locality_lost(
                 naming::get_locality_id_from_id(target), epoch);
@@ -1003,11 +1023,11 @@ namespace hpx::supervision::server {
 
     std::optional<publish_result> supervision_manager::publish_and_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        delivery_mode const mode, bool const exclusive_registry)
+        delivery_mode const mode, registry_change const change)
     {
         auto [result, notification, had_state_before,
-            activity_observers_snapshot, slot] = apply_event_and_resolve(target,
-            ev, epoch, mode, exclusive_registry);
+            activity_observers_snapshot, slot] =
+            apply_event_and_resolve(target, ev, epoch, mode, change);
         if (result != publish_result::applied)
         {
             return result;
@@ -1084,9 +1104,11 @@ namespace hpx::supervision::server {
     }
 
     publish_result supervision_manager::publish_event_no_notify(
-        hpx::id_type const& target, event const ev, std::uint64_t const epoch)
+        hpx::id_type const& target, event const ev, std::uint64_t const epoch,
+        bool registry_mirror)
     {
-        return apply_event_and_resolve(target, ev, epoch, delivery_mode::none)
+        return apply_event_and_resolve(target, ev, epoch, delivery_mode::none,
+            registry_mirror ? registry_change::mirror : registry_change::none)
             .result.value();
     }
 
@@ -2034,16 +2056,6 @@ namespace hpx::supervision::server {
         return snapshot;
     }
 
-    void supervision_manager::note_registry_mirror(
-        hpx::id_type const& target, std::uint64_t epoch)
-    {
-        std::lock_guard l(mtx_);
-        auto it = registry_owners_.find(target);
-        if (it != registry_owners_.end() && it->second.rollback_cleanup_epoch &&
-            *it->second.rollback_cleanup_epoch < epoch)
-            it->second.rollback_cleanup_epoch = epoch;
-    }
-
     void supervision_manager::commit_registry_target(
         hpx::id_type const& target, std::uint64_t epoch)
     {
@@ -2102,7 +2114,11 @@ namespace hpx::supervision::server {
             if (mode == target_cleanup::unconditional)
             {
                 if (owner != registry_owners_.end())
-                    owner->second.rollback_cleanup_epoch = 0;
+                {
+                    owner->second.explicitly_removed = true;
+                    owner->second.pending_fence.reset();
+                    owner->second.rollback_cleanup_epoch.reset();
+                }
             }
             else
             {
@@ -2110,19 +2126,22 @@ namespace hpx::supervision::server {
                 // Keep our reservation across delivery. Another registry may
                 // acquire the target while the lock is released; the fence
                 // checks exclusivity again under the state lock.
-                while (mode == target_cleanup::preserve_record_on_release &&
-                    owner->second.count == 1 && owner->second.pending_fence)
+                while (owner->second.count == 1 && owner->second.pending_fence)
                 {
                     auto const pending = *owner->second.pending_fence;
-                    owner->second.pending_fence.reset();
                     l.unlock();
                     try
                     {
-                        fail_exclusive_registry_target(target, pending);
+                        fail_registry_target(
+                            target, pending, registry_change::deferred_fence);
                     }
                     catch (...)
                     {
                         // Even a failed delivery must release our reservation.
+                        l.lock();
+                        if (owner->second.pending_fence == pending)
+                            owner->second.pending_fence.reset();
+                        l.unlock();
                         remove_target_impl(target, mode);
                         throw;
                     }
@@ -2134,7 +2153,8 @@ namespace hpx::supervision::server {
 
                 // A graceful leave may defer cleanup to a pending join. Its
                 // rollback may retire only the lifecycle the leave observed.
-                if (mode == target_cleanup::release)
+                if (mode == target_cleanup::release &&
+                    !owner->second.explicitly_removed)
                     owner->second.rollback_cleanup_epoch = epoch;
                 if (--owner->second.count != 0)
                     return;
