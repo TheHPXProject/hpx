@@ -88,24 +88,25 @@ void test_last_registry_rollback()
     auto& manager = hpx::supervision::get_supervision_manager();
     using hpx::supervision::event;
 
-    manager.acquire_registry_target(here);
+    std::uint64_t reservation = 0;
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 0);
-    manager.acquire_registry_target(here);
-    manager.release_registry_target(here, false);
-    manager.release_registry_target(here, true);
+    manager.acquire_registry_target(here, reservation);
+    manager.release_registry_target(here, reservation, false);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::unknown);
 
     // A second registry reused the restarted epoch before the first join
     // rolled back. Only its last owner may fence that epoch.
     for (bool rollback : {true, false})
     {
-        manager.acquire_registry_target(here);
+        manager.acquire_registry_target(here, reservation);
         manager.publish_event(here, event::started, 1);
-        manager.acquire_registry_target(here);
-        HPX_TEST(!manager.fail_exclusive_registry_target(here, 1));
-        manager.release_registry_target(here, true);
+        manager.acquire_registry_target(here, reservation);
+        HPX_TEST(!manager.fail_exclusive_registry_target(here, reservation, 1));
+        manager.release_registry_target(here, reservation, true);
         HPX_TEST(manager.query_state(here).last_event == event::started);
-        manager.release_registry_target(here, rollback);
+        manager.release_registry_target(here, reservation, rollback);
         HPX_TEST(manager.query_state(here).last_event == event::failed);
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         HPX_TEST(
@@ -114,81 +115,107 @@ void test_last_registry_rollback()
         reset_shared_shadow_state();
     }
 
-    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 2);
-    manager.acquire_registry_target(here);
-    HPX_TEST(!manager.fail_exclusive_registry_target(here, 2));
-    manager.commit_registry_target(here, 2);
-    manager.release_registry_target(here, true);
-    HPX_TEST(!manager.fail_exclusive_registry_target(here, 2));
+    manager.acquire_registry_target(here, reservation);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, reservation, 2));
+    manager.commit_registry_target(here, reservation, 2);
+    manager.release_registry_target(here, reservation, true);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, reservation, 2));
     HPX_TEST(manager.query_state(here).last_event == event::started);
-    manager.release_registry_target(here, false);
+    manager.release_registry_target(here, reservation, false);
 
-    manager.acquire_registry_target(here);
-    manager.publish_event_no_notify(here, event::started, 3, hpx::throws, true);
-    manager.release_registry_target(here, true);
+    manager.acquire_registry_target(here, reservation);
+    manager.publish_event_no_notify(
+        here, event::started, 3, hpx::throws, reservation);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::unknown);
     reset_shared_shadow_state();
 
     // An empty acquisition owns no epoch. An independent publisher can
     // create epoch zero before registration fails.
-    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 0);
     auto pending = manager.await_terminal(here, 0, std::chrono::seconds(10));
-    manager.release_registry_target(here, true);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::started);
     HPX_TEST(!pending.is_ready());
     manager.publish_event(here, event::failed, 0);
     HPX_TEST(pending.get().last_event == event::failed);
     reset_shared_shadow_state();
 
-    manager.acquire_registry_target(here);
-    manager.publish_event_no_notify(here, event::started, 0, hpx::throws, true);
-    manager.release_registry_target(here, true);
+    manager.acquire_registry_target(here, reservation);
+    manager.publish_event_no_notify(
+        here, event::started, 0, hpx::throws, reservation);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::unknown);
     reset_shared_shadow_state();
 
     // An idempotent mirror cannot claim an independently opened epoch.
-    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 4);
-    manager.publish_event_no_notify(here, event::started, 4, hpx::throws, true);
-    manager.release_registry_target(here, true);
+    manager.publish_event_no_notify(
+        here, event::started, 4, hpx::throws, reservation);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::started);
     reset_shared_shadow_state();
+
+#if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_FORCE_DISCONNECT)
+    // Two openings with the same lifecycle epoch have distinct transport
+    // generations. Reporting the old fence must not mark the new peer lost.
+    auto const id = hpx::get_locality_id();
+    auto const previous = hpx::parcelset::detail::locality_generation(id);
+    hpx::parcelset::detail::locality_rejoined(id, 4);
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(id, 4, previous));
+    HPX_TEST(!hpx::parcelset::detail::was_locality_lost(id));
+#endif
 
     // Explicit removal invalidates both cleanup and the pending fence, even
     // if another publisher reuses the same epoch before the owners leave.
-    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 0);
-    manager.acquire_registry_target(here);
-    HPX_TEST(!manager.fail_exclusive_registry_target(here, 0));
+    manager.acquire_registry_target(here, reservation);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, reservation, 0));
     manager.remove_target(here);
     manager.publish_event(here, event::started, 0);
-    manager.release_registry_target(here, true);
-    manager.release_registry_target(here, false);
+    manager.release_registry_target(here, reservation, true);
+    manager.release_registry_target(here, reservation, false);
     HPX_TEST(manager.query_state(here).last_event == event::started);
     reset_shared_shadow_state();
 
+    // Old reservations may leave after the replacement acquires its own.
+    manager.acquire_registry_target(here, reservation);
+    manager.remove_target(here);
+    std::uint64_t replacement = 0;
+    manager.acquire_registry_target(here, replacement);
+    manager.publish_event_no_notify(
+        here, event::started, 0, hpx::throws, replacement);
+    manager.release_registry_target(here, reservation, false);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, reservation, 0));
+    HPX_TEST(manager.query_state(here).last_event == event::started);
+    manager.release_registry_target(here, replacement, false);
+    HPX_TEST(manager.query_state(here).last_event == event::unknown);
+
     // A graceful leave defers removal of epoch 0. Its pending join rolls
     // back after an independent publisher has already started epoch 1.
-    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 0);
-    auto const reused = manager.acquire_registry_target(here);
+    auto const reused = manager.acquire_registry_target(here, reservation);
     HPX_TEST(reused && reused->last_event == event::started);
-    manager.release_registry_target(here, false);
+    manager.release_registry_target(here, reservation, false);
     manager.publish_event(here, event::started, 1);
-    manager.release_registry_target(here, true);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::started);
     HPX_TEST_EQ(manager.query_state(here).epoch, std::uint64_t(1));
     reset_shared_shadow_state();
 
     // Terminal eviction may arrive after a successor has opened its epoch.
-    manager.acquire_registry_target(here);
+    manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 0);
     manager.publish_event(here, event::failed, 0);
     manager.publish_event(here, event::started, 1);
     auto terminal = manager.await_terminal(here, 1, std::chrono::seconds(10));
-    manager.release_registry_target(here, true);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(!terminal.is_ready());
     HPX_TEST(manager.query_state(here).last_event == event::started);
     HPX_TEST_EQ(manager.query_state(here).epoch, std::uint64_t(1));
@@ -198,10 +225,10 @@ void test_last_registry_rollback()
 
     // A shadow present before either reservation survives two failed joins.
     manager.publish_event(here, event::started, 0);
-    manager.acquire_registry_target(here);
-    manager.acquire_registry_target(here);
-    manager.release_registry_target(here, true);
-    manager.release_registry_target(here, true);
+    manager.acquire_registry_target(here, reservation);
+    manager.acquire_registry_target(here, reservation);
+    manager.release_registry_target(here, reservation, true);
+    manager.release_registry_target(here, reservation, true);
     HPX_TEST(manager.query_state(here).last_event == event::started);
 }
 

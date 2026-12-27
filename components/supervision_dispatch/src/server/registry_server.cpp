@@ -200,8 +200,8 @@ namespace hpx::supervision::server {
         // peer drops the observer, so none can still be invoking it here.
         for (auto const& [peer, entry] : peers_)
         {
-            cleanup_peer(
-                peer, entry.lifecycle_observer, entry.activity_observer, false);
+            cleanup_peer(peer, entry.reservation, entry.lifecycle_observer,
+                entry.activity_observer, false);
         }
     }
 
@@ -246,13 +246,15 @@ namespace hpx::supervision::server {
     // manager calls observers with its own lock released, so neither section
     // nests the two locks.
     std::pair<hpx::id_type, hpx::id_type> registry::register_observers(
-        hpx::id_type const& peer_locality, std::uint64_t const generation)
+        hpx::id_type const& peer_locality, std::uint64_t const generation,
+        std::uint64_t reservation)
     {
         // Register for lifecycle-event notifications published for the
         // peer's locality. Terminal notifications are re-published onto
         // peer_locality's local supervision state (see below).
         auto observer =
-            [peer_locality, generation, this, keep_alive = get_id()](
+            [peer_locality, generation, reservation, this,
+                keep_alive = get_id()](
                 hpx::supervision::lifecycle_event_notification const&
                     notification) {
                 lifecycle_observer_hook.run();
@@ -371,7 +373,7 @@ namespace hpx::supervision::server {
                     hpx::error_code ec1(hpx::throwmode::lightweight);
                     get_supervision_manager().publish_event_no_notify(
                         peer_locality, hpx::supervision::event::started,
-                        notification.epoch, ec1, true);
+                        notification.epoch, ec1, reservation);
                 }
 
                 // Mirror the peer's event onto peer_locality's local state at
@@ -387,8 +389,9 @@ namespace hpx::supervision::server {
                 // this very callback).
                 {
                     hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        notification.event, notification.epoch, ec2);
+                    get_supervision_manager().publish_event_no_notify(
+                        peer_locality, notification.event, notification.epoch,
+                        ec2, reservation);
                 }
 
                 // The mirroring is done, record it, and decide whether it
@@ -558,14 +561,13 @@ namespace hpx::supervision::server {
         // tombstone in place then, see below.
         std::optional<std::uint64_t> seeded_over_tombstone;
 
-        bool owns_target = false;
+        std::uint64_t reservation = 0;
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
                 auto const local_state =
                     get_supervision_manager().acquire_registry_target(
-                        peer_locality);
-                owns_target = true;
+                        peer_locality, reservation);
                 // join() itself must not rely solely on a future notification to
                 // establish peer_locality's initial started state (see the
                 // registered observer callback in register_observers() above).
@@ -645,6 +647,7 @@ namespace hpx::supervision::server {
                     std::scoped_lock<hpx::spinlock> l(mtx_);
                     peer_entry& entry = peers_.at(peer_locality);
                     entry.join_epoch = reported_join_epoch;
+                    entry.reservation = reservation;
                     generation = entry.generation;
                 }
 
@@ -653,7 +656,7 @@ namespace hpx::supervision::server {
                 // the join_epoch recorded in `peers_` above (see
                 // register_observers()).
                 std::tie(lifecycle_observer, activity_observer) =
-                    register_observers(peer_locality, generation);
+                    register_observers(peer_locality, generation, reservation);
 
                 // For a remote peer the publish of event::started above
                 // changes the peer's own state only. This locality's state of
@@ -675,8 +678,9 @@ namespace hpx::supervision::server {
                         hpx::get_locality_id())
                 {
                     hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, seed_epoch, ec2);
+                    get_supervision_manager().publish_event_no_notify(
+                        peer_locality, hpx::supervision::event::started,
+                        seed_epoch, ec2, reservation);
                 }
             },
             [&](std::exception_ptr const& e) {
@@ -713,8 +717,8 @@ namespace hpx::supervision::server {
                         // supervision manager would make it terminal for every
                         // other locality observing it.
                         get_supervision_manager()
-                            .fail_exclusive_registry_target(
-                                peer_locality, *seeded_over_tombstone);
+                            .fail_exclusive_registry_target(peer_locality,
+                                reservation, *seeded_over_tombstone);
                     }
                 }
                 catch (...)
@@ -726,11 +730,11 @@ namespace hpx::supervision::server {
                         hpx::get_error_what(std::current_exception()));
                 }
 
-                if (owns_target)
+                if (reservation != 0)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     get_supervision_manager().release_registry_target(
-                        peer_locality, true, ec);
+                        peer_locality, reservation, true, ec);
                 }
 
                 // Only now release the reservation made by reserve_ownership()
@@ -780,7 +784,7 @@ namespace hpx::supervision::server {
             }
             reported_join_epoch = entry.join_epoch;
             get_supervision_manager().commit_registry_target(
-                peer_locality, reported_join_epoch);
+                peer_locality, reservation, seed_epoch);
             entry.ready = true;
 
             // the reference of this join() (see peer_entry::joins)
@@ -806,8 +810,8 @@ namespace hpx::supervision::server {
 
         if (need_cleanup)
         {
-            cleanup_peer(peer_locality, lifecycle_observer, activity_observer,
-                preserve_terminal_state);
+            cleanup_peer(peer_locality, reservation, lifecycle_observer,
+                activity_observer, preserve_terminal_state);
         }
         return {.target = peer_locality,
             .join_epoch = reported_join_epoch,
@@ -918,6 +922,7 @@ namespace hpx::supervision::server {
 
         hpx::id_type lifecycle_observer;
         hpx::id_type activity_observer;
+        std::uint64_t reservation = 0;
 
         {
             std::unique_lock l(mtx_);
@@ -939,6 +944,7 @@ namespace hpx::supervision::server {
 
             lifecycle_observer = it->second.lifecycle_observer;
             activity_observer = it->second.activity_observer;
+            reservation = it->second.reservation;
 
             peers_.erase(it);
 
@@ -954,23 +960,23 @@ namespace hpx::supervision::server {
         // failed (was fenced) may be lost, see cleanup_failed_peer().
         if (state.last_event == hpx::supervision::event::failed)
         {
-            cleanup_failed_peer(
-                peer_locality, lifecycle_observer, activity_observer);
+            cleanup_failed_peer(peer_locality, reservation, lifecycle_observer,
+                activity_observer);
         }
         else
         {
-            cleanup_peer(
-                peer_locality, lifecycle_observer, activity_observer, true);
+            cleanup_peer(peer_locality, reservation, lifecycle_observer,
+                activity_observer, true);
         }
     }
 
     void registry::cleanup_failed_peer(hpx::id_type const& peer_locality,
-        hpx::id_type const& lifecycle_observer,
+        std::uint64_t reservation, hpx::id_type const& lifecycle_observer,
         hpx::id_type const& activity_observer)
     {
         hpx::error_code ec(hpx::throwmode::lightweight);
         get_supervision_manager().release_registry_target(
-            peer_locality, true, ec);
+            peer_locality, reservation, true, ec);
 
         // The fence is the judgment of this locality only: the peer stopped
         // answering here, it may still be alive (it was slow, or only the
@@ -1106,6 +1112,7 @@ namespace hpx::supervision::server {
 
         hpx::id_type lifecycle_observer;
         hpx::id_type activity_observer;
+        std::uint64_t reservation = 0;
 
         {
             std::unique_lock l(mtx_);
@@ -1193,18 +1200,19 @@ namespace hpx::supervision::server {
 
             lifecycle_observer = it->second.lifecycle_observer;
             activity_observer = it->second.activity_observer;
+            reservation = it->second.reservation;
 
             peers_.erase(it);
 
             cond_.notify_all(HPX_MOVE(l));
         }
 
-        cleanup_peer(peer_locality, lifecycle_observer, activity_observer,
-            preserve_terminal_state);
+        cleanup_peer(peer_locality, reservation, lifecycle_observer,
+            activity_observer, preserve_terminal_state);
     }
 
     void registry::cleanup_peer(hpx::id_type const& peer_locality,
-        hpx::id_type const& lifecycle_observer,
+        std::uint64_t reservation, hpx::id_type const& lifecycle_observer,
         hpx::id_type const& activity_observer,
         bool const preserve_terminal_state)
     {
@@ -1213,7 +1221,7 @@ namespace hpx::supervision::server {
         // later join can distinguish its new incarnation.
         hpx::error_code ec(hpx::throwmode::lightweight);
         get_supervision_manager().release_registry_target(
-            peer_locality, preserve_terminal_state, ec);
+            peer_locality, reservation, preserve_terminal_state, ec);
 
         // Then unregister the observers on the peer's locality, without
         // waiting for the replies: a peer that is gone may not answer for a

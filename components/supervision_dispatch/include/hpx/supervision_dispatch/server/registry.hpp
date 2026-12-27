@@ -284,7 +284,8 @@ namespace hpx::supervision::server {
         // notifications while that very entry is still in peers_ (see
         // peer_entry::mirror_sequence).
         std::pair<hpx::id_type, hpx::id_type> register_observers(
-            hpx::id_type const& peer_locality, std::uint64_t generation);
+            hpx::id_type const& peer_locality, std::uint64_t generation,
+            std::uint64_t reservation);
 
         // Evicts a peer that has reached a terminal lifecycle event: erases its
         // entry from peers_, unregisters its lifecycle_observer and
@@ -341,7 +342,7 @@ namespace hpx::supervision::server {
         /// \param preserve_terminal_state If true, leave peer_locality's
         ///        local supervision state in place instead of removing it.
         static void cleanup_peer(hpx::id_type const& peer_locality,
-            hpx::id_type const& lifecycle_observer,
+            std::uint64_t reservation, hpx::id_type const& lifecycle_observer,
             hpx::id_type const& activity_observer,
             bool preserve_terminal_state);
 
@@ -356,7 +357,7 @@ namespace hpx::supervision::server {
         /// \param lifecycle_observer The lifecycle observer id to unregister.
         /// \param activity_observer The activity observer id to unregister.
         static void cleanup_failed_peer(hpx::id_type const& peer_locality,
-            hpx::id_type const& lifecycle_observer,
+            std::uint64_t reservation, hpx::id_type const& lifecycle_observer,
             hpx::id_type const& activity_observer);
 
         /// Unregisters the registry name (see registry_name()) of a peer
@@ -375,6 +376,7 @@ namespace hpx::supervision::server {
         /// plain-data subset safe to hand to external callers.
         struct peer_entry
         {
+            std::uint64_t reservation = 0;
             explicit peer_entry(hpx::id_type const& peer_locality)
               : peer_locality(peer_locality)
             {

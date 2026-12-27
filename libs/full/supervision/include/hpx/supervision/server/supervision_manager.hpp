@@ -174,7 +174,7 @@ namespace hpx::supervision::server {
         ///
         /// \returns The result of applying \p ev to target's state.
         publish_result publish_event_no_notify(hpx::id_type const& target,
-            event ev, std::uint64_t epoch, bool registry_mirror = false);
+            event ev, std::uint64_t epoch, std::uint64_t reservation = 0);
         /// \endcond
 
         lifecycle_state query_state(hpx::id_type const& target);
@@ -258,16 +258,16 @@ namespace hpx::supervision::server {
         /// want to reclaim that local state instead of letting it accumulate
         /// indefinitely.
         void remove_target(hpx::id_type const& target);
-        bool fail_exclusive_registry_target(
-            hpx::id_type const& target, std::uint64_t epoch);
+        bool fail_exclusive_registry_target(hpx::id_type const& target,
+            std::uint64_t reservation, std::uint64_t epoch);
         /// A successful join supersedes a pending rollback of its epoch.
-        void commit_registry_target(
-            hpx::id_type const& target, std::uint64_t epoch);
+        void commit_registry_target(hpx::id_type const& target,
+            std::uint64_t reservation, std::uint64_t epoch);
 
         std::optional<lifecycle_state> acquire_registry_target(
-            hpx::id_type const& target);
-        void release_registry_target(
-            hpx::id_type const& target, bool preserve_record);
+            hpx::id_type const& target, std::uint64_t& reservation);
+        void release_registry_target(hpx::id_type const& target,
+            std::uint64_t reservation, bool preserve_record);
 
         /// \cond NOINTERNAL
         struct remove_target_action
@@ -484,33 +484,69 @@ namespace hpx::supervision::server {
         };
 
         bool fail_registry_target(hpx::id_type const& target,
-            std::uint64_t epoch, registry_change change);
+            std::uint64_t epoch, registry_change change,
+            std::uint64_t reservation);
 
         // Shared implementation of publish_event() and publish_heartbeat().
         std::optional<publish_result> publish_and_notify(
             hpx::id_type const& target, event ev, std::uint64_t epoch,
-            delivery_mode mode, registry_change change = registry_change::none);
+            delivery_mode mode, registry_change change = registry_change::none,
+            std::uint64_t reservation = 0);
 
-        // Sends `notification` to all observers of `target`, and returns one
-        // future for each locality that has some of them. The observers on
-        // the same locality are notified one after the other, different
-        // localities at the same time. An observer gets the notification
-        // after that of the current state register_observer() sent it
-        // (unless its locality is lost meanwhile, see
-        // wait_for_initial_notification()), and after an outstanding
-        // heartbeat for its locality. If `notification`
-        // is a heartbeat itself, all observers on a locality are skipped
-        // instead if one of them would have to wait, or if any other event of
-        // `target` is outstanding there.
-        std::vector<hpx::future<void>> fire_events(hpx::id_type const& target,
+        struct initial_delivery_state;
+
+        struct observer_to_notify
+        {
+            hpx::id_type agent;
+
+            // The notification of target's current state register_observer()
+            // sent it, if that wasn't delivered yet: this event has to be
+            // delivered after it, see wait_for_initial_notification().
+            std::shared_ptr<initial_delivery_state> initial;
+        };
+
+        // The delivery of the event to the observers on one locality.
+        struct locality_delivery
+        {
+            std::vector<observer_to_notify> observers;
+
+            // An earlier ordered delivery still outstanding on
+            // the locality yet, if any: this event has to be delivered after
+            // it.
+            hpx::shared_future<void> predecessor;
+
+            // For an ordered delivery: made ready once it was
+            // delivered, registered in outstanding_deliveries_ with the given
+            // id.
+            std::optional<hpx::promise<void>> delivered;
+            std::uint64_t id = 0;
+
+            // Whether the notification of target's current state is still
+            // pending for one of the observers.
+            bool initial_pending = false;
+        };
+
+        struct event_deliveries
+        {
+            std::map<std::uint32_t, locality_delivery> localities;
+            std::vector<hpx::future<void>> results;
+        };
+
+        // Snapshot the observers and reserve their delivery order while the
+        // transition is still locked. Send only after releasing the lock.
+        void fire_events(hpx::id_type const& target,
             lifecycle_event_notification const& notification,
-            delivery_mode mode);
+            event_deliveries& batch);
+        event_deliveries prepare_deliveries_locked(
+            std::unique_lock<hpx::spinlock>& lock, hpx::id_type const& target,
+            lifecycle_event_notification const& notification,
+            delivery_mode mode, bool& deferred);
 
         // Updates outstanding_deliveries_ once the observers of `target` on
         // `locality` were notified of an event: of the heartbeat with the
-        // given id, or of any other event (0).
+        // given id, an ordered fence delivery, or an ordinary event (0).
         void finish_delivery(hpx::id_type const& target, std::uint32_t locality,
-            std::uint64_t heartbeat_id);
+            std::uint64_t delivery_id);
 
         // Delivers `notification` to the single per-target observer `agent`,
         // if it is still registered. If sending to a remote observer fails
@@ -718,6 +754,9 @@ namespace hpx::supervision::server {
             // reserved for the activity_transition::first_event notification,
             // if it has to be delivered (see activity_slot)
             std::optional<activity_slot> slot;
+            event_deliveries batch;
+            bool deferred = false;
+            std::optional<std::uint64_t> loss_generation;
         };
 
         // Shared implementation of publish_event()/publish_event_no_notify():
@@ -728,7 +767,8 @@ namespace hpx::supervision::server {
         // mode tells how the caller delivers the notifications.
         apply_event_outcome apply_event_and_resolve(hpx::id_type const& target,
             event ev, std::uint64_t epoch, delivery_mode mode,
-            registry_change change = registry_change::none);
+            registry_change change = registry_change::none,
+            std::uint64_t reservation = 0);
 
         // A waiter that was swept because its deadline passed, together with
         // the (target, epoch) it was registered for; unlike stale_waiters_t,
@@ -878,12 +918,13 @@ namespace hpx::supervision::server {
         struct registry_ownership
         {
             std::size_t count = 0;
-            bool explicitly_removed = false;
+            std::uint64_t generation = 0;
             std::optional<std::uint64_t> rollback_cleanup_epoch;
             std::optional<std::uint64_t> pending_fence;
             std::optional<std::uint64_t> committed_epoch;
         };
         std::map<hpx::id_type, registry_ownership> registry_owners_;
+        std::uint64_t next_registry_generation_ = 0;
 
         enum class target_cleanup
         {
@@ -892,8 +933,8 @@ namespace hpx::supervision::server {
             preserve_record_on_release
         };
 
-        void remove_target_impl(
-            hpx::id_type const& target, target_cleanup mode);
+        void remove_target_impl(hpx::id_type const& target, target_cleanup mode,
+            std::uint64_t reservation = 0);
         // registered observers: targets -> observer entries (agent +
         // optional epoch filter)
         std::map<hpx::id_type, std::vector<observer_entry>> observers_;
@@ -948,15 +989,18 @@ namespace hpx::supervision::server {
         // locality, but not delivered to all of them yet.
         struct outstanding_delivery
         {
-            // the heartbeat, if any (its id is 0 otherwise)
-            pending_delivery heartbeat;
+            // The last heartbeat or ordered fence delivery, if any.
+            pending_delivery ordered;
+            // The tail is a fence or an event queued behind one. Reentrant
+            // publications must return without waiting for this tail.
+            bool deferred = false;
 
-            // the number of other events, see publish_event()
+            // Number of deliveries in flight, including the ordered tail.
             std::size_t events = 0;
         };
 
         // By (target, locality of the observers). An entry exists only while
-        // something is outstanding, see fire_events() and finish_delivery().
+        // something is outstanding, see finish_delivery().
         std::map<std::pair<hpx::id_type, std::uint32_t>, outstanding_delivery>
             outstanding_deliveries_;
 

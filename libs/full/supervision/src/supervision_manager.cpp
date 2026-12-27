@@ -112,7 +112,7 @@ namespace hpx::supervision {
 
     publish_result supervision_manager::publish_event_no_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        hpx::error_code& ec, bool registry_mirror) const
+        hpx::error_code& ec, std::uint64_t reservation) const
     {
         if (!server_)
         {
@@ -126,7 +126,7 @@ namespace hpx::supervision {
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
                 auto const result = server_->publish_event_no_notify(
-                    target, ev, epoch, registry_mirror);
+                    target, ev, epoch, reservation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
@@ -292,31 +292,34 @@ namespace hpx::supervision {
             });
     }
 
-    void supervision_manager::commit_registry_target(
-        hpx::id_type const& target, std::uint64_t epoch) const
+    void supervision_manager::commit_registry_target(hpx::id_type const& target,
+        std::uint64_t reservation, std::uint64_t epoch) const
     {
-        server_->commit_registry_target(target, epoch);
+        server_->commit_registry_target(target, reservation, epoch);
     }
 
     bool supervision_manager::fail_exclusive_registry_target(
-        hpx::id_type const& target, std::uint64_t epoch) const
+        hpx::id_type const& target, std::uint64_t reservation,
+        std::uint64_t epoch) const
     {
-        return server_->fail_exclusive_registry_target(target, epoch);
+        return server_->fail_exclusive_registry_target(
+            target, reservation, epoch);
     }
 
     std::optional<lifecycle_state> supervision_manager::acquire_registry_target(
-        hpx::id_type const& target) const
+        hpx::id_type const& target, std::uint64_t& reservation) const
     {
-        return server_->acquire_registry_target(target);
+        return server_->acquire_registry_target(target, reservation);
     }
 
     void supervision_manager::release_registry_target(
-        hpx::id_type const& target, bool preserve_record,
-        hpx::error_code& ec) const
+        hpx::id_type const& target, std::uint64_t reservation,
+        bool preserve_record, hpx::error_code& ec) const
     {
         hpx::detail::try_catch_exception_ptr(
             [&]() {
-                server_->release_registry_target(target, preserve_record);
+                server_->release_registry_target(
+                    target, reservation, preserve_record);
                 if (&ec != &throws)
                     ec = make_success_code();
             },

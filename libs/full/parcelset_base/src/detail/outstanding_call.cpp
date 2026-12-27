@@ -486,7 +486,12 @@ namespace hpx::parcelset::detail {
             // the latest epoch each fenced locality has joined again in (one
             // entry per locality that has joined again after a fence), see
             // locality_lost
-            std::unordered_map<std::uint32_t, std::uint64_t> rejoined_epochs;
+            struct rejoin_state
+            {
+                std::uint64_t epoch = 0;
+                std::uint64_t generation = 0;
+            };
+            std::unordered_map<std::uint32_t, rejoin_state> rejoined_epochs;
 
             std::vector<void (*)(std::uint32_t)> handlers;
         };
@@ -500,7 +505,8 @@ namespace hpx::parcelset::detail {
         // Records the loss and handles it, see locality_lost. The epoch of a
         // fence is given, none for a final loss.
         bool record_locality_lost(std::uint32_t const locality_id,
-            std::optional<std::uint64_t> const epoch)
+            std::optional<std::uint64_t> const epoch,
+            std::optional<std::uint64_t> generation = std::nullopt)
         {
             std::vector<void (*)(std::uint32_t)> handlers;
             {
@@ -510,7 +516,10 @@ namespace hpx::parcelset::detail {
                 {
                     // a later epoch has started since the one fenced
                     auto const it = lost.rejoined_epochs.find(locality_id);
-                    if (it != lost.rejoined_epochs.end() && it->second > *epoch)
+                    if (it != lost.rejoined_epochs.end() &&
+                        (it->second.epoch > *epoch ||
+                            (generation &&
+                                *generation != it->second.generation)))
                     {
                         return false;
                     }
@@ -541,6 +550,20 @@ namespace hpx::parcelset::detail {
         return record_locality_lost(locality_id, epoch);
     }
 
+    std::uint64_t locality_generation(std::uint32_t locality_id)
+    {
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> l(lost.mtx);
+        auto const it = lost.rejoined_epochs.find(locality_id);
+        return it == lost.rejoined_epochs.end() ? 0 : it->second.generation;
+    }
+
+    bool locality_lost(std::uint32_t locality_id, std::uint64_t epoch,
+        std::uint64_t generation)
+    {
+        return record_locality_lost(locality_id, epoch, generation);
+    }
+
     void add_locality_lost_handler(void (*handler)(std::uint32_t))
     {
         auto& lost = get_lost_localities();
@@ -566,9 +589,10 @@ namespace hpx::parcelset::detail {
         std::lock_guard<hpx::spinlock> l(lost.mtx);
         lost.ids.erase(locality_id);
         auto& latest = lost.rejoined_epochs[locality_id];
-        if (latest < epoch)
+        ++latest.generation;
+        if (latest.epoch < epoch)
         {
-            latest = epoch;
+            latest.epoch = epoch;
         }
     }
 }    // namespace hpx::parcelset::detail

@@ -30,6 +30,8 @@
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
@@ -277,6 +279,82 @@ void test_failed_join_keeps_epoch_of_other_join(hpx::id_type const& peer)
     r2.leave(peer, j2).get();
 }
 
+// Run on the observed locality. The observers live together on the other
+// locality, so the second callback also exercises per-locality delivery order.
+void release_with_pending_fence(std::uint64_t epoch)
+{
+    using hpx::supervision::event;
+    auto const here = hpx::find_here();
+    auto& manager = hpx::supervision::get_supervision_manager();
+    std::uint64_t reservation = 0;
+    manager.acquire_registry_target(here, reservation);
+    manager.publish_event(here, event::started, epoch);
+    manager.acquire_registry_target(here, reservation);
+    HPX_TEST(!manager.fail_exclusive_registry_target(here, reservation, epoch));
+    manager.release_registry_target(here, reservation, true);
+    manager.release_registry_target(here, reservation, false);
+}
+
+HPX_PLAIN_ACTION(release_with_pending_fence, release_with_pending_fence_action)
+
+void test_deferred_fence_delivery(hpx::id_type const& peer)
+{
+    using hpx::supervision::event;
+    using namespace std::chrono_literals;
+    constexpr std::uint64_t epoch = 40;
+
+    struct observations
+    {
+        hpx::promise<void> entered, release, finished;
+        std::atomic<unsigned> stage{0};
+    };
+    auto state = std::make_shared<observations>();
+    auto entered = state->entered.get_future();
+    auto release = state->release.get_future().share();
+    auto finished = state->finished.get_future();
+    [[maybe_unused]] auto first = hpx::supervision::register_observer(
+        hpx::launch::sync, peer, peer,
+        [state, release, peer](auto const& notification) {
+            if (notification.epoch == epoch &&
+                notification.event == event::failed)
+            {
+                state->entered.set_value();
+                HPX_TEST(release.wait_for(30s) == hpx::future_status::ready);
+                auto next = hpx::supervision::publish_event(
+                    peer, peer, event::started, epoch + 1);
+                if (next.wait_for(10s) == hpx::future_status::ready)
+                    HPX_TEST(next.get() ==
+                        hpx::supervision::publish_result::applied);
+                else
+                    HPX_TEST_MSG(false,
+                        "reentrant publication waited for its own callback");
+                HPX_TEST_EQ(state->stage.fetch_add(1), 0U);
+                return false;
+            }
+            HPX_TEST(notification.epoch != epoch + 1);
+            return true;
+        });
+    auto second = hpx::supervision::register_observer(
+        hpx::launch::sync, peer, peer, [state](auto const& notification) {
+            if (notification.epoch == epoch &&
+                notification.event == event::failed)
+                HPX_TEST_EQ(state->stage.fetch_add(1), 1U);
+            if (notification.epoch == epoch + 1)
+            {
+                HPX_TEST_EQ(state->stage.load(), 2U);
+                state->finished.set_value();
+            }
+            return true;
+        });
+    auto left = hpx::async<release_with_pending_fence_action>(peer, epoch);
+    HPX_TEST(entered.wait_for(10s) == hpx::future_status::ready);
+    HPX_TEST(left.wait_for(5s) == hpx::future_status::ready);
+    state->release.set_value();
+    left.get();
+    HPX_TEST(finished.wait_for(10s) == hpx::future_status::ready);
+    hpx::supervision::unregister_observer(hpx::launch::sync, peer, second);
+}
+
 int hpx_main()
 {
     std::vector<hpx::id_type> const peers = hpx::find_remote_localities();
@@ -287,6 +365,7 @@ int hpx_main()
         test_failed_join_keeps_state_of_other_join(peers.front());
         test_leave_keeps_state_held_by_other_join(peers.front());
         test_failed_join_keeps_epoch_of_other_join(peers.front());
+        test_deferred_fence_delivery(peers.front());
     }
     return hpx::finalize();
 }

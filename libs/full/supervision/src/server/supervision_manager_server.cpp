@@ -780,7 +780,7 @@ namespace hpx::supervision::server {
     supervision_manager::apply_event_outcome
     supervision_manager::apply_event_and_resolve(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, delivery_mode const mode,
-        registry_change const change)
+        registry_change const change, std::uint64_t reservation)
     {
         sweep_expired_waiters();
 
@@ -811,16 +811,30 @@ namespace hpx::supervision::server {
         // reserved for the first_event notification, see
         // reserve_activity_notification_locked()
         std::optional<activity_slot> slot;
+        event_deliveries batch;
+        bool deferred = change == registry_change::deferred_fence;
+        std::optional<std::uint64_t> loss_generation;
 
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
+            if (change == registry_change::mirror)
+            {
+                auto const owner = registry_owners_.find(target);
+                if (owner == registry_owners_.end() ||
+                    owner->second.generation != reservation)
+                {
+                    apply_event_outcome stale_mirror;
+                    stale_mirror.result = publish_result::stale_epoch;
+                    return stale_mirror;
+                }
+            }
             if (change == registry_change::fence ||
                 change == registry_change::deferred_fence)
             {
                 auto const owner = registry_owners_.find(target);
                 if (owner == registry_owners_.end() ||
-                    owner->second.explicitly_removed ||
+                    owner->second.generation != reservation ||
                     owner->second.committed_epoch >= epoch ||
                     (change == registry_change::deferred_fence &&
                         owner->second.pending_fence != epoch))
@@ -872,7 +886,6 @@ namespace hpx::supervision::server {
                 {
                     auto owner = registry_owners_.find(target);
                     if (owner != registry_owners_.end() &&
-                        !owner->second.explicitly_removed &&
                         (!had_state_before ||
                             owner->second.rollback_cleanup_epoch == current_ep))
                         owner->second.rollback_cleanup_epoch = epoch;
@@ -920,7 +933,10 @@ namespace hpx::supervision::server {
                         .notification = {},
                         .had_state_before = had_state_before,
                         .activity_observers_snapshot = {},
-                        .slot = {}};
+                        .slot = {},
+                        .batch = {},
+                        .deferred = false,
+                        .loss_generation = {}};
                 }
 
                 notification = HPX_MOVE(result->notification);
@@ -935,7 +951,10 @@ namespace hpx::supervision::server {
                     .notification = {},
                     .had_state_before = had_state_before,
                     .activity_observers_snapshot = {},
-                    .slot = {}};
+                    .slot = {},
+                    .batch = {},
+                    .deferred = false,
+                    .loss_generation = {}};
             }
 
             // Record the target's original activation time for
@@ -954,14 +973,30 @@ namespace hpx::supervision::server {
                 // before mtx_ is released below, not later after mtx_ has
                 // already been released.
                 activity_observers_snapshot = activity_observers_;
-
-                if (mode != delivery_mode::none)
-                {
-                    // a heartbeat waits for nobody, not even for the
-                    // activity observers
-                    slot = reserve_activity_notification_locked(
-                        l, target, mode == delivery_mode::heartbeat);
-                }
+            }
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            if ((change == registry_change::fence || deferred) &&
+                naming::is_locality(target) &&
+                naming::get_locality_id_from_id(target) !=
+                    agas::get_locality_id())
+            {
+                loss_generation = parcelset::detail::locality_generation(
+                    naming::get_locality_id_from_id(target));
+            }
+#endif
+            if (deferred)
+            {
+                // Release the final reservation with the fence mutation. A
+                // callback can immediately start the successor lifecycle.
+                registry_owners_.erase(target);
+            }
+            if (mode != delivery_mode::none)
+            {
+                batch = prepare_deliveries_locked(
+                    l, target, notification, mode, deferred);
+                if (!had_state_before)
+                    slot = reserve_activity_notification_locked(l, target,
+                        mode == delivery_mode::heartbeat || deferred);
             }
         }
 
@@ -980,7 +1015,10 @@ namespace hpx::supervision::server {
             .had_state_before = had_state_before,
             .activity_observers_snapshot =
                 HPX_MOVE(activity_observers_snapshot),
-            .slot = HPX_MOVE(slot)};
+            .slot = HPX_MOVE(slot),
+            .batch = HPX_MOVE(batch),
+            .deferred = deferred,
+            .loss_generation = loss_generation};
     }
 
     publish_result supervision_manager::publish_event(
@@ -1001,35 +1039,30 @@ namespace hpx::supervision::server {
     }
 
     bool supervision_manager::fail_exclusive_registry_target(
-        hpx::id_type const& target, std::uint64_t epoch)
+        hpx::id_type const& target, std::uint64_t reservation,
+        std::uint64_t epoch)
     {
-        return fail_registry_target(target, epoch, registry_change::fence);
+        return fail_registry_target(
+            target, epoch, registry_change::fence, reservation);
     }
 
-    bool supervision_manager::fail_registry_target(
-        hpx::id_type const& target, std::uint64_t epoch, registry_change change)
+    bool supervision_manager::fail_registry_target(hpx::id_type const& target,
+        std::uint64_t epoch, registry_change change, std::uint64_t reservation)
     {
-        bool const applied =
-            publish_and_notify(target, event::failed, epoch,
-                delivery_mode::wait, change) == publish_result::applied;
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        if (applied && naming::is_locality(target) &&
-            naming::get_locality_id_from_id(target) != agas::get_locality_id())
-        {
-            parcelset::detail::locality_lost(
-                naming::get_locality_id_from_id(target), epoch);
-        }
-#endif
-        return applied;
+        return publish_and_notify(target, event::failed, epoch,
+                   delivery_mode::wait, change,
+                   reservation) == publish_result::applied;
     }
 
     std::optional<publish_result> supervision_manager::publish_and_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        delivery_mode const mode, registry_change const change)
+        delivery_mode const mode, registry_change const change,
+        std::uint64_t reservation)
     {
         auto [result, notification, had_state_before,
-            activity_observers_snapshot, slot] =
-            apply_event_and_resolve(target, ev, epoch, mode, change);
+            activity_observers_snapshot, slot, batch, deferred,
+            loss_generation] = apply_event_and_resolve(target, ev, epoch, mode,
+            change, reservation);
         if (result != publish_result::applied)
         {
             return result;
@@ -1045,14 +1078,14 @@ namespace hpx::supervision::server {
                     });
             };
 
-        std::vector<hpx::future<void>> deliveries =
-            fire_events(target, notification, mode);
+        fire_events(target, notification, batch);
+        auto& deliveries = batch.results;
 
         // Only for the first event of target, if it is a heartbeat: ready once
         // all of its observers were notified.
         hpx::shared_future<void> all_delivered;
 
-        if (mode == delivery_mode::heartbeat)
+        if (mode == delivery_mode::heartbeat || deferred)
         {
             // Not waited for: an observer whose locality crashed may not reply
             // before failure detection has fenced it, and no further heartbeat
@@ -1102,60 +1135,42 @@ namespace hpx::supervision::server {
                 HPX_MOVE(all_delivered));
         }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        if (loss_generation)
+        {
+            parcelset::detail::locality_lost(
+                naming::get_locality_id_from_id(target), epoch,
+                *loss_generation);
+        }
+#endif
+
         return publish_result::applied;
     }
 
     publish_result supervision_manager::publish_event_no_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        bool registry_mirror)
+        std::uint64_t reservation)
     {
         return apply_event_and_resolve(target, ev, epoch, delivery_mode::none,
-            registry_mirror ? registry_change::mirror : registry_change::none)
+            reservation ? registry_change::mirror : registry_change::none,
+            reservation)
             .result.value();
     }
 
-    std::vector<hpx::future<void>> supervision_manager::fire_events(
+    supervision_manager::event_deliveries
+    supervision_manager::prepare_deliveries_locked(
+        [[maybe_unused]] std::unique_lock<hpx::spinlock>& lock,
         hpx::id_type const& target,
         lifecycle_event_notification const& notification,
-        delivery_mode const mode)
+        delivery_mode const mode, bool& deferred)
     {
+        HPX_ASSERT_OWNS_LOCK(lock);
         HPX_ASSERT(mode != delivery_mode::none);
 
-        struct observer_to_notify
+        event_deliveries batch;
+        auto& localities = batch.localities;
         {
-            hpx::id_type agent;
-
-            // The notification of target's current state register_observer()
-            // sent it, if that wasn't delivered yet: this event has to be
-            // delivered after it, see wait_for_initial_notification().
-            std::shared_ptr<initial_delivery_state> initial;
-        };
-
-        // The delivery of the event to the observers on one locality.
-        struct locality_delivery
-        {
-            std::vector<observer_to_notify> observers;
-
-            // An earlier heartbeat that wasn't delivered to all observers on
-            // the locality yet, if any: this event has to be delivered after
-            // it.
-            hpx::shared_future<void> heartbeat;
-
-            // Only if this event is a heartbeat: made ready once it was
-            // delivered, registered in outstanding_deliveries_ with the given
-            // id.
-            std::optional<hpx::promise<void>> delivered;
-            std::uint64_t id = 0;
-
-            // Whether the notification of target's current state is still
-            // pending for one of the observers.
-            bool initial_pending = false;
-        };
-
-        std::map<std::uint32_t, locality_delivery> localities;
-        std::vector<hpx::future<void>> result;
-        {
-            std::unique_lock<hpx::spinlock> l(mtx_);
+            bool const fence = deferred;
             if (auto const it = observers_.find(target); it != observers_.end())
             {
                 for (observer_entry const& entry : it->second)
@@ -1190,7 +1205,7 @@ namespace hpx::supervision::server {
 
             // Before anything is recorded below: each entry recorded there has
             // to be removed again by a delivery.
-            result.reserve(localities.size());
+            batch.results.reserve(localities.size());
 
             for (auto it = localities.begin(); it != localities.end(); /**/)
             {
@@ -1220,32 +1235,35 @@ namespace hpx::supervision::server {
                         std::make_pair(target, locality));
                 outstanding_delivery& outstanding = outstanding_it->second;
 
-                if (mode == delivery_mode::heartbeat)
+                if (mode == delivery_mode::heartbeat && !is_idle)
                 {
-                    // busy with an earlier event, see above
-                    if (!is_idle)
-                    {
-                        it = localities.erase(it);
-                        continue;
-                    }
+                    it = localities.erase(it);
+                    continue;
+                }
 
+                delivery.predecessor = outstanding.ordered.delivered;
+                if (fence || outstanding.deferred ||
+                    mode == delivery_mode::heartbeat)
+                {
                     delivery.delivered.emplace();
                     delivery.id = ++next_delivery_id_;
-                    outstanding.heartbeat = pending_delivery{.id = delivery.id,
+                    outstanding.ordered = pending_delivery{.id = delivery.id,
                         .delivered = delivery.delivered->get_future().share()};
+                    outstanding.deferred = fence || outstanding.deferred;
+                    deferred = deferred || outstanding.deferred;
                 }
-                else
-                {
-                    // Waits for a heartbeat, but not for other events: a
-                    // callback handling one of those may publish this one, and
-                    // waiting for it would never end.
-                    delivery.heartbeat = outstanding.heartbeat.delivered;
-                    ++outstanding.events;
-                }
+                ++outstanding.events;
                 ++it;
             }
         }
 
+        return batch;
+    }
+
+    void supervision_manager::fire_events(hpx::id_type const& target,
+        lifecycle_event_notification const& notification,
+        event_deliveries& batch)
+    {
         // The observers on one locality are notified one after the other, so
         // that their callbacks don't run at the same time. Different
         // localities are independent of each other: one that crashed after it
@@ -1253,7 +1271,7 @@ namespace hpx::supervision::server {
         // it, and must not keep the others from getting the event. They would
         // miss the heartbeats of this locality otherwise, and could fence it
         // although it is alive.
-        for (auto& entry : localities)
+        for (auto& entry : batch.localities)
         {
             // no structured binding: those can't be captured by the lambda
             // below with all compilers
@@ -1261,8 +1279,8 @@ namespace hpx::supervision::server {
             locality_delivery& delivery = entry.second;
 
             auto start_delivery = [&]() -> hpx::future<void> {
-                hpx::future<void> f = delivery.heartbeat.valid() ?
-                    delivery.heartbeat.then(hpx::launch::sync,
+                hpx::future<void> f = delivery.predecessor.valid() ?
+                    delivery.predecessor.then(hpx::launch::sync,
                         [](hpx::shared_future<void> const&) {}) :
                     hpx::make_ready_future();
 
@@ -1314,17 +1332,16 @@ namespace hpx::supervision::server {
             // The entry recorded above must not stay behind if this fails, all
             // later heartbeats would skip the locality. A heartbeat's promise
             // is broken then, which releases the events waiting for it.
-            result.push_back(hpx::detail::try_catch_exception_ptr(
+            batch.results.push_back(hpx::detail::try_catch_exception_ptr(
                 start_delivery, [&](std::exception_ptr const& e) {
                     finish_delivery(target, locality, delivery.id);
                     return hpx::make_exceptional_future<void>(e);
                 }));
         }
-        return result;
     }
 
     void supervision_manager::finish_delivery(hpx::id_type const& target,
-        std::uint32_t const locality, std::uint64_t const heartbeat_id)
+        std::uint32_t const locality, std::uint64_t const delivery_id)
     {
         std::scoped_lock<hpx::spinlock> l(mtx_);
 
@@ -1333,20 +1350,14 @@ namespace hpx::supervision::server {
         HPX_ASSERT(it != outstanding_deliveries_.end());
 
         outstanding_delivery& outstanding = it->second;
-        if (heartbeat_id != 0)
+        if (delivery_id != 0 && outstanding.ordered.id == delivery_id)
         {
-            // there is at most one heartbeat at a time
-            HPX_ASSERT(outstanding.heartbeat.id == heartbeat_id);
-            outstanding.heartbeat = pending_delivery{};
-        }
-        else
-        {
-            HPX_ASSERT(outstanding.events != 0);
-            --outstanding.events;
+            outstanding.ordered = {};
+            outstanding.deferred = false;
         }
 
-        // an entry exists only while something is outstanding
-        if (outstanding.events == 0 && outstanding.heartbeat.id == 0)
+        HPX_ASSERT(outstanding.events != 0);
+        if (--outstanding.events == 0)
         {
             outstanding_deliveries_.erase(it);
         }
@@ -2042,7 +2053,7 @@ namespace hpx::supervision::server {
     }
 
     std::optional<lifecycle_state> supervision_manager::acquire_registry_target(
-        hpx::id_type const& target)
+        hpx::id_type const& target, std::uint64_t& reservation)
     {
         std::lock_guard l(mtx_);
         std::optional<lifecycle_state> snapshot;
@@ -2050,6 +2061,9 @@ namespace hpx::supervision::server {
             snapshot = it->second;
 
         auto& owner = registry_owners_[target];
+        if (owner.count == 0)
+            owner.generation = ++next_registry_generation_;
+        reservation = owner.generation;
         if (owner.count++ == 0 && snapshot &&
             snapshot->last_event == event::unknown)
         {
@@ -2058,11 +2072,15 @@ namespace hpx::supervision::server {
         return snapshot;
     }
 
-    void supervision_manager::commit_registry_target(
-        hpx::id_type const& target, std::uint64_t epoch)
+    void supervision_manager::commit_registry_target(hpx::id_type const& target,
+        std::uint64_t reservation, std::uint64_t epoch)
     {
         std::lock_guard l(mtx_);
-        auto& owner = registry_owners_.at(target);
+        auto const it = registry_owners_.find(target);
+        if (it == registry_owners_.end() ||
+            it->second.generation != reservation)
+            return;
+        auto& owner = it->second;
         if (owner.committed_epoch < epoch)
             owner.committed_epoch = epoch;
         if (owner.pending_fence <= epoch)
@@ -2070,15 +2088,17 @@ namespace hpx::supervision::server {
     }
 
     void supervision_manager::release_registry_target(
-        hpx::id_type const& target, bool preserve_record)
+        hpx::id_type const& target, std::uint64_t reservation,
+        bool preserve_record)
     {
         remove_target_impl(target,
             preserve_record ? target_cleanup::preserve_record_on_release :
-                              target_cleanup::release);
+                              target_cleanup::release,
+            reservation);
     }
 
-    void supervision_manager::remove_target_impl(
-        hpx::id_type const& target, target_cleanup mode)
+    void supervision_manager::remove_target_impl(hpx::id_type const& target,
+        target_cleanup mode, std::uint64_t reservation)
     {
         // Targets are considered tracked (see register_activity_observer()'s
         // replay logic) if they have a recorded lifecycle state or at least one
@@ -2112,39 +2132,41 @@ namespace hpx::supervision::server {
 
             // Releasing the last owner and detaching the target state must
             // be atomic with acquisition by another registry.
-            auto const owner = registry_owners_.find(target);
+            auto owner = registry_owners_.find(target);
             if (mode == target_cleanup::unconditional)
             {
-                if (owner != registry_owners_.end())
-                {
-                    owner->second.explicitly_removed = true;
-                    owner->second.pending_fence.reset();
-                    owner->second.rollback_cleanup_epoch.reset();
-                }
+                // Old entries can still release or roll back. Their generation
+                // cannot act on reservations acquired after this removal.
+                registry_owners_.erase(target);
             }
             else
             {
-                HPX_ASSERT(owner != registry_owners_.end());
-                // Keep our reservation across delivery. Another registry may
-                // acquire the target while the lock is released; the fence
-                // checks exclusivity again under the state lock.
-                while (owner->second.count == 1 && owner->second.pending_fence)
+                while (true)
                 {
+                    owner = registry_owners_.find(target);
+                    if (owner == registry_owners_.end() ||
+                        owner->second.generation != reservation)
+                        return;
+                    if (owner->second.count != 1 ||
+                        !owner->second.pending_fence)
+                        break;
                     auto const pending = *owner->second.pending_fence;
                     l.unlock();
                     try
                     {
-                        fail_registry_target(
-                            target, pending, registry_change::deferred_fence);
+                        fail_registry_target(target, pending,
+                            registry_change::deferred_fence, reservation);
                     }
                     catch (...)
                     {
-                        // Even a failed delivery must release our reservation.
                         l.lock();
-                        if (owner->second.pending_fence == pending)
+                        owner = registry_owners_.find(target);
+                        if (owner != registry_owners_.end() &&
+                            owner->second.generation == reservation &&
+                            owner->second.pending_fence == pending)
                             owner->second.pending_fence.reset();
                         l.unlock();
-                        remove_target_impl(target, mode);
+                        remove_target_impl(target, mode, reservation);
                         throw;
                     }
                     l.lock();
@@ -2155,8 +2177,7 @@ namespace hpx::supervision::server {
 
                 // A graceful leave may defer cleanup to a pending join. Its
                 // rollback may retire only the lifecycle the leave observed.
-                if (mode == target_cleanup::release &&
-                    !owner->second.explicitly_removed)
+                if (mode == target_cleanup::release)
                 {
                     if (state == states_.end())
                         owner->second.rollback_cleanup_epoch.reset();
@@ -2169,8 +2190,7 @@ namespace hpx::supervision::server {
 
                 bool const retire =
                     owner->second.rollback_cleanup_epoch == epoch ||
-                    (mode == target_cleanup::release &&
-                        !owner->second.explicitly_removed);
+                    mode == target_cleanup::release;
                 registry_owners_.erase(owner);
                 if (!retire ||
                     (state != states_.end() &&

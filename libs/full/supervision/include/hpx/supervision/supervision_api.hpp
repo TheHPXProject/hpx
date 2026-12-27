@@ -211,7 +211,10 @@ namespace hpx::supervision {
     ///               terminal publication for that target is a no-op that
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
-    ///               synchronously as part of this call.
+    ///               synchronously as part of this call. If a final registry leave
+    ///               has queued a fence for these observers, later events are
+    ///               queued behind it. A callback may publish the next epoch
+    ///               without waiting for its own delivery to finish.
     /// \note         The futures returned from \a await_terminal() are made
     ///               ready on a separate HPX thread, possibly only after this
     ///               call has returned.
@@ -412,7 +415,8 @@ namespace hpx::supervision {
     /// manager each time \ref hpx::supervision::publish_event is invoked for
     /// a target actor that has one or more registered observers (see
     /// \ref hpx::supervision::register_observer). It is delivered synchronously
-    /// to local observers within the publishing call, and asynchronously via a
+    /// to local observers within the publishing call, except for delivery queued
+    /// behind a registry fence. Remote observers are notified via a
     /// dedicated parcel to remote observers.
     ///
     /// \note Instances are serializable so that they may be transmitted to
@@ -468,7 +472,7 @@ namespace hpx::supervision {
     ///       target: it is logged (see \a register_observer()).
     /// \note The callback must not block indefinitely; local observers are
     ///       invoked synchronously from within the call that publishes the
-    ///       event.
+    ///       event unless delivery is queued behind a registry fence.
     HPX_CXX_EXPORT using lifecycle_callback =
         std::function<bool(lifecycle_event_notification const&)>;
 #endif
