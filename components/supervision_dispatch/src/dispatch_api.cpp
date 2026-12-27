@@ -219,26 +219,12 @@ namespace {
         // refused by the supervision manager (refuse_new_observers()).
         std::atomic<bool> refusing_joins_{false};
 
-        // A parcelport's hint that it has lost a peer (see
-        // on_locality_suspected), per locality id. Each probe waits for the
-        // hint with a promise of its own (see wait_for_hint), which it takes
-        // back when it ends without the hint (see stop_waiting_for_hint), so
-        // the probes of a peer that is never hinted leave nothing behind. A
-        // hint that no probe waits for is kept for the next one. Guarded by
-        // hints_mtx_, a spinlock: it is never held across a suspension
-        // (unlike suspicions_mtx_), and no promise is set or destroyed under
-        // it, as that runs what waits for it.
-        struct hint
-        {
-            // the promises of the probes that wait, by their wait's number
-            std::map<std::uint64_t, hpx::promise<void>> waiting;
-
-            // a hint came that no probe has taken yet
-            bool pending = false;
-        };
-        hpx::spinlock hints_mtx_;
-        std::unordered_map<std::uint32_t, hint> hints_;
-        std::uint64_t last_hint_wait_ = 0;    // numbers the waits, from 1
+        // The localities that a parcelport has lost (see
+        // on_locality_suspected), until the failure-detection loop looks at
+        // them (see probe_lost_peers()). Guarded by lost_peers_mtx_, a
+        // spinlock: they are reported on threads that aren't HPX threads.
+        hpx::spinlock lost_peers_mtx_;
+        std::vector<std::uint32_t> lost_peers_;
     };
 
     // Singleton constructed on first use and shared by every
@@ -790,121 +776,31 @@ namespace {
             runtime_is_shutting_down();
     }
 
-    // A probe's wait for a hint (see dispatch_state::hints_): its number, 0
-    // if the hint had come already, and the future that becomes ready with
-    // the hint.
-    struct hint_wait
-    {
-        std::uint64_t number = 0;
-        hpx::future<void> future;
-    };
-
-    hint_wait wait_for_hint(std::uint32_t const locality_id)
+    // Returns the localities that parcelports have lost since the last call.
+    std::vector<std::uint32_t> take_lost_peers()
     {
         dispatch_state& ds = get_dispatch_state();
-        std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-        auto& h = ds.hints_[locality_id];
-        if (h.pending)
-        {
-            h.pending = false;
-            return {0, hpx::make_ready_future()};
-        }
-        std::uint64_t const number = ++ds.last_hint_wait_;
-        return {number, h.waiting[number].get_future()};
+        std::lock_guard<hpx::spinlock> l(ds.lost_peers_mtx_);
+        return std::exchange(ds.lost_peers_, {});
     }
 
-    // A probe has ended without its hint: it takes its promise back. If the
-    // hint came meanwhile (it took the promise already, or the wait had
-    // number 0), it is kept for the next probe. The promise is destroyed
-    // without holding the lock: it breaks, which runs the continuation of
-    // the probe's when_any, which has finished already.
-    void stop_waiting_for_hint(
-        std::uint32_t const locality_id, std::uint64_t const number)
-    {
-        hpx::promise<void> promise;
-        {
-            dispatch_state& ds = get_dispatch_state();
-            std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-            auto const it = ds.hints_.find(locality_id);
-            if (it == ds.hints_.end())
-            {
-                return;    // cleared for a new cycle, see clear_hints()
-            }
-            auto& h = it->second;
-            auto const w = h.waiting.find(number);    // 0 is never there
-            if (w == h.waiting.end())
-            {
-                h.pending = true;
-                return;
-            }
-            promise = HPX_MOVE(w->second);
-            h.waiting.erase(w);
-        }
-    }
-
-    // Takes the hint that a parcelport has lost the given locality: the
-    // probes that wait get it, or else the next one does. The promises are
-    // set without holding the lock: that runs the probes' continuations.
-    void take_hint(std::uint32_t const locality_id)
-    {
-        std::map<std::uint64_t, hpx::promise<void>> waiting;
-        {
-            dispatch_state& ds = get_dispatch_state();
-            std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-            auto& h = ds.hints_[locality_id];
-            if (h.waiting.empty())
-            {
-                h.pending = true;
-                return;
-            }
-            waiting.swap(h.waiting);
-        }
-        for (auto& w : waiting)
-        {
-            w.second.set_value();
-        }
-    }
-
-    // Hints left by an earlier cycle say nothing about the next one: cleared
-    // by init() before it makes the dispatcher active, while the stop flag
-    // of the earlier cycle still refuses new ones (see
-    // on_locality_suspected). Destroyed without holding the lock: a promise
-    // that wasn't set breaks, which runs what waits for it (a probe of the
-    // earlier cycle, which ignores it).
-    void clear_hints()
-    {
-        std::unordered_map<std::uint32_t, dispatch_state::hint> old;
-        {
-            dispatch_state& ds = get_dispatch_state();
-            std::lock_guard<hpx::spinlock> l(ds.hints_mtx_);
-            old.swap(ds.hints_);
-        }
-    }
-
-    // The handler of parcelset::detail::locality_suspected: a parcelport
-    // has lost its connection to the locality, e.g. as its transport's
-    // heartbeat has stood still. Failure detection suspects the locality at
-    // once (losing_locality, see suspect_peer()) and looks whether it is
-    // silent, instead of after its next wait for a terminal event (see
-    // failure_detection_loop). The hint only shortens that wait: the peer is
-    // fenced only if it is found silent for the same grace period as
-    // without it, so a locality that runs on isn't fenced for it, and its
-    // next heartbeat clears the suspicion.
-    // Invoked on the thread that reports the hint, which may progress a
-    // transport: the work is done on an HPX thread of its own.
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // The handler of parcelset::detail::locality_suspected: a parcelport has
+    // lost its connection to the locality, e.g. as its transport's heartbeat
+    // has stood still. It is invoked on the thread that found out, which may
+    // progress a transport, so it only leaves a note for the
+    // failure-detection loop (see probe_lost_peers()).
     void on_locality_suspected(std::uint32_t const locality_id)
     {
-        dispatch_state const& ds = get_dispatch_state();
+        dispatch_state& ds = get_dispatch_state();
         if (needs_stopping(ds.stop_failure_detection_))
         {
             return;
         }
-        LRT_(info).format(
-            "supervision failure detection: a parcelport has lost locality "
-            "{}, it is suspected and probed at once",
-            locality_id);
-        hpx::post(&take_hint, locality_id);
+        std::lock_guard<hpx::spinlock> l(ds.lost_peers_mtx_);
+        ds.lost_peers_.push_back(locality_id);
     }
+#endif
 
     // Active-probing complement to the reactive eviction path (evict_peer/
     // cleanup_peer). While that path fences a peer when its lifecycle observer
@@ -1329,8 +1225,8 @@ namespace {
     //
     // suspect_peer() suspects the given peer as described above if its state
     // mirrored here hasn't changed for at least `silence`; `reason` ends the
-    // log message. A parcelport's hint that it has lost a peer suspects it
-    // the same way, with no silence at all (see on_locality_suspected).
+    // log message. A peer that a parcelport has lost is suspected the same
+    // way, with no silence at all (see probe_lost_peer()).
     void suspect_peer(hpx::id_type const& peer_locality,
         std::chrono::steady_clock::duration const silence, char const* reason)
     {
@@ -1403,6 +1299,72 @@ namespace {
         }
     }
 
+    // Looks at a peer that a parcelport has lost, without waiting for a
+    // terminal event first: suspects it, and fences it if it is silent for
+    // the grace period (see stalled_after_grace()), about one
+    // failure-detection timeout. That is half the silence that is needed
+    // otherwise: here, the parcelport has found the peer unresponsive as
+    // well. If the peer runs on, its next heartbeat clears the suspicion and
+    // ends this.
+    //
+    // The silence counts from now. The state and the suspicions are read
+    // together after the suspicion, so it isn't taken for a sign of life (see
+    // observe_peer()).
+    void probe_lost_peer(hpx::supervision::server::peer_snapshot const& peer,
+        std::chrono::milliseconds const& poll_timeout)
+    {
+        suspect_peer(peer.peer_locality,
+            std::chrono::steady_clock::duration::zero(),
+            "was lost by a parcelport");
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const [state, suspicions] = observe_peer(peer.peer_locality, ec);
+        if (ec || state.ec || hpx::supervision::is_terminal(state.last_event))
+        {
+            return;    // nothing to fence, or not known
+        }
+
+        if (stalled_after_grace(state.event_sequence_number, suspicions, peer,
+                state.epoch, poll_timeout))
+        {
+            fence_unresponsive_peer(peer.peer_locality, state.epoch);
+        }
+    }
+
+    // Starts a probe for each of the given peers that a parcelport has lost
+    // since the last call. It replaces the peer's probe that still waits for a
+    // terminal event, if any: that one goes on by itself and does no harm (a
+    // peer that is fenced already isn't fenced again).
+    //
+    // Called wherever the loop suspects silent peers, at least about every
+    // poll_interval, so what a parcelport has reported is never old when it is
+    // looked at. A locality that isn't among the peers is none of failure
+    // detection's business (anymore), it is forgotten.
+    template <typename StartProbe>
+    void probe_lost_peers(
+        std::vector<hpx::supervision::server::peer_snapshot> const& peers,
+        std::chrono::milliseconds const& poll_timeout,
+        StartProbe const& start_probe)
+    {
+        auto const lost = take_lost_peers();
+        if (lost.empty())
+        {
+            return;
+        }
+
+        for (auto const& peer : peers)
+        {
+            if (std::ranges::find(lost,
+                    hpx::naming::get_locality_id_from_id(peer.peer_locality)) !=
+                lost.end())
+            {
+                // on a thread of its own, it takes about poll_timeout
+                start_probe(
+                    peer, hpx::async(&probe_lost_peer, peer, poll_timeout));
+            }
+        }
+    }
+
     // A probe (or fence) still running for a peer, see failure_detection_loop.
     struct running_probe
     {
@@ -1434,19 +1396,20 @@ namespace {
     // Waits for the probes started by the current sweep, at most until
     // deadline, in poll_interval slices, so that finalize() is noticed
     // promptly.
-    // Suspects the peers that went silent meanwhile in each slice (see
-    // suspect_silent_peers()): a sweep may wait for its probes for a whole
+    // Looks for peers to suspect in each slice (suspect_peers, which may add to
+    // the probes started): a sweep may wait for its probes for a whole
     // poll_timeout, longer than the two heartbeat intervals after which a
     // peer is suspected.
+    template <typename SuspectPeers>
     void wait_for_probes(dispatch_state const& ds,
         std::vector<hpx::shared_future<void>> const& started,
         std::chrono::steady_clock::time_point const deadline,
         std::chrono::milliseconds const& poll_interval,
-        std::vector<hpx::supervision::server::peer_snapshot> const& peers)
+        SuspectPeers const& suspect_peers)
     {
         while (!needs_stopping(ds.stop_failure_detection_))
         {
-            suspect_silent_peers(peers);
+            suspect_peers();
 
             auto const now = std::chrono::steady_clock::now();
             if (now >= deadline)
@@ -1491,16 +1454,18 @@ namespace {
         dispatch_state& ds = get_dispatch_state();
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        // A parcelport that loses a peer tells failure detection (see
-        // on_locality_suspected). Handlers can't be removed: added once per
-        // process, it does nothing while detection doesn't run. Without
-        // networking there is no parcelport to tell.
+        // A parcelport that loses a peer tells failure detection. Handlers
+        // can't be removed: added once per process, it does nothing while
+        // detection doesn't run. Without networking there is no parcelport to
+        // tell.
         static std::once_flag suspected_handler_added;
         std::call_once(suspected_handler_added, [] {
             hpx::parcelset::detail::add_locality_suspected_handler(
                 &on_locality_suspected);
         });
 #endif
+        // what was reported during an earlier cycle says nothing anymore
+        take_lost_peers();
 
         // Consecutive query_state failure count per peer. Persists across
         // sweeps (unlike everything else in this loop) so a peer that is
@@ -1581,10 +1546,6 @@ namespace {
                 ++it;
             }
 
-            // Suspect the peers that have missed two heartbeat intervals,
-            // before probing them (see suspect_silent_peers()).
-            suspect_silent_peers(peers);
-
             // the probes started by this sweep
             std::vector<hpx::shared_future<void>> started;
             started.reserve(peers.size());
@@ -1598,6 +1559,15 @@ namespace {
                         .started = std::chrono::steady_clock::now(),
                         .reported = false});
             };
+
+            // Suspect the peers that have missed two heartbeat intervals (see
+            // suspect_silent_peers()), and look at those that a parcelport has
+            // lost: before probing the peers, and while waiting for the probes.
+            auto const suspect_peers = [&] {
+                suspect_silent_peers(peers);
+                probe_lost_peers(peers, poll_timeout, start_probe);
+            };
+            suspect_peers();
 
             for (auto const& peer : peers)
             {
@@ -1799,70 +1769,10 @@ namespace {
                     return hpx::async(HPX_MOVE(cont), HPX_MOVE(f));
                 };
 
-                // A peer that a parcelport has lost (see
-                // on_locality_suspected), before or while the probe waits
-                // for a terminal event: it is suspected and looked at right
-                // away, for the same grace period as after the wait. The
-                // silence counts from now: the heartbeats that arrived since
-                // the probe started (before the peer died, if it did) would
-                // make it look alive otherwise. The state and the suspicions
-                // are read together after the suspicion (see observe_peer()),
-                // so the probe doesn't take it for a sign of life.
-                auto suspected_cont = [publish_failed_event, peer,
-                                          epoch = state.epoch, poll_timeout]() {
-                    suspect_peer(peer.peer_locality,
-                        std::chrono::steady_clock::duration::zero(),
-                        "was lost by a parcelport");
-
-                    hpx::error_code ec(hpx::throwmode::lightweight);
-                    auto const now = observe_peer(peer.peer_locality, ec);
-                    if (ec || now.state.ec || now.state.epoch != epoch)
-                    {
-                        return;
-                    }
-                    if (stalled_after_grace(now.state.event_sequence_number,
-                            now.suspicions, peer, epoch, poll_timeout))
-                    {
-                        publish_failed_event(peer.peer_locality, epoch);
-                    }
-                };
-
-                // Whichever comes first: the wait for a terminal event, or
-                // the hint. A wait for a terminal event that loses goes on by
-                // itself and ends after poll_timeout, and nothing waits for
-                // it; a wait for the hint that loses is taken back.
-                std::uint32_t const peer_id =
-                    hpx::naming::get_locality_id_from_id(peer.peer_locality);
-                hint_wait hint = wait_for_hint(peer_id);
-                auto either = [&ds, peer_id, hint_number = hint.number,
-                                  guarded_cont = HPX_MOVE(guarded_cont),
-                                  suspected_cont = HPX_MOVE(suspected_cont)](
-                                  auto&& any) mutable -> hpx::future<void> {
-                    auto result = any.get();
-                    if (result.index == 0)
-                    {
-                        stop_waiting_for_hint(peer_id, hint_number);
-                        return guarded_cont(
-                            HPX_MOVE(hpx::get<0>(result.futures)));
-                    }
-
-                    // A hint of an earlier cycle is broken (its promise
-                    // went with clear_hints()), it says nothing.
-                    if (hpx::get<1>(result.futures).has_exception() ||
-                        needs_stopping(ds.stop_failure_detection_) ||
-                        !hpx::is_running())
-                    {
-                        return hpx::make_ready_future();
-                    }
-                    return hpx::async(HPX_MOVE(suspected_cont));
-                };
-
                 start_probe(peer,
-                    hpx::when_any(
-                        hpx::supervision::await_terminal(
-                            peer.peer_locality, state.epoch, poll_timeout),
-                        HPX_MOVE(hint.future))
-                        .then(hpx::launch::sync, HPX_MOVE(either)));
+                    hpx::supervision::await_terminal(
+                        peer.peer_locality, state.epoch, poll_timeout)
+                        .then(hpx::launch::sync, HPX_MOVE(guarded_cont)));
             }
 
             // Testing support: mark the sweep in flight while probes run
@@ -1877,7 +1787,7 @@ namespace {
             // every poll_interval.
             wait_for_probes(ds, started,
                 std::chrono::steady_clock::now() + poll_timeout, poll_interval,
-                peers);
+                suspect_peers);
 
             ds.sweep_in_flight_.store(
                 std::ranges::any_of(probes,
@@ -2403,10 +2313,6 @@ namespace hpx::supervision {
                             announced;
                         std::uint64_t cycle = 0;
                         registry local_registry;
-
-                        // what an earlier cycle left, before the
-                        // dispatcher is active again (see clear_hints)
-                        clear_hints();
                         {
                             std::scoped_lock<hpx::spinlock> l(ds.mtx_);
                             ds.in_flight_init_ = hpx::shared_future<registry>();
