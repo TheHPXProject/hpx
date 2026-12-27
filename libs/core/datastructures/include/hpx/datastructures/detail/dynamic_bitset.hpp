@@ -29,7 +29,8 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <iterator>    // used to implement append(Iter, Iter)
+#include <functional>    // for std::hash
+#include <iterator>      // used to implement append(Iter, Iter)
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -1784,8 +1785,15 @@ namespace hpx::detail {
     HPX_CXX_CORE_EXPORT template <typename Block, typename Allocator>
     std::size_t hash_value(dynamic_bitset<Block, Allocator> const& a)
     {
-        std::size_t res = hash_value(a.nubits_);
-        return res ^ std::hash<decltype(a.bits_)>()(a.bits_);
+        // operator== compares the sizes and the blocks, so bitsets that
+        // compare equal get the same hash value.
+        std::size_t seed = std::hash<std::size_t>()(a.nubits_);
+        for (Block const block : a.bits_)
+        {
+            seed ^= std::hash<Block>()(block) + 0x9e3779b9 + (seed << 6) +
+                (seed >> 2);
+        }
+        return seed;
     }
 
     // stream operations
@@ -2019,10 +2027,6 @@ namespace hpx::detail {
 }    // namespace hpx::detail
 
 // std::hash support
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <functional>
-#endif
-
 template <typename Block, typename Allocator>
 struct std::hash<::hpx::detail::dynamic_bitset<Block, Allocator>>
 {
@@ -2031,7 +2035,6 @@ struct std::hash<::hpx::detail::dynamic_bitset<Block, Allocator>>
 
     result_type operator()(argument_type const& a) const noexcept
     {
-        std::hash<argument_type> const hasher;
-        return hasher(a);
+        return hpx::detail::hash_value(a);
     }
 };
