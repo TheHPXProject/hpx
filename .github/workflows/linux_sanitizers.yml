@@ -72,8 +72,19 @@ jobs:
           done
 
   # HPX annotates its coroutine context switches as ThreadSanitizer fibers,
-  # see #8499. Only the coroutine unit tests run clean so far: tests that
-  # start the runtime still get reports from the scheduler.
+  # see #8499. The coroutine unit tests and the negative test gate this job:
+  # the negative test has to produce the report that its
+  # PASS_REGULAR_EXPRESSION matches, which shows that the annotations and the
+  # sanitizer work at all. The tests that exercise the fibers of HPX threads
+  # report on the node pool of hpx::lockfree::queue and on the state of a
+  # coroutine, which are not fixed yet (their sites are listed under
+  # "Limitations" in debugging_hpx_applications.rst). They run with
+  # halt_on_error=0 and exitcode=0, so their reports stay in the log while the
+  # checks of the tests themselves decide whether the step fails. Nothing is
+  # suppressed.
+  # Do not set CC/CXX here: the image exports clang-20, and its unversioned g++
+  # has no ThreadSanitizer runtime at all, so an override breaks the job
+  # instead of running it with a second compiler.
   tsan:
     runs-on: ubuntu-latest
     container:
@@ -107,15 +118,38 @@ jobs:
       shell: bash
       run: |
           cmake --build build --target tests.unit.modules.coroutines
+          cmake --build build --target \
+            tests.unit.modules.threading_base.thread_tsan_fibers_one_worker \
+            tests.unit.modules.threading_base.thread_tsan_fibers_several_workers \
+            tests.unit.modules.threading_base.thread_tsan_race_negative
     - name: Test
       shell: bash
       run: |
-          export TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1
+          export TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:history_size=7
           TSAN_OPTIONS+=":suppressions=$PWD/tools/tsan.supp"
           cd build
+          # --verbose, not --output-on-failure: thread_tsan_race_negative passes
+          # while printing the very report it asserts, and ctest drops the output
+          # of a passing test.
           ctest \
-            --output-on-failure \
-            --tests-regex tests.unit.modules.coroutines
+            --verbose \
+            --tests-regex 'tests.unit.modules.coroutines|tests.unit.modules.threading_base.thread_tsan_race_negative'
+    # The tests that exercise the fibers of HPX threads on one and on several
+    # worker threads, including the reports that the node pool of
+    # hpx::lockfree::queue and the state of a coroutine still produce (see
+    # "Limitations" in debugging_hpx_applications.rst). ThreadSanitizer keeps
+    # them and keeps going, and exitcode=0 keeps a report from failing the step:
+    # the reports are printed in the log, while the checks of the tests still
+    # fail the step if the fibers are wrong. No suppression, no disabled test.
+    - name: Test the ThreadSanitizer fibers of HPX threads
+      shell: bash
+      run: |
+          export TSAN_OPTIONS=halt_on_error=0:exitcode=0:second_deadlock_stack=1:history_size=7
+          TSAN_OPTIONS+=":suppressions=$PWD/tools/tsan.supp"
+          cd build
+          # --verbose for the same reason: these tests pass while the reports of
+          # the node pool and of the coroutine state are still printed.
+          ctest --verbose --tests-regex 'tests.unit.modules.threading_base.thread_tsan_fibers_'
 
   # Builds the fuzz targets, runs their seeds and fuzzes for a short time. The
   # fixed seed makes that repeatable, so that a failure comes from the change.
