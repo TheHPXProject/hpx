@@ -459,8 +459,7 @@ namespace hpx::parallel::util::detail {
         std::size_t const cores, std::size_t& max_chunks,
         std::size_t const count, Stride const stride)
     {
-        std::size_t const remaining_calls =
-            iteration_count(count, stride);
+        std::size_t const remaining_calls = iteration_count(count, stride);
         std::size_t chunk_size = hpx::execution::experimental::get_chunk_size(
             policy.parameters(), policy.executor(), hpx::chrono::null_duration,
             cores, remaining_calls);
@@ -494,9 +493,8 @@ namespace hpx::parallel::util::detail {
             std::size_t(1);
 
         std::size_t max_chunks = 0;
-        std::size_t const chunk_size =
-            compute_strided_chunk_parameters(policy, f, iteration_duration,
-                elements, count, stride, cores, max_chunks);
+        std::size_t const chunk_size = compute_strided_chunk_parameters(policy,
+            f, iteration_duration, elements, count, stride, cores, max_chunks);
 
         auto last = next_or_subrange(it_or_r, count, 0);
 
@@ -548,8 +546,7 @@ namespace hpx::parallel::util::detail {
             return iteration_count(test_distance, stride);
         };
 
-        std::size_t const initial_calls =
-            iteration_count(count, stride);
+        std::size_t const initial_calls = iteration_count(count, stride);
 
         // note: running the test function will modify 'count'
         auto iteration_duration =
@@ -706,9 +703,8 @@ namespace hpx::parallel::util::detail {
             std::size_t(1);
 
         std::size_t max_chunks = 0;
-        std::size_t const chunk_size =
-            compute_strided_chunk_parameters(policy, f, iteration_duration,
-                elements, count, stride, cores, max_chunks);
+        std::size_t const chunk_size = compute_strided_chunk_parameters(policy,
+            f, iteration_duration, elements, count, stride, cores, max_chunks);
 
         FwdIter last = parallel::detail::next(begin, count);
 
@@ -847,8 +843,7 @@ namespace hpx::parallel::util::detail {
             if (test_distance == 0)
                 return 0;
 
-            add_ready_future_idx(
-                workitems, f1, begin, base_idx, test_distance);
+            add_ready_future_idx(workitems, f1, begin, base_idx, test_distance);
 
             begin = parallel::detail::next(begin, count, test_distance);
 
@@ -858,8 +853,7 @@ namespace hpx::parallel::util::detail {
             return iteration_count(test_distance, stride);
         };
 
-        std::size_t const initial_calls =
-            iteration_count(count, stride);
+        std::size_t const initial_calls = iteration_count(count, stride);
 
         // note: running the test function will modify 'count'
         auto iteration_duration =

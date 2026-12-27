@@ -10,17 +10,20 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
 
     namespace detail = hpx::parallel::util::detail;
-
+    
+    constexpr std::size_t stride = 100;
     constexpr std::size_t size_max = (std::numeric_limits<std::size_t>::max)();
     static_assert(detail::iteration_count(0, 100) == 0);
     static_assert(detail::iteration_count(99901, 1) == 99901);
@@ -38,9 +41,8 @@ namespace {
     static_assert(detail::strided_chunk_distance(999, 99901, 100) == 99900);
     static_assert(detail::strided_chunk_distance(1000, 99901, 100) == 99901);
     static_assert(detail::strided_chunk_distance(1, 5, 100) == 5);
-    static_assert(
-        detail::strided_chunk_distance(2, size_max, size_max / 2 + 1) ==
-        size_max);
+    static_assert(detail::strided_chunk_distance(
+                      2, size_max, size_max / 2 + 1) == size_max);
 
     struct hook_record
     {
@@ -122,8 +124,8 @@ namespace {
             if constexpr (Variable)
             {
                 out_->remaining_calls_seen.push_back(num_tasks);
-                return (std::max) (chunk_calls_,
-                    (num_tasks + cores - 1) / cores);
+                return (
+                    std::max) (chunk_calls_, (num_tasks + cores - 1) / cores);
             }
             return chunk_calls_;
         }
@@ -171,7 +173,7 @@ namespace {
                 hpx::traits::get_task_size<std::decay_t<F>>::call(f));
             out_->iterations.push_back(f.iterations_);
             out_->chunk_distances.push_back(hpx::get<1>(elem));
-            HPX_INVOKE(HPX_FORWARD(F, f), elem);
+            HPX_INVOKE(std::forward<F>(f), elem);
         }
 
         template <typename F, typename Shape, typename... Ts>
@@ -224,8 +226,7 @@ namespace hpx::execution::experimental {
 namespace {
 
     template <typename T>
-    void check_strided_visits(
-        std::vector<T> const& v, std::size_t const stride)
+    void check_strided_visits(std::vector<T> const& v, std::size_t const stride)
     {
         for (std::size_t i = 0; i != v.size(); ++i)
         {
@@ -236,7 +237,6 @@ namespace {
     void test_fixed_sizing()
     {
         constexpr std::size_t calls = 1000;
-        constexpr std::size_t stride = 100;
         constexpr std::size_t distance = (calls - 1) * stride + 1;
 
         {
@@ -280,7 +280,6 @@ namespace {
     void test_testing_function_sizing()
     {
         constexpr std::size_t calls = 1000;
-        constexpr std::size_t stride = 100;
         constexpr std::size_t distance = (calls - 1) * stride + 1;
 
         {
@@ -290,10 +289,9 @@ namespace {
             auto policy = hpx::execution::par.with(
                 recording_parameters<true, false>(&rec, 2, 495, 10));
 
-            hpx::experimental::for_loop_n_strided(
-                policy, std::size_t(0), calls, stride,
-                hpx::experimental::induction(live_out),
-                [&v, stride](std::size_t i, std::size_t ind) {
+            hpx::experimental::for_loop_n_strided(policy, std::size_t(0), calls,
+                stride, hpx::experimental::induction(live_out),
+                [&v](std::size_t i, std::size_t ind) {
                     HPX_TEST_EQ(i / stride, ind);
                     ++v[i];
                 });
@@ -330,7 +328,6 @@ namespace {
     void test_variable_chunk_sizing()
     {
         constexpr std::size_t calls = 10;
-        constexpr std::size_t stride = 100;
         constexpr std::size_t distance = (calls - 1) * stride + 1;
 
         hook_record rec;
@@ -339,10 +336,9 @@ namespace {
         auto policy = hpx::execution::par.with(
             recording_parameters<false, true>(&rec, 2, 3));
 
-        hpx::experimental::for_loop_n_strided(
-            policy, std::size_t(0), calls, stride,
-            hpx::experimental::induction(live_out),
-            [&v, stride](std::size_t i, std::size_t ind) {
+        hpx::experimental::for_loop_n_strided(policy, std::size_t(0), calls,
+            stride, hpx::experimental::induction(live_out),
+            [&v](std::size_t i, std::size_t ind) {
                 HPX_TEST_EQ(i / stride, ind);
                 ++v[i];
             });
@@ -360,7 +356,6 @@ namespace {
     void test_one_core_and_task_size()
     {
         using hpx::threads::task_size;
-        constexpr std::size_t stride = 100;
         auto const params = hpx::execution::experimental::task_size_chunk_size(
             std::chrono::nanoseconds(2500), 8);
 
