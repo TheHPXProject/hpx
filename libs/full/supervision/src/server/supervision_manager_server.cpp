@@ -127,7 +127,8 @@ namespace {
 
     // Completes await_terminal() waiters (taken out of waiters_, see
     // drain_waiters_locked()), each on a thread of its own, with what
-    // result(waiter) returns: the terminal state or an exception. Setting a
+    // result(key) returns for their (target, epoch): the terminal state or an
+    // exception. Setting a
     // promise runs the continuations attached to its future inline, and
     // those may block, for instance until a call returns that completes only
     // once the target is fenced. Completing all waiters one after the other
@@ -142,29 +143,31 @@ namespace {
     void complete_waiters(Waiters waiters, Result const& result,
         hpx::function<void()> const& on_completed = {})
     {
-        for (auto& waiter : waiters)
+        for (auto& [key, entries] : waiters)
         {
             // computed here, so that result may refer to the caller's data
-            auto value = result(std::as_const(waiter));
-            // (capturing on_completed doesn't allocate for the callbacks
-            // used here, they hold a pointer at most)
-            run_on_new_thread(
-                [promise = HPX_MOVE(waiter.promise), value = HPX_MOVE(value),
-                    on_completed]() mutable {
-                    if constexpr (std::is_same_v<decltype(value),
+            auto const value = result(key);
+            for (auto& entry : entries)
+            {
+                // (capturing on_completed doesn't allocate for the callbacks
+                // used here, they hold a pointer at most)
+                run_on_new_thread([promise = HPX_MOVE(entry.promise), value,
+                                      on_completed]() mutable {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(value)>,
                                       std::exception_ptr>)
                     {
-                        promise.set_exception(HPX_MOVE(value));
+                        promise.set_exception(value);
                     }
                     else
                     {
-                        promise.set_value(HPX_MOVE(value));
+                        promise.set_value(value);
                     }
                     if (on_completed)
                     {
                         on_completed();
                     }
                 });
+            }
         }
     }
 }    // namespace
@@ -313,13 +316,8 @@ namespace hpx::supervision::server {
             waiter_key{.target = target, .epoch = last_epoch});
         while (it != end)
         {
-            for (waiter_entry& entry : it->second)
-            {
-                drained.push_back(drained_waiter{.target = target,
-                    .epoch = it->first.epoch,
-                    .promise = HPX_MOVE(entry.promise)});
-            }
-            it = waiters_.erase(it);
+            // moving the node doesn't allocate
+            drained.insert(waiters_.extract(it++));
         }
 
         // the waiters taken out may have held the earliest deadline
@@ -355,34 +353,64 @@ namespace hpx::supervision::server {
 
         drained_waiters_t expired;
         auto next_deadline = (std::chrono::steady_clock::time_point::max) ();
+        auto const is_expired = [now](waiter_entry const& entry) {
+            return entry.deadline <= now;
+        };
 
         for (auto it = waiters_.begin(); it != waiters_.end(); /**/)
         {
             auto& entries = it->second;
-            for (auto eit = entries.begin(); eit != entries.end(); /**/)
+            auto const count = static_cast<std::size_t>(
+                std::ranges::count_if(entries, is_expired));
+
+            // all waiters of the (target, epoch) expired: move the node,
+            // which doesn't allocate
+            if (count == entries.size())
             {
-                if (eit->deadline <= now)
-                {
-                    expired.push_back(drained_waiter{.target = it->first.target,
-                        .epoch = it->first.epoch,
-                        .promise = HPX_MOVE(eit->promise)});
-                    eit = entries.erase(eit);
-                }
-                else
-                {
-                    // this waiter survives the sweep: fold its deadline into
-                    // earliest_deadline_ right away instead of scanning
-                    // waiters_ again afterwards
-                    next_deadline = (std::min) (next_deadline, eit->deadline);
-                    ++eit;
-                }
+                expired.insert(waiters_.extract(it++));
+                continue;
             }
 
-            it = entries.empty() ? waiters_.erase(it) : std::next(it);
+            if (count != 0)
+            {
+                // Some did: make room for them before any is moved, so that
+                // a failing allocation leaves all of them in place. (A moved
+                // waiter keeps its deadline.)
+                auto& taken = expired[it->first];
+                taken.reserve(count);
+                for (waiter_entry& entry : entries)
+                {
+                    if (is_expired(entry))
+                    {
+                        taken.push_back(HPX_MOVE(entry));
+                    }
+                }
+                std::erase_if(entries, is_expired);
+            }
+
+            // the waiters that survive the sweep: fold their deadlines into
+            // earliest_deadline_ right away instead of scanning waiters_
+            // again afterwards
+            for (waiter_entry const& entry : entries)
+            {
+                next_deadline = (std::min) (next_deadline, entry.deadline);
+            }
+            ++it;
         }
 
         earliest_deadline_ = next_deadline;
         return expired;
+    }
+
+    std::size_t supervision_manager::count_waiters(
+        drained_waiters_t const& waiters) noexcept
+    {
+        std::size_t count = 0;
+        for (auto const& entries : waiters | std::views::values)
+        {
+            count += entries.size();
+        }
+        return count;
     }
 
     void supervision_manager::complete_expired_waiters(
@@ -390,7 +418,7 @@ namespace hpx::supervision::server {
     {
         complete_waiters(
             HPX_MOVE(waiters),
-            [](drained_waiter const& w) {
+            [](waiter_key const& w) {
                 return waiter_error(hpx::error::future_cancelled,
                     "supervision_manager::complete_expired_waiters",
                     "await_terminal() waiter for target {} at epoch {} was "
@@ -527,7 +555,7 @@ namespace hpx::supervision::server {
             // count each until its promise is set, so that the destructor and
             // cancel_all_waiters() wait for them as they wait for this
             // callback (this object outlives them for the same reason).
-            callbacks_in_flight_ += expired.size();
+            callbacks_in_flight_ += count_waiters(expired);
 
             // re-arm for whatever waiters remain, so a target that stays idle
             // keeps being bounded without further locality activity
@@ -703,7 +731,7 @@ namespace hpx::supervision::server {
         if (!superseded.empty())
         {
             complete_waiters(
-                HPX_MOVE(superseded), [epoch](drained_waiter const& w) {
+                HPX_MOVE(superseded), [epoch](waiter_key const& w) {
                     return waiter_error(hpx::error::stale_state,
                         "supervision_manager::apply_event",
                         "await_terminal() waiter for target {} was "
@@ -715,7 +743,7 @@ namespace hpx::supervision::server {
         if (!reached.empty())
         {
             complete_waiters(HPX_MOVE(reached),
-                [&state](drained_waiter const&) { return state; });
+                [&state](waiter_key const&) { return state; });
         }
 
         return {.result = publish_result::applied,
@@ -1642,7 +1670,7 @@ namespace hpx::supervision::server {
         }
 
         complete_waiters(
-            HPX_MOVE(waiters), [epoch_at_removal](drained_waiter const& w) {
+            HPX_MOVE(waiters), [epoch_at_removal](waiter_key const& w) {
                 return waiter_error(hpx::error::stale_state,
                     "supervision_manager::remove_target",
                     "await_terminal() waiter for target {} was invalidated: "
@@ -2300,10 +2328,10 @@ namespace hpx::supervision::server {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
             waiters_closed_ = true;
-
-            // every waiter has a deadline at or before the largest one
-            waiters = drain_expired_waiters_locked(
-                l, (std::chrono::steady_clock::time_point::max) ());
+            waiters = HPX_MOVE(waiters_);
+            waiters_.clear();
+            earliest_deadline_ =
+                (std::chrono::steady_clock::time_point::max) ();
 
             // A sweep_timer_callback() invocation already in flight may have
             // drained expired waiters before they could be drained above,
@@ -2317,13 +2345,18 @@ namespace hpx::supervision::server {
 
         // on this thread: this function promises that they are completed once
         // it returns
-        for (auto& [target, epoch, promise] : waiters)
+        for (auto& [key, entries] : waiters)
         {
-            promise.set_exception(waiter_error(hpx::error::invalid_status,
-                "supervision_manager::cancel_all_waiters",
-                "await_terminal() waiter for target {} at epoch {} was "
-                "invalidated: the runtime is shutting down",
-                target, epoch));
+            std::exception_ptr const e =
+                waiter_error(hpx::error::invalid_status,
+                    "supervision_manager::cancel_all_waiters",
+                    "await_terminal() waiter for target {} at epoch {} was "
+                    "invalidated: the runtime is shutting down",
+                    key.target, key.epoch);
+            for (waiter_entry& entry : entries)
+            {
+                entry.promise.set_exception(e);
+            }
         }
     }
 

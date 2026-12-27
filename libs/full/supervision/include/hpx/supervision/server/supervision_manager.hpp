@@ -692,15 +692,13 @@ namespace hpx::supervision::server {
         apply_event_outcome apply_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch, delivery_mode mode);
 
-        // A waiter taken out of waiters_, together with the (target, epoch)
-        // it was registered for. It is completed once mtx_ is released.
-        struct drained_waiter
-        {
-            hpx::id_type target;
-            std::uint64_t epoch;
-            hpx::promise<lifecycle_state> promise;
-        };
-        using drained_waiters_t = std::vector<drained_waiter>;
+        // Waiters taken out of waiters_, by the (target, epoch) they were
+        // registered for. They are completed once mtx_ is released. Taken
+        // out as whole map nodes where possible: that doesn't allocate, so
+        // it can't fail half-way with a promise moved out and lost under
+        // mtx_.
+        using drained_waiters_t =
+            std::map<waiter_key, std::vector<waiter_entry>>;
 
         // Takes the waiters of target registered for an epoch in
         // [first_epoch, last_epoch] out of waiters_.
@@ -710,7 +708,9 @@ namespace hpx::supervision::server {
 
         // Takes every waiter whose deadline is at or before now out of
         // waiters_, regardless of target/epoch, and recomputes
-        // earliest_deadline_ from the waiters that remain.
+        // earliest_deadline_ from the waiters that remain. A (target, epoch)
+        // whose waiters expired only in part makes room for them before any
+        // is moved.
         drained_waiters_t drain_expired_waiters_locked(
             std::unique_lock<hpx::spinlock>& l,
             std::chrono::steady_clock::time_point now);
@@ -723,8 +723,12 @@ namespace hpx::supervision::server {
         // with future_cancelled, each on a thread of its own (see the .cpp
         // file). on_completed, if given, is called once a waiter's promise is
         // set, whatever fails.
+        //
+        // count_waiters() returns how many waiters there are in total.
         static void complete_expired_waiters(drained_waiters_t waiters,
             hpx::function<void()> const& on_completed = {});
+        static std::size_t count_waiters(
+            drained_waiters_t const& waiters) noexcept;
 
         // Ends a piece of work counted in callbacks_in_flight_: wakes the
         // destructor or cancel_all_waiters() once none is left.
