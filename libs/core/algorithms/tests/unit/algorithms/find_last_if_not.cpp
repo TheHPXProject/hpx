@@ -78,8 +78,8 @@ void find_last_if_not_bad_alloc_test()
 }
 
 ////////////////////////////////////////////////////////////////////////////
-// The sequential algorithm hands the predicate what the iterator gives, here
-// the proxies of a std::vector<bool>, not an lvalue.
+// The algorithm hands the predicate what the iterator gives, here the proxies
+// of a std::vector<bool>, not an lvalue.
 struct is_set
 {
     using reference = std::vector<bool>::reference;
@@ -104,6 +104,12 @@ void find_last_if_not_proxy_test()
     HPX_TEST(
         hpx::find_last_if_not(c.begin(), c.end(), is_set()) == c.begin() + 501);
     HPX_TEST(hpx::find_last_if_not(c.begin(), c.begin() + 3, is_set()) ==
+        c.begin() + 3);
+
+    using hpx::execution::par;
+    HPX_TEST(hpx::find_last_if_not(par, c.begin(), c.end(), is_set()) ==
+        c.begin() + 501);
+    HPX_TEST(hpx::find_last_if_not(par, c.begin(), c.begin() + 3, is_set()) ==
         c.begin() + 3);
 }
 

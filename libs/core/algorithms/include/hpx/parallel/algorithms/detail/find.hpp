@@ -564,9 +564,10 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok,
             T const& val, Proj&& proj)
         {
-            sequential_find_last_part_helper(base_idx, part_begin, part_count,
-                tok,
-                [&](auto&& v) -> bool { return HPX_INVOKE(proj, v) == val; });
+            sequential_find_last_part_helper(
+                base_idx, part_begin, part_count, tok, [&](auto&& v) -> bool {
+                    return HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)) == val;
+                });
         }
     };
 
@@ -611,7 +612,8 @@ namespace hpx::parallel::detail {
         {
             sequential_find_last_part_helper(
                 base_idx, part_begin, part_count, tok, [&](auto&& v) -> bool {
-                    return HPX_INVOKE(pred, HPX_INVOKE(proj, v));
+                    return HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
                 });
         }
     };
@@ -657,7 +659,8 @@ namespace hpx::parallel::detail {
         {
             sequential_find_last_part_helper(
                 base_idx, part_begin, part_count, tok, [&](auto&& v) -> bool {
-                    return !HPX_INVOKE(pred, HPX_INVOKE(proj, v));
+                    return !HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
                 });
         }
     };
