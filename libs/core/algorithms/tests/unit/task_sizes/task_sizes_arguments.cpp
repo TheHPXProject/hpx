@@ -67,9 +67,9 @@ struct hpx::traits::get_task_timing_for<F, Args...>
 
         ++asked;
         hpx::threads::task_size_and_time timing;
-        timing.size = get_task_size_for<F, Args...>::call(f);
-        timing.time = get_task_time<F>::call(f);
-        timing.core_cost = get_task_core_cost<F>::call(f);
+        timing.size = hpx::traits::get_task_size_for<F, Args...>::call(f);
+        timing.time = hpx::traits::get_task_time<F>::call(f);
+        timing.core_cost = hpx::traits::get_task_core_cost<F>::call(f);
         if (timing.size == task_size::unknown && timing.time.count() == 0)
         {
             timing.size = task_size::nano;
