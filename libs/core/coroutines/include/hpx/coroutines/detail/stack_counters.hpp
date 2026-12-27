@@ -23,15 +23,13 @@ namespace hpx::threads::coroutines::detail {
     // hidden visibility, and a module other than hpx_core (the performance
     // counters in hpx_full, for instance) would read its own copy, which
     // stays at zero.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::uint64_t
-    increment_stack_unbind_counter() noexcept;
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::uint64_t
-    increment_stack_recycle_counter() noexcept;
+    HPX_CORE_EXPORT std::uint64_t increment_stack_unbind_counter() noexcept;
+    HPX_CORE_EXPORT std::uint64_t increment_stack_recycle_counter() noexcept;
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::uint64_t read_stack_unbind_counter(
+    HPX_CORE_EXPORT std::uint64_t read_stack_unbind_counter(
         bool reset) noexcept;
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::uint64_t
-    read_stack_recycle_counter(bool reset) noexcept;
+    HPX_CORE_EXPORT std::uint64_t read_stack_recycle_counter(
+        bool reset) noexcept;
 }    // namespace hpx::threads::coroutines::detail
 
 #endif
