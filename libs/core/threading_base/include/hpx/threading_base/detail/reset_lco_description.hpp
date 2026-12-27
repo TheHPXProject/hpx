@@ -11,6 +11,7 @@
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 
 #include <hpx/modules/errors.hpp>
+#include <hpx/threading_base/thread_data.hpp>
 #include <hpx/threading_base/thread_description.hpp>
 #include <hpx/threading_base/threading_base_fwd.hpp>
 
@@ -24,16 +25,40 @@ namespace hpx::threads::detail {
             threads::thread_description const& description,
             error_code& ec = throws);
 
+        // for the calling thread, given its data: no lookup and no error
+        // handling, it runs on every suspension
+        reset_lco_description(threads::thread_data* thrd,
+            threads::thread_description const& description) noexcept
+          : thrd_(thrd)
+          , old_desc_(thrd->set_lco_description(description))
+          , ec_(throws)
+        {
+        }
+
         reset_lco_description(reset_lco_description const&) = delete;
         reset_lco_description(reset_lco_description&&) = delete;
         reset_lco_description& operator=(reset_lco_description const&) = delete;
         reset_lco_description& operator=(reset_lco_description&&) = delete;
 
-        ~reset_lco_description();
+        ~reset_lco_description()
+        {
+            if (thrd_ != nullptr)
+            {
+                thrd_->set_lco_description(old_desc_);
+            }
+            else
+            {
+                reset();
+            }
+        }
 
         threads::thread_id_type id_;
+        threads::thread_data* thrd_ = nullptr;
         threads::thread_description old_desc_;
         error_code& ec_;
+
+    private:
+        void reset();
     };
 }    // namespace hpx::threads::detail
 
