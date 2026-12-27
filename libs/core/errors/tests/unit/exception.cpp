@@ -11,6 +11,7 @@
 
 #include <exception>
 #include <string>
+#include <system_error>
 #include <thread>
 
 void throw_always()
@@ -165,6 +166,25 @@ int main()
         HPX_TEST_LTE(hpx::get_error_line_number(e), last);
         HPX_TEST(hpx::get_error_file_name(e).find("exception.cpp") !=
             std::string::npos);
+    }
+
+    {
+        // the std::error_code overload of get_exception forwards its
+        // message instead of dropping it
+        std::error_code const ec = hpx::make_error_code(hpx::error::no_success);
+
+        hpx::exception const ex(ec, "simulated error_code error");
+        HPX_TEST_EQ(ex.code(), ec);
+        HPX_TEST_EQ(std::string(ex.what()),
+            std::string("simulated error_code error: HPX(no_success)"));
+
+        std::exception_ptr const ptr = hpx::detail::get_exception(ec,
+            "simulated error_code error", hpx::throwmode::plain,
+            "get_exception_error_code", __FILE__, __LINE__);
+        HPX_TEST_EQ(hpx::get_error_what(ptr),
+            std::string("simulated error_code error: HPX(no_success)"));
+        HPX_TEST_EQ(
+            hpx::get_error_function_name(ptr), "get_exception_error_code");
     }
 
     return hpx::util::report_errors();
