@@ -119,10 +119,10 @@ void test_no_lost_wakeups()
 // still-blocking predicate forever.
 //
 // Once the last count_down() has decremented counter_ to zero, set notified_,
-// and released the internal lock after notifying waiters, try_wait() (and thus
-// is_ready()) reports ready. Checking the lock and notified_ in try_wait()
-// ensures a caller cannot destroy the latch while count_down() is still
-// notifying waiters.
+// and released the internal lock, try_wait() (and thus is_ready()) reports
+// ready. Checking the lock and notified_ in try_wait() ensures that
+// count_down() has set notified_ and released the mutex before try_wait()
+// returns true.
 void test_last_decrementer_notification()
 {
     for (constexpr std::size_t decrementer_counts[] = {2, 4, 8, 16};
