@@ -587,6 +587,7 @@ void make_heap_projection_test()
         }
         order const& operator()(order const& a) const
         {
+            // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
             return a;
         }
     };
