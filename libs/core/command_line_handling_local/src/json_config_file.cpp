@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <typeinfo>
 #include <vector>
 
@@ -24,6 +25,41 @@
 namespace hpx::local::detail {
 
     namespace {
+
+        // An option for one locality only (hpx:<locality>:name) has the
+        // description of hpx:name
+        std::string remove_locality(std::string const& key)
+        {
+            constexpr std::string_view prefix = "hpx:";
+            if (key.starts_with(prefix))
+            {
+                auto const end =
+                    key.find_first_not_of("0123456789", prefix.size());
+                if (end != std::string::npos && end != prefix.size() &&
+                    key[end] == ':')
+                {
+                    return hpx::util::format("hpx:{}", key.substr(end + 1));
+                }
+            }
+            return key;
+        }
+
+        // Finds the description of an option as the command line parser does,
+        // which accepts abbreviations. If the name is ambiguous, there is
+        // none, and the parser reports the error if the option is given.
+        hpx::program_options::option_description const* find_description(
+            hpx::program_options::options_description const& desc,
+            std::string const& key)
+        {
+            try
+            {
+                return desc.find_nothrow(remove_locality(key), true);
+            }
+            catch (hpx::program_options::ambiguous_option const&)
+            {
+                return nullptr;
+            }
+        }
 
         // Whether 'true' and 'false' have to be given as the value of an
         // option: if its value is a bool, or if it can't be given without a
@@ -34,7 +70,7 @@ namespace hpx::local::detail {
         {
             using hpx::program_options::typed_value_base;
 
-            auto const* option = desc.find_nothrow(key, false);
+            auto const* option = find_description(desc, key);
             if (option == nullptr)
             {
                 return false;
@@ -46,6 +82,27 @@ namespace hpx::local::detail {
             return semantic->min_tokens() != 0 ||
                 (semantic->max_tokens() != 0 && typed != nullptr &&
                     typed->value_type() == typeid(bool));
+        }
+
+        // Numbers have all their digits. An integral number is accepted by
+        // options with an integer as their value, also if it is spelled 42.0.
+        std::string to_text(nlohmann::json const& value)
+        {
+            if (value.is_null())
+            {
+                return {};
+            }
+            if (value.is_string())
+            {
+                return value.get<std::string>();
+            }
+
+            std::string text = value.dump();
+            if (value.is_number_float() && text.ends_with(".0"))
+            {
+                text.resize(text.size() - 2);
+            }
+            return text;
         }
 
         void generate_option(std::vector<std::string>& options,
@@ -77,11 +134,8 @@ namespace hpx::local::detail {
             }
             else
             {
-                // dump gives numbers with all their digits
-                options.push_back(hpx::util::format("--{}={}", key,
-                    value.is_string()   ? value.get<std::string>() :
-                        value.is_null() ? std::string() :
-                                          value.dump()));
+                options.push_back(
+                    hpx::util::format("--{}={}", key, to_text(value)));
             }
         }
     }    // namespace

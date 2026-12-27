@@ -12,12 +12,19 @@
     "largest_option": 18446744073709551615,
     "negative_option": -1099511627776,
     "precise_option": 0.123456789012,
+    "integral_option": 42.0,
     "bool_option": true,
     "bool_option_off": false,
     "bool_value_on": true,
     "bool_value_off": false,
     "bool_implicit_on": true,
     "bool_implicit_off": false,
+    "bool_abbreviated": false,
+    "feature": {
+        "verbose": {
+            "enabled": false
+        }
+    },
     "array_option": [ 1, 2, 3, 4, 5 ],
     "base": {
         "option": 42

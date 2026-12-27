@@ -34,6 +34,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
         vm["negative_option"].as<std::int64_t>(), std::int64_t(-1099511627776));
     HPX_TEST_EQ(vm["precise_option"].as<double>(), 0.123456789012);
 
+    // an integral number is an integer, however it is spelled
+    HPX_TEST_EQ(vm["integral_option"].as<int>(), 42);
+
     // switches are given or not
     HPX_TEST_EQ(vm.count("bool_option"), static_cast<std::size_t>(1));
     HPX_TEST_EQ(vm.count("bool_option_off"), static_cast<std::size_t>(0));
@@ -43,6 +46,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     HPX_TEST_EQ(vm["bool_value_off"].as<bool>(), false);
     HPX_TEST_EQ(vm["bool_implicit_on"].as<bool>(), true);
     HPX_TEST_EQ(vm["bool_implicit_off"].as<bool>(), false);
+
+    // the same if the name is abbreviated
+    HPX_TEST_EQ(vm["bool_abbreviated_option"].as<bool>(), false);
+
+    // a switch that is off isn't given, even if its name is ambiguous
+    HPX_TEST_EQ(
+        vm.count("feature:verbose:enabled"), static_cast<std::size_t>(0));
 
     HPX_TEST_EQ(vm.count("array_option"), static_cast<std::size_t>(1));
     HPX_TEST((vm["array_option"].as<std::vector<int>>() ==
@@ -69,6 +79,7 @@ int main(int argc, char* argv[])
         ("largest_option", value<std::uint64_t>(), "test largest_option")
         ("negative_option", value<std::int64_t>(), "test negative_option")
         ("precise_option", value<double>(), "test precise_option")
+        ("integral_option", value<int>(), "test integral_option")
         ("bool_option", "test bool_option")
         ("bool_option_off", "test bool_option_off")
         ("bool_value_on", value<bool>()->default_value(false),
@@ -81,6 +92,10 @@ int main(int argc, char* argv[])
         ("bool_implicit_off",
             value<bool>()->default_value(true)->implicit_value(true),
             "test bool_implicit_off")
+        ("bool_abbreviated_option", value<bool>()->default_value(true),
+            "test bool_abbreviated_option")
+        ("feature*", "test feature")
+        ("feature:verbose*", "test feature:verbose")
         ("array_option", value<std::vector<int>>()->composing(),
             "test array_option")
         ("base:option", value<int>(), "test base:option")
