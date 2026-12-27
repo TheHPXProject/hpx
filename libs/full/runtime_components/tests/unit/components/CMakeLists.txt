@@ -182,6 +182,16 @@ if(HPX_WITH_SUPERVISION
   set(migrate_component_lost_source_PARAMETERS
       ${migrate_component_lost_target_PARAMETERS}
   )
+
+  # Calls whose parcels another locality forwards to a lost locality
+  set(tests ${tests} call_forwarded_to_lost_locality)
+
+  set(call_forwarded_to_lost_locality_FLAGS
+      ${migrate_component_lost_target_FLAGS}
+  )
+  set(call_forwarded_to_lost_locality_PARAMETERS
+      ${migrate_component_lost_target_PARAMETERS}
+  )
 endif()
 
 foreach(test ${tests})
