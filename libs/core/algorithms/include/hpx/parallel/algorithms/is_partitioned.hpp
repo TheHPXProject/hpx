@@ -53,7 +53,7 @@ namespace hpx {
     /// Determines if the range [first, last) is partitioned.
     /// Executed according to the policy.
     ///
-    /// \note   Complexity: at most (N) predicate evaluations where
+    /// \note   Complexity: O(N) predicate evaluations where
     ///         \a N = distance(first, last).
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
