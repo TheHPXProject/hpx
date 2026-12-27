@@ -653,38 +653,29 @@ namespace hpx::supervision::server {
             hpx::id_type const& agent,
             std::shared_ptr<initial_delivery_state> const& notification);
 
-        // Delivers `notification` to each entry in `observers` (a snapshot of
-        // activity_observers_ taken by the caller), skipping any observer whose
-        // epoch_filter does not match. Local delivery is synchronous: each
-        // observer's callback has already run by the time the returned future
-        // becomes ready. One observer's failure does not prevent delivery to
-        // the remaining observers. Used by publish_event()/
-        // register_observer()/unregister_observer()/fire_event() so that the
-        // activity_observers_ snapshot determining delivery of a
-        // first_event/first_observer/last_observer_unregistered transition is
-        // taken in the very same mtx_ critical section as the
-        // states_/observers_ mutation that drives the transition, instead of in
-        // a later, separate critical section: otherwise, a
-        // register_activity_observer() call that acquires mtx_ in between would
-        // install its agent into activity_observers_ in time to receive this
-        // transition's live notification *and* see the already-mutated state in
-        // its own replay snapshot, delivering the same transition to that agent
-        // twice (or, symmetrically, delivering it zero times).
-        hpx::future<void> deliver_activity_notification(
+        // Delivers `notification` to each entry in `observers`, skipping any
+        // observer whose epoch_filter does not match. Local delivery is
+        // synchronous: each observer's callback has already run once this
+        // returns. One observer's failure does not prevent delivery to the
+        // remaining observers.
+        void deliver_activity_notification(
             activity_notification const& notification,
             std::vector<observer_entry> const& observers);
 
-        // The next activity notification for a target, see
-        // reserve_activity_notification_locked().
+        // An activity notification reserved by
+        // reserve_activity_notification_locked(), and delivered by
+        // deliver_activity_notification_in_order().
         struct activity_slot
         {
+            // the notification, and the activity observers to deliver it to
+            activity_notification notification;
+            std::vector<observer_entry> observers;
+
             // tells this notification apart from a later one for the target
             std::uint64_t id = 0;
 
             // made ready once this notification was delivered
             hpx::promise<void> delivered;
-
-            // the future of delivered
             hpx::shared_future<void> delivered_future;
 
             // the notification for the target that has to be delivered
@@ -692,18 +683,22 @@ namespace hpx::supervision::server {
             hpx::shared_future<void> predecessor;
 
             // whether this notification is delivered by a thread of its own,
-            // without the caller waiting for it, see
-            // reserve_activity_notification_locked()
+            // without the caller waiting for it
             bool asynchronous = false;
         };
 
-        // Reserves the next activity notification for target, so that it is
-        // not delivered before an earlier notification for target that is
-        // delivered asynchronously. Has to be called with mtx_ held, in the
-        // critical section that decides on the transition.
+        // Reserves notification, the next activity notification for its
+        // target. Has to be called with mtx_ held, in the critical section
+        // that decides on the transition, and takes the snapshot of
+        // activity_observers_ it is delivered to there as well: a
+        // register_activity_observer() that acquires mtx_ in between would
+        // otherwise get the transition twice (as a live notification and in
+        // its replay), or not at all.
         //
-        // A notification is delivered asynchronously if asynchronous is set
-        // (see register_observer()), or if an earlier asynchronous one for
+        // The notification is not delivered before an earlier one for the
+        // target that is delivered asynchronously. It is delivered
+        // asynchronously itself if asynchronous is set (see
+        // register_observer()), or if an earlier asynchronous one for the
         // target wasn't delivered yet. The caller must not wait for it then:
         // the earlier one may wait for the caller to return (for instance
         // remove_target() called by an activity observer for its
@@ -716,193 +711,135 @@ namespace hpx::supervision::server {
         // remove_target() from a lifecycle observer invoked by
         // publish_event()).
         activity_slot reserve_activity_notification_locked(
-            std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
+            std::unique_lock<hpx::spinlock>& l,
+            activity_notification const& notification,
             bool asynchronous = false);
 
-        // Delivers notification for the target of slot to observers (see
-        // deliver_activity_notification()). A synchronous slot (see
-        // reserve_activity_notification_locked()) is delivered right away by
-        // the calling thread, which returns once it was delivered, just like
-        // deliver_activity_notification() does. An asynchronous one is
-        // delivered by a thread of its own once the notification before it
-        // and, if valid, after were delivered, and this returns right away.
-        // Once tidy() has started, after is no longer waited for: it is the
-        // delivery of an initial notification to a lifecycle observer, which
-        // may be remote and never answer.
-        void deliver_activity_notification_in_order(activity_slot slot,
-            activity_notification const& notification,
-            std::vector<observer_entry> observers,
-            hpx::shared_future<void> after = {});
+        // Delivers the notification of slot. A synchronous slot is delivered
+        // right away by the calling thread, which returns once it was
+        // delivered. An asynchronous one is delivered by a thread of its own
+        // once the notification before it and, if valid, after were
+        // delivered, and this returns right away. Once tidy() has started,
+        // after is no longer waited for: it is the delivery of an initial
+        // notification to a lifecycle observer, which may be remote and never
+        // answer.
+        void deliver_activity_notification_in_order(
+            activity_slot slot, hpx::shared_future<void> after = {});
 
         // Delivers `notification` to the single activity observer identified by
         // `agent`, if it is still registered. Removes `agent` from
         // activity_observers_ if its callback signals it no longer wants to be
-        // invoked.
-        hpx::future<void> fire_activity_event(
+        // invoked, or if it can't be reached (see there).
+        void fire_activity_event(
             hpx::id_type const& agent, activity_notification notification);
+
+        // Throws service_unavailable on behalf of function if
+        // refuse_new_observers() was called. Called with mtx_ held.
+        void throw_if_refusing_observers_locked(
+            std::unique_lock<hpx::spinlock>& l, char const* function) const;
 
         // Returns true if this removed the last remaining per-target observer
         // for `target` (i.e. its per-target observer count just transitioned
-        // from one to zero), so the caller can fire an
-        // activity_transition::last_observer_unregistered notification once
-        // mtx_ has been released.
+        // from one to zero), so the caller can reserve an
+        // activity_transition::last_observer_unregistered notification. Called
+        // with mtx_ held.
         bool unregister_observer_target(
             hpx::id_type const& target, hpx::id_type const& observer_handle);
 
-        // Returns the epoch currently recorded for `target`, or 0 if no epoch
-        // has been recorded yet. Used to populate the `epoch` field of activity
-        // notifications that are not themselves triggered by a publish_event()
-        // call (i.e. first_observer/ last_observer_unregistered).
-        std::uint64_t current_epoch_for(hpx::id_type const& target) const;
+        // The epoch recorded for target, or 0. Called with mtx_ held.
+        std::uint64_t current_epoch_locked(hpx::id_type const& target) const;
 
-        using waiters_t = std::vector<waiter_entry>;
-        using stale_waiters_t =
-            std::vector<std::pair<std::uint64_t, waiters_t>>;
-
-        // Result of apply_event_and_resolve(): shared by publish_event() and
-        // publish_event_no_notify(), which differ only in whether they go on
-        // to deliver `notification`/the first_event activity transition to
-        // observers_/activity_observers_ once result == applied.
+        // Result of apply_event(), shared by publish_event(),
+        // publish_heartbeat() and publish_event_no_notify().
         struct apply_event_outcome
         {
             publish_result result;
             lifecycle_event_notification notification;
-            bool had_state_before = false;
-            std::vector<observer_entry> activity_observers_snapshot;
 
-            // The state the event replaced (unknown and 0 if had_state_before
-            // is false), read in the same critical section as the event was
-            // recorded in: tells publish_and_notify() whether the event
-            // changed the state, and whether it opened a new epoch.
+            // The state the event replaced (unknown and 0 if there was none),
+            // read in the same critical section as the event was recorded in:
+            // tells publish_and_notify() whether the event changed the state,
+            // and whether it opened a new epoch.
             event previous_event = event::unknown;
             std::uint64_t previous_epoch = 0;
 
-            // reserved for the activity_transition::first_event notification,
-            // if it has to be delivered (see activity_slot)
-            std::optional<activity_slot> slot;
+            // the activity_transition::first_event notification, if the
+            // event is the first of its target and the caller delivers it
+            std::optional<activity_slot> first_event;
         };
 
-        // Shared implementation of publish_event()/publish_event_no_notify():
-        // performs the epoch/terminal-latch state mutation and resolves any
-        // await_terminal() waiters affected by it (on a new thread, as their
-        // continuations may block), but stops short of delivering anything to
-        // observers_/activity_observers_, which is left to the caller.
-        // mode tells how the caller delivers the notifications.
-        apply_event_outcome apply_event_and_resolve(hpx::id_type const& target,
-            event ev, std::uint64_t epoch, delivery_mode mode);
+        // Applies the epoch/terminal-latch state-mutation rules and completes
+        // the await_terminal() waiters affected by the transition, but
+        // delivers nothing to observers_/activity_observers_, which is left
+        // to the caller. mode tells how the caller delivers the
+        // notifications.
+        apply_event_outcome apply_event(hpx::id_type const& target, event ev,
+            std::uint64_t epoch, delivery_mode mode);
 
-        // A waiter that was swept because its deadline passed, together with
-        // the (target, epoch) it was registered for; unlike stale_waiters_t,
-        // expired waiters are not scoped to a single target since the expiry
-        // sweep walks the entire waiters_ map.
-        struct expired_waiter
-        {
-            hpx::id_type target;
-            std::uint64_t epoch;
-            hpx::promise<lifecycle_state> promise;
-        };
-        using expired_waiters_t = std::vector<expired_waiter>;
+        // Waiters by the (target, epoch) they were registered for: waiters_,
+        // and those taken out of it, which are completed once mtx_ is
+        // released. Taken out as whole map nodes where possible: that doesn't
+        // allocate, so it can't fail half-way with a promise moved out and
+        // lost under mtx_.
+        using waiters_t = std::map<waiter_key, std::vector<waiter_entry>>;
 
-        // Helpers used to implement publish_event(); see the .cpp file for
-        // details on the locking discipline each of these follows.
-        struct apply_result
-        {
-            lifecycle_event_notification notification;
-            waiters_t to_resolve;
-        };
+        // Takes the waiters of target registered for an epoch in
+        // [first_epoch, last_epoch] out of waiters_.
+        waiters_t drain_waiters_locked(std::unique_lock<hpx::spinlock>& l,
+            hpx::id_type const& target, std::uint64_t first_epoch,
+            std::uint64_t last_epoch);
 
-        waiters_t drain_terminal_waiters_locked(
-            std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
-            std::uint64_t epoch, event last_event);
-
-        stale_waiters_t drain_stale_waiters_locked(
-            std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
-            std::uint64_t epoch);
-
-        apply_result apply_new_epoch_locked(std::unique_lock<hpx::spinlock>& l,
-            hpx::id_type const& target, supervision::event ev,
-            std::uint64_t epoch);
-
-        std::optional<apply_result> apply_current_epoch_locked(
-            std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
-            supervision::event ev, std::uint64_t epoch);
-
-        static void invalidate_stale_waiters(hpx::id_type const& target,
-            std::uint64_t epoch, stale_waiters_t& stale);
-
-        static void resolve_terminal_waiters(
-            lifecycle_event_notification const& notification,
-            waiters_t& to_resolve);
-
-        // Walks the entire waiters_ map and drains any waiter whose deadline is
-        // at or before `now`, regardless of target/epoch. Also recomputes
-        // earliest_deadline_ as a byproduct of this scan, folding over the
-        // deadlines of the waiters that survive. The caller invalidates the
-        // returned waiters after the lock has been released.
-        expired_waiters_t drain_expired_waiters_locked(
+        // Takes every waiter whose deadline is at or before now out of
+        // waiters_, regardless of target/epoch, and recomputes
+        // earliest_deadline_ from the waiters that remain. A (target, epoch)
+        // whose waiters expired only in part makes room for them before any
+        // is moved.
+        waiters_t drain_expired_waiters_locked(
             std::unique_lock<hpx::spinlock>& l,
             std::chrono::steady_clock::time_point now);
 
-        // Completes each waiter swept by drain_expired_waiters_locked() with
-        // future_cancelled, on a thread of its own. on_completed, if given,
-        // is called on that thread once the waiter's promise is set.
-        static void invalidate_expired_waiters(expired_waiters_t& expired,
-            hpx::function<void()> const& on_completed = {});
+        // Recomputes earliest_deadline_ from all waiters left in waiters_.
+        void recompute_earliest_deadline_locked(
+            std::unique_lock<hpx::spinlock>& l);
+
+        // Completes the waiters drained by drain_expired_waiters_locked()
+        // with future_cancelled, each on a thread of its own (see the .cpp
+        // file). on_completed, if given, is called once a waiter's promise is
+        // set, whatever fails.
+        static void complete_expired_waiters(
+            waiters_t waiters, hpx::function<void()> const& on_completed = {});
 
         // Ends a piece of work counted in callbacks_in_flight_: wakes the
         // destructor or cancel_all_waiters() once none is left.
         void callback_finished();
 
-        // Drains *all* waiters registered for `target`, across every epoch
-        // (unlike drain_stale_waiters_locked, which only drains epochs below a
-        // cutoff). Used when the target is being removed entirely, so no waiter
-        // should be left behind regardless of which epoch it was registered
-        // under.
-        stale_waiters_t drain_all_waiters_for_target_locked(
-            std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target);
-
-        // Opportunistic, lazy cleanup for abandoned await_terminal() waiters:
-        // acquires mtx_, drains any waiter past its deadline, then invalidates
-        // the drained waiters after releasing the lock. Called from both
-        // await_terminal() and publish_event() so that abandoned waiters are
-        // bounded without a dedicated background sweep thread. Skips the
-        // full-map scan in drain_expired_waiters_locked() entirely whenever
-        // earliest_deadline_ indicates no waiter could possibly have expired
-        // yet.
+        // Opportunistic cleanup of abandoned await_terminal() waiters, called
+        // by await_terminal() and publish_event(): completes the waiters past
+        // their deadline. Skips the scan of waiters_ whenever
+        // earliest_deadline_ says that no waiter can have expired yet.
         void sweep_expired_waiters();
 
         // Arms (or re-arms) sweep_timer_ so it fires at or after
         // earliest_deadline_, unless it is already armed for a deadline at or
-        // before that; this is the guaranteed backstop that lets
-        // sweep_expired_waiters() reach waiters registered for a target whose
-        // locality never sees another await_terminal()/publish_event() call. A
-        // no-op if waiters_ is currently empty. Called with mtx_ held (both
-        // after a new (possibly earlier) deadline is registered in
-        // await_terminal() and from sweep_timer_callback() itself, to re-arm
-        // for the next earliest deadline once the timer fires) and returns
-        // with mtx_ held again, but internally releases mtx_ (via
-        // sweep_timer_mtx_ instead) around the actual pool_timer calls; see
-        // the .cpp file for why.
+        // before that: the backstop that completes the waiters of a target
+        // whose locality never sees another await_terminal()/publish_event()
+        // call. A no-op if waiters_ is empty. Called with mtx_ held, releases
+        // it before touching sweep_timer_ (see the .cpp file for why).
         void arm_sweep_timer_locked(std::unique_lock<hpx::spinlock>&& l);
 
-        // Callback invoked by sweep_timer_ when it fires: drains and
-        // invalidates any waiters past their deadline, then re-arms the timer
-        // (via arm_sweep_timer_locked()) for whatever deadline is earliest
-        // among the waiters that remain. sweep_timer_ is one-shot, so re-arming
-        // here is what turns it into a recurring backstop.
-        bool sweep_timer_callback();
+        // Records the deadline sweep_timer_ is armed for (with mtx_ held),
+        // as a new generation of armed_deadline_.
+        void set_armed_deadline_locked(
+            std::chrono::steady_clock::time_point const deadline) noexcept
+        {
+            armed_deadline_ = deadline;
+            ++armed_generation_;
+        }
 
-        // Recomputes earliest_deadline_ from scratch by folding over every
-        // remaining waiter in waiters_. Called by
-        // drain_terminal_waiters_locked() and drain_stale_waiters_locked(),
-        // which only touch a single target/epoch bucket (or a small range of
-        // buckets) and therefore cannot otherwise tell whether the waiter(s)
-        // they just erased held the current earliest deadline.
-        // drain_expired_waiters_locked() does not use this helper: since it
-        // already performs a full scan of waiters_, it derives the new earliest
-        // deadline directly as a byproduct of that scan instead.
-        void recompute_earliest_deadline_locked(
-            std::unique_lock<hpx::spinlock>& l);
+        // Invoked by sweep_timer_ when it fires: completes the waiters past
+        // their deadline, then re-arms the one-shot timer for the earliest
+        // deadline among the waiters that remain.
+        bool sweep_timer_callback();
 
         // Removes the target from the agent's entry in agents_ (the agent ->
         // targets inverse map) and erases the entry entirely once it becomes
@@ -1037,7 +974,7 @@ namespace hpx::supervision::server {
         // reaches a terminal event; set to an explicit exception and erased
         // instead if that epoch is superseded first, or if its deadline passes
         // before either of those happens (see sweep_expired_waiters()).
-        std::map<waiter_key, waiters_t> waiters_;
+        waiters_t waiters_;
 
         // Earliest deadline among all waiters currently in waiters_, or
         // std::chrono::steady_clock::time_point::max() if waiters_ is empty.
@@ -1066,6 +1003,12 @@ namespace hpx::supervision::server {
         // than the one it is already running for.
         std::chrono::steady_clock::time_point armed_deadline_ =
             (std::chrono::steady_clock::time_point::max) ();
+
+        // Counts the writes of armed_deadline_ (set_armed_deadline_locked()):
+        // tells an arm_sweep_timer_locked() call whether armed_deadline_ is
+        // still what it recorded, even if another call recorded the same
+        // deadline since. Guarded by mtx_.
+        std::uint64_t armed_generation_ = 0;
 
         // Set by cancel_all_waiters(), under mtx_, once all pending waiters
         // have been drained for shutdown; checked by await_terminal() under

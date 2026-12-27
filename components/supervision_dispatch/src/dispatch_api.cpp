@@ -977,11 +977,6 @@ namespace {
     {
         run_silence_probe_hook(locality);
 
-        // await_terminal only unblocks on a terminal event, so a timeout alone
-        // does not distinguish "dead" from "alive but only publishing
-        // non-terminal events" (e.g. the periodic event::running heartbeat).
-        // Re-query and compare event_sequence_number before concluding genuine
-        // failure.
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const [recheck, suspicions] = observe_peer(locality, ec);
 
@@ -1058,13 +1053,9 @@ namespace {
             hpx::supervision::await_terminal(hpx::launch::sync,
                 peer.peer_locality, epoch, grace_interval, ec2);
 
-            if (!ec2)
-            {
-                // peer became responsive during the grace window
-                return false;
-            }
-            if (get_error(ec2) != hpx::error::future_cancelled &&
-                !hpx::parcelset::is_locality_lost_error(ec2))
+            if (!ec2 ||
+                (get_error(ec2) != hpx::error::future_cancelled &&
+                    !hpx::parcelset::is_locality_lost_error(ec2)))
             {
                 // peer became responsive during the grace window
                 return false;
@@ -1555,60 +1546,40 @@ namespace {
                 last_lifecycle_epoch = state.epoch;
                 failures = 0;
 
-                constexpr auto publish_failed_event =
-                    [](hpx::id_type const& peer_locality,
-                        std::uint64_t const epoch) {
-                        // No progress since the wait started: genuine stall. Before
-                        // fencing, re-confirm the target still has *this* epoch
-                        // open - remove_target() on the peer may have erased its
-                        // states_ entry in the interim (e.g. the peer
-                        // left/rejoined), in which case a `failed` fence would be
-                        // rejected as an illegal new-epoch opener. Treat that as a
-                        // no-op, mirroring the state.ec branch above.
-                        hpx::error_code ec_check(hpx::throwmode::lightweight);
-                        auto const recheck = hpx::supervision::query_state(
-                            peer_locality, ec_check);
-                        if (ec_check || recheck.ec || recheck.epoch != epoch)
-                            return;
-
-                        // No progress since the wait started: genuine
-                        // stall. Fence locally only, never touch the peer's
-                        // own registry.
-                        fence_unresponsive_peer(peer_locality, epoch);
-                    };
-
-                auto cont = [publish_failed_event, peer, epoch = state.epoch,
+                // await_terminal() ends with future_cancelled (or a lost
+                // locality) if no terminal event arrived in time. Fence the
+                // peer if it stays silent through the grace windows as well
+                // (see stalled_after_grace()), and it still has this epoch
+                // open: remove_target() on the peer may have erased its state
+                // in the interim (e.g. the peer left and joined again), and a
+                // `failed` fence would be rejected as an illegal new-epoch
+                // opener then. A terminal event that arrived ends the probe,
+                // as does any other hpx::exception. An unanticipated failure
+                // (not an hpx::exception) is reported, and fences only if the
+                // stall is confirmed the same way.
+                auto cont = [peer, epoch = state.epoch,
                                 seq = state.event_sequence_number,
                                 suspicions = observed.suspicions,
                                 poll_timeout](auto&& f) {
-                    hpx::detail::try_catch_exception_ptr<hpx::exception>(
-                        [&]() {
-                            // success: real terminal event delivered
-                            f.get();
-                        },
-                        [&](hpx::exception const& e) {
-                            if (e.get_error() != hpx::error::future_cancelled &&
-                                !hpx::parcelset::is_locality_lost_error(e))
-                            {
-                                return;
-                            }
-
-                            if (!stalled_after_grace(
-                                    seq, suspicions, peer, epoch, poll_timeout))
-                            {
-                                return;    // not stalled (yet)
-                            }
-
-                            publish_failed_event(peer.peer_locality, epoch);
-                        },
+                    hpx::detail::try_catch_exception_ptr([&]() { f.get(); },
                         [&](std::exception_ptr const& ep) {
-                            // Unanticipated failure mode (not an
-                            // hpx::exception): report it rather than silently
-                            // discarding it, and only fence if the same
-                            // stalled/disconnected condition as the typed
-                            // branch can be confirmed - an unrelated exception
-                            // must not by itself cause an incorrect peer fence.
-                            hpx::report_error(ep);
+                            try
+                            {
+                                std::rethrow_exception(ep);
+                            }
+                            catch (hpx::exception const& e)
+                            {
+                                if (e.get_error() !=
+                                        hpx::error::future_cancelled &&
+                                    !hpx::parcelset::is_locality_lost_error(e))
+                                {
+                                    return;
+                                }
+                            }
+                            catch (...)
+                            {
+                                hpx::report_error(ep);
+                            }
 
                             if (!stalled_after_grace(
                                     seq, suspicions, peer, epoch, poll_timeout))
@@ -1616,7 +1587,18 @@ namespace {
                                 return;    // not stalled (yet)
                             }
 
-                            publish_failed_event(peer.peer_locality, epoch);
+                            hpx::error_code ec_check(
+                                hpx::throwmode::lightweight);
+                            auto const recheck = hpx::supervision::query_state(
+                                peer.peer_locality, ec_check);
+                            if (!ec_check && !recheck.ec &&
+                                recheck.epoch == epoch)
+                            {
+                                // fence locally only, never touch the peer's
+                                // own registry
+                                fence_unresponsive_peer(
+                                    peer.peer_locality, epoch);
+                            }
                         });
                 };
 
