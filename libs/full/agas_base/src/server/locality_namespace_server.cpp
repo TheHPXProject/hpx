@@ -14,6 +14,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
@@ -220,6 +221,12 @@ namespace hpx::agas::server {
 
         // parameters
         std::uint32_t const prefix = naming::get_locality_id_from_gid(locality);
+
+        // It also gives back its cores, other localities may use them
+        if (hpx::runtime* const rt = hpx::get_runtime_ptr())
+        {
+            rt->release_cores(prefix);
+        }
 
         std::unique_lock<mutex_type> l(mutex_);
 

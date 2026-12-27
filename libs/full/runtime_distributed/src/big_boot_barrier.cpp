@@ -654,8 +654,8 @@ namespace hpx::agas {
 
         // assign cores to the new locality
         runtime& rt = get_runtime_distributed();
-        std::uint32_t first_core =
-            rt.assign_cores(header.hostname, header.cores_needed);
+        std::uint32_t first_core = rt.assign_cores(header.hostname,
+            naming::get_locality_id_from_gid(prefix), header.cores_needed);
 
         parcelset::locality dest;
         notification_header hdr;
