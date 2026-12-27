@@ -323,9 +323,9 @@ Breaking changes
   that relied on the returned future to wait for the observers must use the
   synchronous overload (``hpx::launch::sync``) or the local
   ``publish_event(target, ev, epoch)`` instead, both of which still wait,
-  with one exception: an event that opens a new epoch while events of an
-  earlier epoch are still being delivered in the background is delivered
-  after them, in the background as well, and the call returns without waiting
+  with one exception: a non-terminal event published while earlier events of
+  the target are still being delivered in the background is delivered after
+  them, in the background as well, and the call returns without waiting
   for its observers. Code that needs an observer's reaction before it goes on
   must have that observer acknowledge it rather than rely on the publication
   returning (:hpx-pr:`8982`).

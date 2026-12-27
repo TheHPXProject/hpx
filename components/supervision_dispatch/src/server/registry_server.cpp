@@ -306,8 +306,8 @@ namespace hpx::supervision::server {
         hpx::id_type const& peer_locality, std::uint64_t const generation)
     {
         // Register for lifecycle-event notifications published for the
-        // peer's locality. Terminal notifications are re-published onto
-        // peer_locality's local supervision state (see below).
+        // peer's locality. They are re-published onto peer_locality's local
+        // supervision state (see below).
         auto observer =
             [peer_locality, generation, this, keep_alive = get_id()](
                 hpx::supervision::lifecycle_event_notification const&
@@ -464,19 +464,34 @@ namespace hpx::supervision::server {
                     publish_mirrored(hpx::supervision::event::started);
                 }
 
-                // completed may overtake the peer's running (events published
-                // synchronously aren't ordered against those published in the
-                // background), and can't follow started. Fill in running then;
-                // the one that arrives later is refused.
-                if (notification.event == hpx::supervision::event::completed &&
-                    (opens_epoch ||
-                        local_state.last_event ==
-                            hpx::supervision::event::started))
+                // Fill in running if the mirrored state still lacks it. The
+                // peer's completed may have overtaken its running (events
+                // published synchronously aren't ordered against those
+                // published in the background), and can't follow started. Its
+                // suspending can follow neither started (the peer joined while
+                // suspending) nor losing_locality (the peer was suspected). A
+                // running that arrives later is refused after completed, and
+                // applied after suspending, which may go back to running.
+                bool const at_started = opens_epoch ||
+                    local_state.last_event == hpx::supervision::event::started;
+                bool const suspected = !opens_epoch &&
+                    local_state.last_event ==
+                        hpx::supervision::event::losing_locality;
+                if ((notification.event == hpx::supervision::event::completed &&
+                        at_started) ||
+                    (notification.event ==
+                            hpx::supervision::event::suspending &&
+                        (at_started || suspected)))
                 {
                     publish_mirrored(hpx::supervision::event::running);
                 }
 
-                publish_mirrored(notification.event);
+                // unless it was published above already
+                if (!opens_epoch ||
+                    notification.event != hpx::supervision::event::started)
+                {
+                    publish_mirrored(notification.event);
+                }
 
                 // A terminal notification evicts the entry only if the
                 // mirrored state is terminal in its epoch now (it may have been
@@ -701,8 +716,11 @@ namespace hpx::supervision::server {
                         hpx::get_locality_id())
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, seed.epoch, ec);
+                    static_cast<void>(
+                        hpx::supervision::get_supervision_manager()
+                            .publish_event_tracked(peer_locality,
+                                hpx::supervision::event::started, seed.epoch,
+                                ec));
                 }
             },
             [&](std::exception_ptr const& e) {
@@ -822,14 +840,17 @@ namespace hpx::supervision::server {
             // failure detection does (see fence_unresponsive_peer()).
             //
             // Only the state this locality keeps for the peer is changed,
-            // with the local overload of publish_event(): the peer may be
-            // alive and only cut off from this locality, publishing
+            // without waiting for its observers: one of them may be blocked
+            // by a call to the peer, which only locality_lost() ends. The peer
+            // may be alive and only cut off from this locality, publishing
             // event::failed on its own supervision manager would make it
             // terminal for every other locality observing it.
             hpx::error_code ec(hpx::throwmode::lightweight);
             [[maybe_unused]] auto const result =
-                hpx::supervision::publish_event(
-                    peer_locality, hpx::supervision::event::failed, epoch, ec);
+                hpx::supervision::get_supervision_manager()
+                    .publish_event_tracked(peer_locality,
+                        hpx::supervision::event::failed, epoch, ec, true)
+                    .result;
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
             if (!ec && result == hpx::supervision::publish_result::applied &&
                 naming::is_locality(peer_locality))

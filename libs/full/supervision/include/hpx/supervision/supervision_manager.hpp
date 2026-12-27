@@ -61,13 +61,15 @@ namespace hpx::supervision {
         /// \param ev Lifecycle event to apply.
         /// \param epoch Epoch associated with \p ev.
         /// \param ec Error code receiving the operation result.
+        /// \param overtake See
+        ///        server::supervision_manager::publish_event_tracked().
         ///
         /// \returns The result of applying \p ev to target's state, and a
         ///          future that becomes ready once all observers got the event
         ///          (valid only if it was applied).
         server::supervision_manager::tracked_publication publish_event_tracked(
             hpx::id_type const& target, event ev, std::uint64_t epoch,
-            hpx::error_code& ec = throws) const;
+            hpx::error_code& ec = throws, bool overtake = false) const;
         /// \endcond
 
         /// \brief Publishes a non-terminal event as a sign of life of
