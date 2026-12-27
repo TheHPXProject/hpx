@@ -654,8 +654,17 @@ namespace hpx::agas {
 
         // assign cores to the new locality
         runtime& rt = get_runtime_distributed();
-        std::uint32_t first_core = rt.assign_cores(header.hostname,
-            naming::get_locality_id_from_gid(prefix), header.cores_needed);
+        std::uint32_t const new_locality_id =
+            naming::get_locality_id_from_gid(prefix);
+        std::uint32_t const first_core = rt.assign_cores(
+            header.hostname, new_locality_id, header.cores_needed);
+
+        // The locality may have been removed from AGAS since it was registered
+        // above, before it had any cores to give back
+        if (agas_client.locality_ns_->resolve_locality(prefix).empty())
+        {
+            rt.release_cores(new_locality_id);
+        }
 
         parcelset::locality dest;
         notification_header hdr;

@@ -55,6 +55,12 @@ namespace hpx::detail {
         // Gives back the cores of a locality that is gone, if it has any
         void release(std::uint32_t const locality_id)
         {
+            // the first range of each node stays
+            if (locality_id == naming::invalid_locality_id)
+            {
+                return;
+            }
+
             std::ranges::for_each(nodes_, [&](auto& node) {
                 std::erase_if(node.second, [&](range const& r) {
                     return r.locality_id == locality_id;

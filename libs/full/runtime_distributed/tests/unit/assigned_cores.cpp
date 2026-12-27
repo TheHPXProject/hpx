@@ -7,6 +7,7 @@
 // The cores that the root locality assigns to the localities of each node
 
 #include <hpx/config.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -52,6 +53,12 @@ int main()
     cores.release(2);
     cores.release(100);
     HPX_TEST_EQ(assign("b", 12, 1), 4u);
+
+    // nor does releasing the invalid id, also if the node has no locality left
+    cores.release(11);
+    cores.release(12);
+    cores.release(hpx::naming::invalid_locality_id);
+    HPX_TEST_EQ(assign("b", 13, 4), 0u);
 
     return hpx::util::report_errors();
 }

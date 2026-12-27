@@ -38,6 +38,14 @@ namespace process = hpx::components::process;
 // The environment variable that makes this executable run as a worker
 constexpr char const* worker_variable = "HPX_RELEASED_CORES_TEST_WORKER";
 
+// Whether the calling thread is bound to one processing unit. Not all systems
+// can tell, and the tests may run without binding threads.
+bool is_bound()
+{
+    return hpx::threads::count(
+               hpx::threads::get_topology().get_cpubind_mask()) == 1;
+}
+
 // The processing unit that the only worker thread of a locality is bound to
 std::size_t used_pu()
 {
@@ -108,6 +116,11 @@ void send_away(worker& w)
 
 int test_main(int, char**)
 {
+    if (!is_bound())
+    {
+        std::cout << "The threads aren't bound to cores, skipping the test\n";
+        return hpx::finalize();
+    }
     std::size_t const here = used_pu();
 
     worker first = launch_worker();
