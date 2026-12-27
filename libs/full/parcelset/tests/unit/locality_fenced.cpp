@@ -111,8 +111,10 @@ namespace fence_test {
     std::vector<hpx::parcelset::locality> fenced;
     std::atomic<int> disconnected(0);
 
-    // the parcelport is busy with a fence until this is counted down
-    hpx::latch may_return(1);
+    // The parcelport is busy with a fence until this is set. Not a latch: each
+    // locality sets only one of the test's two global events, and a latch has
+    // to be counted down before it is destroyed.
+    hpx::lcos::local::event may_return;
 
     std::vector<hpx::parcelset::locality> told()
     {
@@ -246,7 +248,7 @@ std::uint32_t where()
 HPX_PLAIN_ACTION(where, where_action)
 
 // returns only once the console releases it
-hpx::latch released(1);
+hpx::lcos::local::event released;
 
 void wait_for_release()
 {
@@ -256,7 +258,7 @@ HPX_PLAIN_ACTION(wait_for_release, wait_for_release_action)
 
 void release()
 {
-    released.count_down(1);
+    released.set();
 }
 HPX_PLAIN_ACTION(release, release_action)
 
@@ -281,7 +283,7 @@ void test_fence(hpx::id_type const& peer)
     HPX_TEST(hpx::util::detail::yield_while_count_timeout(
         []() { return fence_test::told().empty(); }, 32,
         std::chrono::seconds(30), "test_fence"));
-    fence_test::may_return.count_down(1);
+    fence_test::may_return.set();
 
     // The peer still runs. It joins again, and is reached.
     detail::locality_rejoined(peer_id, 2);
