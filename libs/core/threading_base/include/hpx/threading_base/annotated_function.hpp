@@ -230,6 +230,20 @@ struct hpx::traits::get_task_size_for<hpx::detail::annotated_function<F>,
     }
 };
 
+template <typename F, typename... Args>
+struct hpx::traits::get_task_timing_for<hpx::detail::annotated_function<F>,
+    Args...>
+{
+    [[nodiscard]] static constexpr threads::task_size_and_time call(
+        hpx::detail::annotated_function<F> const& f) noexcept
+    {
+        return get_task_timing_for<
+            std::remove_cvref_t<
+                typename hpx::detail::annotated_function<F>::fun_type>,
+            Args...>::call(f.get_bound_function());
+    }
+};
+
 template <typename F>
 struct hpx::traits::is_transparent_builtin_operation<
     hpx::detail::annotated_function<F>>

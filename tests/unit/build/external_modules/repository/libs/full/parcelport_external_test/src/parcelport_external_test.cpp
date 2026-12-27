@@ -111,7 +111,8 @@ namespace hpx::parcelset::policies::external_test {
             cannot_send();
         }
 
-        void remove_from_connection_cache(parcelset::locality const&) override
+        void remove_from_connection_cache(
+            parcelset::locality const&, bool) override
         {
         }
         util::io_service_pool* get_thread_pool(char const*) override
