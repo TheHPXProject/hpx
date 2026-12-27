@@ -228,6 +228,14 @@ namespace hpx::supervision::server {
 
     namespace {
 
+        // Whether the delivery of an event published in the background to
+        // some locality (see outstanding_delivery::background) is still
+        // under way.
+        bool in_progress(hpx::shared_future<void> const& delivery)
+        {
+            return delivery.valid() && !delivery.is_ready();
+        }
+
         // Events are published on the locality that tracks the target, and
         // only redistributed to the observers through their callbacks. A
         // delivery that fails is therefore the observer's problem, not the
@@ -714,6 +722,10 @@ namespace hpx::supervision::server {
         lifecycle_state state;
         std::optional<activity_slot> first_event;
 
+        // see apply_event_outcome
+        event previous_event = event::unknown;
+        std::uint64_t previous_epoch = 0;
+
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
@@ -721,6 +733,13 @@ namespace hpx::supervision::server {
             bool const had_state_before = it != states_.end();
             std::uint64_t const current_epoch =
                 had_state_before ? it->second.epoch : 0;
+
+            // the state this event replaces, see apply_event_outcome
+            if (had_state_before)
+            {
+                previous_event = it->second.last_event;
+                previous_epoch = current_epoch;
+            }
 
             state = {.actor = target,
                 .last_event = ev,
@@ -795,6 +814,8 @@ namespace hpx::supervision::server {
                 {
                     return {.result = publish_result::already_terminal,
                         .notification = {},
+                        .previous_event = previous_event,
+                        .previous_epoch = previous_epoch,
                         .first_event = {}};
                 }
 
@@ -825,6 +846,8 @@ namespace hpx::supervision::server {
                 // observers
                 return {.result = publish_result::stale_epoch,
                     .notification = {},
+                    .previous_event = previous_event,
+                    .previous_epoch = previous_epoch,
                     .first_event = {}};
             }
 
@@ -843,15 +866,16 @@ namespace hpx::supervision::server {
 
                 if (mode != delivery_mode::none)
                 {
-                    // a heartbeat waits for nobody, not even for the
-                    // activity observers
+                    // A heartbeat waits for nobody, not even for the
+                    // activity observers. Neither does an event published
+                    // in the background.
                     first_event = reserve_activity_notification_locked(l,
                         activity_notification{.actor = target,
                             .state = activity_state::active,
                             .transition = activity_transition::first_event,
                             .event_time = state.timestamp,
                             .epoch = epoch},
-                        mode == delivery_mode::heartbeat);
+                        mode != delivery_mode::wait);
                 }
             }
         }
@@ -879,13 +903,33 @@ namespace hpx::supervision::server {
 
         return {.result = publish_result::applied,
             .notification = to_notification(state),
+            .previous_event = previous_event,
+            .previous_epoch = previous_epoch,
             .first_event = HPX_MOVE(first_event)};
     }
 
     publish_result supervision_manager::publish_event(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch)
     {
-        return publish_and_notify(target, ev, epoch, delivery_mode::wait);
+        return publish_and_notify(target, ev, epoch, delivery_mode::wait)
+            .result;
+    }
+
+    publish_result supervision_manager::publish_event_in_background(
+        hpx::id_type const& target, event const ev, std::uint64_t const epoch)
+    {
+        return publish_and_notify(target, ev, epoch, delivery_mode::background)
+            .result;
+    }
+
+    supervision_manager::tracked_publication
+    supervision_manager::publish_event_tracked(hpx::id_type const& target,
+        event const ev, std::uint64_t const epoch, bool const overtake)
+    {
+        // the agents can drop what was overtaken only for a terminal event
+        HPX_ASSERT(!overtake || is_terminal(ev));
+        return publish_and_notify(target, ev, epoch,
+            overtake ? delivery_mode::overtaking : delivery_mode::background);
     }
 
     publish_result supervision_manager::publish_heartbeat(
@@ -894,18 +938,67 @@ namespace hpx::supervision::server {
         // Skipping an observer is safe only for an event that is published
         // again soon, a terminal event is published once.
         HPX_ASSERT(!is_terminal(ev));
-        return publish_and_notify(target, ev, epoch, delivery_mode::heartbeat);
+        return publish_and_notify(target, ev, epoch, delivery_mode::heartbeat)
+            .result;
     }
 
-    publish_result supervision_manager::publish_and_notify(
-        hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        delivery_mode const mode)
+    bool supervision_manager::background_delivery_pending(
+        hpx::id_type const& target) const
     {
-        auto [result, notification, first_event] =
-            apply_event(target, ev, epoch, mode);
+        std::scoped_lock<hpx::spinlock> l(mtx_);
+        for (auto it = outstanding_deliveries_.lower_bound(
+                 std::make_pair(target, static_cast<std::uint32_t>(0)));
+            it != outstanding_deliveries_.end() && it->first.first == target;
+            ++it)
+        {
+            if (in_progress(it->second.background))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    supervision_manager::tracked_publication
+    supervision_manager::publish_and_notify(hpx::id_type const& target,
+        event const ev, std::uint64_t const epoch, delivery_mode mode)
+    {
+        // see ordered_publications_mtx_
+        std::unique_lock<hpx::mutex> ordered(
+            ordered_publications_mtx_, std::defer_lock);
+        if (mode != delivery_mode::none)
+        {
+            ordered.lock();
+        }
+
+        auto [result, notification, previous_event, previous_epoch,
+            first_event] = apply_event(target, ev, epoch, mode);
         if (result != publish_result::applied)
         {
-            return result;
+            return {.result = result, .delivered = {}};
+        }
+
+        // Two kinds of event join the background deliveries, in order, although
+        // they were not published that way (see delivery_mode):
+        //
+        // - A heartbeat that changes the state of target (e.g. running after
+        //   losing_locality): all observers have to get it, so it must not be
+        //   skipped for a locality that is still busy. (No delivery is
+        //   outstanding for the first event of target, it isn't skipped.)
+        // - A synchronous non-terminal event published while background
+        //   deliveries of target are pending, e.g. the started of a locality
+        //   that joins again while its completed is still being delivered. It
+        //   would overtake them otherwise. It isn't waited for: the earlier
+        //   deliveries may be stuck, or run the callback that published it.
+        bool const had_state_before = previous_event != event::unknown;
+        bool const changes_state = had_state_before &&
+            (previous_event != notification.event ||
+                previous_epoch != notification.epoch);
+        if ((mode == delivery_mode::heartbeat && changes_state) ||
+            (mode == delivery_mode::wait && had_state_before &&
+                !is_terminal(ev) && background_delivery_pending(target)))
+        {
+            mode = delivery_mode::background;
         }
 
         // now fire event for all observers of this target
@@ -921,9 +1014,19 @@ namespace hpx::supervision::server {
         std::vector<hpx::future<void>> deliveries =
             fire_events(target, notification, mode);
 
-        // Only for the first event of target, if it is a heartbeat: ready once
-        // all of its observers were notified.
+        // the deliveries are registered, see above
+        if (ordered.owns_lock())
+        {
+            ordered.unlock();
+        }
+
+        // Only for the first event of target, if it is a heartbeat or
+        // published in the background: ready once all of its observers were
+        // notified.
         hpx::shared_future<void> all_delivered;
+
+        // Only if published in the background: the same, for any event.
+        hpx::shared_future<void> delivered;
 
         if (mode == delivery_mode::heartbeat)
         {
@@ -939,6 +1042,22 @@ namespace hpx::supervision::server {
                 all_delivered = hpx::when_all(HPX_MOVE(deliveries))
                                     .then(hpx::launch::sync, [](auto&&) {})
                                     .share();
+            }
+        }
+        else if (mode != delivery_mode::wait)
+        {
+            // Not waited for either. The failures are logged for each observer,
+            // so `delivered` can't fail.
+            for (hpx::future<void>& f : deliveries)
+            {
+                f = f.then(hpx::launch::sync, log_failure);
+            }
+            delivered = hpx::when_all(HPX_MOVE(deliveries))
+                            .then(hpx::launch::sync, [](auto&&) {})
+                            .share();
+            if (first_event)
+            {
+                all_delivered = delivered;
             }
         }
         else
@@ -964,7 +1083,8 @@ namespace hpx::supervision::server {
                 HPX_MOVE(*first_event), HPX_MOVE(all_delivered));
         }
 
-        return publish_result::applied;
+        return {.result = publish_result::applied,
+            .delivered = HPX_MOVE(delivered)};
     }
 
     publish_result supervision_manager::publish_event_no_notify(
@@ -985,7 +1105,7 @@ namespace hpx::supervision::server {
             hpx::id_type agent;
 
             // The notification of target's current state register_observer()
-            // sent it, if that wasn't delivered yet: this event has to be
+            // sent it, if that wasn't delivered yet and this event has to be
             // delivered after it, see wait_for_initial_notification().
             std::shared_ptr<initial_delivery_state> initial;
         };
@@ -1000,9 +1120,15 @@ namespace hpx::supervision::server {
             // it.
             hpx::shared_future<void> heartbeat;
 
-            // Only if this event is a heartbeat: made ready once it was
-            // delivered, registered in outstanding_deliveries_ with the given
-            // id.
+            // Only if this event is published in the background: the event
+            // published in the background before it, if any, which has to be
+            // delivered first (see outstanding_delivery::background).
+            hpx::shared_future<void> previous;
+
+            // Unless this event is waited for: made ready once it was
+            // delivered, registered in outstanding_deliveries_ (for a heartbeat
+            // with the given id, as outstanding_delivery::background
+            // otherwise).
             std::optional<hpx::promise<void>> delivered;
             std::uint64_t id = 0;
 
@@ -1032,8 +1158,23 @@ namespace hpx::supervision::server {
                         pending_it != pending_initial_notifications_.end() &&
                         !pending_it->second->delivered.is_ready())
                     {
-                        o.initial = pending_it->second;
                         delivery.initial_pending = true;
+
+                        // A fence waits for nothing. Neither does a terminal
+                        // event published synchronously wait for a
+                        // notification that waits for a background delivery:
+                        // the callback running there may be the one that
+                        // publishes this event. The agent drops the outdated
+                        // notification later.
+                        bool const overtakes =
+                            mode == delivery_mode::overtaking ||
+                            (mode == delivery_mode::wait &&
+                                is_terminal(notification.event) &&
+                                pending_it->second->behind_background);
+                        if (!overtakes)
+                        {
+                            o.initial = pending_it->second;
+                        }
                     }
 
                     // An observer scoped to a specific epoch does not get
@@ -1098,7 +1239,33 @@ namespace hpx::supervision::server {
                     // Waits for a heartbeat, but not for other events: a
                     // callback handling one of those may publish this one, and
                     // waiting for it would never end.
-                    delivery.heartbeat = outstanding.heartbeat.delivered;
+                    if (mode != delivery_mode::overtaking)
+                    {
+                        delivery.heartbeat = outstanding.heartbeat.delivered;
+                    }
+
+                    // An event published in the background waits for the one
+                    // published in the background before it, too: nobody
+                    // waits for it, so a callback may publish the next one.
+                    if (mode != delivery_mode::wait)
+                    {
+                        delivery.delivered.emplace();
+                        hpx::shared_future<void> done =
+                            delivery.delivered->get_future().share();
+                        if (mode == delivery_mode::background)
+                        {
+                            delivery.previous = outstanding.background;
+                        }
+                        else if (in_progress(outstanding.background))
+                        {
+                            // the next one waits for this one and for those it
+                            // has overtaken
+                            done = hpx::when_all(outstanding.background, done)
+                                       .then(hpx::launch::sync, [](auto&&) {})
+                                       .share();
+                        }
+                        outstanding.background = HPX_MOVE(done);
+                    }
                     ++outstanding.events;
                 }
                 ++it;
@@ -1124,6 +1291,19 @@ namespace hpx::supervision::server {
                     delivery.heartbeat.then(hpx::launch::sync,
                         [](hpx::shared_future<void> const&) {}) :
                     hpx::make_ready_future();
+
+                // After the event published in the background before this
+                // one. Whether that was delivered doesn't matter (its failures
+                // were logged), only that it is done.
+                if (delivery.previous.valid())
+                {
+                    f = f.then(hpx::launch::sync,
+                        [previous = HPX_MOVE(delivery.previous)](
+                            hpx::future<void>&&) -> hpx::future<void> {
+                            return previous.then(hpx::launch::sync,
+                                [](hpx::shared_future<void> const&) {});
+                        });
+                }
 
                 // An exception thrown while sending the event ends up in the
                 // future as well, so that the other observers still get the
@@ -1491,14 +1671,19 @@ namespace hpx::supervision::server {
         std::optional<lifecycle_event_notification> initial_notification;
 
         // Completed once the initial notification was delivered, registered
-        // in pending_initial_notifications_ under mtx_ below, so that every
-        // event fire_events() delivers to agent later waits for it.
+        // in pending_initial_notifications_ under mtx_ below, so that the
+        // events fire_events() delivers to agent later wait for it.
         std::shared_ptr<initial_delivery_state> initial_delivery;
         hpx::shared_future<void> initial_delivered;
 
         // the first_observer notification, if agent is the first observer of
         // target
         std::optional<activity_slot> first_observer;
+
+        // The delivery of the last event of target published in the background
+        // to the observers on agent's locality, if it isn't done yet: the
+        // initial notification is sent after it, see below.
+        hpx::shared_future<void> earlier_background;
 
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
@@ -1560,6 +1745,22 @@ namespace hpx::supervision::server {
                 initial_delivered = initial_delivery->delivered;
                 pending_initial_notifications_.insert_or_assign(
                     std::make_pair(target, agent), initial_delivery);
+
+                // The initial notification must not overtake events of target
+                // still being delivered to agent's locality in the background.
+                // E.g. two registries on one locality share the state they
+                // mirror for a peer: one that joins the peer while its
+                // completed is still on the way to the other one would mirror
+                // the new epoch first, and completed would arrive outdated.
+                if (auto const outstanding_it =
+                        outstanding_deliveries_.find(std::make_pair(target,
+                            naming::get_locality_id_from_gid(agent.get_gid())));
+                    outstanding_it != outstanding_deliveries_.end() &&
+                    in_progress(outstanding_it->second.background))
+                {
+                    earlier_background = outstanding_it->second.background;
+                    initial_delivery->behind_background = true;
+                }
             }
         }
 
@@ -1581,14 +1782,24 @@ namespace hpx::supervision::server {
             auto const initial_sequence =
                 initial_notification->event_sequence_number;
 
-            hpx::future<void> f = hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    return fire_event(
-                        target, agent, HPX_MOVE(*initial_notification));
-                },
-                [&](std::exception_ptr const& e) {
-                    return hpx::make_exceptional_future<void>(e);
-                });
+            // After the pending background deliveries, see above. If those
+            // never end, neither does this one, unless agent's locality is
+            // lost (see wait_for_initial_notification()).
+            auto send = [this, target, agent,
+                            notification = HPX_MOVE(*initial_notification)](
+                            auto&&...) mutable -> hpx::future<void> {
+                return hpx::detail::try_catch_exception_ptr(
+                    [&]() {
+                        return fire_event(
+                            target, agent, HPX_MOVE(notification));
+                    },
+                    [&](std::exception_ptr const& e) {
+                        return hpx::make_exceptional_future<void>(e);
+                    });
+            };
+            hpx::future<void> f = earlier_background.valid() ?
+                earlier_background.then(hpx::launch::sync, HPX_MOVE(send)) :
+                send();
 
             // Runs where the delivery completes: the bookkeeping below only
             // takes mtx_ briefly, and the events that wait for this delivery

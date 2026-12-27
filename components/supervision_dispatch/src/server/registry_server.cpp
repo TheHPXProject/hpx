@@ -261,12 +261,14 @@ namespace hpx::supervision::server {
     registry::registry() = default;
 
     // Register for lifecycle-event notifications published for the peer's
-    // locality. Once the peer reaches a terminal event (completed or failed),
-    // mirror it onto peer_locality's local supervision state at the same epoch
-    // (reusing the epoch reported by the notification rather than inventing
-    // one), so that any local consumer consulting that state
-    // (check_admission(), await_terminal(), ...) observes the peer's terminal
-    // state without having to talk to the peer's locality itself.
+    // locality. Every event of the peer, its terminal event (completed or
+    // failed) included, is mirrored onto peer_locality's local supervision
+    // state at the same epoch (reusing the epoch reported by the notification
+    // rather than inventing one), so that any local consumer consulting that
+    // state (check_admission(), await_terminal(), ...) observes the peer's
+    // state without having to talk to the peer's locality itself. The
+    // observers registered for that local state are told about each change
+    // as well (see the callback).
     // `peer_locality` and `generation` are captured by value rather than
     // looked up from `peers_` on every callback invocation: join() is
     // idempotent and never reassigns a peer's peer_locality once created (see
@@ -304,8 +306,8 @@ namespace hpx::supervision::server {
         hpx::id_type const& peer_locality, std::uint64_t const generation)
     {
         // Register for lifecycle-event notifications published for the
-        // peer's locality. Terminal notifications are re-published onto
-        // peer_locality's local supervision state (see below).
+        // peer's locality. They are re-published onto peer_locality's local
+        // supervision state (see below).
         auto observer =
             [peer_locality, generation, this, keep_alive = get_id()](
                 hpx::supervision::lifecycle_event_notification const&
@@ -325,6 +327,12 @@ namespace hpx::supervision::server {
                     }
                     ++it->second.mirrors_in_flight;
                 }
+
+                // Whether the mirrored state latched a terminal event of the
+                // notification's epoch, see below. Only then may a terminal
+                // notification evict the entry: the state left behind as a
+                // tombstone has to tell that the peer is gone.
+                bool terminal_recorded = false;
 
                 // Record that the mirroring is done, only once its result is
                 // visible to query_state(), see evict_fenced().
@@ -368,7 +376,8 @@ namespace hpx::supervision::server {
                     }
 
                     if (hpx::supervision::is_terminal(notification.event) &&
-                        notification.epoch == entry.join_epoch)
+                        notification.epoch == entry.join_epoch &&
+                        terminal_recorded)
                     {
                         evict_epoch = entry.join_epoch;
                     }
@@ -400,27 +409,103 @@ namespace hpx::supervision::server {
                 // reached the epoch yet (or is still "unknown"), open it with
                 // event::started first: a new epoch must begin with started,
                 // also if the peer joined mid-epoch.
-                //
-                // Both go through publish_event_no_notify(): this callback is
-                // itself an observer of that state, a notifying publish would
-                // invoke it again.
                 hpx::error_code ec(hpx::throwmode::lightweight);
                 auto const local_state =
                     hpx::supervision::query_state(peer_locality, ec);
-                if (ec ||
+
+                // If the peer is this locality itself, the state written here
+                // is the very state the notification came from: its observers
+                // (this callback is one of them) were told already, and
+                // notifying them again would never end.
+                bool const mirrors_itself =
+                    hpx::naming::get_locality_id_from_id(peer_locality) ==
+                    hpx::get_locality_id();
+
+                bool const opens_epoch = ec ||
                     local_state.last_event ==
                         hpx::supervision::event::unknown ||
-                    local_state.epoch < notification.epoch)
+                    local_state.epoch < notification.epoch;
+
+                // Publishes one mirrored event. It is recorded before this
+                // returns (evict_fenced() relies on it); the observers of the
+                // mirrored state are notified in the background, so one that
+                // doesn't answer holds up neither the mirroring of the peer's
+                // later events nor its eviction. Events that open or end an
+                // epoch reach every observer. The others are passed on as
+                // heartbeats: the manager skips an observer that is still busy
+                // only if the event repeats the current state.
+                auto const publish_mirrored =
+                    [&](hpx::supervision::event const ev) {
+                        hpx::error_code ec_publish(hpx::throwmode::lightweight);
+                        auto const& manager =
+                            hpx::supervision::get_supervision_manager();
+                        if (mirrors_itself)
+                        {
+                            hpx::supervision::publish_event_no_notify(
+                                peer_locality, ev, notification.epoch,
+                                ec_publish);
+                        }
+                        else if (opens_epoch ||
+                            hpx::supervision::is_terminal(ev))
+                        {
+                            static_cast<void>(
+                                manager.publish_event_tracked(peer_locality, ev,
+                                    notification.epoch, ec_publish));
+                        }
+                        else
+                        {
+                            manager.publish_heartbeat(peer_locality, ev,
+                                notification.epoch, ec_publish);
+                        }
+                    };
+
+                if (opens_epoch)
                 {
-                    hpx::error_code ec1(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, notification.epoch,
-                        ec1);
+                    publish_mirrored(hpx::supervision::event::started);
                 }
 
-                hpx::error_code ec2(hpx::throwmode::lightweight);
-                hpx::supervision::publish_event_no_notify(
-                    peer_locality, notification.event, notification.epoch, ec2);
+                // Fill in running if the mirrored state still lacks it. The
+                // peer's completed may have overtaken its running (events
+                // published synchronously aren't ordered against those
+                // published in the background), and can't follow started. Its
+                // suspending can follow neither started (the peer joined while
+                // suspending) nor losing_locality (the peer was suspected). A
+                // running that arrives later is refused after completed, and
+                // applied after suspending, which may go back to running.
+                bool const at_started = opens_epoch ||
+                    local_state.last_event == hpx::supervision::event::started;
+                bool const suspected = !opens_epoch &&
+                    local_state.last_event ==
+                        hpx::supervision::event::losing_locality;
+                if ((notification.event == hpx::supervision::event::completed &&
+                        at_started) ||
+                    (notification.event ==
+                            hpx::supervision::event::suspending &&
+                        (at_started || suspected)))
+                {
+                    publish_mirrored(hpx::supervision::event::running);
+                }
+
+                // unless it was published above already
+                if (!opens_epoch ||
+                    notification.event != hpx::supervision::event::started)
+                {
+                    publish_mirrored(notification.event);
+                }
+
+                // A terminal notification evicts the entry only if the
+                // mirrored state is terminal in its epoch now (it may have been
+                // already, e.g. fenced): a publication that was refused must
+                // not leave a non-terminal tombstone behind.
+                if (hpx::supervision::is_terminal(notification.event))
+                {
+                    hpx::error_code ec_check(hpx::throwmode::lightweight);
+                    auto const mirrored =
+                        hpx::supervision::query_state(peer_locality, ec_check);
+                    terminal_recorded = !ec_check && !mirrored.ec &&
+                        mirrored.epoch == notification.epoch &&
+                        hpx::supervision::is_terminal(mirrored.last_event);
+                }
 
                 // The mirroring is done, record it, and decide whether it
                 // evicts the entry.
@@ -631,8 +716,11 @@ namespace hpx::supervision::server {
                         hpx::get_locality_id())
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, seed.epoch, ec);
+                    static_cast<void>(
+                        hpx::supervision::get_supervision_manager()
+                            .publish_event_tracked(peer_locality,
+                                hpx::supervision::event::started, seed.epoch,
+                                ec));
                 }
             },
             [&](std::exception_ptr const& e) {
@@ -745,21 +833,26 @@ namespace hpx::supervision::server {
             // The join started an epoch over the tombstone of a fenced peer,
             // which it couldn't reach. Removing the state would drop the
             // tombstone: the peer's epochs would start over, and dispatch to
-            // it would be admitted again. The failed join fences it in the
-            // epoch it started instead, which moves the tombstone forward
-            // (also if the peer's event::started of that epoch has been
-            // mirrored here already), and records the loss for that epoch, as
-            // failure detection does (see fence_unresponsive_peer()).
+            // it would be admitted again. If event::started of the new epoch
+            // was recorded here already (mirrored from the peer), the failed
+            // join fences the peer in that epoch, which moves the tombstone
+            // forward, and records the loss for it, as failure detection does
+            // (see fence_unresponsive_peer()). If not, event::failed is
+            // refused, and the old tombstone stays. It is refused as well if
+            // the peer's state went on further meanwhile, which stays then.
             //
             // Only the state this locality keeps for the peer is changed,
-            // with the local overload of publish_event(): the peer may be
-            // alive and only cut off from this locality, publishing
+            // without waiting for its observers: one of them may be blocked
+            // by a call to the peer, which only locality_lost() ends. The peer
+            // may be alive and only cut off from this locality, publishing
             // event::failed on its own supervision manager would make it
             // terminal for every other locality observing it.
             hpx::error_code ec(hpx::throwmode::lightweight);
             [[maybe_unused]] auto const result =
-                hpx::supervision::publish_event(
-                    peer_locality, hpx::supervision::event::failed, epoch, ec);
+                hpx::supervision::get_supervision_manager()
+                    .publish_event_tracked(peer_locality,
+                        hpx::supervision::event::failed, epoch, ec, true)
+                    .result;
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
             if (!ec && result == hpx::supervision::publish_result::applied &&
                 naming::is_locality(peer_locality))

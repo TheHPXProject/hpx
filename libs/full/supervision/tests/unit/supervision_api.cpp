@@ -1756,7 +1756,8 @@ void test_legal_transition_losing_locality_to_failed(
     hpx::id_type const& locality)
 {
     // losing_locality is reachable from started, running, and suspending, and
-    // may only transition to failed.
+    // may transition to failed (see also
+    // test_transitions_out_of_losing_locality()).
     std::vector<hpx::supervision::event> const precursors = {
         hpx::supervision::event::started, hpx::supervision::event::running,
         hpx::supervision::event::suspending};
@@ -1790,6 +1791,61 @@ void test_legal_transition_losing_locality_to_failed(
         auto const state =
             hpx::supervision::query_state(hpx::launch::sync, locality, target);
         HPX_TEST(state.last_event == hpx::supervision::event::failed);
+    }
+}
+
+// losing_locality is the suspicion failure detection publishes for a silent
+// peer: it is cleared by the peer's next sign of life (running), and a
+// suspected locality may still leave normally (completed). It never goes
+// back to started or on to suspending.
+void test_transitions_out_of_losing_locality(hpx::id_type const& locality)
+{
+    using hpx::supervision::event;
+
+    // the pure transition table first
+    HPX_TEST(hpx::supervision::is_valid_transition(
+        event::losing_locality, event::running));
+    HPX_TEST(hpx::supervision::is_valid_transition(
+        event::losing_locality, event::completed));
+    HPX_TEST(hpx::supervision::is_valid_transition(
+        event::losing_locality, event::failed));
+    HPX_TEST(!hpx::supervision::is_valid_transition(
+        event::losing_locality, event::started));
+    HPX_TEST(!hpx::supervision::is_valid_transition(
+        event::losing_locality, event::suspending));
+    HPX_TEST(!hpx::supervision::is_valid_transition(
+        event::losing_locality, event::unknown));
+
+    // running -> losing_locality -> running -> losing_locality -> completed,
+    // all applied by the supervision manager
+    hpx::id_type const target = make_test_target();
+    reach_running(locality, target);
+
+    for (auto const ev : {event::losing_locality, event::running,
+             event::losing_locality, event::completed})
+    {
+        hpx::error_code ec;
+        hpx::supervision::publish_event(
+            hpx::launch::sync, locality, target, ev, 0, ec);
+        HPX_TEST(!ec);
+    }
+
+    auto const state =
+        hpx::supervision::query_state(hpx::launch::sync, locality, target);
+    HPX_TEST(state.last_event == event::completed);
+
+    // a suspected target is rejected when it tries to go back to started
+    hpx::id_type const other = make_test_target();
+    reach_running(locality, other);
+    hpx::supervision::publish_event(
+        hpx::launch::sync, locality, other, event::losing_locality);
+    for (auto const ev : {event::started, event::suspending})
+    {
+        hpx::error_code ec;
+        hpx::supervision::publish_event(
+            hpx::launch::sync, locality, other, ev, 0, ec);
+        HPX_TEST(ec);
+        HPX_TEST(ec.value() == hpx::error::bad_parameter);
     }
 }
 
@@ -2150,6 +2206,8 @@ int hpx_main()
             test_legal_transitions_suspending_running_resume, locality);
         HPX_SUPERVISION_TEST_RUN(
             test_legal_transition_losing_locality_to_failed, locality);
+        HPX_SUPERVISION_TEST_RUN(
+            test_transitions_out_of_losing_locality, locality);
 
         HPX_SUPERVISION_TEST_RUN(
             test_illegal_new_epoch_opened_with_terminal, locality);

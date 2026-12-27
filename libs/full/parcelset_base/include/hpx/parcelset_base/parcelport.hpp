@@ -143,8 +143,12 @@ namespace hpx::parcelset {
         ///      void handler(std::error_code const& err,
         ///                   std::size_t bytes_written);
         /// \endcode
+        ///
+        /// \note This doesn't throw: any error is reported through \a f,
+        ///       exactly once, whether it happens before or after the parcel
+        ///       is sent.
         virtual void put_parcel(
-            locality const& dest, parcel p, write_handler_type f) = 0;
+            locality const& dest, parcel p, write_handler_type f) noexcept = 0;
 
         /// Queues a list of parcels for transmission to another locality
         ///
@@ -162,9 +166,12 @@ namespace hpx::parcelset {
         ///      void handler(std::error_code const& err,
         ///                   std::size_t bytes_written);
         /// \endcode
+        ///
+        /// \note As put_parcel(), this doesn't throw: a failure is reported
+        ///       through the handlers of the parcels it concerns.
         virtual void put_parcels(locality const& dest,
             std::vector<parcel> parcels,
-            std::vector<write_handler_type> handlers) = 0;
+            std::vector<write_handler_type> handlers) noexcept = 0;
 
         /// Send an early parcel through the TCP parcelport
         ///
