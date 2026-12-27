@@ -939,7 +939,9 @@ namespace {
         // suspect_silent_peers()), which are not. losing_locality can't follow
         // itself, so there is an event of the peer between any two suspicions:
         // the peer was silent if nothing was applied, or a single suspicion. A
-        // heartbeat followed by a suspicion advances the number by two.
+        // heartbeat followed by a suspicion advances the number by two. (A
+        // losing_locality published by the peer itself looks like a suspicion
+        // and doesn't count on its own, the peer's next heartbeat does.)
         std::uint64_t const advance = recheck.event_sequence_number - last_seq;
         bool const only_suspected = advance == 1 &&
             recheck.last_event == hpx::supervision::event::losing_locality;
@@ -1021,54 +1023,80 @@ namespace {
     void fence_unresponsive_peer(
         hpx::id_type const& peer_locality, std::uint64_t const epoch)
     {
+        // Not waited for: an observer may be blocked in a callback that waits
+        // for a call to this very peer, and only abandoning the calls below
+        // releases it.
         hpx::error_code ec(hpx::throwmode::lightweight);
-        auto const result = hpx::supervision::publish_event(
-            peer_locality, hpx::supervision::event::failed, epoch, ec);
+        auto const published =
+            hpx::supervision::get_supervision_manager().publish_event_tracked(
+                peer_locality, hpx::supervision::event::failed, epoch, ec,
+                true);
 
         // Not applied: the peer has completed or entered a new epoch meanwhile.
-        if (ec || result != hpx::supervision::publish_result::applied)
+        if (ec || published.result != hpx::supervision::publish_result::applied)
         {
             return;
         }
 
-        // publish_event() runs the observers of the fence before it returns,
-        // and these may take a while. Failure detection evicts the fenced
-        // peer meanwhile, and the peer may have been joined again since
-        // (registry::join() then starts a new epoch on its local state). The
-        // calls to the peer are tracked by locality only, so abandoning them
-        // now would fail the calls made to the peer that joined again as
-        // well. Abandon them only if the local state still holds this fence.
-        // A join between this check and the abandon below starts a later
-        // epoch, and locality_lost ignores the loss of this one then. A peer
-        // that joined again isn't reported as lost either.
-        hpx::error_code ec_recheck(hpx::throwmode::lightweight);
-        auto const state =
-            hpx::supervision::query_state(peer_locality, ec_recheck);
-        if (ec_recheck || state.epoch != epoch ||
-            state.last_event != hpx::supervision::event::failed)
+        // Failure detection evicts the fenced peer meanwhile, and the peer may
+        // have been joined again since (registry::join() then starts a new
+        // epoch on its local state). It isn't lost then.
+        auto const still_fenced = [&]() {
+            hpx::error_code ec_check(hpx::throwmode::lightweight);
+            auto const state =
+                hpx::supervision::query_state(peer_locality, ec_check);
+            return !ec_check && state.epoch == epoch &&
+                state.last_event == hpx::supervision::event::failed;
+        };
+
+        // The calls to the peer are tracked by locality only: abandoning them
+        // after it was joined again would fail the calls made since as well. A
+        // join between this check and the abandon starts a later epoch, and
+        // locality_lost ignores the loss of this one then.
+        if (!still_fenced())
         {
             return;
         }
 
-        // If the peer is the root locality (locality 0), this locality can't
-        // do anything useful anymore: let the application react, or end the
-        // process (see set_root_locality_failed_handler()). Done on leaving
-        // this function, after the calls below were abandoned, so that no
-        // call to locality 0 is left waiting for a reply. They are completed
-        // on threads of their own (see abandon_outstanding_calls), which may
-        // run only after the handler has started: waiting for them here would
-        // also wait for their continuations, which may run arbitrary code.
-        auto const report = hpx::experimental::scope_exit([&]() {
-            hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
-        });
-
+        std::exception_ptr failure;
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // Records the peer as lost, ends the migrations it takes part in,
         // and abandons the calls still waiting for it (unless it has joined
         // again in a later epoch since the check).
-        hpx::parcelset::detail::locality_lost(
-            hpx::naming::get_locality_id_from_id(peer_locality), epoch);
+        hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                hpx::parcelset::detail::locality_lost(
+                    hpx::naming::get_locality_id_from_id(peer_locality), epoch);
+            },
+            [&](std::exception_ptr const& e) { failure = e; });
 #endif
+
+        // Let the observers learn about the fence before the loss of the root
+        // locality may end the process, but don't wait longer than a live one
+        // needs.
+        if (published.delivered.valid())
+        {
+            published.delivered.wait_for(current_heartbeat_interval());
+        }
+
+        // If the peer is the root locality (locality 0), this locality can't
+        // do anything useful anymore: let the application react, or end the
+        // process (see set_root_locality_failed_handler()). Done after the
+        // calls to it were abandoned, so that none is left waiting for a
+        // reply. They are completed on threads of their own (see
+        // abandon_outstanding_calls), which may run only after the handler has
+        // started: waiting for them here would also wait for their
+        // continuations, which may run arbitrary code. Checked again, the peer
+        // may have joined again during the wait.
+        if (still_fenced())
+        {
+            hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
+        }
+
+        if (failure)
+        {
+            std::rethrow_exception(failure);
+        }
     }
 
     // Publishes event::losing_locality, as a suspicion, on the state this
@@ -1326,9 +1354,8 @@ namespace {
 
                 // The probe started for this peer by an earlier sweep is
                 // still running, it decides (and fences) by itself. Its fence
-                // may have latched already, though, while what follows the
-                // fence (its observers, completing the calls to the peer)
-                // doesn't finish. Evict the peer then, as below for a peer
+                // may have latched already, though, while completing the calls
+                // to the peer, which follows the fence, takes long. Evict the peer then, as below for a peer
                 // whose probe has finished, so that snapshot_peers() stops
                 // listing it. evict_fenced() checks the entry's generation
                 // and the terminal state again by itself.
@@ -2324,7 +2351,9 @@ namespace hpx::supervision {
         // starts from the state they leave. The observers are notified in the
         // background, in this order, and finalize() waits for them at most one
         // heartbeat interval: an observer that doesn't answer must not hold up
-        // the leave. What isn't delivered by then goes on in the background.
+        // the leave. What isn't delivered by then goes on in the background,
+        // but only until the runtime shuts down: what is still queued then is
+        // dropped, and the peers find out by failure detection.
         auto const epoch = ds.epoch_.load(std::memory_order_acquire);
 
         std::exception_ptr publish_failure;

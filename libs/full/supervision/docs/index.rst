@@ -72,14 +72,17 @@ Publishing events
     in the background then, in the order the events were recorded, the
     observers on each locality after the events published before in the
     background or as heartbeats. A failed delivery is logged. The synchronous
-    overloads return only once all observers were notified, except for an
-    event that opens a new epoch while events of an earlier epoch published
-    in the background are still being delivered: it is delivered after them,
-    in the background as well, so that an observer that gets both gets the
-    earlier epoch's events first, and the call doesn't wait for it. An
-    observer whose epoch filter selects the new epoch gets only its
-    ``started``, and a new epoch may open without a terminal event of the
-    earlier one.
+    overloads return only once all observers were notified, except for a
+    non-terminal event published while earlier events of the target are still
+    being delivered in the background (e.g. the ``started`` of a locality that
+    joins again while its ``completed`` is on the way): it is delivered after
+    them, in the background as well, and the call doesn't wait for it.
+
+    The observers on one locality are notified one after the other. An
+    observer that never returns therefore keeps all others on its locality
+    from being notified (except of terminal events that overtake it),
+    including the registry of that locality: its failure detection then takes
+    the target for silent, and fences it.
 
 .. _supervision_query_state:
 
@@ -160,7 +163,10 @@ Registering observers
     handling an earlier event. Observers that share data have to protect it.
 
     An event published while that state is still on its way to the new
-    observer is delivered to it only after the observer has handled the state.
+    observer is delivered to it only after the observer has handled the state
+    (a terminal event may come first if it fences the target, or if earlier
+    events are still being delivered in the background; the outdated state is
+    dropped then).
     If the observer's locality dies after it got the state, but before it
     replied, no send fails that would tell. While an event waits for that
     reply from an observer on another locality, the locality tracking
@@ -185,7 +191,8 @@ Registering observers
     published synchronously aren't ordered against those published in the
     background either, so a terminal event may overtake an earlier one of
     its epoch. A non-terminal event of an epoch that arrives after the
-    terminal event of that epoch is dropped for the observer. This applies
+    terminal event of that epoch is dropped for the observer, as is any event
+    of an earlier epoch, a terminal one included. This applies
     to events whose callback hasn't started yet: a callback that was already
     entered, or admitted just before the terminal event arrived, may still
     run after the callback for the terminal event, as a terminal event

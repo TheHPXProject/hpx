@@ -345,12 +345,133 @@ void test_terminal_latch_per_target()
     manager.unregister_observer(agent);
 }
 
+// A callback publishes a terminal event synchronously while the notification of
+// an observer registered meanwhile waits for that very callback to return: the
+// terminal event must not wait for that notification.
+void test_terminal_from_callback_with_new_observer()
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::id_type const target = make_test_target();
+    reach_running(here, target);
+
+    // The flags publish no other data, relaxed accesses suffice.
+    struct flags
+    {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> registered{false};
+        std::atomic<bool> published{false};
+    };
+    auto const f = std::make_shared<flags>();
+
+    hpx::id_type const publisher = hpx::supervision::register_observer(
+        target, [f, target](lifecycle_event_notification const& n) {
+            if (n.event == event::losing_locality)
+            {
+                f->entered.store(true, std::memory_order_relaxed);
+                wait_until([&] {
+                    return f->registered.load(std::memory_order_relaxed);
+                });
+                hpx::supervision::publish_event(target, event::completed, 0);
+                f->published.store(true, std::memory_order_relaxed);
+            }
+            return true;
+        });
+
+    auto const& manager = hpx::supervision::get_supervision_manager();
+    HPX_TEST(manager.publish_event_tracked(target, event::losing_locality, 0)
+                 .result == hpx::supervision::publish_result::applied);
+    HPX_TEST(
+        wait_until([&] { return f->entered.load(std::memory_order_relaxed); }));
+
+    // its first notification (losing_locality) goes behind the callback
+    auto const recorder = std::make_shared<event_recorder>();
+    hpx::id_type const recorder_handle = hpx::supervision::register_observer(
+        target, [recorder](lifecycle_event_notification const& n) {
+            recorder->record(n);
+            return true;
+        });
+    f->registered.store(true, std::memory_order_relaxed);
+
+    HPX_TEST(
+        wait_until([&] { return f->published.load(std::memory_order_relaxed); },
+            arrival_timeout));
+    HPX_TEST(recorder->got(event::completed, 0));
+
+    // An event published in the background now is delivered after the
+    // recorder's first notification, which is outdated and was dropped.
+    auto const next = manager.publish_event_tracked(target, event::started, 1);
+    HPX_TEST(next.result == hpx::supervision::publish_result::applied);
+    HPX_TEST(next.delivered.valid() &&
+        next.delivered.wait_for(arrival_timeout) == hpx::future_status::ready);
+    HPX_TEST(recorder->got(event::started, 1));
+    HPX_TEST(!recorder->got(event::losing_locality, 0));
+
+    hpx::supervision::unregister_observer(publisher);
+    hpx::supervision::unregister_observer(recorder_handle);
+}
+
+// A fence overtakes what is still being delivered, a stuck callback doesn't
+// keep the other observers from getting it. What is published in the
+// background after it, is delivered after it and after what it has overtaken.
+//
+// The callback is stuck either in an event published in the background
+// (losing_locality), or in the notification of the current state (running).
+void test_fence_overtakes(event const stuck_on)
+{
+    hpx::id_type const here = hpx::find_here();
+    hpx::id_type const target = make_test_target();
+    reach_running(here, target);
+
+    auto const stuck = std::make_shared<stuck_observer>();
+    stuck->stuck_on = stuck_on;
+    stuck->epoch = 0;
+    auto const recorder = std::make_shared<event_recorder>();
+    auto const [stuck_handle, recorder_handle] =
+        register_observers(target, stuck, recorder);
+    HPX_TEST(wait_until([&] { return recorder->got(event::running, 0); }));
+
+    auto const& manager = hpx::supervision::get_supervision_manager();
+    if (stuck_on == event::losing_locality)
+    {
+        HPX_TEST(manager.publish_event_tracked(target, stuck_on, 0).result ==
+            hpx::supervision::publish_result::applied);
+    }
+    HPX_TEST(wait_until(
+        [&] { return stuck->entered.load(std::memory_order_relaxed); }));
+
+    // the fence, not waited for
+    auto const fence = manager.publish_event_tracked(
+        target, event::failed, 0, hpx::throws, true);
+    HPX_TEST(fence.result == hpx::supervision::publish_result::applied);
+    HPX_TEST(fence.delivered.valid() &&
+        fence.delivered.wait_for(arrival_timeout) == hpx::future_status::ready);
+    HPX_TEST(recorder->got(event::failed, 0));
+
+    // a new epoch waits for the stuck callback
+    auto const next = manager.publish_event_tracked(target, event::started, 1);
+    HPX_TEST(next.result == hpx::supervision::publish_result::applied);
+    HPX_TEST(next.delivered.valid() && !next.delivered.is_ready());
+    HPX_TEST(!recorder->got(event::started, 1));
+
+    stuck->released.store(true, std::memory_order_relaxed);
+    HPX_TEST(next.delivered.valid() &&
+        next.delivered.wait_for(arrival_timeout) == hpx::future_status::ready);
+    HPX_TEST(recorder->got(event::started, 1));
+    HPX_TEST(!recorder->got(event::losing_locality, 0));
+
+    hpx::supervision::unregister_observer(stuck_handle);
+    hpx::supervision::unregister_observer(recorder_handle);
+}
+
 int hpx_main()
 {
     test_changing_heartbeat_is_delivered();
     test_no_event_after_terminal();
     test_new_epoch_after_old_terminal();
     test_terminal_latch_per_target();
+    test_terminal_from_callback_with_new_observer();
+    test_fence_overtakes(event::losing_locality);
+    test_fence_overtakes(event::running);
     return hpx::local::finalize();
 }
 

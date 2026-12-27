@@ -6,13 +6,11 @@
 
 // A probe of failure detection that never finishes must not stop the
 // detection for the other peers. Two worker localities are launched and
-// joined. An observer on this locality blocks once it is told that the first
-// worker failed, so fencing the first worker (which publishes that failure
-// here) never finishes once that worker crashed. The second worker crashes
-// afterwards, and still has to be fenced: a sweep waits for its probes for a
-// limited time only, and the peer whose probe is stuck is skipped until it
-// has finished. The first worker is evicted from the registry all the same:
-// its fence latched, only what follows the fence doesn't finish.
+// joined. The first worker crashes, and its probe is blocked (with a testing
+// hook). The second worker crashes afterwards, and still has to be fenced: a
+// sweep waits for its probes for a limited time only, and the peer whose probe
+// is stuck is skipped until it has finished. Once the probe goes on, the first
+// worker is fenced and evicted as well.
 //
 // The workers are separate processes (see
 // failure_detection_lost_results_worker.cpp, whose actions this test shares)
@@ -66,10 +64,10 @@ namespace {
         return true;
     }
 
-    // Flags between the blocking observer and the test, they publish no
-    // other data, so relaxed accesses are enough.
-    std::atomic<bool> observer_blocked{false};
-    std::atomic<bool> observer_released{false};
+    // Flags between the blocked probe and the test, they publish no other
+    // data, so relaxed accesses are enough.
+    std::atomic<bool> probe_blocked{false};
+    std::atomic<bool> probe_released{false};
 
     // Launches a worker and returns it together with the locality it
     // registered as.
@@ -135,68 +133,56 @@ namespace {
             }) == 2;
         }));
 
-        // Blocks once told that the first worker failed: fencing it publishes
-        // that failure here, and waits for this observer.
-        hpx::id_type const observer = hpx::supervision::register_observer(
-            stuck, [](hpx::supervision::lifecycle_event_notification const& n) {
-                if (n.event == hpx::supervision::event::failed)
+        // the first worker crashes, and its probe doesn't finish
+        hpx::supervision::testing::set_silence_probe_hook_for_testing(
+            [stuck](hpx::id_type const& probed) {
+                if (probed == stuck)
                 {
-                    observer_blocked.store(true, std::memory_order_relaxed);
-                    while (!observer_released.load(std::memory_order_relaxed))
+                    probe_blocked.store(true, std::memory_order_relaxed);
+                    while (!probe_released.load(std::memory_order_relaxed))
                     {
                         hpx::this_thread::sleep_for(
                             std::chrono::milliseconds(10));
                     }
                 }
-                return true;
             });
 
-        // the first worker is fenced, and the fence doesn't finish
         hpx::post<crash_action>(stuck);
         HPX_TEST_EQ(stuck_worker.wait_for_exit(hpx::launch::sync), 0);
         HPX_TEST(wait_until(
-            [] { return observer_blocked.load(std::memory_order_relaxed); }));
+            [] { return probe_blocked.load(std::memory_order_relaxed); }));
 
         // Shutting down would wait for the crashed worker otherwise. Do it
         // now, while the other worker is still alive: hpx::force_disconnect()
         // tells all other localities to drop the disconnected one and waits
         // for each of them to answer, a dead one never does. This completes
         // the calls still waiting for the worker, it doesn't release the
-        // observer blocking its fence.
+        // probe.
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             hpx::force_disconnect(stuck, ec);
             HPX_TEST(!ec);
         }
 
-        // The fence of the first worker latched, only the observer it runs
-        // doesn't finish. Failure detection evicts the worker all the same,
-        // although its probe is still running, so the registry doesn't list
-        // it anymore.
-        HPX_TEST(is_fenced(stuck));
-        HPX_TEST(wait_until([&] { return !is_listed(stuck); }));
-        HPX_TEST(!observer_released.load(std::memory_order_relaxed));
-
-        // the other worker is fenced although that fence is stuck
+        // the other worker is fenced although that probe is stuck
         hpx::post<crash_action>(other);
         HPX_TEST_EQ(other_worker.wait_for_exit(hpx::launch::sync), 0);
         HPX_TEST(wait_until([&] { return is_fenced(other); }));
+        HPX_TEST(!is_fenced(stuck));
 
-        // Disconnect the other worker as well before unregistering the
-        // observer below: removing the last observer of a target notifies
-        // the activity observers, among them the one the other worker's
-        // registry installed here, and that notification would wait for the
-        // dead worker's reply.
+        // see above
         {
             hpx::error_code ec(hpx::throwmode::lightweight);
             hpx::force_disconnect(other, ec);
             HPX_TEST(!ec);
         }
 
-        observer_released.store(true, std::memory_order_relaxed);
+        // the first worker is fenced and evicted once its probe goes on
+        probe_released.store(true, std::memory_order_relaxed);
+        HPX_TEST(wait_until([&] { return is_fenced(stuck); }));
+        HPX_TEST(wait_until([&] { return !is_listed(stuck); }));
 
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        hpx::supervision::unregister_observer(observer, ec);
+        hpx::supervision::testing::set_silence_probe_hook_for_testing({});
     }
 }    // namespace
 
@@ -218,9 +204,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_stuck_probe(handle, stuck_worker, stuck, other_worker, other);
     }
 
-    // release the observer in any case, the fence of the first worker would
-    // keep the runtime from stopping otherwise
-    observer_released.store(true, std::memory_order_relaxed);
+    // in any case, a blocked probe would keep the runtime from stopping
+    probe_released.store(true, std::memory_order_relaxed);
 
     // Shutting down would wait for the crashed localities otherwise. Both
     // workers were disconnected already if the test got that far, doing it

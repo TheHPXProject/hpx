@@ -88,7 +88,8 @@ was never called, since it is a no-op unless the runtime is currently active.
 locality to get it at most one heartbeat interval (a fourth of the
 failure-detection timeout): an observer that doesn't answer (its
 locality may have died without its connection reporting an error) doesn't hold
-up the leave, the delivery goes on in the background. The observers on one
+up the leave, the delivery goes on in the background until the runtime shuts
+down. The observers on one
 locality are notified one after the other, so such an observer still delays
 the others on its locality, in the background. The peers supervising the locality latch ``completed`` in
 its shadow, stop probing it, and pass it on to the observers of the shadow
@@ -766,9 +767,10 @@ neither the mirroring of the peer's later events nor the removal of the peer.
 A repeated event (a heartbeat) is passed on as a heartbeat; an observer that
 is still busy skips it. A heartbeat that changes the shadow (the ``running``
 that clears a suspicion) isn't skipped, it is passed on in order with the
-other changes. The fence is not part of that ordered stream: failure detection
-publishes it synchronously, so it may reach an observer before a suspicion (or
-the heartbeat that cleared it) of the same epoch that was recorded earlier.
+other changes. The fence is not part of that ordered stream: it
+overtakes the events still being delivered, so it may reach an observer before
+a suspicion (or the heartbeat that cleared it) of the same epoch that was
+recorded earlier.
 Such an event is dropped for an observer once that observer got the terminal
 event of the epoch, unless its callback was already entered (or admitted)
 before: such a callback may still run after the fence's, as the fence doesn't
@@ -785,7 +787,11 @@ them. A terminal event that arrives while the shadow still lacks the
 ``running`` the peer published before it (the shadow is still ``started``,
 which can't go to ``completed`` directly) is preceded by that ``running`` in
 the shadow, which the callback fills in: the peer evidently ran. The
-``running`` that arrives later is refused, the shadow is terminal by then. A
+``running`` that arrives later is refused, the shadow is terminal by then.
+The same is done for a ``suspending`` that arrives while the shadow is
+``started`` or ``losing_locality``, neither of which can go to ``suspending``
+directly. A ``running`` that arrives after that ``suspending`` is applied, as
+the peer may resume, so the shadow is ``running`` then. A
 terminal event evicts the peer only once the shadow holds a terminal state of
 that epoch, which is the tombstone the eviction leaves behind.
 

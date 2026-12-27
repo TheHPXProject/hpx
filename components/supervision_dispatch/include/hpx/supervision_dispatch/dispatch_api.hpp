@@ -419,7 +419,8 @@ namespace hpx::supervision {
     ///
     /// This is the synchronous equivalent of
     /// \a publish_event(registry const&, event, std::uint64_t), except that it
-    /// returns only once all observers were notified.
+    /// returns only once all observers were notified (with the exception
+    /// described for the raw-id overload).
     ///
     /// \param policy [in] Tag selecting the blocking overload of
     ///               publish_event().

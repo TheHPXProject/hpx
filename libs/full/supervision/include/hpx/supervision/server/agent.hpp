@@ -36,13 +36,14 @@ namespace hpx::supervision::server {
         }
 
         // Invokes the callback with notify, unless the agent was deactivated,
-        // or notify is a non-terminal event of an epoch that has ended already
-        // for its target: a terminal event published synchronously may overtake
-        // events of its epoch still being delivered in the background, these
-        // are dropped then. This is checked when the callback is entered, so a
-        // callback entered before the terminal event arrived may still return
-        // after the one for the terminal event; a fence must not wait for a
-        // callback that blocks. Returns whether the agent stays registered.
+        // or notify is outdated: a non-terminal event of an epoch that has
+        // ended already for its target, or any event of an earlier epoch. A
+        // terminal event may overtake those that are still being delivered
+        // (see supervision_manager::delivery_mode), they are dropped then.
+        // This is checked when the callback is entered, so a callback entered
+        // before the terminal event arrived may still return after the one for
+        // the terminal event; a fence must not wait for a callback that blocks.
+        // Returns whether the agent stays registered.
         bool invoke_if_active(lifecycle_event_notification const& notify);
 
         struct invoke_if_active_action

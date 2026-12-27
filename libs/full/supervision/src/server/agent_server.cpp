@@ -20,7 +20,6 @@
 #include <hpx/supervision/server/agent.hpp>
 #include <hpx/supervision/supervision_api.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <mutex>
@@ -63,20 +62,17 @@ namespace hpx::supervision::server {
                 return false;
             }
 
-            // drop an outdated non-terminal event, see the header
-            if (is_terminal(notify.event))
-            {
-                auto const [it, inserted] =
-                    terminal_epochs_.try_emplace(notify.actor, notify.epoch);
-                if (!inserted)
-                {
-                    it->second = (std::max) (it->second, notify.epoch);
-                }
-            }
-            else if (auto const it = terminal_epochs_.find(notify.actor);
-                it != terminal_epochs_.end() && notify.epoch <= it->second)
+            // drop an outdated event, see the header
+            auto const it = terminal_epochs_.find(notify.actor);
+            if (it != terminal_epochs_.end() &&
+                (notify.epoch < it->second ||
+                    (notify.epoch == it->second && !is_terminal(notify.event))))
             {
                 return true;
+            }
+            if (is_terminal(notify.event))
+            {
+                terminal_epochs_.insert_or_assign(notify.actor, notify.epoch);
             }
 
             ++in_flight_;

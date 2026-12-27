@@ -547,7 +547,8 @@ namespace hpx::supervision {
     ///                 the callback itself, is logged.
     /// \note           A terminal event published synchronously may overtake
     ///                 earlier events of its epoch that are still being
-    ///                 delivered in the background; these are dropped then. A
+    ///                 delivered in the background; these are dropped then,
+    ///                 as are those of earlier epochs. A
     ///                 callback already entered at that time may return after
     ///                 the one for the terminal event.
     /// \note           A failed send is told apart from an exception thrown
@@ -563,8 +564,13 @@ namespace hpx::supervision {
     ///                 Registration does not wait for that: the callback may
     ///                 be invoked after the returned future became ready.
     ///                 It is invoked with the current state before it is
-    ///                 invoked for any event published later: when invoked
-    ///                 with the current state, it must not publish an event
+    ///                 invoked for any event published later, except for a
+    ///                 terminal event that fences \a target (failure
+    ///                 detection took it for lost), or that is published while
+    ///                 earlier events of \a target are still being delivered
+    ///                 in the background: such an event may come first, the
+    ///                 state is dropped then. When invoked with the current
+    ///                 state, it must not publish an event
     ///                 for \a target with \a publish_event(), which would
     ///                 wait for this invocation to return (use
     ///                 \a publish_event_no_notify()).

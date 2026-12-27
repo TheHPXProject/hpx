@@ -30,6 +30,7 @@ if(HPX_WITH_NETWORKING)
     tests
     discovery_init_liveness
     discovery_policy
+    failure_detection_blocked_observer
     failure_detection_hidden_heartbeat
     failure_detection_suspicion
     finalize_mirror_stuck_observer
@@ -232,6 +233,11 @@ set(failure_detection_suspicion_PARAMETERS
 # a short failure-detection timeout: the heartbeat interval (a fourth of it)
 # bounds how long finalize() waits for the observers of the leaving locality
 set(finalize_mirror_stuck_observer_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
+
+set(failure_detection_blocked_observer_PARAMETERS
     LOCALITIES 2 THREADS_PER_LOCALITY 4
     --hpx:ini=hpx.supervision.failure_detection_timeout=2000
 )

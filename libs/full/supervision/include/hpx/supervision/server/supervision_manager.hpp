@@ -160,8 +160,13 @@ namespace hpx::supervision::server {
         ///
         /// Not exposed as an action: only for code on the locality of
         /// \p target.
-        tracked_publication publish_event_tracked(
-            hpx::id_type const& target, event ev, std::uint64_t epoch);
+        ///
+        /// \param overtake Only for a terminal event: deliver it right away
+        ///                 instead of after the events still being delivered
+        ///                 in the background or as a heartbeat, whose callbacks
+        ///                 may be stuck. Used to fence a target.
+        tracked_publication publish_event_tracked(hpx::id_type const& target,
+            event ev, std::uint64_t epoch, bool overtake = false);
         /// \endcond
 
         /// \cond NOINTERNAL
@@ -177,8 +182,9 @@ namespace hpx::supervision::server {
         /// and again. Not a heartbeat that changes the state of \p target
         /// (e.g. running after a suspicion), though: it is delivered to
         /// every observer, in order, like an event published with
-        /// publish_event_in_background(). Events published later are still
-        /// delivered after this one, and publish_event() waits for that: as
+        /// publish_event_in_background(). Events published later (except for
+        /// a fence, see publish_event_tracked()) are still delivered after
+        /// this one, and publish_event() waits for that: as
         /// for the notification of the current state (see
         /// register_observer()), a callback handling a heartbeat must not
         /// publish an event for \p target with publish_event() (use
@@ -521,18 +527,34 @@ namespace hpx::supervision::server {
         //   target are pending. A terminal event may overtake those: the agent
         //   drops what is left of the epoch then, see
         //   agent::invoke_if_active().
+        //
+        // - overtaking: a terminal event that fences the target. It waits for
+        //   nothing, nor does the publisher wait for it. Background events
+        //   published later are delivered after it.
+        //
+        // Until the initial notification of register_observer() was handled,
+        // heartbeats are skipped, and events of the mode wait are held back.
+        // The exception are terminal events: they don't wait for an initial
+        // notification that waits for a background delivery itself.
+        //
+        // An observer that never returns therefore keeps the others on its
+        // locality from getting anything but terminal events that overtake it,
+        // a registry that mirrors the target included (which then takes the
+        // target for silent), and the background events for that locality queue
+        // up.
         enum class delivery_mode : std::uint8_t
         {
-            none,         // see publish_event_no_notify()
-            wait,         // see publish_event()
-            heartbeat,    // see publish_heartbeat()
-            background    // see publish_event_in_background()
+            none,          // see publish_event_no_notify()
+            wait,          // see publish_event()
+            heartbeat,     // see publish_heartbeat()
+            background,    // see publish_event_in_background()
+            overtaking     // see publish_event_tracked()
         };
 
         // Shared implementation of publish_event(), publish_heartbeat(),
         // publish_event_in_background(), and publish_event_tracked().
         // tracked_publication::delivered is valid only for
-        // delivery_mode::background.
+        // delivery_mode::background and delivery_mode::overtaking.
         tracked_publication publish_and_notify(hpx::id_type const& target,
             event ev, std::uint64_t epoch, delivery_mode mode);
 
@@ -544,16 +566,8 @@ namespace hpx::supervision::server {
         // Sends `notification` to all observers of `target`, and returns one
         // future for each locality that has some of them. The observers on
         // the same locality are notified one after the other, different
-        // localities at the same time. An observer gets the notification
-        // after that of the current state register_observer() sent it
-        // (unless its locality is lost meanwhile, see
-        // wait_for_initial_notification()), and after an outstanding
-        // heartbeat for its locality. If `notification`
-        // is a heartbeat itself, all observers on a locality are skipped
-        // instead if one of them would have to wait, or if any other event of
-        // `target` is outstanding there. An event published in the background
-        // (delivery_mode::background) is delivered on each locality after the
-        // one published in the background before it as well.
+        // localities at the same time. See delivery_mode for what the
+        // notification waits for on each locality.
         std::vector<hpx::future<void>> fire_events(hpx::id_type const& target,
             lifecycle_event_notification const& notification,
             delivery_mode mode);
@@ -587,6 +601,11 @@ namespace hpx::supervision::server {
 
             // made ready by complete()
             hpx::shared_future<void> delivered = promise.get_future().share();
+
+            // Whether the notification is sent only after a pending background
+            // delivery, see register_observer(). Set under mtx_ before the
+            // state is shared, never changed.
+            bool behind_background = false;
 
             // Set by the first event that waits for the notification: it
             // starts the probing of the observer's locality, once for all of
@@ -913,8 +932,9 @@ namespace hpx::supervision::server {
 
         // Notifications of the current state of a target sent by
         // register_observer() and not delivered yet, by (target, agent).
-        // fire_events() delivers an event to agent only after it, see
-        // wait_for_initial_notification(). An entry is removed once its
+        // fire_events() delivers an event to agent only after it (see
+        // delivery_mode for the exceptions, and
+        // wait_for_initial_notification()). An entry is removed once its
         // notification was completed, see initial_delivery_state::complete().
         std::map<std::pair<hpx::id_type, hpx::id_type>,
             std::shared_ptr<initial_delivery_state>>
