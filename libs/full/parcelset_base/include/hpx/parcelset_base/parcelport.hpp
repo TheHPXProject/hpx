@@ -192,6 +192,29 @@ namespace hpx::parcelset {
         virtual void remove_from_connection_cache(
             locality const& loc, bool forced) = 0;
 
+        /// Failure detection has fenced a locality: it doesn't respond
+        /// anymore, and HPX has abandoned the calls to it. A parcelport that
+        /// finds out by itself whether its peers live (a transport with a
+        /// heartbeat) should drop the peer now instead of waiting for its own
+        /// timeout: what waits for the peer would only wait longer.
+        ///
+        /// A fence isn't final, unlike a disconnect (see
+        /// remove_from_connection_cache): the locality may still run, and may
+        /// join again. Only what belongs to the given endpoint may be
+        /// dropped, and only at once, not later: parcels sent after the
+        /// locality has joined again have to arrive. A parcelport that can't
+        /// reach it anymore then has to say so (see can_connect), another one
+        /// is used for it.
+        ///
+        /// Does nothing by default. That is right for a parcelport whose
+        /// connections fail once the other side is gone.
+        ///
+        /// Called on an HPX thread, may wait.
+        ///
+        /// \param loc     [in] The endpoint of the locality for this
+        ///                 parcelport.
+        virtual void locality_fenced(locality const& loc);
+
         /// Return the thread pool if the name matches
         virtual util::io_service_pool* get_thread_pool(char const* name) = 0;
 

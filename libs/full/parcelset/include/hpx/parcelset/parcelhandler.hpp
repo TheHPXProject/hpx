@@ -263,27 +263,6 @@ namespace hpx::parcelset {
         void remove_from_connection_cache(naming::gid_type const& gid,
             endpoints_type const& endpoints, bool forced = false);
 
-#if defined(HPX_HAVE_FORCE_DISCONNECT)
-        /// \brief Drop the connections of all parcelports to a locality that
-        /// failure detection has fenced (see detail::locality_lost)
-        ///
-        /// The parcelports drop what they keep for it, as for a locality
-        /// removed with hpx::force_disconnect: their cached connections, and
-        /// the parcels waiting for it, which fail. A parcelport that finds
-        /// out by itself that a peer is gone (a transport with a heartbeat)
-        /// needn't wait for that anymore. Unlike hpx::force_disconnect, the
-        /// locality isn't recorded as disconnected: a fence isn't final, the
-        /// locality may join again in a later epoch, and the parcelports
-        /// connect to it again then. Does nothing for a locality that was
-        /// disconnected already.
-        ///
-        /// Called by the handler the parcel handler adds for lost localities
-        /// (see detail::add_locality_lost_handler), on the thread that
-        /// records the loss. Resolves the locality's endpoints, which may
-        /// ask AGAS.
-        void locality_fenced(std::uint32_t id);
-#endif
-
         /// \brief return the endpoints associated with this parcelhandler
         /// \returns all connection information for the enabled parcelports
         endpoints_type const& endpoints() const
@@ -587,8 +566,17 @@ namespace hpx::parcelset {
 
     private:
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
-        // the handler added for lost localities, see locality_fenced
+        // The handler added for lost localities (see
+        // detail::add_locality_lost_handler): has a thread of its own tell
+        // the parcelports (see tell_locality_fenced).
         static void on_locality_lost(std::uint32_t id);
+
+        // Tells the parcelports that failure detection has fenced the given
+        // locality (see parcelport::locality_fenced), and forgets which of
+        // them was chosen for it. Unlike for hpx::force_disconnect, the
+        // locality isn't recorded as disconnected: a fence isn't final, the
+        // locality may join again in a later epoch.
+        void tell_locality_fenced(std::uint32_t id);
 #endif
 
         parcelport* find_parcelport(

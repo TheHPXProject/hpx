@@ -443,6 +443,32 @@ namespace hpx::parcelset::policies::mailbox {
             base_type::remove_from_connection_cache(loc, forced);
         }
 
+        // Failure detection has fenced the locality. For a transport whose
+        // peers come and go the peer is gone at once, as after
+        // hpx::force_disconnect (see above), and the parcels waiting for a
+        // connection to it fail. A peer that was dropped can't come back
+        // through this parcelport before its run is over (see
+        // peer_reset.hpp): should it still run, it is reached through another
+        // parcelport (see can_connect).
+        void locality_fenced(parcelset::locality const& loc) override
+        {
+            if constexpr (mailbox_type::dynamic_membership)
+            {
+                // only the run that was fenced (see
+                // remove_from_connection_cache), a new one on the same rank
+                // has another generation
+                locality_type const& l = loc.template get<locality_type>();
+                std::int32_t const rank = l.rank();
+                if (l.generation() != 0 && rank >= 0 &&
+                    static_cast<std::size_t>(rank) != mailboxes_.my_pe())
+                {
+                    mailboxes_.get_membership().make_gone(
+                        static_cast<std::size_t>(rank), l.generation());
+                    this->fail_pending_parcels(loc);
+                }
+            }
+        }
+
         // PE 0. Its generation isn't known before it has registered: the
         // locality says 'whichever run is there' (0, see
         // membership::state_of_run). PE 0 itself knows its own: the runtime
