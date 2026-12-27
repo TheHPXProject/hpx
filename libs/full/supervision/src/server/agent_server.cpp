@@ -18,10 +18,10 @@
 #include <hpx/modules/runtime_components.hpp>
 
 #include <hpx/supervision/server/agent.hpp>
+#include <hpx/supervision/server/running_callback.hpp>
 #include <hpx/supervision/supervision_api.hpp>
 
 #include <cstddef>
-#include <exception>
 #include <mutex>
 
 using agent_component = hpx::supervision::server::agent_component;
@@ -64,21 +64,12 @@ namespace hpx::supervision::server {
             ++in_flight_;
         }
 
-        bool result = true;
-        hpx::detail::try_catch_exception_ptr(
-            [&]() {
-                if (f_)
-                {
-                    result = f_(notify);
-                }
-            },
-            [&](std::exception_ptr const& e) {
-                finish_delivery();
-                std::rethrow_exception(e);
-            });
+        // The delivery finishes when the callback returns or throws, or
+        // earlier if the callback unregisters this observer itself.
+        auto finish = [this]() { finish_delivery(); };
+        detail::running_callback running(get_base_gid(), finish);
 
-        finish_delivery();
-        return result;
+        return f_ ? f_(notify) : true;
     }
 
     void agent_component::finish_delivery()

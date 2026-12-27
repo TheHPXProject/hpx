@@ -27,13 +27,14 @@ if(HPX_WITH_SUPERVISION)
       hpx/supervision/testing.hpp
       hpx/supervision/server/activity_agent.hpp
       hpx/supervision/server/agent.hpp
+      hpx/supervision/server/running_callback.hpp
       hpx/supervision/server/supervision_manager.hpp
   )
 
   set(supervision_sources
       supervision.cpp server/supervision_manager_server.cpp
       server/activity_agent_server.cpp server/agent_server.cpp
-      supervision_manager.cpp
+      server/running_callback.cpp supervision_manager.cpp
   )
 
   set(supervision_dependencies

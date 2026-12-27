@@ -1891,8 +1891,7 @@ namespace hpx::supervision::server {
             {
                 // observer_handle was not registered via register_observer(),
                 // but was found registered via register_activity_observer():
-                // reject it before touching any state or dispatching
-                // deactivate_and_wait below.
+                // reject it before touching any state.
                 l.unlock();
 
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
@@ -1943,13 +1942,8 @@ namespace hpx::supervision::server {
                 activity_notification, activity_observers_snapshot);
         }
 
-        // A delivery action that was already queued may still reach the agent.
-        // deactivate_and_wait fences such actions and drains any callback that
-        // had already begun before this call returns.
-
-        // prevent the agent callback from being run inline as it may block
-        using action_type = agent_component::deactivate_and_wait_action;
-        hpx::async(hpx::launch::task, action_type(), observer_handle).get();
+        // The caller waits for the observer's callbacks that are still
+        // running once this returns, see detail::drain_unregistered().
     }
 
     // Removes the target from the agent's entry in agents_ (the agent ->
@@ -2451,13 +2445,8 @@ namespace hpx::supervision::server {
             }
         }
 
-        // A delivery that was already in flight for this agent may still be
-        // running (see fire_activity_event()); deactivate_and_wait fences such
-        // deliveries and drains any callback that had already begun before this
-        // call returns, mirroring unregister_observer() above.
-        using action_type =
-            activity_agent_component::deactivate_and_wait_action;
-        hpx::async(hpx::launch::task, action_type(), observer_handle).get();
+        // The caller waits for the observer's callbacks that are still
+        // running once this returns, see detail::drain_unregistered().
     }
 
     lifecycle_state supervision_manager::query_state(hpx::id_type const& target)
