@@ -766,11 +766,11 @@ namespace hpx::parcelset {
             return;
         }
 
-        // On a thread of its own: the parcels a parcelport drops invoke their
-        // write handlers, which may wait for a call to the lost locality.
-        // Only detail::locality_lost ends those calls, after it has invoked
-        // the handlers like this one. An error here mustn't keep it from
-        // that, the parcelports still find out by themselves.
+        // On a thread of its own: finding the endpoints may ask AGAS, and a
+        // parcelport may take a while. detail::locality_lost abandons the
+        // calls to the lost locality only after it has invoked the handlers
+        // like this one, which mustn't have to wait for either, nor be kept
+        // from it by an error here.
         try
         {
             hpx::post(
@@ -787,62 +787,54 @@ namespace hpx::parcelset {
 
     void parcelhandler::tell_locality_fenced(std::uint32_t const id)
     {
-        // It has joined again meanwhile, or hpx::force_disconnect has removed
-        // it.
-        if (!detail::was_locality_lost(id) || locality_was_disconnected(id))
-        {
-            return;
-        }
+        // An error isn't fatal: the parcelports still find out by themselves.
+        auto const log_error = [id](std::string const& what) {
+            LPT_(error).format(
+                "parcelhandler::tell_locality_fenced: failed to tell {} that "
+                "locality {} was fenced: {}",
+                what, id, hpx::get_error_what(std::current_exception()));
+        };
 
         // The endpoints the parcelports know it by. They are known here if
         // anything was sent to it, AGAS isn't asked then.
-        naming::gid_type const gid = naming::get_gid_from_locality_id(id);
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        std::shared_ptr<endpoints_type const> const endpoints =
-            agas::resolve_locality(gid, ec);
-        if (ec || !endpoints)
+        std::shared_ptr<endpoints_type const> endpoints;
+        try
         {
+            endpoints =
+                agas::resolve_locality(naming::get_gid_from_locality_id(id));
+        }
+        catch (...)
+        {
+            log_error("the parcelports");
             return;
         }
 
-        LPT_(info).format(
-            "parcelhandler::tell_locality_fenced: locality {} was fenced", id);
-
         for (auto const& [idx, pport] : pports_)
         {
+            // Nothing to tell anymore once the locality has joined again or
+            // hpx::force_disconnect has removed it.
+            if (!detail::was_locality_lost(id) || locality_was_disconnected(id))
+            {
+                return;
+            }
+
             // inactive parcelports have no connections
-            if (idx <= 0)
-            {
-                continue;
-            }
-
             locality const loc = find_endpoint(*endpoints, pport->type());
-            if (!loc)
+            if (idx <= 0 || !loc)
             {
                 continue;
             }
 
-            // An error of one parcelport doesn't keep the others from being
-            // told, and isn't fatal: it finds out by itself still.
             try
             {
                 pport->locality_fenced(loc);
             }
             catch (...)
             {
-                LPT_(error).format(
-                    "parcelhandler::tell_locality_fenced: the {} parcelport "
-                    "failed to drop locality {}: {}",
-                    pport->type(), id,
-                    hpx::get_error_what(std::current_exception()));
+                // the others are told still
+                log_error(pport->type());
             }
         }
-
-        // the next parcel to it chooses a parcelport again
-        std::lock_guard<mutex_type> l(destinations_mtx_);
-        destinations_.erase(
-            [id](auto const& entry) { return entry.first == id; });
-        ++destinations_removed_;
     }
 #endif
 

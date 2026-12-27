@@ -17,10 +17,10 @@
 //  - the parcelport is told once, with the endpoint of the fenced locality,
 //    and not that the locality was disconnected (a fence isn't final);
 //  - the calls waiting for the fenced locality are abandoned even while the
-//    parcelport is still busy dropping it;
+//    parcelport is still busy with it;
 //  - an error of the parcelport has no consequences;
 //  - the fenced locality is reached again once it has joined again;
-//  - the late fence of an earlier epoch isn't passed on.
+//  - the late fence of an earlier epoch is ignored.
 
 #include <hpx/config.hpp>
 
@@ -111,8 +111,8 @@ namespace fence_test {
     std::vector<hpx::parcelset::locality> fenced;
     std::atomic<int> disconnected(0);
 
-    // While this is reset, the parcelport is busy dropping a locality.
-    hpx::shared_future<void> may_return = hpx::make_ready_future();
+    // the parcelport is busy with a fence until this is counted down
+    hpx::latch may_return(1);
 
     std::vector<hpx::parcelset::locality> told()
     {
@@ -161,13 +161,13 @@ namespace fence_test {
             return false;
         }
         void put_parcel(hpx::parcelset::locality const&, hpx::parcelset::parcel,
-            write_handler_type) override
+            write_handler_type) noexcept override
         {
             HPX_TEST(false);
         }
         void put_parcels(hpx::parcelset::locality const&,
             std::vector<hpx::parcelset::parcel>,
-            std::vector<write_handler_type>) override
+            std::vector<write_handler_type>) noexcept override
         {
             HPX_TEST(false);
         }
@@ -246,18 +246,17 @@ std::uint32_t where()
 HPX_PLAIN_ACTION(where, where_action)
 
 // returns only once the console releases it
-hpx::promise<void> release_promise;
-hpx::shared_future<void> released = release_promise.get_future();
+hpx::latch released(1);
 
 void wait_for_release()
 {
-    released.get();
+    released.wait();
 }
 HPX_PLAIN_ACTION(wait_for_release, wait_for_release_action)
 
 void release()
 {
-    release_promise.set_value();
+    released.count_down(1);
 }
 HPX_PLAIN_ACTION(release, release_action)
 
@@ -271,9 +270,6 @@ void test_fence(hpx::id_type const& peer)
 
     // Fence the peer while a call waits for it. The parcelport doesn't return
     // before the call was abandoned: that mustn't depend on it.
-    hpx::promise<void> done;
-    fence_test::may_return = done.get_future();
-
     hpx::future<void> waiting = hpx::async(wait_for_release_action(), peer);
     HPX_TEST(detail::locality_lost(peer_id, 1));
 
@@ -285,13 +281,13 @@ void test_fence(hpx::id_type const& peer)
     HPX_TEST(hpx::util::detail::yield_while_count_timeout(
         []() { return fence_test::told().empty(); }, 32,
         std::chrono::seconds(30), "test_fence"));
-    done.set_value();
+    fence_test::may_return.count_down(1);
 
     // The peer still runs. It joins again, and is reached.
     detail::locality_rejoined(peer_id, 2);
     HPX_TEST_EQ(where_action()(peer), peer_id);
 
-    // a late fence of the earlier epoch isn't passed on
+    // a late fence of the earlier epoch is ignored
     HPX_TEST(!detail::locality_lost(peer_id, 1));
     release_action()(peer);
 
@@ -299,7 +295,7 @@ void test_fence(hpx::id_type const& peer)
     auto const endpoints = hpx::agas::resolve_locality(peer.get_gid());
     std::vector<hpx::parcelset::locality> const told = fence_test::told();
     HPX_TEST_EQ(told.size(), static_cast<std::size_t>(1));
-    HPX_TEST(told.front() == endpoints->at("fence_test"));
+    HPX_TEST(!told.empty() && told.front() == endpoints->at("fence_test"));
     HPX_TEST_EQ(fence_test::disconnected.load(std::memory_order_relaxed), 0);
 }
 

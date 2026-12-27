@@ -572,10 +572,7 @@ namespace hpx::parcelset {
         static void on_locality_lost(std::uint32_t id);
 
         // Tells the parcelports that failure detection has fenced the given
-        // locality (see parcelport::locality_fenced), and forgets which of
-        // them was chosen for it. Unlike for hpx::force_disconnect, the
-        // locality isn't recorded as disconnected: a fence isn't final, the
-        // locality may join again in a later epoch.
+        // locality (see parcelport::locality_fenced).
         void tell_locality_fenced(std::uint32_t id);
 #endif
 
