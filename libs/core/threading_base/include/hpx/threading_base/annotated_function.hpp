@@ -253,14 +253,6 @@ struct hpx::traits::is_transparent_builtin_operation<
 };
 
 template <typename F>
-struct hpx::traits::is_typed_builtin_operation<
-    hpx::detail::annotated_function<F>>
-  : is_typed_builtin_operation<std::remove_cvref_t<
-        typename hpx::detail::annotated_function<F>::fun_type>>
-{
-};
-
-template <typename F>
 struct hpx::traits::is_memory_bound_builtin_operation<
     hpx::detail::annotated_function<F>>
   : is_memory_bound_builtin_operation<std::remove_cvref_t<
