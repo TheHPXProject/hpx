@@ -118,8 +118,12 @@ namespace hpx {
             }
         }
 
-        /// Returns:        With very low probability false. Otherwise,
-        ///                 counter == 0.
+        /// Returns:        With very low probability false (for example,
+        ///                 briefly while count_down() is completing
+        ///                 notification after counter_ reaches 0). Otherwise,
+        ///                 counter == 0. Callers should not treat a false
+        ///                 return value as guaranteeing that not all threads
+        ///                 have arrived.
         bool try_wait() const noexcept
         {
             if (counter_.load(std::memory_order_acquire) != 0)
@@ -212,7 +216,16 @@ namespace hpx {
         /// Wakes the waiting threads after the latch reaches zero.
         void notify_waiters(std::unique_lock<mutex_type>&& l) const
         {
-            cond_.data_.notify_all(l, threads::thread_priority::boost, true);
+            // Note: we use notify_one repeatedly instead of notify_all as we
+            // know that our implementation of condition_variable::notify_one
+            // relinquishes the lock before resuming the waiting thread
+            // that avoids suspension of this thread when it tries to
+            // re-lock the mutex while exiting from condition_variable::wait
+            while (cond_.data_.notify_one(
+                HPX_MOVE(l), threads::thread_priority::boost))
+            {
+                l = std::unique_lock(mtx_.data_);
+            }
         }
 
         /// Mutex protecting the wait condition.
@@ -291,7 +304,12 @@ namespace hpx::lcos::local {
             hpx::latch::arrive_and_wait();
         }
 
-        /// Returns: counter_ == 0. Does not block.
+        /// Returns:        true if counter_ == 0 and notification has
+        ///                 completed; may spuriously return false for a
+        ///                 moment after counter_ reaches 0 while count_down()
+        ///                 is completing notification. Callers should not
+        ///                 treat false as guaranteeing that not all threads
+        ///                 have arrived. Does not block.
         ///
         /// \throws Nothing.
         ///

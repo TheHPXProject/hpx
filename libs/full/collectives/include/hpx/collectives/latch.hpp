@@ -122,7 +122,11 @@ namespace hpx::distributed {
             count_down_async(n).get();
         }
 
-        /// Returns: counter_ == 0. Does not block.
+        /// Returns: true if counter_ == 0 and notification has completed; may
+        ///          briefly return false after counter_ reaches 0 while
+        ///          count_down() is completing notification. Callers should not
+        ///          treat false as guaranteeing that not all threads have
+        ///          arrived. Does not block.
         ///
         /// \throws Nothing.
         bool is_ready() const noexcept
@@ -130,7 +134,11 @@ namespace hpx::distributed {
             return is_ready_async().get();
         }
 
-        /// Returns: counter_ == 0. Does not block.
+        /// Returns: true if counter_ == 0 and notification has completed; may
+        ///          briefly return false after counter_ reaches 0 while
+        ///          count_down() is completing notification. Callers should not
+        ///          treat false as guaranteeing that not all threads have
+        ///          arrived. Does not block.
         ///
         /// \throws Nothing.
         ///

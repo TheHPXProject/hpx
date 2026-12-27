@@ -9,10 +9,9 @@
 //   - the acq_rel counter update in count_down()/arrive_and_wait(),
 //   - the explicit notified_ flag guarding the robust predicate loop in
 //     wait()/arrive_and_wait(),
-//   - single-shot notify_all() in notify_waiters() so count_down() does not
-//     re-acquire the mutex after releasing waiters, and
-//   - safe destruction immediately after wait() or try_wait() observes
-//     completion.
+//   - the notify_waiters() loop that repeatedly calls notify_one() until all
+//     blocked waiters have been released, and
+//   - safe destruction after wait() or try_wait() observes completion.
 //
 // None of these are single-shot assertions: races only show up with repetition,
 // so most tests below loop many times, recreating the latch (and, where
@@ -62,8 +61,8 @@ namespace {
 //
 // A varying number of waiters block in wait() on a not-yet-ready latch. A
 // single count_down() drives the counter to zero. Every waiter must actually
-// return (bounded by a deadline, not an infinite wait); this exercises
-// notify_waiters() releasing all blocked waiters via notify_all().
+// return (bounded by a deadline, not an infinite wait); this exercises the
+// `while (cond_.data_.notify_one(...))` loop in notify_waiters().
 void test_no_lost_wakeups()
 {
     for (std::size_t const waiter_counts[] = {1, 2, 4, 8, 16};
@@ -175,7 +174,7 @@ void test_last_decrementer_notification()
     }
 }
 
-void test_try_wait_only_checks_counter()
+void test_try_wait_after_count_down()
 {
     // Once count_down() has decremented counter_ to 0 and completed
     // notification, try_wait() reports ready.
@@ -365,9 +364,10 @@ void test_memory_ordering_sanity()
 ///////////////////////////////////////////////////////////////////////////////
 // 6. Destruction immediately after wait() / try_wait() returns.
 //
-// C++20 [thread.latch.class] permits destroying a latch as soon as wait()
-// returns or try_wait() returns true, even while count_down() is still
-// returning on another thread.
+// Once wait() returns or try_wait() returns true, count_down() has already
+// set notified_ and released the internal mutex, so destroying the latch
+// immediately afterward must not race with count_down() returning on another
+// thread.
 void test_destroy_on_release()
 {
     // 6a. Destroy immediately after wait() returns.
@@ -413,7 +413,7 @@ int hpx_main()
 {
     RUN_TEST(test_no_lost_wakeups);
     RUN_TEST(test_last_decrementer_notification);
-    RUN_TEST(test_try_wait_only_checks_counter);
+    RUN_TEST(test_try_wait_after_count_down);
     RUN_TEST(test_count_down_arrive_and_wait_interleaving);
     RUN_TEST(test_reset_rearm);
     RUN_TEST(test_reset_if_needed_and_count_up);
