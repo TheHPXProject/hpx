@@ -560,32 +560,38 @@ namespace hpx::supervision::server {
                 // it been counted): do not touch any other member.
                 return false;
             }
-            ++callbacks_in_flight_;
-
             // the timer just fired, so it is no longer armed
             armed_deadline_ = (std::chrono::steady_clock::time_point::max) ();
 
             expired = drain_expired_waiters_locked(
                 l, std::chrono::steady_clock::now());
 
-            // The drained waiters are completed on threads of their own:
-            // count each until its promise is set, so that the destructor and
-            // cancel_all_waiters() wait for them as they wait for this
-            // callback (this object outlives them for the same reason).
-            callbacks_in_flight_ += count_waiters(expired);
+            // Count this callback and each drained waiter (they are completed
+            // on threads of their own) until it is done, so that the
+            // destructor and cancel_all_waiters() wait for them (this object
+            // outlives them for the same reason). Counted only after the
+            // drain: a drain that throws leaves the count alone.
+            callbacks_in_flight_ += 1 + count_waiters(expired);
+
+            // From here on the drained waiters are completed and this
+            // callback ends whatever fails, also if re-arming the timer
+            // throws, which may leave mtx_ held. (The callback holds a
+            // pointer only: making an hpx::function of it doesn't allocate.)
+            auto const finish = hpx::experimental::scope_exit([&]() {
+                if (l.owns_lock())
+                {
+                    l.unlock();
+                }
+                complete_expired_waiters(
+                    HPX_MOVE(expired), [this] { callback_finished(); });
+                callback_finished();
+            });
 
             // re-arm for whatever waiters remain, so a target that stays idle
             // keeps being bounded without further locality activity
             arm_sweep_timer_locked(HPX_MOVE(l));
         }
 
-        // (the callback holds a pointer only: making an hpx::function of it
-        // doesn't allocate, and so can't fail before the waiters are
-        // completed)
-        complete_expired_waiters(
-            HPX_MOVE(expired), [this] { callback_finished(); });
-
-        callback_finished();
         return true;
     }
 
