@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/preprocessor.hpp>
 
 #include <hpx/async_distributed/macros.hpp>
 

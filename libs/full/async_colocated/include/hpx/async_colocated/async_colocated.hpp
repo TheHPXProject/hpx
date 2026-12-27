@@ -355,8 +355,8 @@ namespace hpx::detail {
             id,
             [&](auto&& next) {
                 return detail::async_colocated_r<action_type,
-                    remote_result_type>(
-                    HPX_MOVE(next), service_target, id.get_gid());
+                    remote_result_type>(HPX_FORWARD(decltype(next), next),
+                    service_target, id.get_gid());
             },
             util::unused, HPX_FORWARD(Ts, vs)...);
     }
@@ -402,8 +402,8 @@ namespace hpx::detail {
             id,
             [&](auto&& next) {
                 return detail::async_colocated_r<action_type,
-                    remote_result_type>(
-                    HPX_MOVE(next), service_target, id.get_gid());
+                    remote_result_type>(HPX_FORWARD(decltype(next), next),
+                    service_target, id.get_gid());
             },
             HPX_FORWARD(Continuation, cont), HPX_FORWARD(Ts, vs)...);
     }
