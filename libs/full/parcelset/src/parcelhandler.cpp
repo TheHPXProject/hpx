@@ -795,45 +795,51 @@ namespace hpx::parcelset {
         // calls to the lost locality only after it has invoked the handlers
         // like this one, which mustn't have to wait for either, nor be kept
         // from it by an error here.
-        try
-        {
-            hpx::post(
-                [id]() { get_parcel_handler().tell_locality_fenced(id); });
-        }
-        catch (...)
-        {
-            LPT_(error).format(
-                "parcelhandler::on_locality_lost: the parcelports can't be "
-                "told that locality {} was fenced: {}",
-                id, hpx::get_error_what(std::current_exception()));
-        }
+        hpx::detail::try_catch_exception_ptr(
+            [id] {
+                hpx::post(
+                    [id] { get_parcel_handler().tell_locality_fenced(id); });
+            },
+            [id](std::exception_ptr const& ep) {
+                detail::log_error([&] {
+                    return hpx::util::format(
+                        "parcelhandler::on_locality_lost: the parcelports "
+                        "can't be told that locality {} was fenced: {}",
+                        id, hpx::get_error_what(ep));
+                });
+            });
     }
 
     void parcelhandler::tell_locality_fenced(std::uint32_t const id)
     {
         // An error isn't fatal: the parcelports still find out by themselves.
-        auto const log_error = [id](std::string const& what) {
-            LPT_(error).format(
-                "parcelhandler::tell_locality_fenced: failed to tell {} that "
-                "locality {} was fenced: {}",
-                what, id, hpx::get_error_what(std::current_exception()));
+        auto const log_error = [id](std::string const& what,
+                                   std::exception_ptr const& ep) {
+            detail::log_error([&] {
+                return hpx::util::format(
+                    "parcelhandler::tell_locality_fenced: failed to tell {} "
+                    "that locality {} was fenced: {}",
+                    what, id, hpx::get_error_what(ep));
+            });
         };
 
         // The endpoints the parcelports know it by. They are known here if
         // anything was sent to it, AGAS isn't asked then.
         std::shared_ptr<endpoints_type const> endpoints;
-        try
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                endpoints = agas::resolve_locality(
+                    naming::get_gid_from_locality_id(id));
+            },
+            [&](std::exception_ptr const& ep) {
+                log_error("the parcelports", ep);
+            });
+        if (!endpoints)
         {
-            endpoints =
-                agas::resolve_locality(naming::get_gid_from_locality_id(id));
-        }
-        catch (...)
-        {
-            log_error("the parcelports");
             return;
         }
 
-        for (auto const& [idx, pport] : pports_)
+        for (auto const& pp : pports_)
         {
             // Nothing to tell anymore once the locality has joined again or
             // hpx::force_disconnect has removed it.
@@ -843,21 +849,18 @@ namespace hpx::parcelset {
             }
 
             // inactive parcelports have no connections
-            locality const loc = find_endpoint(*endpoints, pport->type());
-            if (idx <= 0 || !loc)
+            locality const loc = find_endpoint(*endpoints, pp.second->type());
+            if (pp.first <= 0 || !loc)
             {
                 continue;
             }
 
-            try
-            {
-                pport->locality_fenced(loc);
-            }
-            catch (...)
-            {
-                // the others are told still
-                log_error(pport->type());
-            }
+            hpx::detail::try_catch_exception_ptr(
+                [&] { pp.second->locality_fenced(loc); },
+                [&](std::exception_ptr const& ep) {
+                    // the others are told still
+                    log_error(pp.second->type(), ep);
+                });
         }
     }
 #endif
