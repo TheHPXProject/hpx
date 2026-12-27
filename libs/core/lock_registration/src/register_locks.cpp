@@ -289,8 +289,14 @@ namespace hpx::util {
         {
             if (!entry.second.ignore_ && ++num_locks <= max_locks_reported)
             {
-                message += "\na lock that is held was taken at:\n";
-                message += entry.second.backtrace_.trace();
+                std::string const trace = entry.second.backtrace_.trace();
+                if (trace.empty())
+                {
+                    // none are recorded: this is a build without stacktraces,
+                    // or hpx.trace_depth is 0
+                    return {};
+                }
+                message += "\na lock that is held was taken at:\n" + trace;
             }
         }
         if (num_locks > max_locks_reported)

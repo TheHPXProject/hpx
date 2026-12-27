@@ -23,6 +23,11 @@
 #include <string>
 #include <vector>
 
+// Without stacktraces no backtraces are recorded, the report is empty then.
+#if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE) && defined(HPX_HAVE_STACKTRACES)
+#define HAS_LOCK_BACKTRACES
+#endif
+
 // What the error handler was told, written and read on the same HPX thread.
 int errors_reported = 0;
 std::string where_taken;
@@ -57,7 +62,7 @@ void test_runtime_handler()
     }
     HPX_TEST(message.find("suspending thread while at least one lock is") !=
         std::string::npos);
-#if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE)
+#if defined(HAS_LOCK_BACKTRACES)
     HPX_TEST(message.find(header) != std::string::npos);
 #else
     HPX_TEST(message.find(header) == std::string::npos);
@@ -78,7 +83,7 @@ void test_many_locks()
         hpx::this_thread::yield();
     }
 
-#if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE)
+#if defined(HAS_LOCK_BACKTRACES)
     int num_shown = 0;
     for (std::size_t at = where_taken.find(header); at != std::string::npos;
         at = where_taken.find(header, at + header.size()))
@@ -112,7 +117,7 @@ int hpx_main()
     }
     HPX_TEST_EQ(errors_reported, 1);
 
-#if defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE) && defined(HPX_HAVE_STACKTRACES)
+#if defined(HAS_LOCK_BACKTRACES)
     // Where the lock was taken, resolved for the report: a backtrace follows
     // the header. Which frames it shows, and how they are named, depends on
     // the platform (and on inlining), so only that there is one is checked.
@@ -126,11 +131,9 @@ int hpx_main()
     {
         std::cerr << "the report of the held lock:" << where_taken << "\n";
     }
-#elif !defined(HPX_HAVE_VERIFY_LOCKS_BACKTRACE)
+#else
     HPX_TEST(where_taken.empty());
 #endif
-    // (without stacktraces a backtrace records nothing: the report says
-    // where locks are held, without a trace)
 
     test_many_locks();
     HPX_TEST_EQ(errors_reported, 2);

@@ -108,7 +108,8 @@ namespace hpx::util {
     /// taken, one stack backtrace each, for the report of an error handler
     /// (see set_registered_locks_error_handler). Shows up to four locks, and
     /// how many more there are, to limit the size of the report. Empty
-    /// without HPX_WITH_VERIFY_LOCKS_BACKTRACE.
+    /// without HPX_WITH_VERIFY_LOCKS_BACKTRACE, and if no backtraces are
+    /// recorded (without HPX_WITH_STACKTRACES, or with hpx.trace_depth=0).
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string held_locks_backtrace();
 
     HPX_CXX_CORE_EXPORT using registered_locks_error_handler_type =
