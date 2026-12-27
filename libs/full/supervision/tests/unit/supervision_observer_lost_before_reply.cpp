@@ -182,10 +182,15 @@ void test_observer_lost_before_reply(hpx::id_type const& observer_process,
     [[maybe_unused]] int const exit_code =
         observer_worker.wait_for_exit(hpx::launch::sync);
 
-    // this used to wait forever for the reply of the killed observer
+    // this used to wait forever for the reply of the killed observer: the
+    // synchronous publication waits for all observers (the asynchronous one
+    // returns once the event is recorded), on a thread of its own, so that
+    // the test can give up after test_deadline
     hpx::future<hpx::supervision::publish_result> publish =
-        hpx::supervision::publish_event(
-            tracking_locality, target, hpx::supervision::event::running);
+        hpx::async([tracking_locality, target]() {
+            return hpx::supervision::publish_event(hpx::launch::sync,
+                tracking_locality, target, hpx::supervision::event::running);
+        });
     bool const published =
         publish.wait_for(test_deadline) == hpx::future_status::ready;
     HPX_TEST(published);
