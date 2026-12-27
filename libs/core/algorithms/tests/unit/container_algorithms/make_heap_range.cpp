@@ -579,7 +579,25 @@ void make_heap_projection_test()
         int price;
     };
 
-    std::vector<order> const base = {{10}, {40}, {50}, {30}, {20}};
+    struct dual_compare
+    {
+        bool operator()(order const& a, order const& b) const
+        {
+            return a.price < b.price;
+        }
+        order const& operator()(order const& a) const
+        {
+            return a;
+        }
+    };
+
+    std::uniform_int_distribution<int> dist(0, 100);
+    std::vector<order> base;
+    base.reserve(1000);
+    for (int i = 0; i < 1000; ++i)
+    {
+        base.push_back(order{dist(gen)});
+    }
 
     auto v1 = base;
     hpx::ranges::make_heap(v1, &order::price);
@@ -601,6 +619,23 @@ void make_heap_projection_test()
     hpx::ranges::make_heap(
         hpx::execution::par, v5.begin(), v5.end(), &order::price);
     HPX_TEST(std::ranges::is_heap(v5, std::ranges::less{}, &order::price));
+
+    auto v6 = base;
+    hpx::ranges::make_heap(v6, std::ranges::greater{}, &order::price);
+    HPX_TEST(std::ranges::is_heap(v6, std::ranges::greater{}, &order::price));
+
+    auto v7 = base;
+    hpx::ranges::make_heap(
+        hpx::execution::par, v7, std::ranges::greater{}, &order::price);
+    HPX_TEST(std::ranges::is_heap(v7, std::ranges::greater{}, &order::price));
+
+    auto v8 = base;
+    hpx::ranges::make_heap(v8, dual_compare{});
+    HPX_TEST(std::ranges::is_heap(v8, std::ranges::less{}, &order::price));
+
+    auto v9 = base;
+    hpx::ranges::make_heap(hpx::execution::par, v9, dual_compare{});
+    HPX_TEST(std::ranges::is_heap(v9, std::ranges::less{}, &order::price));
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
