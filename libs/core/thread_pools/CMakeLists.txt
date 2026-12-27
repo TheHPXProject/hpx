@@ -58,5 +58,6 @@ add_hpx_module(
     hpx_thread_support
     hpx_tracing
     hpx_topology
+    hpx_type_support
   CMAKE_SUBDIRS examples tests
 )
