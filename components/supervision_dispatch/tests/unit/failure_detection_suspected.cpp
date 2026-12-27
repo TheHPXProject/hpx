@@ -202,8 +202,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
               << host_timeout.count() << " ms)" << std::endl;
     HPX_TEST(in_time);
 
-    // ... and it was suspected again before (the fence isn't ordered against
-    // the suspicion's notification, which may come later)
+    // ... and it was suspected again before, about one timeout earlier. The
+    // observer's callback for that may still be running.
     HPX_TEST(wait_until(
         [&] { return hub.count(event::losing_locality) > suspected_before; },
         slack));
