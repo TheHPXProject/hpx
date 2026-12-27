@@ -1663,7 +1663,12 @@ namespace hpx::parcelset {
 
             // Reserve first: if push_back threw after the emplace, background
             // work would never flush this handler.
-            active_handlers_.reserve(active_handlers_.size() + 1);
+            // Double the capacity to avoid a reallocation for every handler.
+            if (active_handlers_.size() == active_handlers_.capacity())
+            {
+                active_handlers_.reserve(
+                    (std::max) (std::size_t(8), 2 * active_handlers_.size()));
+            }
             std::pair<message_handler_map::iterator, bool> const r =
                 handlers_.emplace(handler_key_type(loc, action), p);
             if (r.second)
