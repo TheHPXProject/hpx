@@ -28,6 +28,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -295,6 +296,38 @@ namespace hpx::serialization {
             return current_pos();
         }
 
+        // The number of bytes the archive can still hold for data that is not
+        // sent as a zero-copy chunk.
+        [[nodiscard]] std::size_t bytes_left() const noexcept
+        {
+            return buffer_->bytes_left();
+        }
+
+        // Both functions throw if the message can't hold the given number of
+        // elements. To be called before allocating memory for them: the number
+        // comes from the message, it may be wrong.
+
+        // for elements that are loaded one by one
+        void check_bytes_left(
+            std::size_t const count, std::size_t const element_size) const
+        {
+            // the window avoids the virtual call most of the time
+            if (HPX_UNLIKELY(!buffer_->window_.holds(count, element_size)))
+            {
+                check_bytes_left_slow(count, element_size);
+            }
+        }
+
+        // for an array that is loaded by load_binary_chunk right after this
+        void check_array_size(
+            std::size_t const count, std::size_t const element_size)
+        {
+            if (HPX_UNLIKELY(!buffer_->window_.holds(count, element_size)))
+            {
+                check_array_size_slow(count, element_size);
+            }
+        }
+
         // Whether the data comes through a filter (e.g. decompression): the
         // filter writes all of it on the host, also the data of zero-copy
         // chunks.
@@ -437,6 +470,61 @@ namespace hpx::serialization {
         }
 
     private:
+        // The window may end before the data does. Not inlined to keep the
+        // functions that load strings and arrays small.
+        HPX_NOINLINE void check_bytes_left_slow(
+            std::size_t const count, std::size_t const element_size) const
+        {
+            if (count > bytes_left() / element_size)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "input_archive::check_bytes_left",
+                    "archive data binary stream is too short for {} elements",
+                    count);
+            }
+        }
+
+        HPX_NOINLINE void check_array_size_slow(
+            std::size_t const count, std::size_t const element_size)
+        {
+            if (count <= bytes_left() / element_size)
+            {
+                return;
+            }
+
+            // the data may be sent separately from the archive
+            if (!disable_data_chunking() &&
+                count <=
+                    (std::numeric_limits<std::size_t>::max)() / element_size &&
+                buffer_->next_is_chunk(count * element_size))
+            {
+                return;
+            }
+            if (next_chunk_from_transport())
+            {
+                static_cast<void>(get_device_transport());
+                return;
+            }
+
+            check_bytes_left_slow(count, element_size);
+        }
+
+        // throws if no device transport is configured
+        [[nodiscard]] detail::device_transport const& get_device_transport()
+        {
+            auto const* transport =
+                try_get_extra_data<detail::device_transport>();
+            if (transport == nullptr || !transport->transport)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                    "input_archive::load_binary_chunk",
+                    "the sender moves device memory through a device "
+                    "transport, but none is configured here (see "
+                    "hpx.parcel.device_conduit)");
+            }
+            return *transport;
+        }
+
         // The counterpart of output_archive::save_with_device_transport:
         // reads the marker of the chunk and, if the sender's transport moves
         // its data, receives it through this side's transport as a transfer
@@ -469,16 +557,7 @@ namespace hpx::serialization {
             load(descriptor.tag);
             load(descriptor.extra);
 
-            auto const* transport =
-                try_get_extra_data<detail::device_transport>();
-            if (transport == nullptr || !transport->transport)
-            {
-                HPX_THROW_EXCEPTION(hpx::error::serialization_error,
-                    "input_archive::load_binary_chunk",
-                    "the sender moves device memory through a device "
-                    "transport, but none is configured here (see "
-                    "hpx.parcel.device_conduit)");
-            }
+            auto const& transport = get_device_transport();
 
             // The data arrives after the de-serialization (the parcel's action
             // runs after the transfer), as with zero-copy receive: the object
@@ -493,7 +572,7 @@ namespace hpx::serialization {
             }
 
             get_extra_data<detail::post_receive_actions>().add_transfer(
-                [transport = transport->transport, descriptor, address, count](
+                [transport = transport.transport, descriptor, address, count](
                     detail::post_receive_actions::done_type done) {
                     transport->recv(descriptor, address, count,
                         [done = HPX_MOVE(done)](std::exception_ptr error) {

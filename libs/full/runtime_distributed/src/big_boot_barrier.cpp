@@ -155,7 +155,7 @@ namespace hpx::agas::detail {
             {
                 hpx::actions::detail::action_registry& registry =
                     hpx::actions::detail::action_registry::instance();
-                std::uint32_t max_id = registry.max_id_;
+                std::uint32_t max_id = registry.get_max_registered_id();
 
                 for (std::string const& s : unassigned_ids.action_typenames)
                 {
@@ -271,35 +271,16 @@ namespace hpx::agas {
     // choose any parcelport that can reach it.
     //
     // A failure to send it is handled as for any parcel (see
-    // parcelhandler::put_parcel), not as a fatal error of the startup (see
-    // apply()): the installed parcel write handler sees it first, one it
-    // hasn't handled is reported, not rethrown, as this runs on a thread of
-    // the parcelport. default_write_handler can't be used: it runs the
-    // default policy, not the installed one, and rethrows.
+    // parcelhandler::make_write_handler), not as a fatal error of the startup
+    // (see apply()).
     template <typename Action, typename... Args>
     void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         Action act, Args&&... args)
     {    // {{{
-        // Captured here, while the runtime is there: the handler may run
-        // during a nonblocking stop, after the runtime pointer is cleared
-        // (the threads of the parcelports are stopped then, not joined). The
-        // parcel handler lives as long as the runtime object.
-        parcelset::parcelhandler& ph = parcelset::get_parcel_handler();
-        auto handler = [&ph](std::error_code const& ec,
-                           parcelset::parcel const& p) -> void {
-            bool const handled = ph.invoke_write_handler(ec, p);
-            if (ec && !handled)
-            {
-                hpx::detail::report_exception_and_continue(
-                    hpx::detail::get_exception(hpx::exception(ec),
-                        "big_boot_barrier::apply_late", __FILE__, __LINE__,
-                        parcelset::dump_parcel(p)));
-            }
-        };
-
         apply_cb(source_locality_id, target_locality_id, dest,
-            HPX_MOVE(handler), act, HPX_FORWARD(Args, args)...);
+            parcelset::get_parcel_handler().make_write_handler({}), act,
+            HPX_FORWARD(Args, args)...);
     }    // }}}
 
     //typedef components::detail::heap_factory<
@@ -363,7 +344,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & endpoints;
 
             std::size_t address = reinterpret_cast<std::size_t>(primary_ns_ptr);
@@ -382,7 +362,6 @@ namespace hpx::agas {
             ar & is_connecting;
             ar & registration_id;
             ar & locality_name;
-            // clang-format on
         }
     };
 
@@ -439,7 +418,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & try_again;
             if (try_again)
                 return;
@@ -459,9 +437,30 @@ namespace hpx::agas {
             ar & agas_endpoints;
             ar & ids;
             ar & endpoints;
-            // clang-format on
         }
     };
+
+}    // namespace hpx::agas
+
+namespace hpx::traits {
+
+    // the endpoints, addresses, numbers, strings and type names of the
+    // locality that registers: nothing whose saving defers to the
+    // preprocessing pass (an endpoints_type answers true only because the
+    // map's answer allows for incomplete element types)
+    template <>
+    struct needs_preprocessing<hpx::agas::registration_header> : std::false_type
+    {
+    };
+
+    // the same for the answer of locality 0
+    template <>
+    struct needs_preprocessing<hpx::agas::notification_header> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::agas {
 
     // {{{ early action forwards
     void register_worker(registration_header const& header);

@@ -441,16 +441,18 @@ namespace hpx::collectives::detail {
 
 namespace hpx::traits {
 
-    // the data and the row sizes or offsets
+    // the data and the row sizes or offsets: as the elements answer (T is
+    // complete here, unlike the elements the vector's own answer has to
+    // allow for)
     template <typename T>
     struct needs_preprocessing<hpx::collectives::detail::uniform_rows<T>>
-      : std::bool_constant<needs_preprocessing_v<std::vector<T>>>
+      : std::bool_constant<needs_preprocessing_v<T>>
     {
     };
 
     template <typename T>
     struct needs_preprocessing<hpx::collectives::detail::ragged_rows<T>>
-      : std::bool_constant<needs_preprocessing_v<std::vector<T>>>
+      : std::bool_constant<needs_preprocessing_v<T>>
     {
     };
 }    // namespace hpx::traits

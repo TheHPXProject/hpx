@@ -38,7 +38,7 @@ namespace hpx::parcelset::detail {
         parcel_write_handler_type const& f);
 
     extern HPX_EXPORT void (*put_parcel)(
-        parcelset::parcel&& p, write_handler_type&& f);
+        parcelset::parcel&& p, write_handler_type&& f) noexcept;
 
     extern HPX_EXPORT void (*sync_put_parcel)(parcelset::parcel&& p);
 

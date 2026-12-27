@@ -18,9 +18,9 @@
 
 namespace hpx::parcelset::detail {
 
-    // The original parcel-sent handler is wrapped to keep the parcel alive
-    // until after the data has been reliably sent (which is needed for zero
-    // copy serialization).
+    // Completes a parcel that was routed on from here (see
+    // parcelset::route_migrated_parcel). If that failed, p is that parcel,
+    // otherwise the one of the route action, or empty.
     void HPX_EXPORT parcel_route_handler(
         std::error_code const& ec, parcelset::parcel const& p);
 }    // namespace hpx::parcelset::detail

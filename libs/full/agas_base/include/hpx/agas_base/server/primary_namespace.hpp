@@ -19,6 +19,7 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/agas_base/agas_fwd.hpp>
@@ -33,11 +34,27 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
+
+namespace hpx::traits {
+
+    // the requests of decrement_credit answer as their tuple does (a number
+    // and two ids without credits); the tuple is complete here, unlike the
+    // elements the vector's own answer has to allow for
+    template <typename Allocator>
+    struct needs_preprocessing<std::vector<
+        hpx::tuple<std::int64_t, hpx::naming::gid_type, hpx::naming::gid_type>,
+        Allocator>>
+      : std::bool_constant<needs_preprocessing_v<hpx::tuple<std::int64_t,
+            hpx::naming::gid_type, hpx::naming::gid_type>>>
+    {
+    };
+}    // namespace hpx::traits
 
 namespace hpx::agas {
 

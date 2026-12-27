@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c) 2011-2016 Thomas Heller
 //
@@ -33,6 +33,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#include <exception>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -245,10 +246,18 @@ namespace hpx::actions {
             return traits::action_serialization_filter<derived_type>::call();
         }
 
-        /// Whether saving the arguments may need the preprocessing pass
+        /// Whether saving the arguments may need the preprocessing pass, as
+        /// their values answer (an unmanaged id_type doesn't need it)
         bool needs_preprocessing() const override
         {
-            return traits::needs_preprocessing_v<arguments_base_type>;
+            if constexpr (std::is_same_v<arguments_type, arguments_base_type>)
+            {
+                return traits::needs_preprocessing_for(arguments_);
+            }
+            else
+            {
+                return traits::needs_preprocessing_for(arguments_.data());
+            }
         }
 
         /// Return an embedded parcel if available (e.g. routing action).
@@ -262,6 +271,26 @@ namespace hpx::actions {
             parcelset::locality const& loc) const override
         {
             return traits::action_message_handler<derived_type>::call(loc);
+        }
+
+        /// Tell the target that this action didn't reach it, if the component
+        /// has a function for that (see base_lco_with_value)
+        bool trigger_destination_error(
+            [[maybe_unused]] naming::gid_type const& target,
+            [[maybe_unused]] std::exception_ptr const& e) override
+        {
+            if constexpr (requires {
+                              component_type::template trigger_action_error<
+                                  derived_type>(target, e);
+                          })
+            {
+                return component_type::template trigger_action_error<
+                    derived_type>(target, e);
+            }
+            else
+            {
+                return false;
+            }
         }
 
         /// Return the GPU of the target object (see

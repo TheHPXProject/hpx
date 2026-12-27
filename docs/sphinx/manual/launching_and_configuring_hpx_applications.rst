@@ -1711,6 +1711,7 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    max_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_MPI_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   sendimm = ${HPX_HAVE_PARCELPORT_MPI_SENDIMM:0}
    ack_handshake = 0
    max_header_receives = ${HPX_HAVE_PARCELPORT_MPI_MAX_HEADER_RECEIVES:0}
    device_memory = ${HPX_HAVE_PARCELPORT_MPI_DEVICE_MEMORY:1}
@@ -1795,6 +1796,15 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    * * ``hpx.parcel.mpi.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.mpi.sendimm``
+     * This property makes the MPI parcelport send each parcel as soon as it
+       is put, encoded in one pass where possible, instead of queuing the
+       parcels and sending them over the connections of its cache. The
+       one-pass encode starts with a buffer as large as what fits into the
+       header message (``hpx.parcel.mpi.zero_copy_serialization_threshold``
+       less the header's fixed part), so that a parcel sent in one message
+       doesn't have to grow it. The default is taken from
+       ``HPX_HAVE_PARCELPORT_MPI_SENDIMM`` (``0`` if not defined).
    * * ``hpx.parcel.mpi.ack_handshake``
      * This property enables acknowledgement handshakes for parcels
        transmitted via MPI to serialize delivery and avoid race conditions

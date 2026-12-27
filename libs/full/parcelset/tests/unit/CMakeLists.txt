@@ -16,6 +16,7 @@ set(tests
     device_conduit
     fast_path_fallback
     inactive_parcelport_endpoint
+    needs_preprocessing_internal
     optimistic_archive
     put_parcels
     receive_device
