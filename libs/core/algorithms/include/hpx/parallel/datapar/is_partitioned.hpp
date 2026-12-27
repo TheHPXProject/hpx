@@ -19,6 +19,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -65,7 +66,8 @@ namespace hpx::parallel::detail {
     // Whether [first, last) is partitioned by pred, which is called with
     // packs: find_if_not's loop finds the end of the leading elements pred
     // holds for, find_if's loop any element after them it holds for (which
-    // makes the range not partitioned).
+    // makes the range not partitioned). Calls pred at most once for each
+    // element if it gives masks for the packs.
     template <typename ExPolicy, typename Iter, typename Pred>
     partition_status datapar_is_partitioned_find(
         Iter first, Iter last, Pred& pred)
@@ -74,7 +76,7 @@ namespace hpx::parallel::detail {
         auto const f = [&pred](auto const& v) { return HPX_INVOKE(pred, v); };
 
         Iter const first_false = datapar_find_position<ExPolicy>(
-            first, last, util::detail::datapar_find_false{f});
+            first, last, util::detail::datapar_find_false_lane{f});
         if (first_false == last)
             return partition_status::is_partitioned;
 
@@ -112,6 +114,28 @@ namespace hpx::parallel::detail {
             return sequential_is_partitioned_t<base_policy_type>{}(
                 first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
         }
+    }
+
+    // The other policies (seq, and the overloads without a policy) run the
+    // same loops for the predicates marked with hpx::simd_safe that find_if
+    // takes its kernels for. Nobody can count the calls of the comparisons it
+    // takes them for as well: those stay with find_if_not and find_if, which
+    // are faster for short ranges.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
+        requires(!hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+            datapar_find_if_applies<ExPolicy, Iter,
+                std::reference_wrapper<std::remove_reference_t<Pred>>,
+                std::reference_wrapper<std::remove_reference_t<Proj>>>() &&
+            !datapar_wrapped_bound_comparison<std::remove_cvref_t<Pred>,
+                std::iter_value_t<Iter>>())
+    bool hpx_invoke(sequential_is_partitioned_t<ExPolicy>, Iter first,
+        Iter last, Pred&& pred, Proj&&)
+    {
+        auto kernel_pred =
+            datapar_find_if_predicate<std::iter_value_t<Iter>>(std::ref(pred));
+        return datapar_is_partitioned_find<datapar_kernel_policy_t<ExPolicy>>(
+                   first, last, kernel_pred) != partition_status::cancelled;
     }
 
     // A part of the parallel is_partitioned on find_if_not's and find_if's

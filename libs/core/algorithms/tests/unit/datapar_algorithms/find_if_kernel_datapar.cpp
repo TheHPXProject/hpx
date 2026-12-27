@@ -365,31 +365,46 @@ void test_part_calls()
     }
 }
 
-// the parts don't call it again with the first element it doesn't hold for: as
-// often as there are elements for parts of one element, at most once more for
-// each longer part (a pack with a find costs a call before its elements are
-// looked at one by one)
+// is_partitioned doesn't call it more often than there are elements either,
+// wherever the first element is that it doesn't hold for: without a policy,
+// with seq, and in the parts of par
 template <typename T>
-void test_part_call_limit()
+void test_is_partitioned_call_limit()
 {
+    for (std::size_t size = 1; size != 141; ++size)
+    {
+        for (std::size_t first_false = 0; first_false <= size; ++first_false)
+        {
+            std::vector<T> c(size, T(1));
+            std::fill(c.begin() + static_cast<std::ptrdiff_t>(first_false),
+                c.end(), T(3));
+
+            std::size_t calls = 0;
+            HPX_TEST(hpx::is_partitioned(
+                c.begin(), c.end(), counted_less_than<T>{T(2), &calls}));
+            HPX_TEST_LTE(calls, size);
+
+            calls = 0;
+            HPX_TEST(hpx::is_partitioned(hpx::execution::seq, c.begin(),
+                c.end(), counted_less_than<T>{T(2), &calls}));
+            HPX_TEST_LTE(calls, size);
+        }
+    }
+
     for (std::size_t const chunk : {std::size_t(1), std::size_t(37)})
     {
         auto const policy = hpx::execution::par.with(
             hpx::execution::experimental::static_chunk_size(chunk));
-        for (std::size_t const size : {std::size_t(2), std::size_t(75)})
+        std::size_t const size = 75;
+        for (std::size_t first_false = 0; first_false <= size; ++first_false)
         {
-            for (std::size_t first_false = 0; first_false <= size;
-                ++first_false)
-            {
-                std::vector<T> c(size, T(1));
-                std::fill(c.begin() + static_cast<std::ptrdiff_t>(first_false),
-                    c.end(), T(3));
-                std::atomic<std::size_t> calls(0);
-                HPX_TEST(hpx::is_partitioned(policy, c.begin(), c.end(),
-                    atomic_counted_less_than<T>{T(2), &calls}));
-                HPX_TEST_LTE(calls.load(),
-                    chunk == 1 ? size : size + (size + chunk - 1) / chunk);
-            }
+            std::vector<T> c(size, T(1));
+            std::fill(c.begin() + static_cast<std::ptrdiff_t>(first_false),
+                c.end(), T(3));
+            std::atomic<std::size_t> calls(0);
+            HPX_TEST(hpx::is_partitioned(policy, c.begin(), c.end(),
+                atomic_counted_less_than<T>{T(2), &calls}));
+            HPX_TEST_LTE(calls.load(), size);
         }
     }
 }
@@ -437,7 +452,7 @@ void test_type()
         par.on(exec).with(hpx::execution::experimental::static_chunk_size(17)));
     test_calls<T>();
     test_part_calls<T>();
-    test_part_call_limit<T>();
+    test_is_partitioned_call_limit<T>();
     test_call_limit<T>();
 }
 
