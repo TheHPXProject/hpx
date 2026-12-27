@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 
 namespace hpx::parcelset::policies::mailbox {
 
@@ -253,17 +254,21 @@ namespace hpx::parcelset::policies::mailbox {
                 0;
         }
 
-        // Whether a locality of the given generation is the run of a peer
-        // that is there now (or was last). Generation 0 stands for the run
+        // The state of the run of a peer that has the given generation:
+        // absent if another run is there. Generation 0 stands for the run
         // that is there, whichever it is: it is used for a locality whose
         // generation can't be known yet (the AGAS locality, which a
         // locality reaches before it has registered). A pe out of range
-        // has no run.
-        bool is_run(
+        // has no run. The state and the generation come from one snapshot():
+        // comparing the generation first and reading the state after could
+        // take a member that has just joined for the run before it.
+        member_state state_of_run(
             std::size_t const pe, std::uint64_t const generation) const noexcept
         {
-            return pe < num_pes_ &&
-                (generation == 0 || generation == this->generation(pe));
+            run_state const now = snapshot(pe);
+            return generation == 0 || generation == now.generation ?
+                now.state :
+                member_state::absent;
         }
 
         // Called by the transport once, while it allocates, before the
@@ -280,11 +285,16 @@ namespace hpx::parcelset::policies::mailbox {
         // isn't over yet, or the same news was told first. The generation is
         // stored before the state changes, so whoever sees it joining sees
         // the generation as well; an absent peer's generation is used by
-        // nobody (what was left of its earlier run is completed before it
-        // is absent, see reset_gone_peers).
+        // nobody.
         bool join(std::size_t const pe, std::uint64_t const generation) noexcept
         {
             HPX_ASSERT(pe < num_pes_ && pe != my_pe_ && generation != 0);
+
+            // One join at a time: of two that find the peer absent, the one
+            // that then fails to change the state would have replaced the
+            // generation of the run that joined. Joins are rare, and nothing
+            // in here waits.
+            std::lock_guard const l(join_mtx_);
             if (state(pe) != member_state::absent)
             {
                 return false;
@@ -421,43 +431,44 @@ namespace hpx::parcelset::policies::mailbox {
         // by every thread that sends
         std::unique_ptr<std::atomic<std::uint64_t>[]> generations_;
 
+        // see join()
+        std::mutex join_mtx_;
+
         std::atomic<std::uint64_t> version_{0};
     };
 
-    // Whether a locality names the run of its peer that is there now (or
-    // was last): of a transport whose peers come and go, its generation is
-    // that of the rank's current run, or 0 for whichever run is there (see
-    // membership::is_run). The locality of a run that has ended still names
-    // the same rank: a connection, a parcel or a disconnect notification for
-    // it must not reach the next run. Always true without dynamic
-    // membership, whose localities have no generation.
+    // The state of the run a locality names: of a transport whose peers come
+    // and go, a locality carries the generation of a run, or 0 for whichever
+    // run is there (see membership::state_of_run). The locality of a run that
+    // has ended still names the same rank: a connection, a parcel or a
+    // disconnect notification for it must not reach the next run. Absent for
+    // a rank outside the job. Always a member without dynamic membership,
+    // whose localities have no generation.
     template <typename Membership, typename Locality>
-    bool is_current_run(
+    member_state state_of_run(
         Membership const& members, Locality const& locality) noexcept
     {
         if constexpr (Membership::dynamic)
         {
-            return locality.rank() >= 0 &&
-                members.is_run(static_cast<std::size_t>(locality.rank()),
+            return locality.rank() < 0 ?
+                member_state::absent :
+                members.state_of_run(static_cast<std::size_t>(locality.rank()),
                     locality.generation());
         }
         else
         {
-            return true;
+            return member_state::member;
         }
     }
 
-    // Whether messages are still exchanged with the run a locality names:
-    // it is the rank's current run, and that is reachable (see
-    // membership::reachable). False for a rank outside the job. Always true
-    // without dynamic membership.
+    // Whether messages are still exchanged with the run a locality names (see
+    // membership::reachable).
     template <typename Membership, typename Locality>
     bool reaches_run(
         Membership const& members, Locality const& locality) noexcept
     {
-        // is_current_run first: it checks the rank's range
-        return is_current_run(members, locality) &&
-            members.reachable(static_cast<std::size_t>(locality.rank()));
+        member_state const s = state_of_run(members, locality);
+        return s == member_state::member || s == member_state::leaving;
     }
 }    // namespace hpx::parcelset::policies::mailbox
 

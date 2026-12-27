@@ -579,7 +579,7 @@ namespace hpx::parcelset {
             // A write handler runs arbitrary code, which may throw. This is
             // called from paths that must not throw (the mailbox parcelports
             // call it from a noexcept reset of a peer, see
-            // mailbox::reset_gone_peers), and one handler that throws mustn't
+            // mailbox::peer_reset), and one handler that throws mustn't
             // keep the others from running: their callers would wait
             // forever. The exception is reported instead, as
             // parcelhandler::put_parcel does for a disconnected destination.
