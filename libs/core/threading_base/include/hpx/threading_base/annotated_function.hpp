@@ -274,9 +274,14 @@ struct hpx::traits::get_task_timing<hpx::detail::annotated_function<F>>
     [[nodiscard]] static constexpr threads::task_size_and_time call(
         hpx::detail::annotated_function<F> const& f) noexcept
     {
-        return get_task_timing<
+        threads::task_size_and_time timing = get_task_timing<
             typename hpx::detail::annotated_function<F>::fun_type>::call(f
                 .get_bound_function());
+
+        // the size may have been given for the wrapper
+        timing.size =
+            get_task_size<hpx::detail::annotated_function<F>>::call(f);
+        return timing;
     }
 };
 

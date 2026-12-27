@@ -79,6 +79,55 @@ namespace {
     };
 }    // namespace
 
+namespace {
+
+    // a function of unknown size, which each of its wrappers is given a size
+    // for (see below)
+    struct sized_by_wrapper
+    {
+        int operator()(int i) const noexcept
+        {
+            return i;
+        }
+    };
+
+    using sized_bind =
+        decltype(hpx::bind(sized_by_wrapper{}, hpx::placeholders::_1));
+    using sized_bind_front = decltype(hpx::bind_front(sized_by_wrapper{}, 1));
+    using sized_bind_back = decltype(hpx::bind_back(sized_by_wrapper{}, 1));
+    using sized_deferred =
+        decltype(hpx::util::deferred_call(sized_by_wrapper{}, 1));
+    using sized_one_shot = decltype(hpx::util::one_shot(sized_by_wrapper{}));
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+    // (otherwise annotated_function returns the function itself)
+    using sized_annotated =
+        decltype(hpx::annotated_function(sized_by_wrapper{}, "sized"));
+#endif
+}    // namespace
+
+#define HPX_TEST_SIZED_WRAPPER(wrapper)                                        \
+    template <hpx::threads::task_size Default>                                 \
+    struct hpx::traits::get_task_size<wrapper, Default>                        \
+    {                                                                          \
+        static constexpr threads::task_size value = task_size::large;          \
+                                                                               \
+        static constexpr threads::task_size call(wrapper const&) noexcept      \
+        {                                                                      \
+            return value;                                                      \
+        }                                                                      \
+    } /**/
+
+HPX_TEST_SIZED_WRAPPER(sized_bind);
+HPX_TEST_SIZED_WRAPPER(sized_bind_front);
+HPX_TEST_SIZED_WRAPPER(sized_bind_back);
+HPX_TEST_SIZED_WRAPPER(sized_deferred);
+HPX_TEST_SIZED_WRAPPER(sized_one_shot);
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+HPX_TEST_SIZED_WRAPPER(sized_annotated);
+#endif
+
+#undef HPX_TEST_SIZED_WRAPPER
+
 // 0.2 ns for each double, 0.1 ns for each other argument
 template <typename... Args>
     requires(sizeof...(Args) != 0)
@@ -227,6 +276,22 @@ namespace {
         check_timed(moved, task_size::unknown, 750);
     }
 
+    // a size given for the type of a wrapper wins over that of the function
+    // inside, in both traits
+    void test_sized_wrappers()
+    {
+        using f = sized_by_wrapper;
+        check_timed(f{}, task_size::unknown, 0);
+        check_timed(hpx::bind(f{}, hpx::placeholders::_1), task_size::large, 0);
+        check_timed(hpx::bind_front(f{}, 1), task_size::large, 0);
+        check_timed(hpx::bind_back(f{}, 1), task_size::large, 0);
+        check_timed(hpx::util::deferred_call(f{}, 1), task_size::large, 0);
+        check_timed(hpx::util::one_shot(f{}), task_size::large, 0);
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+        check_timed(hpx::annotated_function(f{}, "sized"), task_size::large, 0);
+#endif
+    }
+
     // what function_with_size isn't given comes from the function it calls
     void test_merged_timing()
     {
@@ -353,6 +418,7 @@ int main()
     test_task_size_of_duration();
     test_timed_task();
     test_wrappers();
+    test_sized_wrappers();
     test_merged_timing();
     test_core_cost();
     test_timing_for_arguments();
