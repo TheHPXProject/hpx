@@ -24,6 +24,8 @@
 using hpx::threads::task_size;
 using task_size_checks::check_only_size;
 
+using par_policy = hpx::execution::parallel_policy;
+
 // The worker tasks of the algorithms that compare an element with more than
 // one other element. The only worker runs all chunks in one task: a chunk of
 // 100 iterations of a nano comparison is small and 100 small chunks make a
@@ -211,14 +213,15 @@ void test_parts_iteration_factor()
 
     double const element = 0.0;
     auto const with_parts =
-        detail::task_size_of_parts_iteration<void, std::ratio<3>,
+        detail::task_size_of_parts_iteration<par_policy, void, std::ratio<3>,
             detail::parts_iteration_factor<test_parts>, argument, argument>(
             std::less<>(), &element);
     HPX_TEST_EQ(with_parts.factor, 0.5f);
 
-    auto const without_parts = detail::task_size_of_parts_iteration<void,
-        std::ratio<3>, detail::parts_iteration_factor<int>, argument, argument>(
-        std::less<>(), &element);
+    auto const without_parts =
+        detail::task_size_of_parts_iteration<par_policy, void, std::ratio<3>,
+            detail::parts_iteration_factor<int>, argument, argument>(
+            std::less<>(), &element);
     HPX_TEST_EQ(without_parts.factor, 3.0f);
 }
 
@@ -238,7 +241,7 @@ void test_operation_counts()
     static_assert(!factors::is_operation_count_v<factors::reduce<int>>);
 
     int const i = 0;
-    auto const ints = detail::task_size_of_iteration_with<int*,
+    auto const ints = detail::task_size_of_iteration_with<par_policy, int*,
         factors::scan_chain, int const&,
         detail::task_size_argument_t<int const*, hpx::identity>>(
         std::plus<>(), &i);
@@ -247,8 +250,8 @@ void test_operation_counts()
     HPX_TEST_EQ(ints.operations.count(), std::int64_t(500));
 
     double const d = 0.0;
-    auto const doubles = detail::task_size_of_iteration_with<double*,
-        factors::scan_chain, double const&,
+    auto const doubles = detail::task_size_of_iteration_with<par_policy,
+        double*, factors::scan_chain, double const&,
         detail::task_size_argument_t<double const*, hpx::identity>>(
         std::plus<>(), &d);
     HPX_TEST_EQ(doubles.bytes, std::size_t(16));
@@ -262,10 +265,10 @@ void test_operation_counts()
     HPX_TEST(iteration.as_picoseconds() >= hpx::chrono::picoseconds(500));
 
     // a ratio factor gives no operations
-    auto const counted =
-        detail::task_size_of_iteration_with<int*, factors::count, int const&,
-            detail::task_size_argument_t<int const*, hpx::identity>>(
-            std::plus<>(), &i);
+    auto const counted = detail::task_size_of_iteration_with<par_policy, int*,
+        factors::count, int const&,
+        detail::task_size_argument_t<int const*, hpx::identity>>(
+        std::plus<>(), &i);
     HPX_TEST_EQ(counted.operations.count(), std::int64_t(0));
 
     // an operation of 10 ns called twice per iteration
@@ -273,15 +276,15 @@ void test_operation_counts()
         factors::operations<std::ratio<2>, std::ratio<1>, std::ratio<1>>;
     auto const timed = hpx::timed_task([](int, int) { return 0; }, 10ns);
     auto const timed_twice =
-        detail::task_size_of_iteration_with<int*, twice, int const&,
+        detail::task_size_of_iteration_with<par_policy, int*, twice, int const&,
             detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
     HPX_TEST_EQ(timed_twice.time.count(), std::int64_t(20000));
     HPX_TEST(timed_twice.size == task_size::nano);
 
     // with a ratio factor the annotated time is the iteration's, as before
-    auto const timed_once =
-        detail::task_size_of_iteration_with<int*, factors::count, int const&,
-            detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
+    auto const timed_once = detail::task_size_of_iteration_with<par_policy,
+        int*, factors::count, int const&,
+        detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
     HPX_TEST_EQ(timed_once.time.count(), std::int64_t(10000));
 }
 

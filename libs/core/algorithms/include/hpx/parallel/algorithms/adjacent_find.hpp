@@ -240,7 +240,7 @@ namespace hpx::parallel {
                 // adjacent elements, or that of the loop the parts run (see
                 // parts_iteration_factor)
                 using pred_projected_type = util::invoke_projected<Pred, Proj>;
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::adjacent_find,
                     parts_iteration_factor<
                         sequential_adjacent_find_t<policy_kind_t<policy_type>>,

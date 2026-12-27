@@ -750,7 +750,7 @@ std::size_t elements_per_size(Convert const& conv)
         std::decay_t<Convert>>;
     auto const f =
         hpx::threads::detail::with_task_size(iteration{std::plus<>(), conv},
-            detail::task_size_of_iteration<double const&>(
+            detail::task_size_of_iteration<par_policy, double const&>(
                 conv, static_cast<double const*>(nullptr)));
     return hpx::parallel::util::detail::elements_per_task_size<par_policy,
         double const*>(f);

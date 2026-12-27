@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -224,6 +224,25 @@ namespace hpx {
         virtual int resume();
 
         virtual int finalize(double /*shutdown_timeout*/);
+
+        /// \brief End the application after hpx_main (or a startup function)
+        ///        has failed with an exception
+        ///
+        /// Unlike finalize(), this doesn't wait for the remaining work of the
+        /// application to finish: work that depends on the failed hpx_main
+        /// may never finish (e.g. a thread of another locality waiting in a
+        /// barrier this locality doesn't reach anymore). The (pre-)shutdown
+        /// functions still run, but threads that are suspended after them
+        /// are aborted instead of being waited for. The error has been
+        /// reported already when this is called.
+        ///
+        /// \param shutdown_timeout [in] As for finalize(): how long stopping
+        ///                   the runtime waits for the aborted threads to
+        ///                   end, -1.0 for no limit.
+        ///
+        /// The local runtime has no other localities: this is the same as
+        /// finalize() there.
+        virtual int finalize_after_error(double shutdown_timeout);
 
         ///  \brief Return true if networking is enabled.
         virtual bool is_networking_enabled();

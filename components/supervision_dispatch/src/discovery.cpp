@@ -191,6 +191,32 @@ namespace hpx::supervision {
             });
         }
 
+        // The time left from now until deadline, zero once it has passed.
+        std::chrono::steady_clock::duration time_left(
+            std::chrono::steady_clock::time_point const deadline,
+            std::chrono::steady_clock::time_point const now =
+                std::chrono::steady_clock::now())
+        {
+            return now >= deadline ?
+                std::chrono::steady_clock::duration::zero() :
+                deadline - now;
+        }
+
+        // The name check of a candidate this locality knows to be lost (see
+        // latched_failed() and check_name()), failing if it answers only
+        // after deadline (see completed_by()); an invalid future for any
+        // other candidate.
+        hpx::future<hpx::id_type> check_name_if_failed(
+            hpx::id_type const& candidate,
+            std::chrono::steady_clock::time_point const deadline)
+        {
+            if (!latched_failed(candidate))
+            {
+                return {};
+            }
+            return completed_by(check_name(candidate), deadline);
+        }
+
         // Starts the lookups of the registries of all candidates at once,
         // and returns their clients, in the order of the candidates. A
         // candidate this locality knows to be lost (see latched_failed() and
@@ -214,16 +240,12 @@ namespace hpx::supervision {
             lookups.reserve(candidates.size());
             for (hpx::id_type const& candidate : candidates)
             {
-                if (latched_failed(candidate))
-                {
-                    lookups.emplace_back(
-                        completed_by(check_name(candidate), deadline));
-                }
-                else
-                {
-                    lookups.emplace_back(completed_by(
-                        find_registry(candidate).share(), deadline));
-                }
+                hpx::future<hpx::id_type> name_check =
+                    check_name_if_failed(candidate, deadline);
+                lookups.emplace_back(name_check.valid() ?
+                        HPX_MOVE(name_check) :
+                        completed_by(
+                            find_registry(candidate).share(), deadline));
             }
             return lookups;
         }
@@ -241,15 +263,12 @@ namespace hpx::supervision {
             // a check that answers only after the deadline fails (see
             // completed_by()), as the waits below look at all but the first
             // of them after the deadline
-            std::vector<hpx::future<hpx::id_type>> name_checks(
-                candidates.size());
-            for (std::size_t i = 0; i != candidates.size(); ++i)
+            std::vector<hpx::future<hpx::id_type>> name_checks;
+            name_checks.reserve(candidates.size());
+            for (hpx::id_type const& candidate : candidates)
             {
-                if (latched_failed(candidates[i]))
-                {
-                    name_checks[i] =
-                        completed_by(check_name(candidates[i]), deadline);
-                }
+                name_checks.push_back(
+                    check_name_if_failed(candidate, deadline));
             }
 
             std::vector<hpx::id_type> result;
@@ -320,11 +339,8 @@ namespace hpx::supervision {
         // The wait ends at the same deadline the lookups were started with
         // (see completed_by()): selecting the candidates and starting the
         // lookups took part of the budget already.
-        auto const now = std::chrono::steady_clock::now();
         hpx::wait_all_for_nothrow(
-            hpx::chrono::steady_duration(now >= deadline ?
-                    std::chrono::steady_clock::duration::zero() :
-                    deadline - now),
+            hpx::chrono::steady_duration(time_left(deadline)),
             registry_clients);
 
         std::vector<hpx::supervision::discovered_peer> peers;
@@ -430,12 +446,6 @@ namespace hpx::supervision {
     {
         // One shared budget for discovery, join, and visibility polling.
         auto const deadline = timeout.from_now();
-        auto const remaining = [&] {
-            auto const now = std::chrono::steady_clock::now();
-            return hpx::chrono::steady_duration(now >= deadline ?
-                    std::chrono::steady_clock::duration::zero() :
-                    deadline - now);
-        };
 
         // A candidate whose registry never resolves (e.g. a locality that
         // just went away, but isn't known to be lost yet) is given up after
@@ -445,9 +455,7 @@ namespace hpx::supervision {
         // lookups come from one reading of the clock, so that the deadline of
         // the lookups never lies past the one of the whole pass.
         auto const now = std::chrono::steady_clock::now();
-        auto const budget = now >= deadline ?
-            std::chrono::steady_clock::duration::zero() :
-            deadline - now;
+        auto const budget = time_left(deadline, now);
         auto const lookup_deadline =
             now + (budget + std::chrono::steady_clock::duration{1}) / 2;
 
@@ -658,7 +666,7 @@ namespace hpx::supervision {
         // confirmed. There is nothing to confirm if nothing was joined.
         while (!joined.empty())
         {
-            hpx::chrono::steady_duration const left = remaining();
+            hpx::chrono::steady_duration const left(time_left(deadline));
             if (left.value() <= std::chrono::steady_clock::duration::zero())
             {
                 break;
@@ -691,7 +699,7 @@ namespace hpx::supervision {
             hpx::this_thread::sleep_for(
                 (std::min) (std::chrono::steady_clock::duration(
                                 std::chrono::milliseconds(10)),
-                    remaining().value()));
+                    time_left(deadline)));
         }
         return joined;
     }

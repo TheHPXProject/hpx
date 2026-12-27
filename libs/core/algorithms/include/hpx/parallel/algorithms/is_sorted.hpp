@@ -347,7 +347,7 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with two
                 // adjacent elements, or that of the loop the parts run (see
                 // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::memory_bound,
                     parts_iteration_factor<
                         sequential_is_sorted_t<std::decay_t<ExPolicy>>,
@@ -472,7 +472,7 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with two
                 // adjacent elements, or that of the loop the parts run (see
                 // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::memory_bound,
                     parts_iteration_factor<
                         sequential_is_sorted_until_t<policy_type>, FwdIter_,
