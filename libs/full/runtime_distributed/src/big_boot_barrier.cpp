@@ -55,6 +55,12 @@ namespace hpx::parcelset {
     parcelhandler& get_parcel_handler();
 }    // namespace hpx::parcelset
 
+namespace hpx::detail {
+
+    // forward declaration only
+    void dijkstra_make_black();
+}    // namespace hpx::detail
+
 namespace hpx::agas::detail {
 
     void register_unassigned_typenames()
@@ -272,15 +278,26 @@ namespace hpx::agas {
     //
     // A failure to send it is handled as for any parcel (see
     // parcelhandler::make_write_handler), not as a fatal error of the startup
-    // (see apply()).
+    // (see apply()). The runtime runs already and may be shutting down, so
+    // the termination detection is told of this parcel as well, when it is sent
+    // and when that is done. The parcel handler does it only for the parcels
+    // it sends itself.
     template <typename Action, typename... Args>
     void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         Action act, Args&&... args)
     {    // {{{
+        hpx::detail::dijkstra_make_black();
+
+        auto handler =
+            [f = parcelset::get_parcel_handler().make_write_handler({})](
+                std::error_code const& ec, parcelset::parcel const& p) {
+                hpx::detail::dijkstra_make_black();
+                f(ec, p);
+            };
+
         apply_cb(source_locality_id, target_locality_id, dest,
-            parcelset::get_parcel_handler().make_write_handler({}), act,
-            HPX_FORWARD(Args, args)...);
+            HPX_MOVE(handler), act, HPX_FORWARD(Args, args)...);
     }    // }}}
 
     //typedef components::detail::heap_factory<
