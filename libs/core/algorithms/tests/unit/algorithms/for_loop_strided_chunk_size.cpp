@@ -22,7 +22,7 @@
 namespace {
 
     namespace detail = hpx::parallel::util::detail;
-    
+
     constexpr std::size_t stride = 100;
     constexpr std::size_t size_max = (std::numeric_limits<std::size_t>::max)();
     static_assert(detail::iteration_count(0, 100) == 0);
