@@ -23,6 +23,7 @@ set(tests
     collectives_throwing_op
     cross_collective_hierarchical
     cross_collective_hierarchical_mixed
+    engine_schedules
     fold
     global_spmd_block
     hierarchical_helpers
@@ -84,6 +85,8 @@ if(HPX_WITH_NETWORKING)
     set(${test}_PARAMETERS LOCALITIES 4)
   endforeach()
 
+  set(all_to_all_hierarchical_PARAMETERS LOCALITIES 4 TIMEOUT 300)
+
   # Five localities with arity two force an uneven, three-level tree and a
   # serialized intermediate payload hop.
   set(flattened_collective_payloads_PARAMETERS LOCALITIES 5)
@@ -95,6 +98,9 @@ if(HPX_WITH_NETWORKING)
   # Below three sites the direct exchange collapses into the routed one, so the
   # dispatch has nothing left to choose between.
   set(pairwise_all_to_all_dispatch_PARAMETERS LOCALITIES 3)
+
+  # Pure schedule simulator test runs in a single process.
+  set(engine_schedules_PARAMETERS LOCALITIES 1)
 endif()
 foreach(test ${tests})
   set(sources ${test}.cpp)
@@ -109,6 +115,14 @@ foreach(test ${tests})
   )
   add_hpx_unit_test("modules.collectives" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+# The ragged exchange regression exercises internal communicator machinery. Use
+# textual headers for this target without exporting the carrier API.
+if(HPX_WITH_CXX_MODULES AND TARGET all_to_all_hierarchical_test)
+  target_compile_definitions(
+    all_to_all_hierarchical_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+endif()
 
 # Precondition checks (HPX_CONTRACT_ASSERT) need a custom violation handler,
 # which is called in fallback mode only. With HPX_WITH_CONTRACTS=OFF or in

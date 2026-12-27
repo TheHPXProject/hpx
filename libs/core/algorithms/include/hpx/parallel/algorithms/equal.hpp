@@ -603,9 +603,9 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element of each range
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter1, Proj1>,
-                        task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter1, Proj1>,
+                    task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
                 auto f1 = equal_binary_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>{tok,
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
@@ -717,9 +717,9 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element of each range
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<FwdIter1>,
-                        task_size_argument_t<FwdIter2>>(f, first1, first2);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter1>,
+                    task_size_argument_t<FwdIter2>>(f, first1, first2);
                 auto f1 = equal_iteration<policy_type, std::decay_t<F>>{f, tok};
 
                 return util::partitioner<policy_type, bool,

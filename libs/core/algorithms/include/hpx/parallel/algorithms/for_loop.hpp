@@ -743,6 +743,7 @@ namespace hpx { namespace experimental {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_loop_induction.hpp>
 #include <hpx/parallel/algorithms/for_loop_reduction.hpp>
 #include <hpx/parallel/util/adapt_sharing_mode.hpp>
@@ -1242,6 +1243,35 @@ namespace hpx::parallel {
             }
         };
 
+        // The iterations of a loop without induction or reduction variables,
+        // with the size of a call of f with the loop variable. The unrolled
+        // loop over indices or random access iterators calls f with values
+        // (it + 1, ..., see const_loop_n), the one over other iterators with
+        // an lvalue. The elements of a range have another type, its iterations
+        // keep the size that f has for all arguments.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename IterOrR,
+            typename F>
+        constexpr auto make_part_iterations(F&& f)
+        {
+            auto iterations = part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)};
+            if constexpr (hpx::traits::is_range_generator_v<IterOrR> ||
+                std::ranges::range<IterOrR>)
+            {
+                return iterations;
+            }
+            else
+            {
+                using argument_type =
+                    std::conditional_t<std::random_access_iterator<IterOrR> ||
+                            std::is_integral_v<IterOrR>,
+                        IterOrR, IterOrR&>;
+                auto const size =
+                    task_size_of_call<ExPolicy, argument_type>(iterations.f_);
+                return hpx::threads::detail::with_task_size(
+                    HPX_MOVE(iterations), size);
+            }
+        }
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct for_loop_algo
           : public detail::algorithm<for_loop_algo>
@@ -1308,14 +1338,16 @@ namespace hpx::parallel {
                     {
                         return util::call_with_algorithm_result<ExPolicy>(
                             HPX_FORWARD(ExPolicy, policy), iter_or_r, size,
-                            part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)},
+                            make_part_iterations<ExPolicy, IterOrR>(
+                                HPX_FORWARD(F, f)),
                             hpx::util::empty_function{});
                     }
                     else
                     {
                         util::partitioner<ExPolicy>::call(
                             HPX_FORWARD(ExPolicy, policy), iter_or_r, size,
-                            part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)},
+                            make_part_iterations<ExPolicy, IterOrR>(
+                                HPX_FORWARD(F, f)),
                             hpx::util::empty_function{});
                         return util::detail::algorithm_result<ExPolicy>::get();
                     }
