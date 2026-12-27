@@ -1102,7 +1102,8 @@ namespace hpx::agas {
         ///
         /// \note             The route operation is asynchronous, thus it returns
         ///                   before the parcel has been delivered to its
-        ///                   destination.
+        ///                   destination. Once it has taken the handler, a
+        ///                   failure goes to the handler, it isn't thrown.
         void route(parcelset::parcel p,
             hpx::function<void(
                 std::error_code const&, parcelset::parcel const&)>&&,
