@@ -123,26 +123,10 @@ namespace hpx::supervision::server {
         /// \brief Records an event like publish_event(), but returns as
         ///        soon as it is recorded, without waiting for the observers.
         ///
-        /// The state of \p target is written before this returns, and the
-        /// completion of the await_terminal() waiters the event resolves is
-        /// scheduled (they may not have woken up yet). The observers are
-        /// notified in the background: those on one locality one after the
-        /// other, different localities independently of each other. On each
-        /// locality, the event is delivered after the events of \p target
-        /// published earlier with this function or with publish_heartbeat()
-        /// (in the order they were recorded), and after the notification of
-        /// the current state register_observer() sent. It is not ordered
-        /// against events published with publish_event(), whose delivery
-        /// waits for a heartbeat only (a callback handling one of those may
-        /// publish this one): a terminal event published with
-        /// publish_event() may overtake it. An observer never gets a
-        /// non-terminal event of an epoch after the terminal event of that
-        /// epoch, though, such an event is dropped for it (see
-        /// agent::invoke_if_active()). A failed delivery is logged, for each
-        /// observer.
-        ///
-        /// Backs the asynchronous hpx::supervision::publish_event(), whose
-        /// future becomes ready once the event was recorded.
+        /// The event is recorded before this returns. The observers get it in
+        /// the background, in order with the other background deliveries (see
+        /// delivery_mode); a failed delivery is logged. Backs the asynchronous
+        /// hpx::supervision::publish_event().
         ///
         /// \param target Target whose supervision state is updated. Must
         ///               live on this locality.
@@ -174,10 +158,8 @@ namespace hpx::supervision::server {
         /// \brief Does the same as publish_event_in_background(), and lets
         ///        the caller wait for the deliveries as long as it likes.
         ///
-        /// Not exposed as an action: only meant for code on the locality of
-        /// \p target, e.g. a locality that leaves and waits a limited time for
-        /// its observers to learn about it (see
-        /// hpx::supervision::supervision_manager::publish_event_tracked()).
+        /// Not exposed as an action: only for code on the locality of
+        /// \p target.
         tracked_publication publish_event_tracked(
             hpx::id_type const& target, event ev, std::uint64_t epoch);
         /// \endcond
@@ -524,6 +506,21 @@ namespace hpx::supervision::server {
 
     protected:
         // How the observers of a target are notified of an event.
+        //
+        // The observers on one locality are notified one after the other,
+        // different localities independently of each other. For each locality:
+        //
+        // - background: delivered after the events published in the background
+        //   or as heartbeats before, in the order they were recorded, and after
+        //   the initial notification of register_observer(). Nobody waits.
+        // - heartbeat: skipped if the locality is still busy with an earlier
+        //   event. One that changes the state is delivered as background.
+        // - wait: waits for an earlier heartbeat only, as a callback handling
+        //   any other event may publish this one. A non-terminal event is
+        //   delivered as background instead if background deliveries of the
+        //   target are pending. A terminal event may overtake those: the agent
+        //   drops what is left of the epoch then, see
+        //   agent::invoke_if_active().
         enum class delivery_mode : std::uint8_t
         {
             none,         // see publish_event_no_notify()
@@ -930,10 +927,8 @@ namespace hpx::supervision::server {
             // the heartbeat, if any (its id is 0 otherwise)
             pending_delivery heartbeat;
 
-            // Ready once the last event published with
-            // publish_event_in_background() (or publish_event_tracked()) was
-            // delivered to the observers on the locality. The next one is
-            // delivered after it. May be ready already, or not valid.
+            // Ready once the last event published in the background was
+            // delivered, the next one follows it. Not valid if there was none.
             hpx::shared_future<void> background;
 
             // the number of other events, see publish_event()
@@ -955,14 +950,10 @@ namespace hpx::supervision::server {
         std::uint64_t next_delivery_id_ = 0;
 
         // Held by every publication that notifies observers from before it
-        // records an event until fire_events() registered its deliveries in
-        // outstanding_deliveries_ (it doesn't wait for them): the deliveries
-        // of these events to one locality are thus registered in the order
-        // the events were recorded (those published in the background or as
-        // heartbeats are also delivered in that order), and the decisions
-        // publish_and_notify() takes on the state an event replaced can't be
-        // overtaken by another publication. An hpx::mutex: recording may
-        // suspend (e.g. when waiters are completed).
+        // records its event until its deliveries are registered in
+        // outstanding_deliveries_ (not until they are done), so they are
+        // registered in the order the events were recorded. An hpx::mutex, as
+        // recording an event may suspend.
         hpx::mutex ordered_publications_mtx_;
 
         // Set by refuse_new_observers(true), see there.

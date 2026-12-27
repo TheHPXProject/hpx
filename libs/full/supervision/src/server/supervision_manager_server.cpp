@@ -960,10 +960,7 @@ namespace hpx::supervision::server {
     supervision_manager::publish_and_notify(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, delivery_mode mode)
     {
-        // Recording an event and registering its deliveries happen in one go,
-        // see ordered_publications_mtx_: the deliveries to each locality are
-        // registered in the order the events were recorded, and the
-        // decisions below are taken on the state the event replaced.
+        // see ordered_publications_mtx_
         std::unique_lock<hpx::mutex> ordered(
             ordered_publications_mtx_, std::defer_lock);
         if (mode != delivery_mode::none)
@@ -978,34 +975,18 @@ namespace hpx::supervision::server {
             return {.result = result, .delivered = {}};
         }
 
-        // Two kinds of event that are delivered in the background, in order
-        // with the events published there before, although they were not
-        // published that way:
+        // Two kinds of event join the background deliveries, in order, although
+        // they were not published that way (see delivery_mode):
         //
         // - A heartbeat that changes the state of target (e.g. running after
-        //   a suspicion, losing_locality) is a change all observers have to
-        //   get, it must not be skipped for a locality that is still busy.
-        //   Only a heartbeat that repeats the current state may be skipped,
-        //   the next one tells the same. (The first event of target stays a
-        //   heartbeat: no delivery of target is outstanding then, it isn't
-        //   skipped.)
-        // - A synchronous non-terminal event published while events of
-        //   target published in the background are still being delivered
-        //   goes behind them: e.g. the started of a locality that left (its
-        //   completed still being delivered) and joins again, and also the
-        //   running that follows that started, which would otherwise
-        //   overtake both. Every observer gets the end of the old epoch
-        //   before the start of the new one, and the new epoch's events in
-        //   the order they were recorded. Such an event isn't waited for;
-        //   waiting for it would mean waiting for the earlier deliveries,
-        //   which may be stuck, or run the callback that published this
-        //   event. A terminal event published synchronously still may
-        //   overtake them: each observer's agent latches it per target and
-        //   drops what is left of its epoch (agent_server.cpp). Once nothing
-        //   of target is pending in the background, synchronous events are
-        //   delivered synchronously again. ordered_publications_mtx_ is held,
-        //   so no delivery can be registered meanwhile: one that is pending
-        //   now was so when the event was recorded.
+        //   losing_locality): all observers have to get it, so it must not be
+        //   skipped for a locality that is still busy. (No delivery is
+        //   outstanding for the first event of target, it isn't skipped.)
+        // - A synchronous non-terminal event published while background
+        //   deliveries of target are pending, e.g. the started of a locality
+        //   that joins again while its completed is still being delivered. It
+        //   would overtake them otherwise. It isn't waited for: the earlier
+        //   deliveries may be stuck, or run the callback that published it.
         bool const had_state_before = previous_event != event::unknown;
         bool const changes_state = had_state_before &&
             (previous_event != notification.event ||
@@ -1062,9 +1043,8 @@ namespace hpx::supervision::server {
         }
         else if (mode == delivery_mode::background)
         {
-            // Not waited for either, see publish_event_in_background(). The
-            // failures are logged for each observer, the future that tells
-            // when all of them are done can't fail.
+            // Not waited for either. The failures are logged for each observer,
+            // so `delivered` can't fail.
             for (hpx::future<void>& f : deliveries)
             {
                 f = f.then(hpx::launch::sync, log_failure);
@@ -1733,18 +1713,12 @@ namespace hpx::supervision::server {
                 pending_initial_notifications_.insert_or_assign(
                     std::make_pair(target, agent), initial_delivery);
 
-                // The observers on agent's locality may still be busy
-                // with events of target published in the background
-                // before (see fire_events()). The initial notification
-                // tells the state after them, and goes to agent's
-                // locality after them as well. Sent right away, it could
-                // overtake them there: e.g. two registries on one
-                // locality share the state they mirror for a peer, and a
-                // registry that joins the peer while the end of its
-                // previous epoch (completed) is still being delivered to
-                // the other one would mirror the new epoch first. The end
-                // of the previous one would then arrive outdated, and
-                // the observers of the mirrored state would never get it.
+                // The initial notification must not overtake events of target
+                // still being delivered to agent's locality in the background.
+                // E.g. two registries on one locality share the state they
+                // mirror for a peer: one that joins the peer while its
+                // completed is still on the way to the other one would mirror
+                // the new epoch first, and completed would arrive outdated.
                 if (auto const outstanding_it =
                         outstanding_deliveries_.find(std::make_pair(target,
                             naming::get_locality_id_from_gid(agent.get_gid())));
@@ -1774,12 +1748,9 @@ namespace hpx::supervision::server {
             auto const initial_sequence =
                 initial_notification->event_sequence_number;
 
-            // After the events published in the background before, if their
-            // delivery to agent's locality isn't done yet (see above). Not
-            // waited for here either. If that delivery never ends (an observer
-            // there is stuck for good), neither does this one: an event
-            // published later completes the initial notification then, see
-            // wait_for_initial_notification().
+            // After the pending background deliveries, see above. If those
+            // never end, an event published later completes the initial
+            // notification, see wait_for_initial_notification().
             auto send = [this, target, agent,
                             notification = HPX_MOVE(*initial_notification)](
                             auto&&...) mutable -> hpx::future<void> {
