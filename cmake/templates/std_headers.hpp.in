@@ -11,6 +11,8 @@
 
 // Standard library headers
 @cxx_standard_headers@
+#if defined(HPX_HAVE_CXX_MODULE_STD)
+@cxx_extra_standard_headers@#endif
 
 // Third-party and macro-providing headers
 #include <hpx/config/third_party_headers.hpp>
