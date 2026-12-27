@@ -101,7 +101,7 @@ namespace hpx::lcos::local::detail {
                     "condition_variable::reset_queue_entry", false);
 
                 // pairs with the notifying thread's release of the flag
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
             }
         }
 
@@ -552,7 +552,7 @@ namespace hpx::lcos::local::detail {
             // The thread that decrements the reference count to zero must
             // perform an acquire to ensure that it doesn't start destructing
             // the object until all previous writes have drained.
-            std::atomic_thread_fence(std::memory_order_acquire);
+            hpx::atomic_thread_fence(std::memory_order_acquire);
 
             delete p;
         }

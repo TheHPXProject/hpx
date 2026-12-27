@@ -9,8 +9,10 @@
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/mutex.hpp>
 #include <hpx/synchronization/stop_token.hpp>
+#include <hpx/type_support/atomic_thread_fence.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -38,7 +40,7 @@ namespace hpx::detail {
             // The thread that decrements the reference count to zero must
             // perform an acquire to ensure that it doesn't start destructing
             // the object until all previous writes have drained.
-            std::atomic_thread_fence(std::memory_order_acquire);
+            hpx::atomic_thread_fence(std::memory_order_acquire);
 
             delete p;
         }

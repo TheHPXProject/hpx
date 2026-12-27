@@ -191,7 +191,7 @@ namespace hpx::lcos::detail {
                     // As in intrusive_ptr_release: the decrement is a
                     // release only, the thread that destroys the shared
                     // state must see all writes of the other holders.
-                    std::atomic_thread_fence(std::memory_order_acquire);
+                    hpx::atomic_thread_fence(std::memory_order_acquire);
                     return false;
                 }
                 return true;
