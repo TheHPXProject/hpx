@@ -6,7 +6,7 @@
 
 // Checks timed_task: a time maps to the largest size whose run time it
 // reaches, nano below that (task_size_of_duration), the wrapper has that size and
-// keeps the time (get_task_size, get_task_time), forwards its arguments, and
+// keeps the time (get_task_size, get_task_timing), forwards its arguments, and
 // the wrappers that forward sizes (the binders, deferred_call, one_shot,
 // annotated_function, function_with_size) forward the time as well. The
 // wrappers of a loop body also forward what each core costs the loop. A
@@ -29,7 +29,7 @@ using hpx::threads::task_size;
 using hpx::threads::task_size_and_time;
 using hpx::threads::task_size_of_duration;
 using hpx::traits::get_task_size;
-using hpx::traits::get_task_time;
+using hpx::traits::get_task_timing;
 
 namespace {
 
@@ -59,11 +59,11 @@ namespace {
 }    // namespace
 
 template <>
-struct hpx::traits::get_task_time<cleared_by_move>
+struct hpx::traits::get_task_timing<cleared_by_move>
 {
-    static constexpr picoseconds call(cleared_by_move const& f) noexcept
+    static constexpr task_size_and_time call(cleared_by_move const& f) noexcept
     {
-        return f.time;
+        return {task_size::unknown, f.time};
     }
 };
 
@@ -126,7 +126,11 @@ namespace {
     void check_timed(F const& f, task_size const size, std::int64_t const ps)
     {
         HPX_TEST(get_task_size<F>::call(f) == size);
-        HPX_TEST_EQ(get_task_time<F>::call(f).count(), ps);
+
+        // both traits give the same size
+        auto const timing = get_task_timing<F>::call(f);
+        HPX_TEST(timing.size == size);
+        HPX_TEST_EQ(timing.time.count(), ps);
     }
 
     void test_timed_task()
@@ -185,11 +189,9 @@ namespace {
 
         // functions that say nothing finer than their size
         auto const lambda = [](int i) { return i; };
-        HPX_TEST_EQ(get_task_time<decltype(lambda)>::call(lambda).count(),
-            std::int64_t(0));
+        check_timed(lambda, task_size::unknown, 0);
         auto const nano = hpx::nano_task(lambda);
-        HPX_TEST_EQ(
-            get_task_time<decltype(nano)>::call(nano).count(), std::int64_t(0));
+        check_timed(nano, task_size::nano, 0);
     }
 
     void test_wrappers()
@@ -222,13 +224,71 @@ namespace {
         cleared_by_move f(picoseconds(750));
         auto const moved =
             hpx::threads::detail::with_task_size_of(std::move(f), f);
-        HPX_TEST_EQ(get_task_time<decltype(moved)>::call(moved).count(), 750);
+        check_timed(moved, task_size::unknown, 750);
+    }
+
+    // what function_with_size isn't given comes from the function it calls
+    void test_merged_timing()
+    {
+        using hpx::threads::detail::with_task_size;
+        auto const expect_timing = [](auto const& f,
+                                       task_size_and_time const& t) {
+            auto const timing =
+                get_task_timing<std::decay_t<decltype(f)>>::call(f);
+            HPX_TEST(timing.size == t.size);
+            HPX_TEST_EQ(timing.time.count(), t.time.count());
+            HPX_TEST_EQ(timing.bytes, t.bytes);
+            HPX_TEST_EQ(timing.factor, t.factor);
+            HPX_TEST_EQ(timing.footprint, t.footprint);
+            HPX_TEST_EQ(timing.operations.count(), t.operations.count());
+            HPX_TEST(timing.core_cost == t.core_cost);
+        };
+
+        task_size_and_time const all{task_size::nano, picoseconds(1000), 16,
+            1.5f, 8, picoseconds(300), std::chrono::nanoseconds(700)};
+        auto const inner = with_task_size(&add_one, all);
+        expect_timing(inner, all);
+
+        // the size isn't taken over
+        task_size_and_time expected = all;
+        expected.size = task_size::unknown;
+        expect_timing(with_task_size(inner, task_size_and_time{}), expected);
+
+        // a time of its own, the bytes of the function
+        expected = all;
+        expected.size = task_size::small_;
+        expected.time = picoseconds(200000);
+        expect_timing(
+            with_task_size(inner,
+                task_size_and_time{task_size::small_, picoseconds(200000)}),
+            expected);
+
+        // bytes of its own come with their factor, footprint and operations,
+        // also where these are zero
+        task_size_and_time bytes;
+        bytes.size = task_size::nano;
+        bytes.bytes = 32;
+        expected = all;
+        expected.bytes = 32;
+        expected.factor = 0.f;
+        expected.footprint = 0;
+        expected.operations = picoseconds(0);
+        expect_timing(with_task_size(inner, bytes), expected);
+
+        // the binders give size and time only
+        expect_timing(hpx::bind(inner, hpx::placeholders::_1),
+            task_size_and_time{task_size::nano, picoseconds(1000)});
+        expect_timing(hpx::bind_back(inner, 1),
+            task_size_and_time{task_size::nano, picoseconds(1000)});
+
+        // annotated_function gives everything
+        expect_timing(hpx::annotated_function(inner, "annotated"), all);
     }
 
     template <typename F>
     void check_core_cost(F const& f, std::chrono::nanoseconds const cost)
     {
-        HPX_TEST(hpx::traits::get_task_core_cost<F>::call(f) == cost);
+        HPX_TEST(get_task_timing<F>::call(f).core_cost == cost);
     }
 
     // what each core costs a loop with this body
@@ -293,6 +353,7 @@ int main()
     test_task_size_of_duration();
     test_timed_task();
     test_wrappers();
+    test_merged_timing();
     test_core_cost();
     test_timing_for_arguments();
 

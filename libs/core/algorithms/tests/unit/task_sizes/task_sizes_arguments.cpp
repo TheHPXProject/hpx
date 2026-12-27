@@ -66,10 +66,9 @@ struct hpx::traits::get_task_timing_for<F, Args...>
             "the function can't be called with these arguments");
 
         ++asked;
-        hpx::threads::task_size_and_time timing;
-        timing.size = get_task_size_for<F, Args...>::call(f);
-        timing.time = get_task_time<F>::call(f);
-        timing.core_cost = get_task_core_cost<F>::call(f);
+        hpx::threads::task_size_and_time timing =
+            hpx::traits::get_task_timing<F>::call(f);
+        timing.size = hpx::traits::get_task_size_for<F, Args...>::call(f);
         if (timing.size == task_size::unknown && timing.time.count() == 0)
         {
             timing.size = task_size::nano;
@@ -143,7 +142,8 @@ namespace {
         HPX_TEST(hpx::traits::get_task_size<sized_type>::call(sized) ==
             task_size::unknown);
         HPX_TEST_EQ(
-            hpx::traits::get_task_time<sized_type>::call(sized).count(), 0);
+            hpx::traits::get_task_timing<sized_type>::call(sized).time.count(),
+            0);
 
         // algorithms that call no function of the user for an element
         std::vector<std::string> const from(1000, "a string");

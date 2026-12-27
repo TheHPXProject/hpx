@@ -447,13 +447,10 @@ namespace {
         {
             auto const wrapped = hpx::threads::detail::with_task_size(
                 [](double) {}, utd::memory_task_size(16, 8));
-            HPX_TEST_EQ(
-                hpx::traits::get_task_bytes<decltype(wrapped)>::call(wrapped),
-                std::size_t(16));
-            HPX_TEST_EQ(
-                hpx::traits::get_task_footprint<decltype(wrapped)>::call(
-                    wrapped),
-                std::size_t(8));
+            auto const timing =
+                hpx::traits::get_task_timing<decltype(wrapped)>::call(wrapped);
+            HPX_TEST_EQ(timing.bytes, std::size_t(16));
+            HPX_TEST_EQ(timing.footprint, std::size_t(8));
         }
 
         // swap_ranges of 4000 doubles: 32 bytes moved per element (128 KB),

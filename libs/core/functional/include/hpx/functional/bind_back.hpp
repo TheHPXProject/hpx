@@ -190,10 +190,13 @@ namespace hpx::detail {
                 _f);
         }
 
-        [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
+        // the size and the run time of f, but nothing about its bytes
+        [[nodiscard]] constexpr threads::task_size_and_time get_task_timing()
             const noexcept
         {
-            return traits::get_task_time<F>::call(_f);
+            threads::task_size_and_time const timing =
+                traits::get_task_timing<F>::call(_f);
+            return threads::task_size_and_time{timing.size, timing.time};
         }
 
         template <threads::thread_stacksize Default =
@@ -332,12 +335,12 @@ namespace hpx::traits {
     };
 
     template <typename F, typename... Ts>
-    struct get_task_time<hpx::detail::bound_back<F, Ts...>>
+    struct get_task_timing<hpx::detail::bound_back<F, Ts...>>
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
             hpx::detail::bound_back<F, Ts...> const& f) noexcept
         {
-            return f.get_task_time();
+            return f.get_task_timing();
         }
     };
 
