@@ -77,6 +77,36 @@ void find_last_if_bad_alloc_test()
     test_find_last_if_bad_alloc<std::forward_iterator_tag>();
 }
 
+////////////////////////////////////////////////////////////////////////////
+// The sequential algorithm hands the predicate what the iterator gives, here
+// the proxies of a std::vector<bool>, not an lvalue.
+struct is_set
+{
+    using reference = std::vector<bool>::reference;
+
+    bool operator()(reference&& value) const
+    {
+        return value;
+    }
+    bool operator()(bool const value) const
+    {
+        return value;
+    }
+    bool operator()(reference&) const = delete;
+};
+
+void find_last_if_proxy_test()
+{
+    std::vector<bool> c(1007, false);
+    c[3] = true;
+    c[501] = true;
+
+    HPX_TEST(
+        hpx::find_last_if(c.begin(), c.end(), is_set()) == c.begin() + 501);
+    HPX_TEST(
+        hpx::find_last_if(c.begin(), c.begin() + 3, is_set()) == c.begin() + 3);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -88,6 +118,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     find_last_if_test();
     find_last_if_exception_test();
     find_last_if_bad_alloc_test();
+    find_last_if_proxy_test();
     return hpx::local::finalize();
 }
 

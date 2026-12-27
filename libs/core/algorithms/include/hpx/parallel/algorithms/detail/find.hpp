@@ -515,13 +515,29 @@ namespace hpx::parallel::detail {
             return;
         }
 
-        auto const part_end = std::next(part_begin,
-            static_cast<std::iter_difference_t<FwdIter>>(part_count));
-        auto const it = sequential_find_last_helper(part_begin, part_end, f);
-        if (it != part_end)
+        std::size_t found = part_count;
+        if constexpr (std::bidirectional_iterator<FwdIter>)
         {
-            tok.cancel(base_idx +
-                static_cast<std::size_t>(std::distance(part_begin, it)));
+            auto const part_end = std::next(part_begin,
+                static_cast<std::iter_difference_t<FwdIter>>(part_count));
+            found = static_cast<std::size_t>(std::distance(part_begin,
+                sequential_find_last_helper(part_begin, part_end, f)));
+        }
+        else
+        {
+            // one pass over the part, not one more for its end
+            for (std::size_t i = 0; i != part_count; (void) ++part_begin, ++i)
+            {
+                if (f(*part_begin))
+                {
+                    found = i;
+                }
+            }
+        }
+
+        if (found != part_count)
+        {
+            tok.cancel(base_idx + found);
         }
     }
 
@@ -537,8 +553,10 @@ namespace hpx::parallel::detail {
         static constexpr Iterator invoke_default(
             Iterator first, Sentinel last, T const& val, Proj&& proj = Proj())
         {
-            return sequential_find_last_helper(first, last,
-                [&](auto&& v) -> bool { return HPX_INVOKE(proj, v) == val; });
+            return sequential_find_last_helper(
+                first, last, [&](auto&& v) -> bool {
+                    return HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)) == val;
+                });
         }
 
         template <typename FwdIter, typename Token, typename T, typename Proj>
@@ -580,7 +598,8 @@ namespace hpx::parallel::detail {
         {
             return sequential_find_last_helper(
                 first, last, [&](auto&& v) -> bool {
-                    return HPX_INVOKE(pred, HPX_INVOKE(proj, v));
+                    return HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
                 });
         }
 
@@ -625,7 +644,8 @@ namespace hpx::parallel::detail {
         {
             return sequential_find_last_helper(
                 first, last, [&](auto&& v) -> bool {
-                    return !HPX_INVOKE(pred, HPX_INVOKE(proj, v));
+                    return !HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
                 });
         }
 
