@@ -3,3 +3,22 @@
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Suppressions for the reports of third-party code, like tools/asan.supp and
+# tools/ubsan.supp. Pass the file to ThreadSanitizer with
+#
+#   export TSAN_OPTIONS=suppressions=$PWD/tools/tsan.supp
+#
+# Keep this list short and add the reason to every entry: a suppression that
+# hides a report from HPX itself defeats the purpose of the ThreadSanitizer
+# build. Reports caused by HPX's own code (in particular from the scheduler,
+# see #8499) are not suppressed here; they are the bugs this build is looking
+# for. The syntax is described in
+# https://github.com/google/sanitizers/wiki/ThreadSanitizerSuppressions:
+#
+#   <suppression type>:<function, source file or library name>
+#
+# with the types race, race_top, mutex, deadlock, thread, signal and
+# called_from_lib. A race suppression is matched against every frame of both
+# stacks (race_top against the top frame only), so a pattern that also matches
+# a calling frame hides the reports of everything that is called from there.
