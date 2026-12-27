@@ -294,6 +294,9 @@ namespace hpx::parcelset {
         ///   \a pp, as \a pp may be preferred now. It finds the same
         ///   parcelport again if nothing has changed for them.
         ///
+        /// The localities that \a pp doesn't reach anymore are reported as
+        /// suspected (see detail::locality_suspected): they may have died.
+        ///
         /// \param pp  The parcelport whose reach has changed. Its can_connect
         ///            is called with a lock held: it must neither suspend nor
         ///            call the parcelhandler.

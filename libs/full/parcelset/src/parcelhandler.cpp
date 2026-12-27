@@ -922,22 +922,44 @@ namespace hpx::parcelset {
             }
         }
 
-        std::lock_guard<mutex_type> l(destinations_mtx_);
-        destinations_.erase([&](auto const& entry) {
-            auto const& [chosen, endpoint] = *entry.second;
-            if (chosen.get() == &pp)
-            {
-                // destinations are kept only once all parcelports can be
-                // used (true)
-                return !pp.can_connect(endpoint, true);
-            }
-            // pp is preferred to this one, and may reach the locality now
-            return std::ranges::find(later, chosen.get()) != later.end();
-        });
+        // the localities that pp doesn't reach anymore
+        std::vector<std::uint32_t> lost;
+        {
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase([&](auto const& entry) {
+                auto const& [chosen, endpoint] = *entry.second;
+                if (chosen.get() == &pp)
+                {
+                    // destinations are kept only once all parcelports can be
+                    // used (true)
+                    if (pp.can_connect(endpoint, true))
+                    {
+                        return false;
+                    }
+                    lost.push_back(entry.first);
+                    return true;
+                }
+                // pp is preferred to this one, and may reach the locality now
+                return std::ranges::find(later, chosen.get()) != later.end();
+            });
 
-        // a choice that is being made concurrently, with what pp could reach
-        // before, isn't kept either (see find_appropriate_destination)
-        ++destinations_removed_;
+            // a choice that is being made concurrently, with what pp could
+            // reach before, isn't kept either (see
+            // find_appropriate_destination)
+            ++destinations_removed_;
+        }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // A locality that pp has lost may have died: failure detection can
+        // look at it at once. Only those whose parcels went through pp are
+        // known here without asking AGAS, which this may not do on a thread
+        // that progresses a transport. Failure detection finds the others in
+        // its own time.
+        for (std::uint32_t const id : lost)
+        {
+            detail::locality_suspected(id);
+        }
+#endif
     }
 
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(

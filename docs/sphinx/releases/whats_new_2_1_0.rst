@@ -448,6 +448,10 @@ Supervision Module
   still in ``started`` (it is initializing) and stops pulsing is fenced
   without ``losing_locality`` first. A suspected peer is still admitted
   (:hpx-pr:`8982`).
+- A parcelport that notices by itself that it has lost a locality tells the
+  supervision dispatcher, which suspects the locality at once, and fences it
+  after about one failure-detection timeout of silence instead of two
+  (:hpx-pr:`9019`).
 - The poll timeout of the failure detector can be configured with the new
   setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
   default ``60000``, also through the environment variable
