@@ -137,15 +137,15 @@ struct hpx::traits::get_task_size<
         hpx::parallel::util::detail::partitioner_iteration<Result, F> const&
             f) noexcept
     {
-        if (auto const time = get_task_time<std::decay_t<F>>::call(f.f_);
-            time.count() > 0)
+        auto const timing = get_task_timing<std::decay_t<F>>::call(f.f_);
+        if (timing.time.count() > 0)
         {
             return threads::task_size_of_duration(
                 hpx::chrono::detail::saturating_product(
-                    time, static_cast<std::uint64_t>(f.iterations_)));
+                    timing.time, static_cast<std::uint64_t>(f.iterations_)));
         }
-        threads::task_size const size = threads::bulk_task_size(
-            get_task_size<std::decay_t<F>>::call(f.f_), f.iterations_);
+        threads::task_size const size =
+            threads::bulk_task_size(timing.size, f.iterations_);
         return size == threads::task_size::unknown ? Size : size;
     }
 };
