@@ -11,6 +11,7 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
@@ -296,6 +297,14 @@ namespace hpx::parcelset {
         // A runtime started again after an earlier one in this process left
         // the other localities (hpx::disconnect) waits for its replies again.
         detail::resume_outstanding_calls();
+
+        // The parcelports are told when failure detection has fenced a
+        // locality (see on_locality_lost). Handlers can't be removed, so this
+        // one is added once per process, and finds the parcel handler of the
+        // runtime that runs when a loss is recorded.
+        static std::once_flag lost_handler_added;
+        std::call_once(lost_handler_added,
+            [] { detail::add_locality_lost_handler(&on_locality_lost); });
 #endif
         LPROGRESS_;
     }
@@ -767,6 +776,95 @@ namespace hpx::parcelset {
 #endif
     }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+    // Invoked by detail::locality_lost for every lost locality, also for one
+    // that hpx::force_disconnect removed: the parcelports have dropped that
+    // one already. A loss may be recorded while no runtime runs (between two
+    // runtimes in one process) or while it stops, there is nothing to do then.
+    void parcelhandler::on_locality_lost(std::uint32_t const id)
+    {
+        if (hpx::get_runtime_ptr() == nullptr ||
+            hpx::is_stopped_or_shutting_down() ||
+            get_parcel_handler().locality_was_disconnected(id))
+        {
+            return;
+        }
+
+        // On a thread of its own: finding the endpoints may ask AGAS, and a
+        // parcelport may take a while. detail::locality_lost abandons the
+        // calls to the lost locality only after it has invoked the handlers
+        // like this one, which mustn't have to wait for either, nor be kept
+        // from it by an error here.
+        hpx::detail::try_catch_exception_ptr(
+            [id] {
+                hpx::post(
+                    [id] { get_parcel_handler().tell_locality_fenced(id); });
+            },
+            [id](std::exception_ptr const& ep) {
+                detail::log_error([&] {
+                    return hpx::util::format(
+                        "parcelhandler::on_locality_lost: the parcelports "
+                        "can't be told that locality {} was fenced: {}",
+                        id, hpx::get_error_what(ep));
+                });
+            });
+    }
+
+    void parcelhandler::tell_locality_fenced(std::uint32_t const id)
+    {
+        // An error isn't fatal: the parcelports still find out by themselves.
+        auto const log_error = [id](std::string const& what,
+                                   std::exception_ptr const& ep) {
+            detail::log_error([&] {
+                return hpx::util::format(
+                    "parcelhandler::tell_locality_fenced: failed to tell {} "
+                    "that locality {} was fenced: {}",
+                    what, id, hpx::get_error_what(ep));
+            });
+        };
+
+        // The endpoints the parcelports know it by. They are known here if
+        // anything was sent to it, AGAS isn't asked then.
+        std::shared_ptr<endpoints_type const> endpoints;
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                endpoints = agas::resolve_locality(
+                    naming::get_gid_from_locality_id(id));
+            },
+            [&](std::exception_ptr const& ep) {
+                log_error("the parcelports", ep);
+            });
+        if (!endpoints)
+        {
+            return;
+        }
+
+        for (auto const& pp : pports_)
+        {
+            // Nothing to tell anymore once the locality has joined again or
+            // hpx::force_disconnect has removed it.
+            if (!detail::was_locality_lost(id) || locality_was_disconnected(id))
+            {
+                return;
+            }
+
+            // inactive parcelports have no connections
+            locality const loc = find_endpoint(*endpoints, pp.second->type());
+            if (pp.first <= 0 || !loc)
+            {
+                continue;
+            }
+
+            hpx::detail::try_catch_exception_ptr(
+                [&] { pp.second->locality_fenced(loc); },
+                [&](std::exception_ptr const& ep) {
+                    // the others are told still
+                    log_error(pp.second->type(), ep);
+                });
+        }
+    }
+#endif
+
     bool parcelhandler::locality_was_disconnected(std::uint32_t const id) const
     {
         std::lock_guard<mutex_type> l(mtx_);
@@ -922,22 +1020,44 @@ namespace hpx::parcelset {
             }
         }
 
-        std::lock_guard<mutex_type> l(destinations_mtx_);
-        destinations_.erase([&](auto const& entry) {
-            auto const& [chosen, endpoint] = *entry.second;
-            if (chosen.get() == &pp)
-            {
-                // destinations are kept only once all parcelports can be
-                // used (true)
-                return !pp.can_connect(endpoint, true);
-            }
-            // pp is preferred to this one, and may reach the locality now
-            return std::ranges::find(later, chosen.get()) != later.end();
-        });
+        // the localities that pp doesn't reach anymore
+        std::vector<std::uint32_t> lost;
+        {
+            std::lock_guard<mutex_type> l(destinations_mtx_);
+            destinations_.erase([&](auto const& entry) {
+                auto const& [chosen, endpoint] = *entry.second;
+                if (chosen.get() == &pp)
+                {
+                    // destinations are kept only once all parcelports can be
+                    // used (true)
+                    if (pp.can_connect(endpoint, true))
+                    {
+                        return false;
+                    }
+                    lost.push_back(entry.first);
+                    return true;
+                }
+                // pp is preferred to this one, and may reach the locality now
+                return std::ranges::find(later, chosen.get()) != later.end();
+            });
 
-        // a choice that is being made concurrently, with what pp could reach
-        // before, isn't kept either (see find_appropriate_destination)
-        ++destinations_removed_;
+            // a choice that is being made concurrently, with what pp could
+            // reach before, isn't kept either (see
+            // find_appropriate_destination)
+            ++destinations_removed_;
+        }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // A locality that pp has lost may have died: failure detection can
+        // look at it at once. Only those whose parcels went through pp are
+        // known here without asking AGAS, which this may not do on a thread
+        // that progresses a transport. Failure detection finds the others in
+        // its own time.
+        for (std::uint32_t const id : lost)
+        {
+            detail::locality_suspected(id);
+        }
+#endif
     }
 
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(

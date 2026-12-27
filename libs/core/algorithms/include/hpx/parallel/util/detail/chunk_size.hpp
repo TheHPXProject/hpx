@@ -303,7 +303,8 @@ namespace hpx::parallel::util::detail {
         if constexpr (hpx::execution::experimental::extract_uses_task_size_v<
                           parameters_type>)
         {
-            auto const loop_cost = hpx::traits::get_task_core_cost<F>::call(f);
+            auto const loop_cost =
+                hpx::traits::get_task_timing<F>::call(f).core_cost;
             if (loop_cost.count() > 0 && iteration_duration &&
                 !runs_on_one_core(policy, iteration_duration, count))
             {

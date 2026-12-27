@@ -426,10 +426,10 @@ later terminal publications for that same target/epoch are rejected as
 already-terminal, and publications carrying a lower epoch are rejected as
 stale. ``losing_locality`` is a non-terminal warning that the hosting locality
 may become unavailable. Failure detection publishes it into the shadow of a
-peer that has missed two heartbeat intervals, as a suspicion (see "Suspicion
-before the fence" below): the peer's next heartbeat clears it again
-(``running``), a suspected peer may still leave normally (``completed``), and
-one that stays silent is fenced (``failed``).
+peer that has missed two heartbeat intervals, or that a parcelport has lost, as
+a suspicion (see "Suspicion before the fence" below): the peer's next heartbeat
+clears it again (``running``), a suspected peer may still leave normally
+(``completed``), and one that stays silent is fenced (``failed``).
 
 How they interact
 -----------------
@@ -514,6 +514,12 @@ suspicion as well:
 A peer that is still initializing (its shadow is ``started``) is not
 suspected: it pulses ``started``, which can't follow ``losing_locality``. If
 it stops pulsing, it is fenced without a suspicion first.
+
+A parcelport that notices by itself that it has lost a peer (e.g. by a heartbeat
+of its transport) tells failure detection. The peer is then suspected at once,
+and fenced after about one poll timeout of silence from then on instead of two:
+the parcelport has found it unresponsive as well. A peer that is still alive
+clears the suspicion with its next heartbeat, and isn't fenced.
 
 A known limit: failure detection decides on the suspicion with the shadow as
 it reads it right before the publication, but the supervision manager has no

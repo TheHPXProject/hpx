@@ -360,120 +360,30 @@ namespace hpx::traits {
     inline constexpr threads::task_size get_task_size_v =
         get_task_size<F, Size>::value;
 
-    // The run time of one call of F, for a function whose run time was given
-    // as a time (see hpx::timed_task), zero for a function that says nothing
-    // finer than its size. For a loop body it is the time of one element of
-    // the loop, whatever the execution policy. Wrappers forward it as they
-    // forward get_task_size. task_size_chunk_size chunks a loop by it (see
-    // measure_iteration).
+    // The size of a call of F together with all that is known about its run time
+    // (see threads::task_size_and_time), whatever the arguments: the run time
+    // of a function it was given for (see hpx::timed_task), the bytes and the
+    // operations of the library's loop bodies. By default, only the size is
+    // known. For a loop body it is the timing of one element of the loop,
+    // whatever the execution policy.
+    //
+    // A specialization gives the size that get_task_size gives for f. Wrappers
+    // forward the timing as they forward get_task_size. task_size_chunk_size
+    // chunks a loop by it (see measure_iteration).
     HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
-    struct get_task_time
+    struct get_task_timing
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-            F const&) noexcept
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
+            F const& f) noexcept
         {
-            return hpx::chrono::picoseconds(0);
+            return threads::task_size_and_time{get_task_size<F>::call(f)};
         }
     };
 
-    // A qualified function has the time of the unqualified one.
+    // A qualified function has the timing of the unqualified one.
     template <typename F>
         requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
-    struct get_task_time<F> : get_task_time<std::remove_cvref_t<F>>
-    {
-    };
-
-    // The bytes a call of F reads and writes, for a function whose run time
-    // follows from them (the library's operations on builtin elements, see
-    // task_size_and_time); zero for all others, user functions among them.
-    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
-    struct get_task_bytes
-    {
-        [[nodiscard]] static constexpr std::size_t call(F const&) noexcept
-        {
-            return 0;
-        }
-    };
-
-    // A qualified function has the bytes of the unqualified one.
-    template <typename F>
-        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
-    struct get_task_bytes<F> : get_task_bytes<std::remove_cvref_t<F>>
-    {
-    };
-
-    // The factor of the bytes of F (see task_size_and_time::factor), zero
-    // for all functions that don't give one.
-    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
-    struct get_task_bytes_factor
-    {
-        [[nodiscard]] static constexpr float call(F const&) noexcept
-        {
-            return 0.f;
-        }
-    };
-
-    template <typename F>
-        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
-    struct get_task_bytes_factor<F>
-      : get_task_bytes_factor<std::remove_cvref_t<F>>
-    {
-    };
-
-    // The footprint of a call of F (see task_size_and_time::footprint), zero
-    // for all functions that don't give one: their data is as large as the
-    // bytes they read and write.
-    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
-    struct get_task_footprint
-    {
-        [[nodiscard]] static constexpr std::size_t call(F const&) noexcept
-        {
-            return 0;
-        }
-    };
-
-    template <typename F>
-        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
-    struct get_task_footprint<F> : get_task_footprint<std::remove_cvref_t<F>>
-    {
-    };
-
-    // The time of the operations of a call of F (see
-    // task_size_and_time::operations), zero for all functions that don't
-    // give one.
-    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
-    struct get_task_operations_time
-    {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-            F const&) noexcept
-        {
-            return hpx::chrono::picoseconds(0);
-        }
-    };
-
-    template <typename F>
-        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
-    struct get_task_operations_time<F>
-      : get_task_operations_time<std::remove_cvref_t<F>>
-    {
-    };
-
-    // What each core costs a loop with the body F beyond what it costs any
-    // loop on the executor (see task_size_and_time::core_cost), zero for all
-    // functions that don't give one.
-    HPX_CXX_CORE_EXPORT template <typename F, typename Enable = void>
-    struct get_task_core_cost
-    {
-        [[nodiscard]] static constexpr std::chrono::nanoseconds call(
-            F const&) noexcept
-        {
-            return std::chrono::nanoseconds(0);
-        }
-    };
-
-    template <typename F>
-        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
-    struct get_task_core_cost<F> : get_task_core_cost<std::remove_cvref_t<F>>
+    struct get_task_timing<F> : get_task_timing<std::remove_cvref_t<F>>
     {
     };
 
@@ -548,17 +458,14 @@ namespace hpx::traits {
     namespace detail {
 
         // What the traits above give for f, called with arguments of the
-        // types Args.
+        // types Args: only the size depends on them.
         HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
         [[nodiscard]] constexpr threads::task_size_and_time task_timing_of(
             F const& f) noexcept
         {
-            return {get_task_size_for<F, Args...>::call(f),
-                get_task_time<F>::call(f), get_task_bytes<F>::call(f),
-                get_task_bytes_factor<F>::call(f),
-                get_task_footprint<F>::call(f),
-                get_task_operations_time<F>::call(f),
-                get_task_core_cost<F>::call(f)};
+            threads::task_size_and_time timing = get_task_timing<F>::call(f);
+            timing.size = get_task_size_for<F, Args...>::call(f);
+            return timing;
         }
     }    // namespace detail
 
@@ -754,9 +661,9 @@ namespace hpx::traits {
 #undef HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION
 
     ///////////////////////////////////////////////////////////////////////////
-    // A wrapper of a function (see wrapped_function_traits) has the size, the
-    // time, the bytes, the footprint, the operations' time and the core cost of
-    // the function it wraps, and performs the same builtin operation, if any.
+    // A wrapper of a function (see wrapped_function_traits) has the size and
+    // the timing of the function it wraps, and performs the same builtin
+    // operation, if any.
     template <typename F, threads::task_size Size>
         requires(wrapping_function<F>)
     struct get_task_size<F, Size>
@@ -774,70 +681,18 @@ namespace hpx::traits {
 
     template <typename F>
         requires(wrapping_function<F>)
-    struct get_task_time<F>
+    struct get_task_timing<F>
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
             F const& f) noexcept
         {
-            return get_task_time<wrapped_function_t<F>>::call(
-                unwrap_function(f));
-        }
-    };
+            threads::task_size_and_time timing =
+                get_task_timing<wrapped_function_t<F>>::call(
+                    unwrap_function(f));
 
-    template <typename F>
-        requires(wrapping_function<F>)
-    struct get_task_bytes<F>
-    {
-        [[nodiscard]] static constexpr std::size_t call(F const& f) noexcept
-        {
-            return get_task_bytes<wrapped_function_t<F>>::call(
-                unwrap_function(f));
-        }
-    };
-
-    template <typename F>
-        requires(wrapping_function<F>)
-    struct get_task_bytes_factor<F>
-    {
-        [[nodiscard]] static constexpr float call(F const& f) noexcept
-        {
-            return get_task_bytes_factor<wrapped_function_t<F>>::call(
-                unwrap_function(f));
-        }
-    };
-
-    template <typename F>
-        requires(wrapping_function<F>)
-    struct get_task_footprint<F>
-    {
-        [[nodiscard]] static constexpr std::size_t call(F const& f) noexcept
-        {
-            return get_task_footprint<wrapped_function_t<F>>::call(
-                unwrap_function(f));
-        }
-    };
-
-    template <typename F>
-        requires(wrapping_function<F>)
-    struct get_task_operations_time<F>
-    {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-            F const& f) noexcept
-        {
-            return get_task_operations_time<wrapped_function_t<F>>::call(
-                unwrap_function(f));
-        }
-    };
-
-    template <typename F>
-        requires(wrapping_function<F>)
-    struct get_task_core_cost<F>
-    {
-        [[nodiscard]] static constexpr std::chrono::nanoseconds call(
-            F const& f) noexcept
-        {
-            return get_task_core_cost<wrapped_function_t<F>>::call(
-                unwrap_function(f));
+            // the size may have been given for the wrapper
+            timing.size = get_task_size<F>::call(f);
+            return timing;
         }
     };
 

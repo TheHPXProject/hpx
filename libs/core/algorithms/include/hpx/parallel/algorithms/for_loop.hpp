@@ -1927,75 +1927,16 @@ struct hpx::traits::get_task_size<
     }
 };
 
+// So does all that is known about its run time.
 template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_time<
+struct hpx::traits::get_task_timing<
     hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
 {
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+    [[nodiscard]] static constexpr threads::task_size_and_time call(
         hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
             f) noexcept
     {
-        return get_task_time<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_bytes<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_bytes<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_bytes_factor<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr float call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_footprint<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_footprint<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_operations_time<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_operations_time<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_core_cost<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_core_cost<std::decay_t<F>>::call(f.f_);
+        return get_task_timing<std::decay_t<F>>::call(f.f_);
     }
 };
 

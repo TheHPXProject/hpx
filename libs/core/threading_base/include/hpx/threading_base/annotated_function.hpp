@@ -269,74 +269,19 @@ struct hpx::traits::is_memory_bound_builtin_operation<
 };
 
 template <typename F>
-struct hpx::traits::get_task_time<hpx::detail::annotated_function<F>>
+struct hpx::traits::get_task_timing<hpx::detail::annotated_function<F>>
 {
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+    [[nodiscard]] static constexpr threads::task_size_and_time call(
         hpx::detail::annotated_function<F> const& f) noexcept
     {
-        return get_task_time<
+        threads::task_size_and_time timing = get_task_timing<
             typename hpx::detail::annotated_function<F>::fun_type>::call(f
                 .get_bound_function());
-    }
-};
 
-template <typename F>
-struct hpx::traits::get_task_bytes<hpx::detail::annotated_function<F>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::detail::annotated_function<F> const& f) noexcept
-    {
-        return get_task_bytes<
-            typename hpx::detail::annotated_function<F>::fun_type>::call(f
-                .get_bound_function());
-    }
-};
-
-template <typename F>
-struct hpx::traits::get_task_bytes_factor<hpx::detail::annotated_function<F>>
-{
-    [[nodiscard]] static constexpr float call(
-        hpx::detail::annotated_function<F> const& f) noexcept
-    {
-        return get_task_bytes_factor<
-            typename hpx::detail::annotated_function<F>::fun_type>::call(f
-                .get_bound_function());
-    }
-};
-
-template <typename F>
-struct hpx::traits::get_task_footprint<hpx::detail::annotated_function<F>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::detail::annotated_function<F> const& f) noexcept
-    {
-        return get_task_footprint<
-            typename hpx::detail::annotated_function<F>::fun_type>::call(f
-                .get_bound_function());
-    }
-};
-
-template <typename F>
-struct hpx::traits::get_task_operations_time<hpx::detail::annotated_function<F>>
-{
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-        hpx::detail::annotated_function<F> const& f) noexcept
-    {
-        return get_task_operations_time<
-            typename hpx::detail::annotated_function<F>::fun_type>::call(f
-                .get_bound_function());
-    }
-};
-
-template <typename F>
-struct hpx::traits::get_task_core_cost<hpx::detail::annotated_function<F>>
-{
-    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
-        hpx::detail::annotated_function<F> const& f) noexcept
-    {
-        return get_task_core_cost<
-            typename hpx::detail::annotated_function<F>::fun_type>::call(f
-                .get_bound_function());
+        // the size may have been given for the wrapper
+        timing.size =
+            get_task_size<hpx::detail::annotated_function<F>>::call(f);
+        return timing;
     }
 };
 

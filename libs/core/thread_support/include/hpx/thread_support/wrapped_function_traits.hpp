@@ -107,7 +107,7 @@ namespace hpx::traits {
     /// task size or a name (nano_task, timed_task, annotated_function, ...)
     /// specialize it instead of wrapped_function_traits: they do what the
     /// function they wrap does, but its size or its name is for them to say.
-    /// The traits that give those (get_task_size, get_task_time,
+    /// The traits that give those (get_task_size, get_task_timing,
     /// get_function_annotation, ...) look through wrapping_function only, so
     /// that what is given to a wrapper wins over what the function inside has.
     ///
