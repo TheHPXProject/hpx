@@ -175,8 +175,22 @@ namespace hpx::parcelset {
         ///                 id (if not already set).
         virtual void send_early_parcel(locality const& dest, parcel p) = 0;
 
-        /// Cache specific functionality
-        virtual void remove_from_connection_cache(locality const& loc) = 0;
+        /// Drop everything this parcelport keeps for a locality that has
+        /// been disconnected: its cached connections, and the parcels
+        /// waiting for it, which fail.
+        ///
+        /// \param loc     [in] The endpoint of the locality for this
+        ///                 parcelport.
+        /// \param forced  [in] true if the locality was disconnected with
+        ///                 hpx::force_disconnect (e.g. as it was found dead),
+        ///                 false if it left with hpx::disconnect. A locality
+        ///                 that leaves still sends what it has to, e.g. the
+        ///                 answers to the calls it received; one that was
+        ///                 forced out may be dead. Parcelports whose
+        ///                 connections tell when the other side is done can
+        ///                 ignore it.
+        virtual void remove_from_connection_cache(
+            locality const& loc, bool forced) = 0;
 
         /// Return the thread pool if the name matches
         virtual util::io_service_pool* get_thread_pool(char const* name) = 0;

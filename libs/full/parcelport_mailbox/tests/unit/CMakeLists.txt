@@ -4,7 +4,7 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests mailbox_connections message_page several_runtimes)
+set(tests mailbox_connections membership message_page several_runtimes)
 
 # the parcelports that use this module
 set(several_runtimes_PARAMETERS LOCALITIES 2 PARCELPORTS gasnet openshmem)

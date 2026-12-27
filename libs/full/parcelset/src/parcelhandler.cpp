@@ -690,7 +690,7 @@ namespace hpx::parcelset {
                 // inactive parcelports have no connections
                 if (idx > 0 && std::string(pport->type()) == endpoint.type())
                 {
-                    pport->remove_from_connection_cache(endpoint);
+                    pport->remove_from_connection_cache(endpoint, forced);
                 }
             }
         }

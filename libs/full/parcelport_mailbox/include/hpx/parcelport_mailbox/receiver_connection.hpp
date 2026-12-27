@@ -115,6 +115,24 @@ namespace hpx::parcelset::policies::mailbox {
                 }
             } flush{mailboxes_, static_cast<std::size_t>(src_)};
 
+            // A source that is gone sends no more pages: the message it was
+            // sending is lost (always reachable without dynamic membership).
+            // A message that is complete and only waits for its credit to be
+            // returned is kept: no credit is returned to a source that is
+            // gone (flush_credits), so it finishes right away. A credit that
+            // was issued before is waited for (reaping_credit): the source
+            // stays reserved until then, so the pair isn't reset while the
+            // credit is still in flight (see reset_gone_peers).
+            if ((state_ == connection_state::initialized ||
+                    state_ == connection_state::collecting ||
+                    state_ == connection_state::draining_malformed) &&
+                !mailboxes_.get_membership().reachable(
+                    static_cast<std::size_t>(src_)))
+            {
+                discard_message();
+                return finish(connection_state::failed);
+            }
+
             switch (state_)
             {
             case connection_state::initialized:
@@ -617,9 +635,7 @@ namespace hpx::parcelset::policies::mailbox {
             if (dropped_ ||
                 Policy::discard_received.load(std::memory_order_acquire))
             {
-                parcels_.clear();
-                buffer_ = buffer_type{};
-                chunk_buffers_.clear();
+                discard_message();
             }
             else
             {
@@ -651,9 +667,7 @@ namespace hpx::parcelset::policies::mailbox {
 
             if (Policy::discard_received.load(std::memory_order_acquire))
             {
-                parcels_.clear();
-                buffer_ = buffer_type{};
-                chunk_buffers_.clear();
+                discard_message();
                 return;
             }
 
@@ -684,12 +698,19 @@ namespace hpx::parcelset::policies::mailbox {
             {
                 report_drop("dispatching a parcel");
             }
+            discard_message();
+        }
+
+    private:
+        // Lets go of what was received of the message, whether it was
+        // dispatched or dropped.
+        void discard_message() noexcept
+        {
             parcels_.clear();
             buffer_ = buffer_type{};
             chunk_buffers_.clear();
         }
 
-    private:
         // Whether dropped messages are reported, read once.
         static bool verbose_drops() noexcept
         {
