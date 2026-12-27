@@ -144,10 +144,75 @@ namespace hpx::util::cache {
         {
         }
 
-        local_cache(local_cache const& other) = default;
-        local_cache(local_cache&& other) = default;
-        local_cache& operator=(local_cache const& other) = default;
-        local_cache& operator=(local_cache&& other) = default;
+        local_cache(local_cache const& other)
+          : max_size_(other.max_size_)
+          , current_size_(other.current_size_)
+          , store_(other.store_)
+          , entry_heap_()
+          , update_policy_(other.update_policy_)
+          , insert_policy_(other.insert_policy_)
+          , statistics_(other.statistics_)
+        {
+            rebuild_heap();
+        }
+
+        local_cache(local_cache&& other) noexcept(
+            std::is_nothrow_move_constructible_v<storage_type> &&
+            std::is_nothrow_move_constructible_v<heap_type> &&
+            std::is_nothrow_move_constructible_v<adapted_update_policy_type> &&
+            std::is_nothrow_move_constructible_v<insert_policy_type> &&
+            std::is_nothrow_move_constructible_v<statistics_type>)
+          : max_size_(other.max_size_)
+          , current_size_(std::exchange(other.current_size_, 0))
+          , store_(HPX_MOVE(other.store_))
+          , entry_heap_(HPX_MOVE(other.entry_heap_))
+          , update_policy_(HPX_MOVE(other.update_policy_))
+          , insert_policy_(HPX_MOVE(other.insert_policy_))
+          , statistics_(HPX_MOVE(other.statistics_))
+        {
+            if (!entry_heap_.empty() && !other.store_.empty())
+            {
+                rebuild_heap();
+            }
+            other.entry_heap_.clear();
+            other.store_.clear();
+        }
+
+        local_cache& operator=(local_cache const& other)
+        {
+            if (this != &other)
+            {
+                local_cache tmp(other);
+                *this = HPX_MOVE(tmp);
+            }
+            return *this;
+        }
+
+        local_cache& operator=(local_cache&& other) noexcept(
+            std::is_nothrow_move_assignable_v<storage_type> &&
+            std::is_nothrow_move_assignable_v<heap_type> &&
+            std::is_nothrow_move_assignable_v<adapted_update_policy_type> &&
+            std::is_nothrow_move_assignable_v<insert_policy_type> &&
+            std::is_nothrow_move_assignable_v<statistics_type>)
+        {
+            if (this != &other)
+            {
+                max_size_ = other.max_size_;
+                current_size_ = std::exchange(other.current_size_, 0);
+                store_ = HPX_MOVE(other.store_);
+                entry_heap_ = HPX_MOVE(other.entry_heap_);
+                update_policy_ = HPX_MOVE(other.update_policy_);
+                insert_policy_ = HPX_MOVE(other.insert_policy_);
+                statistics_ = HPX_MOVE(other.statistics_);
+                if (!entry_heap_.empty() && !other.store_.empty())
+                {
+                    rebuild_heap();
+                }
+                other.entry_heap_.clear();
+                other.store_.clear();
+            }
+            return *this;
+        }
 
         ~local_cache() = default;
 
@@ -845,6 +910,17 @@ namespace hpx::util::cache {
         }
 
     private:
+        void rebuild_heap()
+        {
+            entry_heap_.clear();
+            for (iterator it = store_.begin(); it != store_.end(); ++it)
+            {
+                entry_heap_.push_back(it);
+            }
+            std::make_heap(
+                entry_heap_.begin(), entry_heap_.end(), update_policy_);
+        }
+
         size_type max_size_;        // cache capacity
         size_type current_size_;    // current cache size
         storage_type store_;        // the cache itself

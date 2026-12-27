@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////
 struct data
@@ -661,6 +662,99 @@ void test_entry_eviction_order()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_copy_and_move()
+{
+    using entry_type = hpx::util::cache::entries::lru_entry<int>;
+    using cache_type = hpx::util::cache::local_cache<int, entry_type>;
+
+    // copy construction and copy assignment rebind entry_heap_ to the copy's
+    // storage so destroying or mutating the source does not leave dangling
+    // iterators
+    {
+        cache_type assigned(1);
+        HPX_TEST(assigned.insert(99, 990));
+
+        cache_type* copy_ptr = nullptr;
+        {
+            cache_type orig(3);
+            HPX_TEST(orig.insert(1, 10));
+            HPX_TEST(orig.insert(2, 20));
+            HPX_TEST(orig.insert(3, 30));
+
+            int v = 0;
+            HPX_TEST(orig.get_entry(1, v));
+            HPX_TEST_EQ(10, v);
+
+            copy_ptr = new cache_type(orig);
+            assigned = orig;
+
+            // mutating the copy must not affect orig
+            HPX_TEST_EQ(
+                static_cast<cache_type::size_type>(3), copy_ptr->size());
+            HPX_TEST(copy_ptr->reserve(2));
+            HPX_TEST_EQ(static_cast<cache_type::size_type>(3), orig.size());
+            HPX_TEST(orig.holds_key(1));
+            HPX_TEST(orig.holds_key(2));
+            HPX_TEST(orig.holds_key(3));
+        }
+
+        // orig is now destroyed; copy_ptr and assigned must remain valid
+        int val = 0;
+        HPX_TEST(!copy_ptr->holds_key(2));
+        HPX_TEST(copy_ptr->get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(copy_ptr->get_entry(3, val));
+        HPX_TEST_EQ(30, val);
+        delete copy_ptr;
+
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(3), assigned.size());
+        HPX_TEST(assigned.reserve(2));
+        HPX_TEST(!assigned.holds_key(2));
+        HPX_TEST(assigned.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(assigned.get_entry(3, val));
+        HPX_TEST_EQ(30, val);
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(2), assigned.erase());
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(0), assigned.size());
+    }
+
+    // move construction and move assignment reset the moved-from size to zero
+    {
+        cache_type src(3);
+        HPX_TEST(src.insert(1, 10));
+        HPX_TEST(src.insert(2, 20));
+
+        cache_type moved(std::move(src));
+        // NOLINTNEXTLINE(bugprone-use-after-move)
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(0), src.size());
+        HPX_TEST(src.reserve(1));
+        HPX_TEST(src.insert(7, 70));
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(1), src.size());
+
+        int val = 0;
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(2), moved.size());
+        HPX_TEST(moved.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(moved.get_entry(2, val));
+        HPX_TEST_EQ(20, val);
+
+        cache_type move_assigned(1);
+        HPX_TEST(move_assigned.insert(5, 50));
+        move_assigned = std::move(moved);
+        // NOLINTNEXTLINE(bugprone-use-after-move)
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(0), moved.size());
+        HPX_TEST(moved.reserve(1));
+
+        HPX_TEST_EQ(
+            static_cast<cache_type::size_type>(2), move_assigned.size());
+        HPX_TEST(move_assigned.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(move_assigned.get_entry(2, val));
+        HPX_TEST_EQ(20, val);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int main()
 {
     test_lru_insert();
@@ -676,6 +770,7 @@ int main()
     test_update_entry_size_no_room();
     test_lru_free_large_sizes();
     test_entry_eviction_order();
+    test_copy_and_move();
 
     return hpx::util::report_errors();
 }

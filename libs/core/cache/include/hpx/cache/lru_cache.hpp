@@ -1,5 +1,5 @@
 //  Copyright (c) 2016 Thomas Heller
-//  Copyright (c) 2022-2025 Hartmut Kaiser
+//  Copyright (c) 2022-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -68,10 +68,65 @@ namespace hpx::util::cache {
         {
         }
 
-        lru_cache(lru_cache const& other) = default;
-        lru_cache(lru_cache&& other) = default;
-        lru_cache& operator=(lru_cache const& other) = default;
-        lru_cache& operator=(lru_cache&& other) = default;
+        lru_cache(lru_cache const& other)
+          : max_size_(other.max_size_)
+          , current_size_(other.current_size_)
+          , storage_(other.storage_)
+          , map_()
+          , statistics_(other.statistics_)
+        {
+            rebuild_map();
+        }
+
+        lru_cache(lru_cache&& other) noexcept(
+            std::is_nothrow_move_constructible_v<storage_type> &&
+            std::is_nothrow_move_constructible_v<map_type> &&
+            std::is_nothrow_move_constructible_v<statistics_type>)
+          : max_size_(other.max_size_)
+          , current_size_(std::exchange(other.current_size_, 0))
+          , storage_(HPX_MOVE(other.storage_))
+          , map_(HPX_MOVE(other.map_))
+          , statistics_(HPX_MOVE(other.statistics_))
+        {
+            if (!map_.empty() && !other.storage_.empty())
+            {
+                rebuild_map();
+            }
+            other.map_.clear();
+            other.storage_.clear();
+        }
+
+        lru_cache& operator=(lru_cache const& other)
+        {
+            if (this != &other)
+            {
+                lru_cache tmp(other);
+                *this = HPX_MOVE(tmp);
+            }
+            return *this;
+        }
+
+        lru_cache& operator=(lru_cache&& other) noexcept(
+            std::is_nothrow_move_assignable_v<storage_type> &&
+            std::is_nothrow_move_assignable_v<map_type> &&
+            std::is_nothrow_move_assignable_v<statistics_type>)
+        {
+            if (this != &other)
+            {
+                max_size_ = other.max_size_;
+                current_size_ = std::exchange(other.current_size_, 0);
+                storage_ = HPX_MOVE(other.storage_);
+                map_ = HPX_MOVE(other.map_);
+                statistics_ = HPX_MOVE(other.statistics_);
+                if (!map_.empty() && !other.storage_.empty())
+                {
+                    rebuild_map();
+                }
+                other.map_.clear();
+                other.storage_.clear();
+            }
+            return *this;
+        }
 
         ~lru_cache() = default;
 
@@ -444,6 +499,15 @@ namespace hpx::util::cache {
             map_.erase(storage_.back().first);
             storage_.pop_back();
             --current_size_;
+        }
+
+        void rebuild_map()
+        {
+            map_.clear();
+            for (auto it = storage_.begin(); it != storage_.end(); ++it)
+            {
+                map_.emplace(it->first, it);
+            }
         }
 
     private:
