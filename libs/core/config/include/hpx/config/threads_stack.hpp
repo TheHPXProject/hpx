@@ -34,11 +34,26 @@
 #  endif
 #endif
 
+// The sanitizers keep bookkeeping for every frame of a thread's stack: the
+// address sanitizer its fake stacks, the thread sanitizer its shadow stack plus
+// the state of the fiber the thread runs on. The sizes below leave no room for
+// that, so sanitizer builds (clang and GCC alike) get considerably larger
+// default stack sizes.
+//
+// HPX can enable the sanitizers through its own CMake options, which set the
+// HPX_HAVE_*_SANITIZER macros, but they can also be enabled on the compiler
+// command line alone, so clang is asked as well.
+#if defined(HPX_HAVE_ADDRESS_SANITIZER) || defined(HPX_HAVE_THREAD_SANITIZER)
+#  define HPX_DETAIL_LARGER_STACK_SIZES
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#    define HPX_DETAIL_LARGER_STACK_SIZES
+#  endif
+#endif
+
 #if !defined(HPX_SMALL_STACK_SIZE)
-#  if defined(__has_feature)
-#    if __has_feature(address_sanitizer)
-#      define HPX_SMALL_STACK_SIZE_TARGET  0x40000       // 256kByte
-#    endif
+#  if defined(HPX_DETAIL_LARGER_STACK_SIZES)
+#    define HPX_SMALL_STACK_SIZE_TARGET  0x40000       // 256kByte
 #  endif
 #endif
 
@@ -67,12 +82,20 @@
 #endif
 
 #if !defined(HPX_MEDIUM_STACK_SIZE)
-#  define HPX_MEDIUM_STACK_SIZE   0x0020000       // 128kByte
+#  if defined(HPX_DETAIL_LARGER_STACK_SIZES)
+// 128kByte are not enough for the shadow state of the thread sanitizer
+#    define HPX_MEDIUM_STACK_SIZE 0x0100000       // 1MByte
+#  else
+#    define HPX_MEDIUM_STACK_SIZE 0x0020000       // 128kByte
+#  endif
 #endif
 #if !defined(HPX_LARGE_STACK_SIZE)
 #  define HPX_LARGE_STACK_SIZE    0x0200000       // 2MByte
 #endif
 #if !defined(HPX_HUGE_STACK_SIZE)
 #  define HPX_HUGE_STACK_SIZE     0x2000000       // 32MByte
+#endif
+#if defined(HPX_DETAIL_LARGER_STACK_SIZES)
+#  undef HPX_DETAIL_LARGER_STACK_SIZES
 #endif
 // clang-format on
