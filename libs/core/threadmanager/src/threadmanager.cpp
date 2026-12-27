@@ -56,8 +56,8 @@ namespace hpx::threads {
     namespace {
 
         // The workers that may poll the network (hpx.polling_workers): all
-        // (the default), load, or a number of workers (the first ones of
-        // each pool). Anything else is an error.
+        // (the default), load (load=1), load=k, or a number of workers (the
+        // first ones of each pool). Anything else is an error.
         std::pair<policies::polling_workers, std::size_t>
         polling_workers_setting(util::runtime_configuration const& cfg)
         {
@@ -73,21 +73,19 @@ namespace hpx::threads {
             }
 
             // a positive number, N or the k of load=k
-            auto const number = [&value](std::string_view const digits,
-                                    std::size_t const max) -> std::size_t {
+            auto const number =
+                [&value](std::string_view const digits) -> std::size_t {
                 std::size_t count = 0;
                 char const* const first = std::to_address(digits.begin());
                 char const* const end = std::to_address(digits.end());
                 if (auto const [ptr, ec] = std::from_chars(first, end, count);
-                    ec != std::errc() || ptr != end || count == 0 ||
-                    count > max)
+                    ec != std::errc() || ptr != end || count == 0)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                         "threadmanager::create_pools",
-                        "hpx.polling_workers must be all, load, load=k with k "
-                        "from 1 to {} or a number of workers greater than "
-                        "zero, not '{}'",
-                        policies::detail::max_polling_holders, value);
+                        "hpx.polling_workers must be all, load, load=k or N "
+                        "with k and N greater than zero, not '{}'",
+                        value);
                 }
                 return count;
             };
@@ -96,11 +94,9 @@ namespace hpx::threads {
             if (std::string_view(value).starts_with(load_prefix))
             {
                 return {policies::polling_workers::load,
-                    number(std::string_view(value).substr(load_prefix.size()),
-                        policies::detail::max_polling_holders)};
+                    number(std::string_view(value).substr(load_prefix.size()))};
             }
-            return {policies::polling_workers::fixed,
-                number(value, (std::numeric_limits<std::size_t>::max)())};
+            return {policies::polling_workers::fixed, number(value)};
         }
 
         // Waits until busy() returned false required_count times in a row,

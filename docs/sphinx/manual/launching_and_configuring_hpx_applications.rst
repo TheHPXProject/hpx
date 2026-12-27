@@ -325,7 +325,7 @@ The |hpx| configuration section
        keeps that role until it finds work or goes to sleep and then hands it
        to the next idle worker thread, while busy worker threads poll in
        their background work only as long as no idle worker thread holds the
-       role; ``load=k`` (``k`` from 1 to 8) lets up to ``k`` idle worker
+       role; ``load=k`` (``k`` greater than zero) lets up to ``k`` idle worker
        threads hold the role at once, and busy worker threads poll while
        fewer than ``k`` hold it.
    * * ``hpx.max_idle_loop_count``

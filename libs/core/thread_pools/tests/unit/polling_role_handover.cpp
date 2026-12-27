@@ -33,8 +33,6 @@ namespace policies = hpx::threads::policies;
 
 namespace {
 
-    constexpr std::size_t no_holder = static_cast<std::size_t>(-1);
-
     policies::scheduler_base& this_scheduler()
     {
         return *hpx::threads::get_self_id_data()->get_scheduler_base();
@@ -69,14 +67,16 @@ namespace {
         scheduler.release_polling_role(1);
         HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
 
-        // one slot from here on
+        // one holder from here on
         scheduler.set_polling_workers(policies::polling_workers::load, 1);
     }
 
     void test_holder_hands_the_role_on()
     {
         auto& scheduler = this_scheduler();
-        HPX_TEST_EQ(scheduler.get_polling_role_holder(), no_holder);
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
+        std::uint32_t const generation =
+            scheduler.get_polling_role_generation();
 
         // a thread on another worker than this one takes the role as that
         // worker would in an idle step of its background work (the worker runs
@@ -98,24 +98,28 @@ namespace {
             return self;
         }).get();
         HPX_TEST_EQ(holder, other);
+        HPX_TEST_EQ(scheduler.get_polling_role_generation(), generation + 1);
 
         // the holder keeps the role while it is awake and idle; it releases
         // it when its processing unit is suspended, and another worker can
         // take it then
-        HPX_TEST_EQ(scheduler.get_polling_role_holder(), holder);
+        HPX_TEST(scheduler.holds_polling_role(holder));
         auto& pool = hpx::resource::get_thread_pool("default");
         hpx::threads::suspend_processing_unit(pool, holder).get();
-        HPX_TEST_EQ(scheduler.get_polling_role_holder(), no_holder);
+        HPX_TEST(!scheduler.holds_polling_role(holder));
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
         scheduler.set_background_phase(here, policies::background_phase::idle);
         HPX_TEST(scheduler.may_poll_network(here));
-        HPX_TEST_EQ(scheduler.get_polling_role_holder(), here);
+        HPX_TEST(scheduler.holds_polling_role(here));
+        HPX_TEST_EQ(scheduler.get_polling_role_generation(), generation + 2);
         HPX_TEST(!scheduler.may_poll_network(holder));
         scheduler.release_polling_role(here);
         hpx::threads::resume_processing_unit(pool, holder).get();
 
-        // another choice frees the role in any case
+        // with all, every worker may poll
         scheduler.set_polling_workers(policies::polling_workers::all);
-        HPX_TEST_EQ(scheduler.get_polling_role_holder(), no_holder);
+        HPX_TEST(scheduler.may_poll_network(holder));
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
         scheduler.set_polling_workers(policies::polling_workers::load);
     }
 
@@ -123,7 +127,7 @@ namespace {
     {
         auto& scheduler = this_scheduler();
         scheduler.set_polling_workers(policies::polling_workers::fixed, 1);
-        HPX_TEST_EQ(scheduler.get_polling_role_holder(), no_holder);
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
 
         // the first worker may poll, the others may not
         std::vector<hpx::future<void>> checks;
