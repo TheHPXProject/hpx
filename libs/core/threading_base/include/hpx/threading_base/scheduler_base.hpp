@@ -882,8 +882,9 @@ namespace hpx::threads::policies {
         }
 
         /// Whether the given worker may poll the network in the step of its
-        /// background work it is running (asked by the parcelports through
-        /// hpx::threads::may_poll_network), see detail::polling_role.
+        /// background work it is about to run (the answer is passed to the
+        /// network background work, which then only flushes its buffers if
+        /// it is false), see detail::polling_role.
         [[nodiscard]] bool may_poll_network(
             std::size_t const num_thread) noexcept
         {
@@ -1217,14 +1218,5 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::ostream& operator<<(
         std::ostream& os, scheduler_base const& scheduler);
 }    // namespace hpx::threads::policies
-
-namespace hpx::threads {
-
-    /// Whether the calling worker may poll the network now, by the choice of
-    /// its scheduler (hpx.polling_workers, see
-    /// policies::scheduler_base::may_poll_network). For the parcelports'
-    /// background work; true when called from outside a worker.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool may_poll_network() noexcept;
-}    // namespace hpx::threads
 
 #include <hpx/config/warnings_suffix.hpp>

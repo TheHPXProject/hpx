@@ -314,8 +314,12 @@ namespace hpx::parcelset {
             bool background_work(
                 std::size_t num_thread, parcelport_background_mode mode)
             {
+                // only the workers below background_threads_, and only when
+                // they may poll the network now (no_poll: the progress of the
+                // sender and receiver is the polling)
                 if (stopped_.load(std::memory_order_acquire) ||
-                    num_thread >= background_threads_)
+                    num_thread >= background_threads_ ||
+                    (mode & parcelport_background_mode::no_poll))
                 {
                     return false;
                 }

@@ -11,7 +11,6 @@
 // checked: an idle worker may become the sentinel instead and stay awake, and
 // it keeps the role then (without a network no worker does background work, so
 // the release when a worker finds work isn't exercised either).
-// hpx::threads::may_poll_network asks the calling worker's scheduler.
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
@@ -94,7 +93,6 @@ namespace {
             std::size_t const self = hpx::get_local_worker_thread_num();
             s.set_background_phase(self, policies::background_phase::idle);
             HPX_TEST(s.may_poll_network(self));
-            HPX_TEST(hpx::threads::may_poll_network());
             return self;
         }).get();
         HPX_TEST_EQ(holder, other);
@@ -135,14 +133,17 @@ namespace {
         checks.reserve(n);
         std::generate_n(std::back_inserter(checks), n, [] {
             return hpx::async([] {
-                HPX_TEST_EQ(hpx::threads::may_poll_network(),
-                    hpx::get_local_worker_thread_num() == 0);
+                std::size_t const self = hpx::get_local_worker_thread_num();
+                HPX_TEST_EQ(this_scheduler().may_poll_network(self), self == 0);
             });
         });
         hpx::wait_all(checks);
 
         scheduler.set_polling_workers(policies::polling_workers::all);
-        run_on_a_worker([] { HPX_TEST(hpx::threads::may_poll_network()); });
+        run_on_a_worker([] {
+            HPX_TEST(this_scheduler().may_poll_network(
+                hpx::get_local_worker_thread_num()));
+        });
     }
 
     int hpx_main()

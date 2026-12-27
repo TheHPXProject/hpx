@@ -1101,21 +1101,3 @@ namespace hpx::threads::policies {
         return os;
     }
 }    // namespace hpx::threads::policies
-
-namespace hpx::threads {
-
-    bool may_poll_network() noexcept
-    {
-        thread_data const* self = get_self_id_data();
-        if (self == nullptr)
-        {
-            return true;
-        }
-        std::size_t const num_thread = hpx::get_local_worker_thread_num();
-        if (num_thread == static_cast<std::size_t>(-1))
-        {
-            return true;
-        }
-        return self->get_scheduler_base()->may_poll_network(num_thread);
-    }
-}    // namespace hpx::threads
