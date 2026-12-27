@@ -645,11 +645,20 @@ namespace {
                 // detection finds it silent. (The pulse has ended by now, so
                 // no event::started follows this one; a later init() starts a
                 // new, higher epoch.)
+                //
+                // Published in the background, behind the events still being
+                // delivered: published synchronously, event::failed could
+                // overtake the event::completed of the previous cycle and the
+                // event::started of this one. Nothing waits for the
+                // observers here.
                 if (started_epoch != 0)
                 {
                     hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event(here,
-                        hpx::supervision::event::failed, started_epoch, ec2);
+                    static_cast<void>(
+                        hpx::supervision::get_supervision_manager()
+                            .publish_event_tracked(here,
+                                hpx::supervision::event::failed, started_epoch,
+                                ec2));
                 }
 
                 // Step 7: refuse new observers and joins again if a finalize()
@@ -708,6 +717,23 @@ namespace {
         if (hook)
         {
             hook();
+        }
+    }
+
+    // See hpx::supervision::testing::set_silence_probe_hook_for_testing().
+    hpx::spinlock silence_probe_hook_mtx;
+    hpx::function<void(hpx::id_type const&)> silence_probe_hook;
+
+    void run_silence_probe_hook(hpx::id_type const& peer_locality)
+    {
+        hpx::function<void(hpx::id_type const&)> hook;
+        {
+            std::scoped_lock<hpx::spinlock> l(silence_probe_hook_mtx);
+            hook = silence_probe_hook;
+        }
+        if (hook)
+        {
+            hook(peer_locality);
         }
     }
 
@@ -832,7 +858,8 @@ namespace {
     //     may still be in its current grace window after finalize() returns,
     //     though: it no longer fences, and returns at its next stop check (or
     //     as soon as the pre-shutdown invalidation of all waiters ends that
-    //     wait).
+    //     wait). A probe that has fenced its peer already may still be waiting
+    //     for the observers of the fence, for at most one heartbeat interval.
 
     void pace_consecutive_sweeps(std::atomic<bool> const& flag,
         std::chrono::milliseconds const& poll_interval)
@@ -887,23 +914,40 @@ namespace {
     // non-terminal events" (e.g. the periodic event::running heartbeat).
     // Re-query and compare event_sequence_number before concluding genuine
     // silence. Callers reuse the returned seq instead of re-querying.
-    silence_probe probe_peer_silence(
-        std::uint64_t const last_seq, hpx::id_type const& locality)
+    //
+    // last_seq was read in the given lifecycle epoch.
+    silence_probe probe_peer_silence(std::uint64_t const last_seq,
+        std::uint64_t const epoch, hpx::id_type const& locality)
     {
+        run_silence_probe_hook(locality);
+
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const recheck = hpx::supervision::query_state(locality, ec);
-        if (ec || recheck.ec)
+
+        // Don't fence if the read failed (it can't confirm anything, try again
+        // next sweep), or if the peer started a new epoch, which starts its
+        // sequence numbers over.
+        if (ec || recheck.ec || recheck.epoch != epoch ||
+            recheck.event_sequence_number < last_seq)
         {
-            // Can't confirm liveness or death right now; don't fence on an
-            // untrustworthy read - try again next sweep.
             return {
                 .seq = last_seq, .status = silence_status::alive_or_unknown};
         }
 
-        if (recheck.event_sequence_number != last_seq)
+        // Every event applied to the mirrored state advances its sequence
+        // number by one: the events of the peer, which are signs of life, and
+        // the suspicions this locality publishes itself (see
+        // suspect_silent_peers()), which are not. losing_locality can't follow
+        // itself, so there is an event of the peer between any two suspicions:
+        // the peer was silent if nothing was applied, or a single suspicion. A
+        // heartbeat followed by a suspicion advances the number by two. (A
+        // losing_locality published by the peer itself looks like a suspicion
+        // and doesn't count on its own, the peer's next heartbeat does.)
+        std::uint64_t const advance = recheck.event_sequence_number - last_seq;
+        bool const only_suspected = advance == 1 &&
+            recheck.last_event == hpx::supervision::event::losing_locality;
+        if (advance != 0 && !only_suspected)
         {
-            // Sequence number advanced since we started waiting (e.g. a
-            // heartbeat pulse) - the peer is alive, just quiet.
             return {
                 .seq = last_seq, .status = silence_status::alive_or_unknown};
         }
@@ -940,7 +984,7 @@ namespace {
                 return false;
 
             auto const [seq, status] =
-                probe_peer_silence(last_seq, peer.peer_locality);
+                probe_peer_silence(last_seq, epoch, peer.peer_locality);
             if (status == silence_status::alive_or_unknown)
                 return false;
 
@@ -967,9 +1011,8 @@ namespace {
             return false;
 
         // Close the observation gap left by the loop above.
-        auto const [final_seq, final_status] =
-            probe_peer_silence(last_seq, peer.peer_locality);
-        return final_status == silence_status::still_silent;
+        return probe_peer_silence(last_seq, epoch, peer.peer_locality).status ==
+            silence_status::still_silent;
     }
 
     // Fence an unresponsive peer locally, and handle its loss: complete the
@@ -981,54 +1024,144 @@ namespace {
     void fence_unresponsive_peer(
         hpx::id_type const& peer_locality, std::uint64_t const epoch)
     {
+        // Not waited for: an observer may be blocked in a callback that waits
+        // for a call to this very peer, and only abandoning the calls below
+        // releases it.
         hpx::error_code ec(hpx::throwmode::lightweight);
-        auto const result = hpx::supervision::publish_event(
-            peer_locality, hpx::supervision::event::failed, epoch, ec);
+        auto const published =
+            hpx::supervision::get_supervision_manager().publish_event_tracked(
+                peer_locality, hpx::supervision::event::failed, epoch, ec,
+                true);
 
         // Not applied: the peer has completed or entered a new epoch meanwhile.
-        if (ec || result != hpx::supervision::publish_result::applied)
+        if (ec || published.result != hpx::supervision::publish_result::applied)
         {
             return;
         }
 
-        // publish_event() runs the observers of the fence before it returns,
-        // and these may take a while. Failure detection evicts the fenced
-        // peer meanwhile, and the peer may have been joined again since
-        // (registry::join() then starts a new epoch on its local state). The
-        // calls to the peer are tracked by locality only, so abandoning them
-        // now would fail the calls made to the peer that joined again as
-        // well. Abandon them only if the local state still holds this fence.
-        // A join between this check and the abandon below starts a later
-        // epoch, and locality_lost ignores the loss of this one then. A peer
-        // that joined again isn't reported as lost either.
-        hpx::error_code ec_recheck(hpx::throwmode::lightweight);
-        auto const state =
-            hpx::supervision::query_state(peer_locality, ec_recheck);
-        if (ec_recheck || state.epoch != epoch ||
-            state.last_event != hpx::supervision::event::failed)
+        // Failure detection evicts the fenced peer meanwhile, and the peer may
+        // have been joined again since (registry::join() then starts a new
+        // epoch on its local state). It isn't lost then.
+        auto const still_fenced = [&]() {
+            hpx::error_code ec_check(hpx::throwmode::lightweight);
+            auto const state =
+                hpx::supervision::query_state(peer_locality, ec_check);
+            return !ec_check && state.epoch == epoch &&
+                state.last_event == hpx::supervision::event::failed;
+        };
+
+        // The calls to the peer are tracked by locality only: abandoning them
+        // after it was joined again would fail the calls made since as well. A
+        // join between this check and the abandon starts a later epoch, and
+        // locality_lost ignores the loss of this one then.
+        if (!still_fenced())
         {
             return;
         }
 
-        // If the peer is the root locality (locality 0), this locality can't
-        // do anything useful anymore: let the application react, or end the
-        // process (see set_root_locality_failed_handler()). Done on leaving
-        // this function, after the calls below were abandoned, so that no
-        // call to locality 0 is left waiting for a reply. They are completed
-        // on threads of their own (see abandon_outstanding_calls), which may
-        // run only after the handler has started: waiting for them here would
-        // also wait for their continuations, which may run arbitrary code.
-        auto const report = hpx::experimental::scope_exit([&]() {
-            hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
-        });
-
+        std::exception_ptr failure;
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // Records the peer as lost, ends the migrations it takes part in,
         // and abandons the calls still waiting for it (unless it has joined
         // again in a later epoch since the check).
-        hpx::parcelset::detail::locality_lost(
-            hpx::naming::get_locality_id_from_id(peer_locality), epoch);
+        hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                hpx::parcelset::detail::locality_lost(
+                    hpx::naming::get_locality_id_from_id(peer_locality), epoch);
+            },
+            [&](std::exception_ptr const& e) { failure = e; });
 #endif
+
+        // Let the observers learn about the fence before the loss of the root
+        // locality may end the process, but don't wait longer than a live one
+        // needs.
+        if (published.delivered.valid())
+        {
+            published.delivered.wait_for(current_heartbeat_interval());
+        }
+
+        // If the peer is the root locality (locality 0), this locality can't
+        // do anything useful anymore: let the application react, or end the
+        // process (see set_root_locality_failed_handler()). Done after the
+        // calls to it were abandoned, so that none is left waiting for a
+        // reply. They are completed on threads of their own (see
+        // abandon_outstanding_calls), which may run only after the handler has
+        // started: waiting for them here would also wait for their
+        // continuations, which may run arbitrary code. Checked again, the peer
+        // may have joined again during the wait.
+        if (still_fenced())
+        {
+            hpx::supervision::detail::on_peer_fenced(peer_locality, epoch);
+        }
+
+        if (failure)
+        {
+            std::rethrow_exception(failure);
+        }
+    }
+
+    // Publishes event::losing_locality, as a suspicion, on the state this
+    // locality mirrors for each of the given peers that has missed two
+    // heartbeat intervals (one heartbeat is often a little late). The
+    // observers of that state learn that the peer is suspected before it is
+    // fenced, and can stop handing it new work. Dispatch to it is still
+    // admitted, the peer may only be late: its next heartbeat clears the
+    // suspicion, and it may still leave normally. The suspicion doesn't change
+    // when the peer is fenced, see probe_peer_silence().
+    //
+    // Only peers that are running or suspending are suspected. One that is
+    // still initializing pulses event::started, which can't follow
+    // losing_locality. This locality itself is never suspected: its state is
+    // its own, not a mirror.
+    //
+    // Known limit: a heartbeat mirrored between reading the state and
+    // publishing the suspicion is overwritten by it, the peer then stays
+    // suspected until its next heartbeat. The probes count the heartbeat all
+    // the same.
+    void suspect_silent_peers(
+        std::vector<hpx::supervision::server::peer_snapshot> const& peers)
+    {
+        auto const silence = 2 * current_heartbeat_interval();
+        std::uint32_t const here = hpx::get_locality_id();
+
+        for (auto const& peer : peers)
+        {
+            std::uint32_t const locality =
+                hpx::naming::get_locality_id_from_id(peer.peer_locality);
+            if (locality == here)
+            {
+                continue;
+            }
+
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const state =
+                hpx::supervision::query_state(peer.peer_locality, ec);
+            if (ec || state.ec ||
+                (state.last_event != hpx::supervision::event::running &&
+                    state.last_event != hpx::supervision::event::suspending) ||
+                std::chrono::steady_clock::now() - state.timestamp < silence)
+            {
+                continue;
+            }
+
+            // In the background: a stuck observer must not hold up the
+            // detection. Best effort, the publication is refused if the peer
+            // was fenced or left meanwhile.
+            hpx::error_code ec_publish(hpx::throwmode::lightweight);
+            auto const published =
+                hpx::supervision::get_supervision_manager()
+                    .publish_event_tracked(peer.peer_locality,
+                        hpx::supervision::event::losing_locality, state.epoch,
+                        ec_publish);
+            if (!ec_publish &&
+                published.result == hpx::supervision::publish_result::applied)
+            {
+                LRT_(info).format(
+                    "supervision failure detection: locality {} has missed two "
+                    "heartbeat intervals, it is suspected (losing_locality)",
+                    locality);
+            }
+        }
     }
 
     // A probe (or fence) still running for a peer, see failure_detection_loop.
@@ -1062,13 +1195,20 @@ namespace {
     // Waits for the probes started by the current sweep, at most until
     // deadline, in poll_interval slices, so that finalize() is noticed
     // promptly.
+    // Suspects the peers that went silent meanwhile in each slice (see
+    // suspect_silent_peers()): a sweep may wait for its probes for a whole
+    // poll_timeout, longer than the two heartbeat intervals after which a
+    // peer is suspected.
     void wait_for_probes(dispatch_state const& ds,
         std::vector<hpx::shared_future<void>> const& started,
         std::chrono::steady_clock::time_point const deadline,
-        std::chrono::milliseconds const& poll_interval)
+        std::chrono::milliseconds const& poll_interval,
+        std::vector<hpx::supervision::server::peer_snapshot> const& peers)
     {
         while (!needs_stopping(ds.stop_failure_detection_))
         {
+            suspect_silent_peers(peers);
+
             auto const now = std::chrono::steady_clock::now();
             if (now >= deadline)
             {
@@ -1190,6 +1330,10 @@ namespace {
                 ++it;
             }
 
+            // Suspect the peers that have missed two heartbeat intervals,
+            // before probing them (see suspect_silent_peers()).
+            suspect_silent_peers(peers);
+
             // the probes started by this sweep
             std::vector<hpx::shared_future<void>> started;
             started.reserve(peers.size());
@@ -1211,12 +1355,12 @@ namespace {
 
                 // The probe started for this peer by an earlier sweep is
                 // still running, it decides (and fences) by itself. Its fence
-                // may have latched already, though, while what follows the
-                // fence (its observers, completing the calls to the peer)
-                // doesn't finish. Evict the peer then, as below for a peer
-                // whose probe has finished, so that snapshot_peers() stops
-                // listing it. evict_fenced() checks the entry's generation
-                // and the terminal state again by itself.
+                // may have latched already, though, while handling the loss of
+                // the peer, which follows the fence, takes long. Evict the
+                // peer then, as below for a peer whose probe has finished, so
+                // that snapshot_peers() stops listing it. evict_fenced()
+                // checks the entry's generation and the terminal state again
+                // by itself.
                 if (probes.contains(make_probe_key(peer)))
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
@@ -1407,7 +1551,8 @@ namespace {
             // again. Polled in short slices so that the stop flag is rechecked
             // every poll_interval.
             wait_for_probes(ds, started,
-                std::chrono::steady_clock::now() + poll_timeout, poll_interval);
+                std::chrono::steady_clock::now() + poll_timeout, poll_interval,
+                peers);
 
             ds.sweep_in_flight_.store(
                 std::ranges::any_of(probes,
@@ -1859,6 +2004,13 @@ namespace hpx::supervision {
             finalize_hook = HPX_MOVE(hook);
         }
 
+        void set_silence_probe_hook_for_testing(
+            hpx::function<void(hpx::id_type const&)> hook)
+        {
+            std::scoped_lock<hpx::spinlock> l(silence_probe_hook_mtx);
+            silence_probe_hook = HPX_MOVE(hook);
+        }
+
         void set_init_hook_for_testing(hpx::function<void()> hook)
         {
             std::scoped_lock<hpx::spinlock> l(init_hook_mtx);
@@ -2186,26 +2338,57 @@ namespace hpx::supervision {
         }
         hpx::wait_all(leaves);
 
-        // First make sure the current state has advanced to running as otherwise
-        // the publish_event call below will fail. This is done as well if the
-        // heartbeat has published running already: heartbeats skip localities
-        // that are still busy with an earlier event. An observer that has seen
-        // only started would refuse completed.
+        // Tell the observers of this locality that it leaves normally: its
+        // peers latch event::completed in the state they mirror for it, stop
+        // probing it, and pass it on to their own observers (see
+        // server::registry::register_observers()).
+        //
+        // First make sure the current state has advanced to running, as completed
+        // can't follow started. This is done as well if the heartbeat has
+        // published running already: heartbeats skip localities that are still
+        // busy with an earlier event, and an observer that has seen only
+        // started would refuse completed.
+        //
+        // Both events are recorded before finalize() goes on: a later init()
+        // starts from the state they leave. The observers are notified in the
+        // background, in this order, and finalize() waits for them at most one
+        // heartbeat interval: an observer that doesn't answer must not hold up
+        // the leave. What isn't delivered by then goes on in the background,
+        // but only until the runtime shuts down: what is still queued then is
+        // dropped, and the peers find out by failure detection.
         auto const epoch = ds.epoch_.load(std::memory_order_acquire);
 
         std::exception_ptr publish_failure;
         hpx::detail::try_catch_exception_ptr(
             [&]() {
-                auto const here = hpx::find_here();
+                hpx::id_type const here = hpx::find_here();
+                auto const& manager =
+                    hpx::supervision::get_supervision_manager();
+
                 if (auto const state = hpx::supervision::query_state(here);
                     state.last_event == hpx::supervision::event::started ||
                     state.last_event == hpx::supervision::event::running)
                 {
-                    hpx::supervision::publish_event(
-                        here, hpx::supervision::event::running, epoch);
+                    static_cast<void>(manager.publish_event_tracked(
+                        here, hpx::supervision::event::running, epoch));
                 }
-                hpx::supervision::publish_event(
+
+                // Delivered to each observer after running, so this one is
+                // the last to wait for.
+                auto const completed = manager.publish_event_tracked(
                     here, hpx::supervision::event::completed, epoch);
+                if (completed.delivered.valid() &&
+                    completed.delivered.wait_for(
+                        current_heartbeat_interval()) !=
+                        hpx::future_status::ready)
+                {
+                    LRT_(info).format(
+                        "supervision finalize: the observers of locality {} "
+                        "were not all told within one heartbeat interval "
+                        "that it leaves, the delivery goes on in the "
+                        "background",
+                        hpx::get_locality_id());
+                }
             },
             [&](std::exception_ptr const& e) {
                 // Best-effort: still unregister/re-arm below even if event
@@ -2316,6 +2499,18 @@ namespace hpx::supervision {
         registry const& handle, event const ev, std::uint64_t const epoch,
         hpx::error_code& ec)
     {
-        return publish_event(handle, ev, epoch).get(ec);
+        if (!handle)
+        {
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                "hpx::supervision::publish_event",
+                "the given registry is not valid");
+            return publish_result::already_terminal;
+        }
+
+        // the synchronous overload, which waits for the observers (the
+        // asynchronous one returns once the event is recorded)
+        auto const here = hpx::find_here();
+        return hpx::supervision::publish_event(
+            hpx::launch::sync, here, here, ev, epoch, ec);
     }
 }    // namespace hpx::supervision

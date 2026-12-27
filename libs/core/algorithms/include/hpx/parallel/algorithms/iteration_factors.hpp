@@ -56,6 +56,13 @@ namespace hpx::experimental::iteration_factors {
     // comparisons: the loop takes five and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT using adjacent_find = std::ratio<11, 2>;
 
+    // 11/2: is_partitioned calls the predicate for each element and stops at
+    // the first element it holds for after one it doesn't hold for. As for
+    // find, the branch that ends the loop is not taken until then and predicts
+    // well, and each result is compared with the part the loop is in: the
+    // loop takes five and a half times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using is_partitioned = std::ratio<11, 2>;
+
     // 13/2: is_heap (is_heap_until) compares each element with its parent. The
     // parent is at half the element's position, so the loop reads two
     // streams, one at half the speed of the other, and the comparison of

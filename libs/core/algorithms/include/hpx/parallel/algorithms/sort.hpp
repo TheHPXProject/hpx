@@ -593,9 +593,9 @@ namespace hpx::parallel {
                     }
                 }
 
-// GCC 14 takes the vectorized stores of the loop below for writes past the
-// end of the caller's batch of bucket ids (count is at most its size)
-#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+// GCC 13 and 14 take the vectorized stores of the loop below for writes past
+// the end of the caller's batch of bucket ids (count is at most its size)
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 130000
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstringop-overflow"
 #endif
@@ -648,7 +648,7 @@ namespace hpx::parallel {
                         }
                     }
                 }
-#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 140000
+#if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 130000
 #pragma GCC diagnostic pop
 #endif
             };

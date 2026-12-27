@@ -309,6 +309,21 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- The asynchronous ``hpx::supervision::publish_event(locality, target, ev,
+  epoch)`` now returns once the event is recorded by the supervision manager
+  on ``locality``, as documented, instead of once all observers were
+  notified. A publication on the calling locality is recorded before the call
+  returns. The observers are notified in the background, in the order the
+  events were recorded, separately for each locality of observers. Callers
+  that relied on the returned future to wait for the observers must use the
+  synchronous overload (``hpx::launch::sync``) or the local
+  ``publish_event(target, ev, epoch)`` instead, both of which still wait,
+  with one exception: a non-terminal event published while earlier events of
+  the target are still being delivered in the background is delivered after
+  them, in the background as well, and the call returns without waiting
+  for its observers. Code that needs an observer's reaction before it goes on
+  must have that observer acknowledge it rather than rely on the publication
+  returning (:hpx-pr:`8982`).
 - ``hpx::parcelset::parcelport::remove_from_connection_cache`` has a second
   parameter, ``forced``: true if the locality was disconnected with
   ``hpx::force_disconnect``, false if it left with ``hpx::disconnect``.
@@ -420,6 +435,19 @@ Supervision Module
   ``hpx::error::stale_state``. An epoch newer than the current one, and a
   target that is unknown locally, are still admitted (:hpx-issue:`7834`,
   :hpx-pr:`8439`).
+- A locality that leaves (``hpx::supervision::finalize()``) records
+  ``event::completed`` before it goes on, and waits at most one heartbeat
+  interval for its observers to be told. The supervision dispatcher passes
+  the changes of the state it mirrors for a peer on to the observers of that
+  state, without waiting for them, and publishes ``event::losing_locality``
+  into it as a suspicion once the peer has missed two heartbeat intervals:
+  the peer's next heartbeat clears it (``losing_locality -> running``), a
+  suspected peer may still leave normally (``losing_locality ->
+  completed``), and one that stays silent is fenced as before. Only a peer
+  whose state is ``running`` or ``suspending`` is suspected: a peer that is
+  still in ``started`` (it is initializing) and stops pulsing is fenced
+  without ``losing_locality`` first. A suspected peer is still admitted
+  (:hpx-pr:`8982`).
 - The poll timeout of the failure detector can be configured with the new
   setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
   default ``60000``, also through the environment variable

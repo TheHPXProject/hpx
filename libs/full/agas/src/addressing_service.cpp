@@ -32,6 +32,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/naming.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/agas/addressing_service.hpp>
@@ -1592,20 +1593,17 @@ namespace hpx::agas {
     {
         if (HPX_UNLIKELY(nullptr == threads::get_self_ptr()))
         {
-            // reschedule this call as an HPX thread
-            void (addressing_service::*route_ptr)(parcelset::parcel,
-                hpx::function<void(
-                    std::error_code const&, parcelset::parcel const&)>&&,
-                threads::thread_priority) = &addressing_service::route;
-
-            threads::thread_init_data data(
-                threads::make_thread_function_nullary(
-                    route_ptr, this, HPX_MOVE(p), HPX_MOVE(f), local_priority),
-                "addressing_service::route", threads::thread_priority::normal,
-                threads::thread_schedule_hint(),
-                threads::thread_stacksize::default_,
-                threads::thread_schedule_state::pending, true);
-            threads::register_thread(data);
+            // Reschedule this call as an HPX thread. If that fails, f gets the
+            // error: the caller can't do that anymore, it gave f away.
+            parcelset::reschedule_send(
+                "addressing_service::route", HPX_MOVE(p), HPX_MOVE(f),
+                [this, local_priority](
+                    parcelset::parcel&& p, parcelset::write_handler_type&& f) {
+                    // a copy: if routing throws, f gets the error and p
+                    route(parcelset::parcel(p), HPX_MOVE(f), local_priority);
+                },
+                threads::thread_priority::normal,
+                threads::thread_stacksize::default_);
             return;
         }
 

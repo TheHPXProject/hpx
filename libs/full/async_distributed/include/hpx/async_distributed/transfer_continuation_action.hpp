@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <utility>
 #endif
 
@@ -69,6 +70,10 @@ namespace hpx::actions {
             hpx::launch policy, continuation_type&& cont, Ts&&... vs);
 
         bool has_continuation() const override;
+
+        // Sends the error to the LCO of the continuation, if it has one (see
+        // base_action::trigger_continuation_error)
+        bool trigger_continuation_error(std::exception_ptr const& e) override;
 
         /// The \a get_thread_function constructs a proper thread function for
         /// a \a thread, encapsulating the functionality and the arguments
@@ -145,6 +150,22 @@ namespace hpx::actions {
     template <typename Action>
     bool transfer_continuation_action<Action>::has_continuation() const
     {
+        return true;
+    }
+
+    template <typename Action>
+    bool transfer_continuation_action<Action>::trigger_continuation_error(
+        std::exception_ptr const& e)
+    {
+        // A continuation may consist of a function only, which runs on the
+        // locality that executes the action: it has no LCO that could be told
+        // about the error (continuation::trigger_error would throw).
+        if (!cont_.get_id())
+        {
+            return false;
+        }
+
+        cont_.trigger_error(e);
         return true;
     }
 
