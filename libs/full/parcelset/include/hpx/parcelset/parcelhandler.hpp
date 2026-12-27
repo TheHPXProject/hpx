@@ -625,6 +625,17 @@ namespace hpx::parcelset {
             endpoints_type const& eps, std::string const& name);
 
     private:
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // The handler added for lost localities (see
+        // detail::add_locality_lost_handler): has a thread of its own tell
+        // the parcelports (see tell_locality_fenced).
+        static void on_locality_lost(std::uint32_t id);
+
+        // Tells the parcelports that failure detection has fenced the given
+        // locality (see parcelport::locality_fenced).
+        void tell_locality_fenced(std::uint32_t id);
+#endif
+
         parcelport* find_parcelport(
             std::string const& type, error_code& = throws) const;
 
