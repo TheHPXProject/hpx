@@ -130,6 +130,9 @@ namespace hpx::parcelset::detail {
         virtual bool trigger_continuation_error(
             std::exception_ptr const& e) = 0;
 
+        // see parcel::trigger_destination_error
+        virtual bool trigger_destination_error(std::exception_ptr const& e) = 0;
+
         virtual void load(serialization::input_archive& ar, unsigned n) = 0;
         virtual void save(
             serialization::output_archive& ar, unsigned n) const = 0;
@@ -166,6 +169,16 @@ namespace hpx::parcelset {
         parcel& operator=(parcel&&) noexcept;
 
         ~parcel();
+
+        // Whether this parcel holds anything. A default-constructed parcel,
+        // such as empty_parcel, doesn't. The callback of hpx::post_cb gets
+        // empty_parcel for a call that stayed local, and for an error found
+        // before a parcel was made. Unlike is_valid(), this doesn't check the
+        // contents of the parcel.
+        explicit operator bool() const noexcept
+        {
+            return data_ != nullptr;
+        }
 
         void reset() const;
 
@@ -250,6 +263,16 @@ namespace hpx::parcelset {
         // (all copies share its state, hence not const): the parcel mustn't
         // be sent again afterwards.
         bool trigger_continuation_error(std::exception_ptr const& e);
+
+        // Passes the error of a failed send to the destination of the parcel,
+        // if that is an LCO the parcel's action would have given its value
+        // (see hpx::set_lco_value): it is waited for, and gets the error
+        // instead. For the same caller as trigger_continuation_error, and only
+        // if the destination's locality can still be reached.
+        //
+        // Returns false if the destination doesn't wait for the parcel
+        // (nothing is sent then), true once the error was sent.
+        bool trigger_destination_error(std::exception_ptr const& e);
 
         // Loads the next parcel from ar and schedules its action if it can.
         // The parcel holds what was loaded afterwards only if its action

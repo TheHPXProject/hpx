@@ -140,8 +140,9 @@ namespace hpx::parcelset {
                 return;
             }
 
-            // invoke the original handler
-            rt->get_parcel_handler().invoke_write_handler(ec, p);
+            // as for a parcel sent without a write handler of its own: the
+            // installed handler runs, those who wait for p get an error
+            rt->get_parcel_handler().make_write_handler({})(ec, p);
 
             // inform termination detection of a sent message
             if (!p.does_termination_detection())

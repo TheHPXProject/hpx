@@ -1025,14 +1025,16 @@ namespace {
 
         close_gate();
 
-        // the handler gets a std::error_code, the text of the exception is
-        // lost
+        // The handler gets a std::error_code, the text of the exception is
+        // lost. It has to be called exactly once.
+        int calls = 0;
         bool failed = false;
         hpx::parcelset::detail::parcel_await_apply(
             make_action_parcel<check_failing_action>(
                 &check_failing, delayed_data{65536, 7, {}}, failing_argument{}),
-            [&failed](
+            [&calls, &failed](
                 std::error_code const& ec, hpx::parcelset::parcel const&) {
+                ++calls;
                 failed = static_cast<bool>(ec);
             },
             archive_flags(true),
@@ -1044,6 +1046,7 @@ namespace {
 
         // the error was passed on while the data was still being produced,
         // its buffer is kept until then
+        HPX_TEST_EQ(calls, 1);
         HPX_TEST(failed);
         HPX_TEST(!gate.is_ready());
         HPX_TEST_EQ(buffers_alive.load(), alive_before + 1);
@@ -1059,6 +1062,10 @@ namespace {
         }
         HPX_TEST_EQ(buffers_alive.load(), alive_before);
         HPX_TEST_EQ(produced_too_late.load(), std::size_t(0));
+
+        // the data becoming ready didn't call the handler again; with the
+        // archive gone, nothing can call it any more
+        HPX_TEST_EQ(calls, 1);
     }
 }    // namespace
 

@@ -126,13 +126,21 @@ void test_buffered_parcel_fails(hpx::id_type const& there)
 
     // The next one follows right away, within the interval: it is buffered
     // and sent by the timer. Preprocessing it fails then, and its write
-    // handler must get the error. The handler is an hpx::function, which is
-    // copyable, so the promise it sets is shared.
+    // handler must get the error, exactly once. The handler is an
+    // hpx::function, which is copyable, so the promise it sets and the count
+    // of its calls are shared. A second call is counted here: the parcel
+    // layer would report an exception from the promise without failing the
+    // test.
     auto const handled = std::make_shared<hpx::promise<std::error_code>>();
+    auto const calls = std::make_shared<std::atomic<int>>(0);
     hpx::future<std::error_code> f = handled->get_future();
     ph.put_parcel(make_parcel(there, true),
-        [handled](std::error_code const& ec, hpx::parcelset::parcel const&) {
-            handled->set_value(ec);
+        [handled, calls](
+            std::error_code const& ec, hpx::parcelset::parcel const&) {
+            if (calls->fetch_add(1, std::memory_order_relaxed) == 0)
+            {
+                handled->set_value(ec);
+            }
         });
 
     if (f.wait_for(std::chrono::seconds(10)) != hpx::future_status::ready)
@@ -147,8 +155,10 @@ void test_buffered_parcel_fails(hpx::id_type const& there)
     HPX_TEST_MSG(static_cast<bool>(f.get()),
         "the write handler of the failing parcel got no error");
 
-    // Only the parcels before it arrived.
+    // Only the parcels before it arrived. By then a second call of the
+    // handler would have happened as well.
     wait_for_received(there, 2);
+    HPX_TEST_EQ(calls->load(std::memory_order_relaxed), 1);
 
     // The same once more through parcelhandler::sync_put_parcel, which hung
     // before (#8965): it waits for the write handler, and throws the error

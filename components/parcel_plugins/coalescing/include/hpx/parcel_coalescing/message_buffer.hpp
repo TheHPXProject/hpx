@@ -18,8 +18,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
-#include <memory>
 #include <utility>
 #include <vector>
 
@@ -103,58 +101,23 @@ namespace hpx::plugins::parcel::detail {
 
             if (nullptr == threads::get_self_ptr())
             {
-                hpx::detail::try_catch_exception_ptr([&] { reschedule(pp); },
-                    [&](std::exception_ptr const& ep) {
-                        parcelset::detail::complete_with_error(
-                            messages_, handlers_, ep);
-                    });
+                // continue on a new HPX thread
+                parcelset::reschedule_send(
+                    "parcelhandler::put_parcel", HPX_MOVE(messages_),
+                    HPX_MOVE(handlers_),
+                    [pp, dest = dest_](std::vector<parcelset::parcel>&& parcels,
+                        std::vector<parcelset::write_handler_type>&& handlers) {
+                        pp->put_parcels(
+                            dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
+                    },
+                    threads::thread_priority::boost,
+                    threads::thread_stacksize::default_);
                 return;
             }
 
             pp->put_parcels(dest_, HPX_MOVE(messages_), HPX_MOVE(handlers_));
         }
 
-    private:
-        struct pending_parcels
-        {
-            parcelset::locality dest;
-            std::vector<parcelset::parcel> parcels;
-            std::vector<parcelset::write_handler_type> handlers;
-        };
-
-        // Run put_parcels on a new HPX thread. If that thread isn't created,
-        // the parcels are back in this buffer and the error is thrown.
-        void reschedule(parcelset::parcelport* pp)
-        {
-            auto const pending = std::make_shared<pending_parcels>(
-                pending_parcels{dest_, {}, {}});
-            std::swap(pending->parcels, messages_);
-            std::swap(pending->handlers, handlers_);
-
-            hpx::detail::try_catch_exception_ptr(
-                [&] {
-                    threads::thread_init_data data(
-                        threads::make_thread_function_nullary([pp, pending]() {
-                            pp->put_parcels(pending->dest,
-                                HPX_MOVE(pending->parcels),
-                                HPX_MOVE(pending->handlers));
-                        }),
-                        "parcelhandler::put_parcel",
-                        threads::thread_priority::boost,
-                        threads::thread_schedule_hint(),
-                        threads::thread_stacksize::default_,
-                        threads::thread_schedule_state::pending, true);
-                    threads::register_thread(data);
-                },
-                [&](std::exception_ptr const& ep) {
-                    // the thread wasn't created, nothing took the parcels
-                    std::swap(pending->parcels, messages_);
-                    std::swap(pending->handlers, handlers_);
-                    std::rethrow_exception(ep);
-                });
-        }
-
-    public:
         // Takes p and f by moving them out, only once nothing can fail
         // anymore: if this throws, both are still the caller's.
         message_buffer_append_state append(parcelset::locality const& dest,

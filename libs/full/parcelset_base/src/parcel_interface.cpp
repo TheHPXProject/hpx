@@ -246,6 +246,11 @@ namespace hpx::parcelset {
         return data_ && data_->trigger_continuation_error(e);
     }
 
+    bool parcel::trigger_destination_error(std::exception_ptr const& e)
+    {
+        return data_ && data_->trigger_destination_error(e);
+    }
+
     // returns true if parcel was migrated, false if scheduled locally
     bool parcel::load_schedule(serialization::input_archive& ar,
         std::size_t num_thread, bool& deferred_schedule,
@@ -303,6 +308,11 @@ namespace hpx::parcelset {
 
     std::string dump_parcel(parcel const& p)
     {
+        // a write handler may get an empty parcel (see parcel's operator bool)
+        if (!p)
+        {
+            return "(empty parcel)";
+        }
         return hpx::util::to_string(p);
     }
 
@@ -313,15 +323,21 @@ namespace hpx::parcelset {
         {
             // The name of the destination isn't serialized: a caller on
             // another locality can tell that the error means a lost locality,
-            // but not which one (see is_locality_lost_error).
+            // but not which one (see is_locality_lost_error). This error is
+            // made for every parcel to a lost locality: it is lightweight, it
+            // records neither the parcel nor a backtrace.
             return with_lost_locality(
                 HPX_GET_EXCEPTION(
                     hpx::error_code(hpx::error::locality_was_disconnected,
                         hpx::throwmode::lightweight),
-                    function, dump_parcel(p)),
+                    function, ""),
                 p.destination_locality_id());
         }
-        return HPX_GET_EXCEPTION(ec, function, dump_parcel(p));
+
+        // The parcel goes into the auxinfo of the exception: HPX_GET_EXCEPTION
+        // would drop it, it ignores the message for an error code.
+        return hpx::detail::get_exception(
+            hpx::exception(ec), function, __FILE__, __LINE__, dump_parcel(p));
     }
 }    // namespace hpx::parcelset
 

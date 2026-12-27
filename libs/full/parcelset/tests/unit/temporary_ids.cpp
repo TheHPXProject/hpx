@@ -471,15 +471,22 @@ namespace {
             ps.push_back(make_action_parcel<fail_to_send_action>(
                 &fail_to_send, failing{}));
 
-            int errors = 0;
-            std::vector<hpx::parcelset::write_handler_type> handlers(2,
-                [&errors](
-                    std::error_code const& ec, hpx::parcelset::parcel const&) {
-                    if (ec)
-                    {
-                        ++errors;
-                    }
-                });
+            // each handler has to be called exactly once, with an error
+            int calls[2] = {0, 0};
+            int errors[2] = {0, 0};
+            std::vector<hpx::parcelset::write_handler_type> handlers;
+            for (int i = 0; i != 2; ++i)
+            {
+                handlers.emplace_back(
+                    [&calls, &errors, i](std::error_code const& ec,
+                        hpx::parcelset::parcel const&) {
+                        ++calls[i];
+                        if (ec)
+                        {
+                            ++errors[i];
+                        }
+                    });
+            }
 
             bool caught = false;
             try
@@ -497,7 +504,11 @@ namespace {
                 caught = true;
             }
             HPX_TEST(!caught);
-            HPX_TEST_EQ(errors, 2);
+            for (int i = 0; i != 2; ++i)
+            {
+                HPX_TEST_EQ(calls[i], 1);
+                HPX_TEST_EQ(errors[i], 1);
+            }
         }
 
         for (int i = 0; i != 500 && servers_alive != alive_before; ++i)

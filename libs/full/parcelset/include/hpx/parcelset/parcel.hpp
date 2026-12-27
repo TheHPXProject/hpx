@@ -146,6 +146,7 @@ namespace hpx::parcelset::detail {
         bool schedule_action(std::size_t num_thread) override;
 
         bool trigger_continuation_error(std::exception_ptr const& e) override;
+        bool trigger_destination_error(std::exception_ptr const& e) override;
 
         // Loads the next parcel from ar into one on the stack and schedules
         // its action if it can; moves the parcel into p only if its action

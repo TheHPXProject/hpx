@@ -44,10 +44,14 @@
 // for that request, its failure must not end the console (it used to end it
 // with an uncaught locality_was_disconnected).
 //
-// This is done twice, once with node faults not tolerated (the console reports
-// the failed sends as unhandled errors, as by default) and once with node
-// faults tolerated (the console's parcel write handler takes the error).
-// Either way the error has to reach the caller.
+// Last, a call is sent to a locality its object has migrated away from. That
+// locality sends the parcel on through the one that manages the object's id,
+// which is lost: this error has to reach the caller, too.
+//
+// The first part is done twice, once with node faults not tolerated (the
+// console reports the failed sends as unhandled errors, as by default) and once
+// with node faults tolerated (the console's parcel write handler takes the
+// error). Either way the error has to reach the caller.
 
 #include <hpx/config.hpp>
 
@@ -489,6 +493,67 @@ void test_forwarded_calls(hpx::id_type const& caller, int const data)
     }
 }
 
+// The parcel of a call reaches a locality its object has left. That locality
+// sends it on through the one that manages the object's id, which is lost: the
+// call has to fail. Only the locality the parcel was sent to knows about it.
+void test_migrated_call(hpx::id_type const& previous, int const data)
+{
+    auto [home, home_locality] = launch_worker();
+    if (!home_locality)
+    {
+        return;
+    }
+
+    // The object's id is managed by its home. It moves to the previous
+    // locality, then here.
+    hpx::id_type const created =
+        hpx::new_<test_server>(home_locality, data).get();
+    hpx::id_type const object =
+        hpx::components::migrate<test_server>(created, previous).get();
+    hpx::naming::address const old_address =
+        hpx::agas::resolve(hpx::launch::sync, object);
+    HPX_TEST_EQ(hpx::naming::get_locality_id_from_gid(old_address.locality_),
+        hpx::naming::get_locality_id_from_id(previous));
+    hpx::components::migrate<test_server>(object, hpx::find_here()).get();
+
+    // calls the object where it was before
+    auto const call_old_address = [&] {
+        hpx::distributed::promise<int> p;
+        hpx::future<int> f = p.get_future();
+        hpx::detail::post_impl<get_data_action>(
+            hpx::actions::typed_continuation<int>(p.get_id()), object,
+            hpx::naming::address(old_address), hpx::launch::async);
+        return f;
+    };
+
+    // the parcel is sent on to the object while its home is there
+    hpx::future<int> call = call_old_address();
+    HPX_TEST(call.wait_for(call_timeout) == hpx::future_status::ready);
+    if (call.is_ready())
+    {
+        HPX_TEST_EQ(call.get(), data);
+    }
+
+    hpx::future<int> exited = home.wait_for_exit();
+    home.terminate(hpx::launch::sync);
+    bool const gone =
+        exited.wait_for(step_timeout) == hpx::future_status::ready &&
+        !exited.has_exception();
+    HPX_TEST(gone);
+
+    if (gone)
+    {
+        HPX_TEST_EQ(
+            call_result(call_old_address(),
+                std::chrono::steady_clock::now() + call_timeout,
+                hpx::naming::get_locality_id_from_id(home_locality), false),
+            std::string("lost"));
+        HPX_TEST(worker_is_running_action()(previous));
+    }
+
+    HPX_TEST_EQ(hpx::force_disconnect(home_locality), 0);
+}
+
 int test_main(int, char**)
 {
     auto [caller, caller_locality] = launch_worker();
@@ -501,6 +566,9 @@ int test_main(int, char**)
         // the errors of the failed sends
         hpx::get_config().tolerate_node_faults(true);
         test_forwarded_calls(caller_locality, 43);
+
+        // a parcel that is sent on because its object has migrated
+        test_migrated_call(caller_locality, 44);
     }
 
     return hpx::finalize();

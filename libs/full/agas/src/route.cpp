@@ -111,8 +111,8 @@ namespace hpx::agas::server {
         // goes to it instead (see parcel::trigger_continuation_error). A
         // parcel without a continuation rethrows the error, as before. Once
         // the destination is known, the parcel is handed on: the parcel layer
-        // doesn't throw, and passes a failed send to the continuation itself
-        // (see parcelhandler::invoke_if_not_default_handler).
+        // doesn't throw, and passes a failed send on to those who wait for the
+        // parcel (see parcelhandler::invoke_if_not_default_handler).
         primary_namespace::resolved_type cache_address;
         std::exception_ptr const error = hpx::detail::try_catch_exception_ptr(
             [&] {
@@ -139,9 +139,7 @@ namespace hpx::agas::server {
             if (p.schedule_action())
             {
                 // object was migrated, route again
-                agas::route(HPX_MOVE(p),
-                    &hpx::parcelset::detail::parcel_route_handler,
-                    threads::thread_priority::normal);
+                hpx::parcelset::route_migrated_parcel(HPX_MOVE(p));
             }
         }
         else

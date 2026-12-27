@@ -293,12 +293,13 @@ void test_put_parcel_unknown_locality_synchronous()
     hpx::async(exec, [] {
         HPX_TEST(hpx::this_thread::has_sufficient_stack_space());
 
-        bool called = false;
+        // the handler has to be called exactly once
+        int calls = 0;
         std::error_code got;
         auto handler = [&](std::error_code const& ec,
                            hpx::parcelset::parcel const&) {
             got = ec;
-            called = true;
+            ++calls;
         };
 
         bool const tolerant = hpx::tolerate_node_faults();
@@ -317,7 +318,7 @@ void test_put_parcel_unknown_locality_synchronous()
             threw = true;
         }
         HPX_TEST(!threw);
-        HPX_TEST(called);
+        HPX_TEST_EQ(calls, 1);
         HPX_TEST_EQ(got.value(),
             tolerant ? expected_tolerated_error() :
                        static_cast<int>(hpx::error::bad_parameter));

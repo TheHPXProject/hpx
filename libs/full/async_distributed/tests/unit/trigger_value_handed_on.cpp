@@ -12,7 +12,9 @@
 //    hpx::async_continue with that exception,
 //  - a result that fails to serialize completes the future with an error (the
 //    parcel layer reports it through the write handler of the result's
-//    parcel, as a std::error_code: the text of the exception is lost),
+//    parcel, as a std::error_code: the text of the exception is lost). The
+//    same holds for a set_value action posted directly, and for a value sent
+//    with a continuation: the LCO of the continuation gets the error as well,
 //  - a direct action run here with a continuation without destination passes
 //    the failure to forward its exception on to the caller.
 // A continuation of a derived type delivers the value as well.
@@ -43,8 +45,27 @@
 // The value sent to the LCO, a type of its own for this test.
 struct test_value
 {
-    std::uint32_t locality;
-    int value;
+    std::uint32_t locality = 0;
+    int value = 0;
+
+    // sending this value fails
+    static constexpr int unserializable = -2;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        if constexpr (std::is_same_v<Archive,
+                          hpx::serialization::output_archive>)
+        {
+            if (value == unserializable)
+            {
+                throw std::runtime_error("test_value");
+            }
+        }
+        // clang-format off
+        ar & locality & value;
+        // clang-format on
+    }
 };
 
 using base_lco_type = hpx::lcos::base_lco_with_value<test_value>;
@@ -239,11 +260,28 @@ failing_value produce_unserializable_direct()
 HPX_PLAIN_DIRECT_ACTION(
     produce_unserializable_direct, produce_unserializable_direct_action)
 
-template <typename Action>
-void test_result_serialization_fails(hpx::id_type const& there)
+// The value is sent from the other locality, without hpx::set_lco_value: the
+// parcel layer finds the LCO to tell through the action.
+void post_unserializable(hpx::id_type const& lco)
 {
-    hpx::future<failing_value> f = hpx::async<Action>(there);
+    hpx::post<hpx::lcos::base_lco_with_value<failing_value>::set_value_action>(
+        lco, failing_value{});
+}
+HPX_PLAIN_ACTION(post_unserializable, post_unserializable_action)
 
+// The value is sent along with a continuation that waits for its arrival.
+void set_unserializable(hpx::id_type const& lco, hpx::id_type const& cont)
+{
+    hpx::post<hpx::lcos::base_lco_with_value<failing_value>::set_value_action>(
+        hpx::actions::typed_continuation<void, hpx::util::unused_type>(cont),
+        lco, failing_value{});
+}
+HPX_PLAIN_ACTION(set_unserializable, set_unserializable_action)
+
+// The future must hold an error.
+template <typename T>
+void check_send_error(hpx::future<T>& f)
+{
     // without the error the future is never completed: don't wait forever
     HPX_TEST(f.wait_for(std::chrono::seconds(10)) == hpx::future_status::ready);
     if (!f.is_ready())
@@ -263,6 +301,61 @@ void test_result_serialization_fails(hpx::id_type const& there)
         caught = true;
     }
     HPX_TEST(caught);
+}
+
+template <typename Action>
+void test_result_serialization_fails(hpx::id_type const& there)
+{
+    hpx::future<failing_value> f = hpx::async<Action>(there);
+    check_send_error(f);
+}
+
+void test_posted_value_serialization_fails(hpx::id_type const& there)
+{
+    hpx::distributed::promise<failing_value> p;
+    hpx::future<failing_value> f = p.get_future();
+
+    hpx::post<post_unserializable_action>(there, p.get_id());
+    check_send_error(f);
+}
+
+void test_value_with_continuation_serialization_fails(hpx::id_type const& there)
+{
+    hpx::distributed::promise<failing_value> p;
+    hpx::future<failing_value> f = p.get_future();
+    hpx::distributed::promise<void> cont;
+    hpx::future<void> f_cont = cont.get_future();
+
+    hpx::post<set_unserializable_action>(there, p.get_id(), cont.get_id());
+
+    // both are waited for, both get the error
+    check_send_error(f);
+    check_send_error(f_cont);
+}
+
+// The LCO gets the error exactly once, and no value.
+void post_failing_test_value(hpx::id_type const& lco)
+{
+    hpx::post<set_value_action>(lco, test_value{0, test_value::unserializable});
+}
+HPX_PLAIN_ACTION(post_failing_test_value, post_failing_test_value_action)
+
+void test_error_arrives_once(hpx::id_type const& there)
+{
+    hpx::id_type const lco = hpx::new_<counting_lco>(hpx::find_here()).get();
+    std::shared_ptr<counting_lco> const ptr =
+        hpx::get_ptr<counting_lco>(hpx::launch::sync, lco);
+
+    hpx::async<post_failing_test_value_action>(there, lco).get();
+    for (int i = 0; i != 1000 && ptr->errors() == 0; ++i)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // leave time for a second one
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(200));
+    HPX_TEST_EQ(ptr->errors(), 1);
+    HPX_TEST_EQ(ptr->values(), 0);
 }
 
 #if defined(HPX_HAVE_AUTOMATIC_SERIALIZATION_REGISTRATION)
@@ -343,7 +436,6 @@ void test_void_callback_throws(hpx::id_type const& target)
 }
 #endif
 
-// The number of parcels the message handler on a locality has handed on.
 int hpx_main()
 {
     std::vector<hpx::id_type> const localities = hpx::find_remote_localities();
@@ -359,6 +451,9 @@ int hpx_main()
     test_result_serialization_fails<produce_unserializable_action>(there);
     test_result_serialization_fails<produce_unserializable_direct_action>(
         there);
+    test_posted_value_serialization_fails(there);
+    test_error_arrives_once(there);
+    test_value_with_continuation_serialization_fails(there);
 
     // a continuation of a derived type, for a direct action run here
     test_derived_continuation(45);

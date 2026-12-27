@@ -503,6 +503,23 @@ namespace hpx::parcelset {
         void put_parcels_impl(std::vector<parcel>&& parcels,
             std::vector<write_handler_type>&& handlers) noexcept;
 
+        /// The parcelport to use for a locality, and its address there
+        using destination_type =
+            std::pair<std::shared_ptr<parcelport>, locality>;
+        using destination_ptr = std::shared_ptr<destination_type const>;
+
+        // Prepare a parcel for sending. Returns whether the address of its
+        // destination could be resolved locally.
+        static bool initialize_parcel(parcel& p);
+
+        // Hand the parcel to AGAS (its destination isn't resolved) or to the
+        // message handler of its action, and return null. Otherwise return
+        // the parcelport that has to send it: p and f (now with the
+        // bookkeeping of a sent parcel) are still the caller's. If this
+        // throws, the caller completes f, which is empty if it was taken.
+        destination_ptr dispatch_parcel(
+            parcel& p, write_handler_type& f, bool resolved_locally);
+
         // put_parcels_impl without the rescheduling: throws only before it
         // takes the first parcel
         void put_parcels_resolved(std::vector<parcel>& parcels,
@@ -546,7 +563,9 @@ namespace hpx::parcelset {
         ///          the program. If the action of \a p has a continuation, the
         ///          error is sent to the continuation's LCO instead (see
         ///          parcel::trigger_continuation_error), on a thread of its
-        ///          own. Otherwise an error that wasn't \a handled is reported
+        ///          own. So is the error of a parcel that carries a value to an
+        ///          LCO, to that LCO (see parcel::trigger_destination_error).
+        ///          Otherwise an error that wasn't \a handled is reported
         ///          (written to std::cerr, and logged).
         static void invoke_if_not_default_handler(write_handler_type const& f,
             std::error_code const& ec, parcel const& p, bool handled = false);
@@ -571,11 +590,6 @@ namespace hpx::parcelset {
         std::int64_t get_outgoing_queue_length(bool reset) const;
 
     protected:
-        /// The parcelport to use for a locality, and its address there
-        using destination_type =
-            std::pair<std::shared_ptr<parcelport>, locality>;
-        using destination_ptr = std::shared_ptr<destination_type const>;
-
         destination_ptr find_appropriate_destination(
             naming::gid_type const& dest_gid);
 

@@ -76,6 +76,21 @@ namespace hpx::actions {
         virtual bool trigger_continuation_error(
             std::exception_ptr const& e) = 0;
 
+        /// Pass the given error to the object this action was meant for, if
+        /// that object is an LCO and the action carries the value for it (not
+        /// one that only signals an event). The parcel layer calls
+        /// this if sending the parcel of this action failed: the LCO gets the
+        /// error instead of the value.
+        ///
+        /// \param target The destination of the action
+        ///
+        /// \returns false if the action's target isn't waiting for it (nothing
+        ///          was done then), true once the error was passed on.
+        ///
+        /// \note    May throw, as trigger_continuation_error
+        virtual bool trigger_destination_error(
+            naming::gid_type const& target, std::exception_ptr const& e) = 0;
+
         /// The \a get_thread_function constructs a proper thread function for
         /// a \a thread, encapsulating the functionality and the arguments
         /// of the action it is called for.
