@@ -10,73 +10,86 @@
 
 #include <hpx/command_line_handling_local/json_config_file.hpp>
 #include <hpx/command_line_handling_local/parse_command_line_local.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/program_options.hpp>
 
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 namespace hpx::local::detail {
 
-    template <typename T>
-    void generate_option(std::vector<std::string>& options,
-        std::string const& key, T const& value)
-    {
-        if (value.is_array())
+    namespace {
+
+        // Whether 'true' and 'false' have to be given as the value of an
+        // option: if its value is a bool, or if it can't be given without a
+        // value. All others are switches, they are given if they are 'true'.
+        bool needs_boolean_value(
+            hpx::program_options::options_description const& desc,
+            std::string const& key)
         {
-            for (auto it = value.begin(); it != value.end(); ++it)
+            using hpx::program_options::typed_value_base;
+
+            auto const* option = desc.find_nothrow(key, false);
+            if (option == nullptr)
             {
-                generate_option(options, key, *it);
+                return false;
             }
-            return;
+
+            auto const semantic = option->semantic();
+            auto const* typed =
+                dynamic_cast<typed_value_base const*>(semantic.get());
+            return semantic->min_tokens() != 0 ||
+                (semantic->max_tokens() != 0 && typed != nullptr &&
+                    typed->value_type() == typeid(bool));
         }
 
-        if (value.is_object())
+        void generate_option(std::vector<std::string>& options,
+            hpx::program_options::options_description const& desc,
+            std::string const& key, nlohmann::json const& value)
         {
-            std::string const basekey(key + ":");
-            for (auto it = value.begin(); it != value.end(); ++it)
+            if (value.is_array())
             {
-                generate_option(options, basekey + it.key(), it.value());
+                for (auto const& element : value)
+                {
+                    generate_option(options, desc, key, element);
+                }
             }
-            return;
-        }
-
-        std::stringstream str;
-        if (value.is_boolean())
-        {
-            if (value.template get<bool>())
+            else if (value.is_object())
             {
-                str << "--" << key;
-                options.push_back(str.str());
+                for (auto const& element : value.items())
+                {
+                    generate_option(options, desc,
+                        hpx::util::format("{}:{}", key, element.key()),
+                        element.value());
+                }
             }
-            return;
+            else if (value.is_boolean() && !needs_boolean_value(desc, key))
+            {
+                if (value.get<bool>())
+                {
+                    options.push_back(hpx::util::format("--{}", key));
+                }
+            }
+            else
+            {
+                // dump gives numbers with all their digits
+                options.push_back(hpx::util::format("--{}={}", key,
+                    value.is_string()   ? value.get<std::string>() :
+                        value.is_null() ? std::string() :
+                                          value.dump()));
+            }
         }
-
-        str << "--" << key << "=";
-        if (value.is_string())
-        {
-            str << value.template get<std::string>();
-        }
-        else if (value.is_number_integer())
-        {
-            str << value.template get<int>();
-        }
-        else if (value.is_number_unsigned())
-        {
-            str << value.template get<unsigned int>();
-        }
-        else if (value.is_number_float())
-        {
-            str << value.template get<double>();
-        }
-        options.push_back(str.str());
-    }
+    }    // namespace
 
     std::vector<std::string> read_json_config_file_options(
-        std::string const& filename, util::commandline_error_mode error_mode)
+        std::string const& filename,
+        hpx::program_options::options_description const& desc,
+        util::commandline_error_mode error_mode)
     {
         nlohmann::json j;
 
@@ -99,9 +112,9 @@ namespace hpx::local::detail {
         }
 
         std::vector<std::string> options;
-        for (auto it = j.begin(); it != j.end(); ++it)
+        for (auto const& element : j.items())
         {
-            generate_option(options, it.key(), it.value());
+            generate_option(options, desc, element.key(), element.value());
         }
         return options;
     }
