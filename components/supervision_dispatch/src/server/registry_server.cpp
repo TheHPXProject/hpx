@@ -833,11 +833,13 @@ namespace hpx::supervision::server {
             // The join started an epoch over the tombstone of a fenced peer,
             // which it couldn't reach. Removing the state would drop the
             // tombstone: the peer's epochs would start over, and dispatch to
-            // it would be admitted again. The failed join fences it in the
-            // epoch it started instead, which moves the tombstone forward
-            // (also if the peer's event::started of that epoch has been
-            // mirrored here already), and records the loss for that epoch, as
-            // failure detection does (see fence_unresponsive_peer()).
+            // it would be admitted again. If event::started of the new epoch
+            // was recorded here already (mirrored from the peer), the failed
+            // join fences the peer in that epoch, which moves the tombstone
+            // forward, and records the loss for it, as failure detection does
+            // (see fence_unresponsive_peer()). If not, event::failed is
+            // refused, and the old tombstone stays. It is refused as well if
+            // the peer's state went on further meanwhile, which stays then.
             //
             // Only the state this locality keeps for the peer is changed,
             // without waiting for its observers: one of them may be blocked

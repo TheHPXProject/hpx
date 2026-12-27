@@ -9,8 +9,8 @@
 // joined. The first worker crashes, and its probe is blocked (with a testing
 // hook). The second worker crashes afterwards, and still has to be fenced: a
 // sweep waits for its probes for a limited time only, and the peer whose probe
-// is stuck is skipped until it has finished. Once the probe goes on, the first
-// worker is fenced and evicted as well.
+// is stuck is skipped until it has finished. Once the first worker is fenced,
+// it is evicted although its probe is still running.
 //
 // The workers are separate processes (see
 // failure_detection_lost_results_worker.cpp, whose actions this test shares)
@@ -177,10 +177,25 @@ namespace {
             HPX_TEST(!ec);
         }
 
-        // the first worker is fenced and evicted once its probe goes on
-        probe_released.store(true, std::memory_order_relaxed);
-        HPX_TEST(wait_until([&] { return is_fenced(stuck); }));
+        // The first worker is evicted once it is fenced, its probe doesn't
+        // have to finish for that. The probe can't fence it while it is
+        // blocked, so do it here.
+        HPX_TEST(is_listed(stuck));
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            auto const state = hpx::supervision::query_state(stuck, ec);
+            HPX_TEST(!ec);
+
+            auto const result = hpx::supervision::publish_event(
+                hpx::launch::sync, hpx::find_here(), stuck,
+                hpx::supervision::event::failed, state.epoch, ec);
+            HPX_TEST(!ec);
+            HPX_TEST(result == hpx::supervision::publish_result::applied);
+        }
         HPX_TEST(wait_until([&] { return !is_listed(stuck); }));
+        HPX_TEST(is_fenced(stuck));
+
+        probe_released.store(true, std::memory_order_relaxed);
 
         hpx::supervision::testing::set_silence_probe_hook_for_testing({});
     }
