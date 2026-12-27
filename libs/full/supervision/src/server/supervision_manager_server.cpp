@@ -563,8 +563,29 @@ namespace hpx::supervision::server {
             // the timer just fired, so it is no longer armed
             armed_deadline_ = (std::chrono::steady_clock::time_point::max) ();
 
-            expired = drain_expired_waiters_locked(
-                l, std::chrono::steady_clock::now());
+            try
+            {
+                expired = drain_expired_waiters_locked(
+                    l, std::chrono::steady_clock::now());
+            }
+            catch (...)
+            {
+                // A failed drain takes nothing out of waiters_ (it allocates
+                // before it moves any waiter). Re-arm the timer so the
+                // remaining waiters keep their backstop: as their deadlines
+                // have passed, it fires again right away and retries the
+                // drain. Failing to re-arm as well leaves them to the next
+                // await_terminal() or publish_event(); the drain's error is
+                // the one reported.
+                try
+                {
+                    arm_sweep_timer_locked(HPX_MOVE(l));
+                }
+                catch (...)    // NOLINT(bugprone-empty-catch)
+                {
+                }
+                throw;
+            }
 
             // Count this callback and each drained waiter (they are completed
             // on threads of their own) until it is done, so that the
