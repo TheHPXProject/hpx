@@ -8,9 +8,10 @@
 // ones test packs where the result can't differ from the element-wise loop
 // (datapar_find_if_applies): for comparisons bound to a value and predicates
 // marked with hpx::simd_safe, without a projection, on contiguous ranges. So
-// do the algorithms built on them: all_of, any_of, none_of and is_partitioned.
-// Check which calls do, and the results of the algorithms against those of
-// the standard library.
+// do the algorithms built on them: all_of, any_of, none_of and is_partitioned,
+// whose parts run is_partitioned's kernel for the same predicates. Check
+// which calls do, and the results of the algorithms against those of the
+// standard library.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/datapar.hpp>
@@ -21,6 +22,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -72,6 +74,63 @@ struct counted_less_than
 
 template <typename T>
 struct hpx::traits::is_simd_safe<counted_less_than<T>, T> : std::true_type
+{
+};
+
+// predicates for elements and packs, marked as ones that give the same
+// results for packs
+template <typename T>
+struct marked_less_than
+{
+    T value;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        return v < V(value);
+    }
+};
+
+template <typename T>
+struct hpx::traits::is_simd_safe<marked_less_than<T>, T> : std::true_type
+{
+};
+
+template <typename T>
+struct marked_equal_to
+{
+    T value;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        return v == V(value);
+    }
+};
+
+template <typename T>
+struct hpx::traits::is_simd_safe<marked_equal_to<T>, T> : std::true_type
+{
+};
+
+// the same, counting in an atomic, for the parts of a parallel algorithm
+template <typename T>
+struct atomic_counted_less_than
+{
+    T value;
+    std::atomic<std::size_t>* calls;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        calls->fetch_add(1, std::memory_order_relaxed);
+        return v < V(value);
+    }
+};
+
+template <typename T>
+struct hpx::traits::is_simd_safe<atomic_counted_less_than<T>, T>
+  : std::true_type
 {
 };
 
@@ -162,11 +221,14 @@ std::vector<std::size_t> positions(std::size_t const size)
     return p;
 }
 
-template <typename T, typename ExPolicy>
-void test_algorithms(ExPolicy const& policy)
+// the algorithms with one predicate for "less than two" (below_two) and one
+// for "two" (is_two): a comparison bound to the value or a predicate marked
+// simd_safe, which take the kernels where they apply, or a lambda, which
+// keeps the element-wise loops
+template <typename T, typename ExPolicy, typename IsTwo, typename BelowTwo>
+void test_algorithms(
+    ExPolicy const& policy, IsTwo const& is_two, BelowTwo const& below_two)
 {
-    auto const is_two = hpx::bind_back(std::equal_to<>(), T(2));
-    auto const below_two = hpx::bind_back(std::less<>(), T(2));
     auto const std_is_two = [](T const& v) { return v == T(2); };
     auto const std_below_two = [](T const& v) { return v < T(2); };
 
@@ -207,6 +269,23 @@ void test_algorithms(ExPolicy const& policy)
             }
         }
     }
+}
+
+template <typename T, typename ExPolicy>
+void test_algorithms(ExPolicy const& policy)
+{
+    // bound comparisons
+    test_algorithms<T>(policy, hpx::bind_back(std::equal_to<>(), T(2)),
+        hpx::bind_back(std::less<>(), T(2)));
+
+    // predicates marked simd_safe
+    test_algorithms<T>(
+        policy, marked_equal_to<T>{T(2)}, marked_less_than<T>{T(2)});
+
+    // lambdas: the element-wise loops
+    test_algorithms<T>(
+        policy, [](T const& v) { return v == T(2); },
+        [](T const& v) { return v < T(2); });
 }
 
 // with the kernel, seq calls the predicate with packs, fewer times than
@@ -254,6 +333,38 @@ void test_calls()
     }
 }
 
+// with the kernel, the parts of the parallel is_partitioned call the
+// predicate with packs as well, fewer times than there are elements; without
+// it once for each element
+template <typename T>
+void test_part_calls()
+{
+    using iterator = typename std::vector<T>::iterator;
+    constexpr bool kernel = detail::datapar_find_if_applies<par_policy,
+        iterator, atomic_counted_less_than<T>, hpx::identity>();
+
+    auto const policy = hpx::execution::par.with(
+        hpx::execution::experimental::static_chunk_size(100));
+    for (std::size_t const size : {std::size_t(1000), std::size_t(4099)})
+    {
+        // partitioned: every part runs to its end
+        std::vector<T> c(size, T(1));
+        std::fill(
+            c.begin() + static_cast<std::ptrdiff_t>(size / 3), c.end(), T(3));
+        std::atomic<std::size_t> calls(0);
+        HPX_TEST(hpx::is_partitioned(policy, c.begin(), c.end(),
+            atomic_counted_less_than<T>{T(2), &calls}));
+        if constexpr (kernel)
+        {
+            HPX_TEST_LT(calls.load(), size);
+        }
+        else
+        {
+            HPX_TEST_EQ(calls.load(), size);
+        }
+    }
+}
+
 // the predicate isn't called more often than there are elements, wherever
 // the match is: a pack with a find costs a call before its elements are
 // looked at one by one
@@ -287,11 +398,16 @@ template <typename T>
 void test_type()
 {
     using namespace hpx::execution;
+    hpx::execution::parallel_executor exec;
     test_algorithms<T>(seq);
     test_algorithms<T>(par);
     test_algorithms<T>(
         par.with(hpx::execution::experimental::static_chunk_size(17)));
+    test_algorithms<T>(par.on(exec));
+    test_algorithms<T>(
+        par.on(exec).with(hpx::execution::experimental::static_chunk_size(17)));
     test_calls<T>();
+    test_part_calls<T>();
     test_call_limit<T>();
 }
 
