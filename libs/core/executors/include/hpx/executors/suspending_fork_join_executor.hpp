@@ -293,6 +293,53 @@ namespace hpx::execution::experimental {
             }
         };
 
+        // Gives the iterator to the i-th element of a shape. Regions run most
+        // indices one by one. If the iterators of the shape have no random
+        // access, walking to each index anew takes quadratic time: this keeps
+        // the iterators to all elements then.
+        HPX_CXX_CORE_EXPORT template <typename Iter>
+        class shape_iterators
+        {
+            using traits = std::iterator_traits<Iter>;
+            // (the iterators of std::views::iota have random access, their
+            // iterator_category doesn't say so)
+            static constexpr bool random_access =
+                std::random_access_iterator<Iter> ||
+                std::is_base_of_v<std::random_access_iterator_tag,
+                    typename traits::iterator_category>;
+
+        public:
+            shape_iterators(Iter const& first, std::size_t const size)
+              : first_(first)
+            {
+                if constexpr (!random_access)
+                {
+                    iterators_.reserve(size);
+                    std::generate_n(std::back_inserter(iterators_), size,
+                        [it = first]() mutable { return it++; });
+                }
+            }
+
+            // i is less than the size of the shape
+            Iter operator[](std::size_t const i) const
+            {
+                if constexpr (random_access)
+                {
+                    Iter it = first_;
+                    it += static_cast<typename traits::difference_type>(i);
+                    return it;
+                }
+                else
+                {
+                    return iterators_[i];
+                }
+            }
+
+        private:
+            Iter first_;
+            std::vector<Iter> iterators_;
+        };
+
         // Refers to the body of a parallel region, body(first, last) for
         // ranges of its indices, without depending on its type: what runs
         // the region is compiled once, not for each call of an algorithm.
@@ -1402,6 +1449,11 @@ namespace hpx::execution::experimental {
             std::size_t const size,
             detail::region_placement* const placement = nullptr) const
         {
+            if (size == 0)
+            {
+                return true;
+            }
+
             // A hint that tasks must not be combined says that the iterations
             // depend on each other: each one needs a task of its own, which
             // the parallel_executor gives them.
@@ -1507,17 +1559,14 @@ namespace hpx::execution::experimental {
             using index_pack_type = hpx::util::make_index_pack_t<sizeof...(Ts)>;
 
             auto argument_pack = hpx::forward_as_tuple(HPX_FORWARD(Ts, ts)...);
-            auto const first = hpx::util::begin(shape);
-            using difference_type = typename std::iterator_traits<
-                std::decay_t<decltype(first)>>::difference_type;
-
             std::size_t const size = hpx::util::size(shape);
+            detail::shape_iterators const elements(
+                hpx::util::begin(shape), size);
             if constexpr (std::is_void_v<result_type>)
             {
                 auto body = [&, f = f](
                                 std::size_t i, std::size_t const last) mutable {
-                    auto it = std::next(first, static_cast<difference_type>(i));
-                    for (/**/; i != last; ++i, ++it)
+                    for (auto it = elements[i]; i != last; ++i, ++it)
                     {
                         invoke_element(
                             index_pack_type{}, f, *it, argument_pack);
@@ -1527,18 +1576,29 @@ namespace hpx::execution::experimental {
             }
             else
             {
-                result_type results(size);
+                // The threads write their results concurrently, which the bits
+                // of a vector<bool> don't allow.
+                constexpr bool is_bool =
+                    std::is_same_v<result_type, std::vector<bool>>;
+                std::conditional_t<is_bool, std::vector<char>, result_type>
+                    results(size);
                 auto body = [&, f = f](
                                 std::size_t i, std::size_t const last) mutable {
-                    auto it = std::next(first, static_cast<difference_type>(i));
-                    for (/**/; i != last; ++i, ++it)
+                    for (auto it = elements[i]; i != last; ++i, ++it)
                     {
                         results[i] = invoke_element(
                             index_pack_type{}, f, *it, argument_pack);
                     }
                 };
                 run_region(body, size);
-                return results;
+                if constexpr (is_bool)
+                {
+                    return result_type(results.begin(), results.end());
+                }
+                else
+                {
+                    return results;
+                }
             }
         }
 

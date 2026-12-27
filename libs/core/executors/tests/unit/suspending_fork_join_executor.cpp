@@ -644,6 +644,63 @@ void test_static_large_range()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A shape whose iterators have no random access and count their steps
+struct counting_steps_shape
+{
+    struct iterator
+    {
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = std::size_t;
+        using difference_type = std::ptrdiff_t;
+        using pointer = std::size_t const*;
+        using reference = std::size_t const&;
+
+        reference operator*() const
+        {
+            return value;
+        }
+        iterator& operator++()
+        {
+            ++value;
+            ++*steps;
+            return *this;
+        }
+        iterator operator++(int)
+        {
+            iterator const it = *this;
+            ++*this;
+            return it;
+        }
+        bool operator==(iterator const& rhs) const
+        {
+            return value == rhs.value;
+        }
+
+        std::size_t value = 0;
+        std::atomic<std::size_t>* steps = nullptr;
+    };
+
+    using const_iterator = iterator;
+    using value_type = std::size_t;
+
+    iterator begin() const
+    {
+        return {0, steps};
+    }
+    iterator end() const
+    {
+        return {count, steps};
+    }
+    std::size_t size() const
+    {
+        return count;
+    }
+
+    std::size_t count;
+    std::atomic<std::size_t>* steps;
+};
+
+///////////////////////////////////////////////////////////////////////////////
 // The placement modes say which indices each share gets, neighboring ones
 // (depth-first, the default) or every n-th one of n shares (breadth-first),
 // and whether it starts with the last one. is_static: each share runs its own
@@ -703,6 +760,27 @@ void test_placement_modes(Executor const& exec, bool const is_static)
             HPX_TEST(results == indices);
             HPX_TEST(std::all_of(calls.begin(), calls.end(),
                 [](std::atomic<int> const& n) { return n.load() == 1; }));
+
+            // bool results of neighboring indices, from different threads
+            auto const is_third = [](std::size_t const i) {
+                return i % 3 == 0;
+            };
+            std::vector<bool> const flags =
+                hpx::parallel::execution::bulk_sync_execute(
+                    hinted, is_third, indices);
+            HPX_TEST_EQ(flags.size(), size);
+            HPX_TEST(std::equal(indices.begin(), indices.end(), flags.begin(),
+                flags.end(), [&](std::size_t const i, bool const flag) {
+                    return is_third(i) == flag;
+                }));
+
+            // the number of steps through a shape is linear in its size
+            std::atomic<std::size_t> steps{0};
+            auto const from_steps = hpx::parallel::execution::bulk_sync_execute(
+                hinted, [](std::size_t const i) { return i; },
+                counting_steps_shape{size, &steps});
+            HPX_TEST(from_steps == indices);
+            HPX_TEST_LTE(steps.load(), 3 * size);
 
             // each index also runs once if each one has a task of its own
             hpx::threads::thread_schedule_hint independent = hint;
@@ -980,6 +1058,19 @@ void test_external_caller(
             {
                 hpx::parallel::execution::bulk_sync_execute(
                     exec, [&](int) { ++count; }, v);
+            }
+
+            // empty regions do nothing, with any placement mode
+            for (auto const mode :
+                {hpx::threads::thread_placement_hint::none,
+                    hpx::threads::thread_placement_hint::breadth_first,
+                    hpx::threads::thread_placement_hint::breadth_first_reverse})
+            {
+                hpx::threads::thread_schedule_hint hint;
+                hint.placement_mode(mode);
+                hpx::parallel::execution::bulk_sync_execute(
+                    hpx::execution::experimental::with_hint(exec, hint),
+                    [&](int) { ++count; }, std::vector<int>{});
             }
         }
 
