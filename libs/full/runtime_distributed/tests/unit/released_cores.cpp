@@ -163,7 +163,7 @@ int main(int argc, char* argv[])
     }
 
     // one core for the test and two for the workers
-    if (hpx::threads::hardware_concurrency() < 3)
+    if (hpx::threads::get_topology().get_number_of_cores() < 3)
     {
         std::cout << "This test needs three cores, skipping it\n";
         return hpx::util::report_errors();
