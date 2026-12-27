@@ -425,10 +425,10 @@ later terminal publications for that same target/epoch are rejected as
 already-terminal, and publications carrying a lower epoch are rejected as
 stale. ``losing_locality`` is a non-terminal warning that the hosting locality
 may become unavailable. Failure detection publishes it into the shadow of a
-peer that has missed two heartbeat intervals, as a suspicion (see "Suspicion
-before the fence" below): the peer's next heartbeat clears it again
-(``running``), a suspected peer may still leave normally (``completed``), and
-one that stays silent is fenced (``failed``).
+peer that has missed two heartbeat intervals, or that a parcelport has lost, as
+a suspicion (see "Suspicion before the fence" below): the peer's next heartbeat
+clears it again (``running``), a suspected peer may still leave normally
+(``completed``), and one that stays silent is fenced (``failed``).
 
 How they interact
 -----------------

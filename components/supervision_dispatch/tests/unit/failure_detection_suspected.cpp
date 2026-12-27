@@ -14,9 +14,9 @@
 //     next heartbeat clears the suspicion (losing_locality -> running).
 //  2. A worker that crashes, followed by a hint, is suspected again, and
 //     fenced within one failure-detection timeout (plus some slack) of the
-//     hint. Without the hint it takes between one and two: a probe that has
-//     just started waits a whole timeout for a terminal event before the
-//     grace period.
+//     hint. Without the hint it takes more than two: the probe that runs at
+//     the time of the crash has seen heartbeats, the next one waits a whole
+//     timeout for a terminal event before the grace period.
 //
 // The host's timeout is longer than the worker's (whose heartbeat is sent
 // every fourth of it), so that the two cases are far apart. For the same
@@ -161,6 +161,15 @@ int hpx_main(hpx::program_options::variables_map& vm)
             return true;
         });
 
+    // Only a peer whose mirrored state is running is suspected. The worker is
+    // seen as started at first.
+    auto const is_running = [&] {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const state = hpx::supervision::query_state(target, ec);
+        return !ec && !state.ec && state.last_event == event::running;
+    };
+    HPX_TEST(wait_until(is_running, std::chrono::seconds(60)));
+
     // 1. a hint for a worker that runs: it is suspected, and its next
     // heartbeat clears that; it isn't fenced, it still answers.
     hpx::parcelset::detail::locality_suspected(target_id);
@@ -178,6 +187,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // 2. it crashes, and is suspected right after: fenced within one timeout
     // of the hint, and some slack. On a loaded machine it may have been
     // suspected more than once so far, as its heartbeats came late.
+    HPX_TEST(wait_until(is_running, host_timeout));
     std::size_t const suspected_before = hub.count(event::losing_locality);
     hpx::post<crash_action>(target);
     HPX_TEST_EQ(worker.wait_for_exit(hpx::launch::sync), 0);
