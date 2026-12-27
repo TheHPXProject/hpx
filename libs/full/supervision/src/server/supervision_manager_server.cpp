@@ -107,6 +107,22 @@ namespace {
         }
     }
 
+    // Logs a failure that nobody is left to report it to (the sweep timer's
+    // callback, a waiter's thread). Logging itself may fail, for instance
+    // without memory: that is dropped, the callers must not throw.
+    void log_waiter_failure(
+        char const* what, std::exception_ptr const& e) noexcept
+    {
+        try
+        {
+            LRT_(warning).format("supervision_manager: {} failed: {}", what,
+                hpx::get_error_what(e));
+        }
+        catch (...)    // NOLINT(bugprone-empty-catch)
+        {
+        }
+    }
+
     // The exception for an await_terminal() waiter that ends without its
     // epoch having latched a terminal event. If there is no memory for the
     // message, the waiter gets that error instead.
@@ -128,21 +144,22 @@ namespace {
     // Completes await_terminal() waiters (taken out of waiters_, see
     // drain_waiters_locked()), each on a thread of its own, with what
     // result(key) returns for their (target, epoch): the terminal state or an
-    // exception. Setting a
-    // promise runs the continuations attached to its future inline, and
-    // those may block, for instance until a call returns that completes only
-    // once the target is fenced. Completing all waiters one after the other
-    // on the same thread would hold up the remaining ones, among them the
-    // failure detector's own grace window waits for the same target, and
-    // with them the fencing the blocked continuation waits for.
+    // exception. Setting a promise runs the continuations attached to its
+    // future inline, and those may block, for instance until a call returns
+    // that completes only once the target is fenced. Completing all waiters
+    // one after the other on the same thread would hold up the remaining
+    // ones, among them the failure detector's own grace window waits for the
+    // same target, and with them the fencing the blocked continuation waits
+    // for.
     //
-    // Each waiter is completed and on_completed (if given) is called for it
-    // whatever fails: the caller may count the waiters as in flight until
-    // then (see callbacks_in_flight_), and shutdown waits for them. A waiter
-    // whose thread can't be made is completed by the calling thread, and a
-    // continuation of it that blocks holds up the waiters after it: the
-    // callers that must not be held up (a publication, a sweep) call this
-    // on a thread of its own.
+    // on_completed (if given) is called for each waiter whatever fails, also
+    // if setting its promise throws (that is logged), and such a failure
+    // doesn't hold up the other waiters: the caller may count the waiters as
+    // in flight until then (see callbacks_in_flight_), and shutdown waits for
+    // them. A waiter whose thread can't be made is completed by the calling
+    // thread, and a continuation of it that blocks holds up the waiters after
+    // it: the callers that must not be held up (a publication, a sweep) call
+    // this on a thread of its own.
     template <typename Waiters, typename Result>
     void complete_waiters(Waiters waiters, Result const& result,
         hpx::function<void()> const& on_completed = {})
@@ -157,14 +174,24 @@ namespace {
                 // used here, they hold a pointer at most)
                 run_on_new_thread([promise = HPX_MOVE(entry.promise), value,
                                       on_completed]() mutable {
-                    if constexpr (std::is_same_v<std::decay_t<decltype(value)>,
-                                      std::exception_ptr>)
+                    try
                     {
-                        promise.set_exception(value);
+                        if constexpr (std::is_same_v<
+                                          std::decay_t<decltype(value)>,
+                                          std::exception_ptr>)
+                        {
+                            promise.set_exception(value);
+                        }
+                        else
+                        {
+                            promise.set_value(value);
+                        }
                     }
-                    else
+                    catch (...)
                     {
-                        promise.set_value(value);
+                        log_waiter_failure("completing an await_terminal() "
+                                           "waiter",
+                            std::current_exception());
                     }
                     if (on_completed)
                     {
@@ -173,6 +200,18 @@ namespace {
                 });
             }
         }
+    }
+
+    // how many waiters there are in total, over all (target, epoch)
+    template <typename Waiters>
+    std::size_t count_waiters(Waiters const& waiters) noexcept
+    {
+        std::size_t count = 0;
+        for (auto const& entries : waiters | std::views::values)
+        {
+            count += entries.size();
+        }
+        return count;
     }
 }    // namespace
 
@@ -306,14 +345,13 @@ namespace hpx::supervision::server {
         }
     }
 
-    supervision_manager::drained_waiters_t
-    supervision_manager::drain_waiters_locked(
+    supervision_manager::waiters_t supervision_manager::drain_waiters_locked(
         std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
         std::uint64_t const first_epoch, std::uint64_t const last_epoch)
     {
         HPX_ASSERT_OWNS_LOCK(l);
 
-        drained_waiters_t drained;
+        waiters_t drained;
         auto it = waiters_.lower_bound(
             waiter_key{.target = target, .epoch = first_epoch});
         auto const end = waiters_.upper_bound(
@@ -348,14 +386,14 @@ namespace hpx::supervision::server {
         earliest_deadline_ = next_deadline;
     }
 
-    supervision_manager::drained_waiters_t
+    supervision_manager::waiters_t
     supervision_manager::drain_expired_waiters_locked(
         std::unique_lock<hpx::spinlock>& l,
         std::chrono::steady_clock::time_point const now)
     {
         HPX_ASSERT_OWNS_LOCK(l);
 
-        drained_waiters_t expired;
+        waiters_t expired;
         auto next_deadline = (std::chrono::steady_clock::time_point::max) ();
         auto const is_expired = [now](waiter_entry const& entry) {
             return entry.deadline <= now;
@@ -413,19 +451,8 @@ namespace hpx::supervision::server {
         return expired;
     }
 
-    std::size_t supervision_manager::count_waiters(
-        drained_waiters_t const& waiters) noexcept
-    {
-        std::size_t count = 0;
-        for (auto const& entries : waiters | std::views::values)
-        {
-            count += entries.size();
-        }
-        return count;
-    }
-
     void supervision_manager::complete_expired_waiters(
-        drained_waiters_t waiters, hpx::function<void()> const& on_completed)
+        waiters_t waiters, hpx::function<void()> const& on_completed)
     {
         complete_waiters(
             HPX_MOVE(waiters),
@@ -458,7 +485,7 @@ namespace hpx::supervision::server {
     // sweep_timer_ firing.
     void supervision_manager::sweep_expired_waiters()
     {
-        drained_waiters_t expired;
+        waiters_t expired;
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
@@ -498,7 +525,7 @@ namespace hpx::supervision::server {
         if (earliest_deadline_ == no_deadline)
         {
             // no waiters left to bound
-            armed_deadline_ = no_deadline;
+            set_armed_deadline_locked(no_deadline);
             return;
         }
 
@@ -516,11 +543,50 @@ namespace hpx::supervision::server {
         // start()), which must not happen while this object's busy-wait
         // spinlock is held. sweep_timer_mtx_ serializes concurrent arm
         // attempts against sweep_timer_ itself while mtx_ is unlocked.
-        armed_deadline_ = earliest_deadline_;
+        // (earliest_deadline_ is read here, under mtx_, not below, where
+        // other threads may change it)
+        auto const deadline = earliest_deadline_;
+        set_armed_deadline_locked(deadline);
+        auto const generation = armed_generation_;
 
         l.unlock();
 
+        // Whether armed_deadline_ is still what this call recorded (another
+        // call, or the timer's callback, may have recorded something else
+        // since mtx_ was released, even the same deadline); with clear, it is
+        // then also cleared, for a timer that ended up not armed after all.
+        // Takes mtx_ after sweep_timer_mtx_, never the other way round.
+        auto const still_armed_for_deadline = [&](bool const clear) {
+            std::lock_guard<hpx::spinlock> relock(mtx_);
+            if (armed_generation_ != generation)
+            {
+                return false;
+            }
+            if (clear)
+            {
+                set_armed_deadline_locked(no_deadline);
+            }
+            return true;
+        };
+
+        // If arming fails, the timer isn't armed for deadline: say so, or
+        // every later call for a deadline at or after it would take the
+        // timer for armed and leave it stopped.
+        auto const disarm = hpx::experimental::scope_fail(
+            [&]() { still_armed_for_deadline(true); });
+
         std::lock_guard<hpx::spinlock> timer_l(sweep_timer_mtx_);
+
+        // A concurrent call may have recorded an earlier deadline (or the
+        // timer may have fired and cleared it) since mtx_ was released: the
+        // call or callback that recorded it arms the timer (if any waiters
+        // remain), arming it here
+        // for deadline could replace the earlier deadline with this later
+        // one.
+        if (!still_armed_for_deadline(false))
+        {
+            return;
+        }
 
         // initialize timer for the first time, if needed
         if (!sweep_timer_.is_valid())
@@ -535,11 +601,15 @@ namespace hpx::supervision::server {
             [[maybe_unused]] bool const result = sweep_timer_.stop();
         }
 
-        // re-arm timer to new earliest deadline
+        // re-arm timer to new earliest deadline; a timer that refuses (it is
+        // terminated at shutdown) isn't armed either
         auto const now = std::chrono::steady_clock::now();
-        sweep_timer_.start(earliest_deadline_ > now ?
-                earliest_deadline_ - now :
-                std::chrono::steady_clock::duration::zero());
+        if (!sweep_timer_.start(deadline > now ?
+                    deadline - now :
+                    std::chrono::steady_clock::duration::zero()))
+        {
+            still_armed_for_deadline(true);
+        }
     }
 
     // Guaranteed backstop for idle targets: unlike the opportunistic sweeps in
@@ -549,7 +619,7 @@ namespace hpx::supervision::server {
     // its deadline.
     bool supervision_manager::sweep_timer_callback()
     {
-        drained_waiters_t expired;
+        waiters_t expired;
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
@@ -561,8 +631,16 @@ namespace hpx::supervision::server {
                 return false;
             }
             // the timer just fired, so it is no longer armed
-            armed_deadline_ = (std::chrono::steady_clock::time_point::max) ();
+            set_armed_deadline_locked(
+                (std::chrono::steady_clock::time_point::max) ());
 
+            // A failed drain takes nothing out of waiters_ (it allocates
+            // before it moves any waiter): the timer is re-armed below all
+            // the same, and as the remaining deadlines have passed, it fires
+            // again right away and retries. The drain's error is logged, not
+            // thrown: nothing catches an exception in the timer's thread, it
+            // would terminate the process.
+            std::exception_ptr drain_failed;
             try
             {
                 expired = drain_expired_waiters_locked(
@@ -570,28 +648,13 @@ namespace hpx::supervision::server {
             }
             catch (...)
             {
-                // A failed drain takes nothing out of waiters_ (it allocates
-                // before it moves any waiter). Re-arm the timer so the
-                // remaining waiters keep their backstop: as their deadlines
-                // have passed, it fires again right away and retries the
-                // drain. Failing to re-arm as well leaves them to the next
-                // await_terminal() or publish_event(); the drain's error is
-                // the one reported.
-                try
-                {
-                    arm_sweep_timer_locked(HPX_MOVE(l));
-                }
-                catch (...)    // NOLINT(bugprone-empty-catch)
-                {
-                }
-                throw;
+                drain_failed = std::current_exception();
             }
 
             // Count this callback and each drained waiter (they are completed
             // on threads of their own) until it is done, so that the
             // destructor and cancel_all_waiters() wait for them (this object
-            // outlives them for the same reason). Counted only after the
-            // drain: a drain that throws leaves the count alone.
+            // outlives them for the same reason).
             callbacks_in_flight_ += 1 + count_waiters(expired);
 
             // From here on the drained waiters are completed and this
@@ -603,14 +666,35 @@ namespace hpx::supervision::server {
                 {
                     l.unlock();
                 }
+                if (drain_failed)
+                {
+                    log_waiter_failure(
+                        "draining expired await_terminal() waiters (retried "
+                        "from the sweep timer)",
+                        drain_failed);
+                }
                 complete_expired_waiters(
                     HPX_MOVE(expired), [this] { callback_finished(); });
                 callback_finished();
             });
 
             // re-arm for whatever waiters remain, so a target that stays idle
-            // keeps being bounded without further locality activity
-            arm_sweep_timer_locked(HPX_MOVE(l));
+            // keeps being bounded without further locality activity (a
+            // failure is logged as well: until the next await_terminal()
+            // arms the timer again, publish_event() still sweeps)
+            try
+            {
+                arm_sweep_timer_locked(HPX_MOVE(l));
+            }
+            catch (...)
+            {
+                if (l.owns_lock())
+                {
+                    l.unlock();
+                }
+                log_waiter_failure(
+                    "re-arming the sweep timer", std::current_exception());
+            }
         }
 
         return true;
@@ -624,8 +708,8 @@ namespace hpx::supervision::server {
 
         // the waiters of an epoch this event supersedes, and those of the
         // epoch it latches a terminal event for
-        drained_waiters_t superseded;
-        drained_waiters_t reached;
+        waiters_t superseded;
+        waiters_t reached;
 
         lifecycle_state state;
         std::optional<activity_slot> first_event;
@@ -772,9 +856,9 @@ namespace hpx::supervision::server {
             }
         }
 
-        // On a thread of their own, as before, which starts the thread of
-        // each waiter: if one of those can't be made, its waiter is
-        // completed there, not by the publisher (see complete_waiters()).
+        // Completed from a thread of their own, which starts the thread of
+        // each waiter: if one of those can't be made, its waiter is completed
+        // there, not by the publisher (see complete_waiters()).
         if (!superseded.empty() || !reached.empty())
         {
             run_on_new_thread([epoch, state, superseded = HPX_MOVE(superseded),
@@ -1670,7 +1754,7 @@ namespace hpx::supervision::server {
     {
         // the epoch target was in before its state was removed
         std::uint64_t epoch_at_removal = 0;
-        drained_waiters_t waiters;
+        waiters_t waiters;
 
         // the last_observer_unregistered notification, if target was tracked
         // (see register_activity_observer())
@@ -2369,7 +2453,7 @@ namespace hpx::supervision::server {
     // keeps "no waiter is pending once this returns" true.
     void supervision_manager::cancel_all_waiters()
     {
-        drained_waiters_t waiters;
+        waiters_t waiters;
 
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
@@ -2402,7 +2486,16 @@ namespace hpx::supervision::server {
                     key.target, key.epoch);
             for (waiter_entry& entry : entries)
             {
-                entry.promise.set_exception(e);
+                // one failure doesn't leave the other waiters behind
+                try
+                {
+                    entry.promise.set_exception(e);
+                }
+                catch (...)
+                {
+                    log_waiter_failure("cancelling an await_terminal() waiter",
+                        std::current_exception());
+                }
             }
         }
     }

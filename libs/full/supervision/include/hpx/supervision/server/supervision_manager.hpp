@@ -692,26 +692,25 @@ namespace hpx::supervision::server {
         apply_event_outcome apply_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch, delivery_mode mode);
 
-        // Waiters taken out of waiters_, by the (target, epoch) they were
-        // registered for. They are completed once mtx_ is released. Taken
-        // out as whole map nodes where possible: that doesn't allocate, so
-        // it can't fail half-way with a promise moved out and lost under
-        // mtx_.
-        using drained_waiters_t =
-            std::map<waiter_key, std::vector<waiter_entry>>;
+        // Waiters by the (target, epoch) they were registered for: waiters_,
+        // and those taken out of it, which are completed once mtx_ is
+        // released. Taken out as whole map nodes where possible: that doesn't
+        // allocate, so it can't fail half-way with a promise moved out and
+        // lost under mtx_.
+        using waiters_t = std::map<waiter_key, std::vector<waiter_entry>>;
 
         // Takes the waiters of target registered for an epoch in
         // [first_epoch, last_epoch] out of waiters_.
-        drained_waiters_t drain_waiters_locked(
-            std::unique_lock<hpx::spinlock>& l, hpx::id_type const& target,
-            std::uint64_t first_epoch, std::uint64_t last_epoch);
+        waiters_t drain_waiters_locked(std::unique_lock<hpx::spinlock>& l,
+            hpx::id_type const& target, std::uint64_t first_epoch,
+            std::uint64_t last_epoch);
 
         // Takes every waiter whose deadline is at or before now out of
         // waiters_, regardless of target/epoch, and recomputes
         // earliest_deadline_ from the waiters that remain. A (target, epoch)
         // whose waiters expired only in part makes room for them before any
         // is moved.
-        drained_waiters_t drain_expired_waiters_locked(
+        waiters_t drain_expired_waiters_locked(
             std::unique_lock<hpx::spinlock>& l,
             std::chrono::steady_clock::time_point now);
 
@@ -723,12 +722,8 @@ namespace hpx::supervision::server {
         // with future_cancelled, each on a thread of its own (see the .cpp
         // file). on_completed, if given, is called once a waiter's promise is
         // set, whatever fails.
-        //
-        // count_waiters() returns how many waiters there are in total.
-        static void complete_expired_waiters(drained_waiters_t waiters,
-            hpx::function<void()> const& on_completed = {});
-        static std::size_t count_waiters(
-            drained_waiters_t const& waiters) noexcept;
+        static void complete_expired_waiters(
+            waiters_t waiters, hpx::function<void()> const& on_completed = {});
 
         // Ends a piece of work counted in callbacks_in_flight_: wakes the
         // destructor or cancel_all_waiters() once none is left.
@@ -747,6 +742,15 @@ namespace hpx::supervision::server {
         // call. A no-op if waiters_ is empty. Called with mtx_ held, releases
         // it before touching sweep_timer_ (see the .cpp file for why).
         void arm_sweep_timer_locked(std::unique_lock<hpx::spinlock>&& l);
+
+        // Records the deadline sweep_timer_ is armed for (with mtx_ held),
+        // as a new generation of armed_deadline_.
+        void set_armed_deadline_locked(
+            std::chrono::steady_clock::time_point const deadline) noexcept
+        {
+            armed_deadline_ = deadline;
+            ++armed_generation_;
+        }
 
         // Invoked by sweep_timer_ when it fires: completes the waiters past
         // their deadline, then re-arms the one-shot timer for the earliest
@@ -869,7 +873,7 @@ namespace hpx::supervision::server {
         // reaches a terminal event; set to an explicit exception and erased
         // instead if that epoch is superseded first, or if its deadline passes
         // before either of those happens (see sweep_expired_waiters()).
-        std::map<waiter_key, std::vector<waiter_entry>> waiters_;
+        waiters_t waiters_;
 
         // Earliest deadline among all waiters currently in waiters_, or
         // std::chrono::steady_clock::time_point::max() if waiters_ is empty.
@@ -898,6 +902,12 @@ namespace hpx::supervision::server {
         // than the one it is already running for.
         std::chrono::steady_clock::time_point armed_deadline_ =
             (std::chrono::steady_clock::time_point::max) ();
+
+        // Counts the writes of armed_deadline_ (set_armed_deadline_locked()):
+        // tells an arm_sweep_timer_locked() call whether armed_deadline_ is
+        // still what it recorded, even if another call recorded the same
+        // deadline since. Guarded by mtx_.
+        std::uint64_t armed_generation_ = 0;
 
         // Set by cancel_all_waiters(), under mtx_, once all pending waiters
         // have been drained for shutdown; checked by await_terminal() under
