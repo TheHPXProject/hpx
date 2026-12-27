@@ -52,9 +52,10 @@ namespace hpx::parcelset {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
-                // moves only once the memory is there
+                // moves (see the assertion above) only once the memory is there
                 pending = std::make_shared<pending_type>(
-                    HPX_MOVE(parcels), HPX_MOVE(handlers));
+                    HPX_FORWARD(Parcels, parcels),
+                    HPX_FORWARD(Handlers, handlers));
 
                 threads::thread_init_data data(
                     threads::make_thread_function_nullary(
