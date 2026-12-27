@@ -445,15 +445,18 @@ namespace hpx::threads::policies {
             // stop_accepting_tasks and handle_steal_request
             //
             // 32 bit wide to avoid emulated sub-word atomics (e.g. on
-            // RISC-V), and on its own cache line as it is written by other
-            // cores while this core keeps updating its other members.
+            // RISC-V), and on cache lines of its own as it is written by other
+            // cores while this core keeps updating its other members. It is
+            // aligned (aligned_line_data), not only padded (cache_line_data
+            // pads, so the state would share a line with the members before
+            // it). data_ holds scheduler_data with the same alignment already.
             enum class task_channel_state : std::uint32_t
             {
                 accepting,    // victims may send tasks
                 sending,      // a victim is sending tasks right now
                 closed        // core is stopping, don't send tasks
             };
-            util::cache_aligned_data<std::atomic<task_channel_state>>
+            util::aligned_line_data<std::atomic<task_channel_state>>
                 task_channel_state_{task_channel_state::accepting};
 
             // core number this scheduler data instance refers to
@@ -480,6 +483,15 @@ namespace hpx::threads::policies {
             std::uint32_t steal_requests_discarded_ = 0;
 #endif
         };
+
+        // The task channel state starts a cache line and fills whole cache
+        // lines, so that no other member shares a line with it.
+        static_assert(alignof(decltype(scheduler_data::task_channel_state_)) >=
+                    threads::get_cache_line_size() &&
+                sizeof(decltype(scheduler_data::task_channel_state_)) %
+                        threads::get_cache_line_size() ==
+                    0,
+            "the task channel state must be on cache lines of its own");
 
     public:
         explicit local_workrequesting_scheduler(init_parameter_type const& init,
@@ -793,6 +805,56 @@ namespace hpx::threads::policies {
             count += d.queue_->get_num_stolen_to_staged(reset);
             return count + d.bound_queue_->get_num_stolen_to_staged(reset);
         }
+#endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_allocations(reset);
+            });
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_cache_overflows(reset);
+            });
+        }
+
+    private:
+        // A worker's count covers the same queues as get_num_pending_misses:
+        // its own queues, its high priority queue if it has one, and the
+        // shared low priority queue for the last worker. -1 means all queues.
+        template <typename F>
+        std::int64_t sum_queue_counts(std::size_t num_thread, F&& f)
+        {
+            std::int64_t result = 0;
+            if (num_thread == static_cast<std::size_t>(-1))
+            {
+                for (std::size_t i = 0; i != num_queues_; ++i)
+                {
+                    auto const& d = data_[i].data_;
+                    if (i < num_high_priority_queues_)
+                        result += f(*d.high_priority_queue_);
+                    result += f(*d.queue_);
+                    result += f(*d.bound_queue_);
+                }
+                return result + f(low_priority_queue_);
+            }
+
+            auto const& d = data_[num_thread].data_;
+            if (num_thread < num_high_priority_queues_)
+                result += f(*d.high_priority_queue_);
+            if (num_thread == num_queues_ - 1)
+                result += f(low_priority_queue_);
+            result += f(*d.queue_);
+            return result + f(*d.bound_queue_);
+        }
+
+    public:
 #endif
 
         ///////////////////////////////////////////////////////////////////////

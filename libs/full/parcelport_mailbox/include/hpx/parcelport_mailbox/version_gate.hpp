@@ -11,7 +11,7 @@
 #if defined(HPX_HAVE_NETWORKING)
 #include <atomic>
 #include <cstdint>
-#include <mutex>
+#include <utility>
 
 namespace hpx::parcelset::policies::mailbox {
 
@@ -34,27 +34,43 @@ namespace hpx::parcelset::policies::mailbox {
         template <typename F>
         void run(std::uint64_t const version, F&& f)
         {
-            // relaxed: the mutex orders the work of the threads that do
-            // it, and a thread that skips it reads nothing it wrote
+            // relaxed: busy_ orders the work of the threads that do it, and
+            // a thread that skips it reads nothing it wrote
             if (version == done_version_.load(std::memory_order_relaxed))
             {
                 return;
             }
 
-            std::unique_lock l(mtx_, std::try_to_lock);
-            if (!l.owns_lock())
+            // acquire: sees what the thread that was at it before has
+            // written (the release is in leave)
+            if (busy_.exchange(true, std::memory_order_acquire))
             {
                 return;
             }
+            leave const on_exit{busy_};
 
-            if (f())
+            if (HPX_FORWARD(F, f)())
             {
                 done_version_.store(version, std::memory_order_relaxed);
             }
         }
 
     private:
-        std::mutex mtx_;
+        // Lets the next thread in, whatever way the scope is left.
+        struct leave
+        {
+            std::atomic<bool>& busy;
+            ~leave()
+            {
+                busy.store(false, std::memory_order_release);
+            }
+        };
+
+        // Not a mutex: f may call code that suspends the HPX thread, which
+        // may go on on another OS thread, or that comes back here. A flag
+        // has no owner, so any thread may clear it, and one that finds it
+        // set leaves.
+        std::atomic<bool> busy_{false};
         std::atomic<std::uint64_t> done_version_{0};
     };
 }    // namespace hpx::parcelset::policies::mailbox

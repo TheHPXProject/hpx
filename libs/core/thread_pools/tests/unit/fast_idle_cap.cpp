@@ -78,13 +78,42 @@ namespace {
         hpx::wait_all(tasks);
     }
 
+    // Stay idle until the workers have measured runs of rounds. A worker
+    // measures a run only between two backoff steps of the same idle period,
+    // and until it has measured its rate it runs fast_idle_round_cap rounds
+    // (about 1000) before each step, so an idle period has to last more than
+    // 2000 rounds for its first measurement. A round looks at the queues of
+    // every other worker; in an unoptimized build it takes about half a
+    // microsecond or more, so the gaps of 500 us between the bursts never get
+    // that far. After its first measurement a worker caps the rounds before
+    // each step at hpx.fast_idle_cap_time, and the gaps between the bursts
+    // hold many steps. The idle periods start at a millisecond and double up
+    // to 64 ms, for at most about 10 s, so that a fast build waits only as
+    // long as it needs to.
+    void wait_for_measured_runs(hpx::threads::thread_pool_base& pool)
+    {
+        auto const deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        std::chrono::milliseconds idle(1);
+        while (
+            pool.get_fast_idle_runs(static_cast<std::size_t>(-1)).count == 0 &&
+            std::chrono::steady_clock::now() < deadline)
+        {
+            hpx::this_thread::sleep_for(idle);
+            idle = (std::min) (2 * idle, std::chrono::milliseconds(64));
+        }
+    }
+
     int hpx_main()
     {
         HPX_TEST_EQ(hpx::get_config_entry("hpx.fast_idle_cap_time", ""),
             std::string("2"));
 
+        auto& pool = hpx::resource::get_thread_pool("default");
+
         hpx::threads::add_scheduler_mode(
             hpx::threads::policies::scheduler_mode::fast_idle_mode);
+        wait_for_measured_runs(pool);
         run_bursts();
 
         hpx::threads::remove_scheduler_mode(
@@ -98,7 +127,6 @@ namespace {
         // are read after every worker has run a task in normal mode, when
         // all of the runs they measured are counted
         synchronize_with_workers();
-        auto& pool = hpx::resource::get_thread_pool("default");
         HPX_TEST_EQ(pool.get_fast_idle_cap_time(), 2.0);
         hpx::threads::fast_idle_runs const runs =
             pool.get_fast_idle_runs(static_cast<std::size_t>(-1));

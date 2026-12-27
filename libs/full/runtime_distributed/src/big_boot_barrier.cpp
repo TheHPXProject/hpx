@@ -55,6 +55,12 @@ namespace hpx::parcelset {
     parcelhandler& get_parcel_handler();
 }    // namespace hpx::parcelset
 
+namespace hpx::detail {
+
+    // forward declaration only
+    void dijkstra_make_black();
+}    // namespace hpx::detail
+
 namespace hpx::agas::detail {
 
     void register_unassigned_typenames()
@@ -155,7 +161,7 @@ namespace hpx::agas::detail {
             {
                 hpx::actions::detail::action_registry& registry =
                     hpx::actions::detail::action_registry::instance();
-                std::uint32_t max_id = registry.max_id_;
+                std::uint32_t max_id = registry.get_max_registered_id();
 
                 for (std::string const& s : unassigned_ids.action_typenames)
                 {
@@ -271,32 +277,24 @@ namespace hpx::agas {
     // choose any parcelport that can reach it.
     //
     // A failure to send it is handled as for any parcel (see
-    // parcelhandler::put_parcel), not as a fatal error of the startup (see
-    // apply()): the installed parcel write handler sees it first, one it
-    // hasn't handled is reported, not rethrown, as this runs on a thread of
-    // the parcelport. default_write_handler can't be used: it runs the
-    // default policy, not the installed one, and rethrows.
+    // parcelhandler::make_write_handler), not as a fatal error of the startup
+    // (see apply()). The runtime runs already and may be shutting down, so
+    // the termination detection is told of this parcel as well, when it is sent
+    // and when that is done. The parcel handler does it only for the parcels
+    // it sends itself.
     template <typename Action, typename... Args>
     void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
         std::uint32_t const target_locality_id, parcelset::locality const& dest,
         Action act, Args&&... args)
     {    // {{{
-        // Captured here, while the runtime is there: the handler may run
-        // during a nonblocking stop, after the runtime pointer is cleared
-        // (the threads of the parcelports are stopped then, not joined). The
-        // parcel handler lives as long as the runtime object.
-        parcelset::parcelhandler& ph = parcelset::get_parcel_handler();
-        auto handler = [&ph](std::error_code const& ec,
-                           parcelset::parcel const& p) -> void {
-            bool const handled = ph.invoke_write_handler(ec, p);
-            if (ec && !handled)
-            {
-                hpx::detail::report_exception_and_continue(
-                    hpx::detail::get_exception(hpx::exception(ec),
-                        "big_boot_barrier::apply_late", __FILE__, __LINE__,
-                        parcelset::dump_parcel(p)));
-            }
-        };
+        hpx::detail::dijkstra_make_black();
+
+        auto handler =
+            [f = parcelset::get_parcel_handler().make_write_handler({})](
+                std::error_code const& ec, parcelset::parcel const& p) {
+                hpx::detail::dijkstra_make_black();
+                f(ec, p);
+            };
 
         apply_cb(source_locality_id, target_locality_id, dest,
             HPX_MOVE(handler), act, HPX_FORWARD(Args, args)...);

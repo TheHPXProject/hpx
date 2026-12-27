@@ -852,16 +852,31 @@ namespace hpx::parallel::execution::detail {
                 return;
             }
 
-            std::uint64_t const size = jobs_of(node);
+            // Worker w gets the jobs from first + w * size / workers on,
+            // without a division per worker (they dominate the layout of a
+            // graph of many wide nodes): with size = q * workers + r, its
+            // part ends at (w + 1) * q + (w + 1) * r / workers, and the
+            // second term grows by one where adding r to the remainder
+            // carried so far reaches workers.
+            std::uint32_t const size = jobs_of(node);
+            std::uint32_t const q = size / workers;
+            std::uint32_t const r = size % workers;
+            std::uint32_t begin = first;
+            std::uint32_t carry = 0;
             for (std::uint32_t w = 0; w != workers; ++w)
             {
+                carry += r;
+                std::uint32_t end = begin + q;
+                if (carry >= workers)
+                {
+                    carry -= workers;
+                    ++end;
+                }
                 entry& e = entries_[entry_end_[w]++];
-                e.range.reset(
-                    static_cast<std::uint32_t>(first + w * size / workers),
-                    static_cast<std::uint32_t>(
-                        first + (w + 1) * size / workers));
+                e.range.reset(begin, end);
                 e.node = node;
                 e.level = level;
+                begin = end;
             }
         };
         for (std::uint32_t i = 0; i != nodes; ++i)
