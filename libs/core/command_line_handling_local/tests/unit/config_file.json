@@ -1,4 +1,4 @@
-//  Copyright (c) 2023 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 // 
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -8,7 +8,23 @@
     "integer_option": 42,
     "string_option": "42",
     "float_option": 42.0,
+    "large_option": 1099511627776,
+    "largest_option": 18446744073709551615,
+    "negative_option": -1099511627776,
+    "precise_option": 0.123456789012,
+    "integral_option": 42.0,
     "bool_option": true,
+    "bool_option_off": false,
+    "bool_value_on": true,
+    "bool_value_off": false,
+    "bool_implicit_on": true,
+    "bool_implicit_off": false,
+    "bool_abbreviated": false,
+    "feature": {
+        "verbose": {
+            "enabled": false
+        }
+    },
     "array_option": [ 1, 2, 3, 4, 5 ],
     "base": {
         "option": 42

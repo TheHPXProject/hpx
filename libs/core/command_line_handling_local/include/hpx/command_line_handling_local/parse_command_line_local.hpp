@@ -94,8 +94,9 @@ namespace hpx::local::detail {
             util::commandline_error_mode mode);
 
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
-    read_config_file_options(
-        std::string const& filename, util::commandline_error_mode error_mode);
+    read_config_file_options(std::string const& filename,
+        hpx::program_options::options_description const& desc,
+        util::commandline_error_mode error_mode);
 
     HPX_CXX_CORE_EXPORT enum class options_type {
         commandline_options,
