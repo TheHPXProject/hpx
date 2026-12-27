@@ -23,9 +23,9 @@
 #include <hpx/modules/util.hpp>
 #include <hpx/parcelport_mailbox/mailbox_array.hpp>
 #include <hpx/parcelport_mailbox/peer_reset.hpp>
-#include <hpx/parcelport_mailbox/reach_report.hpp>
 #include <hpx/parcelport_mailbox/receiver.hpp>
 #include <hpx/parcelport_mailbox/sender.hpp>
+#include <hpx/parcelport_mailbox/version_gate.hpp>
 
 #include <asio/io_context.hpp>
 #include <asio/post.hpp>
@@ -174,7 +174,6 @@ namespace hpx::parcelset::policies::mailbox {
           , mailboxes_(make_mailboxes(num_pes_, my_pe_))
           , sender_(&mailboxes_, this)
           , receiver_(*this)
-          , reach_report_(num_pes_)
         {
             // The flag is process-global, do_stop() of an earlier runtime of
             // this process has set it.
@@ -599,10 +598,12 @@ namespace hpx::parcelset::policies::mailbox {
         // the worker threads (progress_gated) or the io drivers
         // (io_service_work, worker_progress = 0).
         //
-        // It also tells the parcel handler which runs of peers became
-        // members or stopped being members since it last looked, so that it
-        // chooses the parcelport for them again (see
-        // parcelhandler::reachability_changed and reach_report.hpp).
+        // It also tells the parcel handler when the state of any peer has
+        // changed: who is reached through this parcelport depends on it (see
+        // can_connect), and the choices made before may be wrong now (see
+        // parcelhandler::reachability_changed). A run that came and went
+        // since the last look counts as well: it has changed the version of
+        // the membership, though its peer has the same state again.
         //
         // What of it calls the transport is serialized as progress() is:
         // with 'gated', for a library that allows only one thread at a
@@ -637,12 +638,16 @@ namespace hpx::parcelset::policies::mailbox {
                         fail_parcels_to(pe, generation);
                     });
 
-                reach_report_.run(mailboxes_.get_membership(), my_pe_,
-                    [&](std::size_t const pe, std::uint64_t const generation,
-                        bool const member) {
-                        parcelset::get_parcel_handler().reachability_changed(
-                            *this, run_locality(pe, generation), member);
-                    });
+                reach_gate_.run(mailboxes_.get_membership().version(), [this] {
+                    // none if the runtime has ended already, while this
+                    // parcelport still gives up on what a peer that died has
+                    // left (see do_stop): nothing is sent anymore then
+                    if (auto* ph = parcelset::get_parcel_handler_ptr())
+                    {
+                        ph->reachability_changed(*this);
+                    }
+                    return true;
+                });
             }
         }
 
@@ -751,11 +756,9 @@ namespace hpx::parcelset::policies::mailbox {
         sender_type sender_;
         receiver<Policy, parcelport_base> receiver_;
 
-        // tells the parcel handler which peers became members or stopped
-        // being members, for a transport whose peers come and go (see
-        // reach_report.hpp and reset_peers), takes no space otherwise
-        HPX_NO_UNIQUE_ADDRESS reach_report<mailbox_type::dynamic_membership>
-            reach_report_;
+        // whether the parcel handler knows of the last change of a peer's
+        // state (see reset_peers)
+        version_gate reach_gate_;
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

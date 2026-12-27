@@ -20,10 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <tuple>
 #include <type_traits>
-#include <utility>
-#include <vector>
 
 namespace mailbox = hpx::parcelset::policies::mailbox;
 using mailbox::member_state;
@@ -289,83 +286,6 @@ void test_generations()
     HPX_TEST_EQ(not_enabled.generation(0), std::uint64_t(0));
 }
 
-// The parcel handler is told which runs of peers became members or stopped
-// being members (see reach_report.hpp), once for each change, never this PE.
-void test_reach_report()
-{
-    using tell_list = std::vector<std::tuple<std::size_t, std::uint64_t, bool>>;
-    tell_list told;
-    auto const tell = [&](std::size_t pe, std::uint64_t generation,
-                          bool member) {
-        told.emplace_back(pe, generation, member);
-    };
-
-    mailbox::membership<true> m(3, 0);
-    mailbox::reach_report<true> report(3);
-
-    // what a look tells, after the last one
-    auto const look = [&]() {
-        told.clear();
-        report.run(m, 0, tell);
-        return told;
-    };
-
-    // the next run of peer 2, which is gone: it joins, and becomes a member
-    // if asked to
-    auto const rejoin = [&](std::uint64_t generation, bool member) {
-        HPX_TEST(m.change(2, member_state::gone, member_state::absent));
-        HPX_TEST(m.join(2, generation));
-        if (member)
-        {
-            HPX_TEST(m.change(2, member_state::joining, member_state::member));
-        }
-    };
-
-    // nothing has changed yet
-    HPX_TEST(look().empty());
-
-    // a peer that joins is told once it is a member, and only once
-    HPX_TEST(m.join(1, 11));
-    HPX_TEST(look().empty());
-    HPX_TEST(m.change(1, member_state::joining, member_state::member));
-    HPX_TEST((look() == tell_list{{1, 11, true}}));
-    HPX_TEST(look().empty());
-
-    // one that leaves is told once it stops being a member
-    HPX_TEST(m.make_leaving(1));
-    HPX_TEST((look() == tell_list{{1, 11, false}}));
-
-    // a change that comes and goes between two looks isn't told
-    HPX_TEST(m.join(2, 21));
-    HPX_TEST(m.make_gone(2));
-    HPX_TEST(look().empty());
-
-    // A run that was told to be a member is replaced before the next look,
-    // by a run that isn't a member yet: the loss is told for the run that
-    // was told, not for the one that joins.
-    rejoin(22, true);
-    HPX_TEST((look() == tell_list{{2, 22, true}}));
-    HPX_TEST(m.make_gone(2));
-    rejoin(23, false);
-    HPX_TEST((look() == tell_list{{2, 22, false}}));
-
-    // A run that leaves and a next run that becomes a member, all between
-    // two looks: both are told, the loss first, though the peer is a member
-    // at both looks.
-    HPX_TEST(m.change(2, member_state::joining, member_state::member));
-    HPX_TEST((look() == tell_list{{2, 23, true}}));
-    HPX_TEST(m.make_gone(2));
-    rejoin(24, true);
-    HPX_TEST((look() == tell_list{{2, 23, false}, {2, 24, true}}));
-
-    // a transport whose peers are all there from start to end tells nothing
-    told.clear();
-    mailbox::membership<false> const all;
-    mailbox::reach_report<false> none(3);
-    none.run(all, 0, tell);
-    HPX_TEST(told.empty());
-}
-
 // A disconnect notification names the run it is for: it changes only that
 // run, never one that joined on the same pe after it (it may come late). The
 // generation is checked in the same step as the state changes; this test
@@ -582,7 +502,6 @@ int main()
     test_make_leaving();
     test_make_gone();
     test_generations();
-    test_reach_report();
     test_change_named_run();
     test_snapshot();
     test_run_while_others_join();
