@@ -545,6 +545,58 @@ namespace hpx::traits {
     {
     };
 
+    namespace detail {
+
+        // What the traits above give for f, called with arguments of the
+        // types Args.
+        HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+        [[nodiscard]] constexpr threads::task_size_and_time task_timing_of(
+            F const& f) noexcept
+        {
+            return {get_task_size_for<F, Args...>::call(f),
+                get_task_time<F>::call(f), get_task_bytes<F>::call(f),
+                get_task_bytes_factor<F>::call(f),
+                get_task_footprint<F>::call(f),
+                get_task_operations_time<F>::call(f),
+                get_task_core_cost<F>::call(f)};
+        }
+    }    // namespace detail
+
+    // The size of a call of f with arguments of the types Args, with its run
+    // time and what that time follows from (see threads::task_size_and_time).
+    // Unless it is specialized, it is what the traits above give for f. They
+    // don't know the types of the arguments, except for get_task_size_for: a
+    // function whose run time depends on them, as that of a generic function
+    // does, gives it here. No Args stand for a call without arguments.
+    //
+    // The algorithms ask with the types they call f with, the value category
+    // and the constness included. They don't ask if they don't know these
+    // types (an element is passed through a projection, or the function runs
+    // a whole chunk of a loop) or if they may call f with vector packs (with
+    // the vectorizing policies, or for an f that is_simd_safe). They then use
+    // the traits above.
+    //
+    // A specialization that gives bytes gives the time they take as well. One
+    // for more than a certain function leaves out qualified types and wrappers
+    // (wrapping_function), which have the timing of the function inside.
+    HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+    struct get_task_timing_for
+    {
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
+            F const& f) noexcept
+        {
+            return detail::task_timing_of<F, Args...>(f);
+        }
+    };
+
+    // A qualified function has the timing of the unqualified one.
+    template <typename F, typename... Args>
+        requires(!std::is_same_v<F, std::remove_cvref_t<F>>)
+    struct get_task_timing_for<F, Args...>
+      : get_task_timing_for<std::remove_cvref_t<F>, Args...>
+    {
+    };
+
     ///////////////////////////////////////////////////////////////////////////
     // Function objects of a builtin operation, which runs for about a
     // nanosecond on builtin types.
@@ -801,6 +853,27 @@ namespace hpx::traits {
         {
             return get_task_size_for<wrapped_function_t<F>, Args...>::call(
                 unwrap_function(f));
+        }
+    };
+
+    template <typename F, typename... Args>
+        requires(wrapping_function<F>)
+    struct get_task_timing_for<F, Args...>
+    {
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
+            F const& f) noexcept
+        {
+            threads::task_size_and_time timing =
+                get_task_timing_for<wrapped_function_t<F>, Args...>::call(
+                    unwrap_function(f));
+
+            // a wrapper may know the size of a call if the function inside
+            // doesn't (see simd_safe_function)
+            if (timing.size == threads::task_size::unknown)
+            {
+                timing.size = get_task_size_for<F, Args...>::call(f);
+            }
+            return timing;
         }
     };
 

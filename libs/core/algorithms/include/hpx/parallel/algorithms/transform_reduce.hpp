@@ -494,7 +494,7 @@ namespace hpx::parallel {
                 auto f1 = hpx::threads::detail::with_task_size(
                     reduce_iteration<ExPolicy, T, reduce_type, convert_type>{
                         r, conv},
-                    task_size_of_parts_iteration<void,
+                    task_size_of_parts_iteration<ExPolicy, void,
                         iteration_factors::reduce<T>,
                         parts_iteration_factor<
                             sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter,
@@ -570,7 +570,7 @@ namespace hpx::parallel {
                 auto f1 = hpx::threads::detail::with_task_size(
                     reduce_binary_iteration<ExPolicy, T, reduce_type,
                         convert_type>{op1, op2},
-                    task_size_of_parts_iteration<void,
+                    task_size_of_parts_iteration<ExPolicy, void,
                         iteration_factors::transform_reduce_binary<T>,
                         parts_iteration_factor<
                             sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter,
