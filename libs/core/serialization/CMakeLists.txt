@@ -277,6 +277,7 @@ add_hpx_module(
     hpx_errors
     hpx_format
     hpx_preprocessor
+    hpx_thread_support
     hpx_type_support
   DEPENDENCIES ${serialization_optional_dependencies}
   ADD_TO_GLOBAL_HEADER

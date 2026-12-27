@@ -882,7 +882,7 @@ void test_publish_event_no_notify_skips_observer()
     hpx::supervision::unregister_observer(no_notify_handle);
 }
 
-// publish_event() and publish_event_no_notify() share apply_event_and_resolve()
+// publish_event() and publish_event_no_notify() share apply_event()
 // for all state mutation and only differ in whether they go on to notify
 // observers; driving the identical event/epoch sequence - new-epoch open,
 // same-epoch re-publish, stale-epoch rejection - through each on independent
@@ -928,8 +928,8 @@ void test_publish_event_no_notify_state_parity_with_publish_event()
         state_no_notify.event_sequence_number);
 }
 
-// await_terminal() waiters are resolved by resolve_terminal_waiters(), called
-// from within apply_event_and_resolve() - the state-mutation core shared by
+// await_terminal() waiters are resolved by complete_waiters(), called
+// from within apply_event() - the state-mutation core shared by
 // publish_event() and publish_event_no_notify() - rather than from either
 // caller's notify-observers logic. A waiter pending on a target must therefore
 // resolve correctly with the recorded terminal state even when that terminal

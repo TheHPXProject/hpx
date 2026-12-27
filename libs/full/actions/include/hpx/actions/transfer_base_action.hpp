@@ -245,10 +245,18 @@ namespace hpx::actions {
             return traits::action_serialization_filter<derived_type>::call();
         }
 
-        /// Whether saving the arguments may need the preprocessing pass
+        /// Whether saving the arguments may need the preprocessing pass, as
+        /// their values answer (an unmanaged id_type doesn't need it)
         bool needs_preprocessing() const override
         {
-            return traits::needs_preprocessing_v<arguments_base_type>;
+            if constexpr (std::is_same_v<arguments_type, arguments_base_type>)
+            {
+                return traits::needs_preprocessing_for(arguments_);
+            }
+            else
+            {
+                return traits::needs_preprocessing_for(arguments_.data());
+            }
         }
 
         /// Return an embedded parcel if available (e.g. routing action).

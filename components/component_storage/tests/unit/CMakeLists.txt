@@ -5,6 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests
+    lost_store_answer
     migrate_component_to_storage
     migrate_from_storage_any
     migrate_storage
@@ -33,9 +34,11 @@ set(save_storage_FLAGS DEPENDENCIES component_storage_component)
 set(storage_client_FLAGS DEPENDENCIES component_storage_component)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
 set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
+set(lost_store_answer_FLAGS DEPENDENCIES component_storage_component)
 
 # The storage and the objects' activation locality are on the second locality
 set(stored_policy_PARAMETERS LOCALITIES 2)
+set(lost_store_answer_PARAMETERS LOCALITIES 2)
 
 # The components it saves are on both localities
 set(save_storage_PARAMETERS LOCALITIES 2)

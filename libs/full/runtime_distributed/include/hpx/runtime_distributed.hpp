@@ -117,6 +117,15 @@ namespace hpx {
 
         int finalize(double shutdown_timeout) override;
 
+        /// \brief End the application after hpx_main (or a startup function)
+        ///        has failed with an exception, see
+        ///        runtime::finalize_after_error()
+        ///
+        /// Asks the root locality to shut down all localities without waiting
+        /// for the application's work to end (no termination detection), and
+        /// to have each locality abort its suspended threads before it stops.
+        int finalize_after_error(double shutdown_timeout) override;
+
         /// \brief Stop the runtime system, wait for termination
         ///
         /// \param blocking   [in] This allows to control whether this

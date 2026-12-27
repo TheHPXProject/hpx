@@ -207,6 +207,11 @@ namespace hpx::actions {
 
         symbol_namespace_unbind_if_equals_action_id,
 
+        // runtime_support: abort the suspended threads after the application
+        // has failed. New ids go here, at the end, so that the existing ones
+        // keep their numbers.
+        abort_suspended_threads_action_id,
+
         last_action_id
     };
     /// \endcond

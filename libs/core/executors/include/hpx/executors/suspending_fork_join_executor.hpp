@@ -102,12 +102,21 @@ namespace hpx::execution::experimental {
                 return num_levels_;
             }
 
+            // The domain of the given slot at the coarsest level kept, 0
+            // without levels.
+            std::size_t coarsest_domain(std::size_t const slot) const noexcept
+            {
+                return coarsest_.empty() ? 0 : coarsest_[slot];
+            }
+
             // sockets, NUMA nodes and the levels of shared caches
             static constexpr std::size_t max_levels = 8;
 
         private:
             std::size_t n_ = 0;
             std::size_t num_levels_ = 0;
+            // per slot: its domain at the coarsest level kept
+            std::vector<std::size_t> coarsest_;
             // per level: whether its domains are next to each other in slot
             // order; and whether all are
             std::vector<char> contiguous_;
@@ -208,13 +217,18 @@ namespace hpx::execution::experimental {
             // One parallel region. It lives on the stack of the thread that
             // runs it, and its slots refer to it while it runs (see
             // slot_state). Its address is a slot word: the low four bits are
-            // free for the other words.
-            struct alignas(16) region
+            // free for the other words. It is aligned to cache lines and
+            // padded on both sides: on the stack it would otherwise share
+            // lines with the frames of the calling thread, which keeps
+            // writing them while the worker threads read the region.
+            struct alignas(threads::get_cache_line_size()) region
             {
                 explicit region(region_body const body) noexcept
                   : body(body)
                 {
                 }
+
+                char head_padding[threads::get_cache_line_size()];
 
                 region_body body;
                 std::size_t size = 0;
@@ -227,7 +241,8 @@ namespace hpx::execution::experimental {
 
                 // The slots of the shares (see slot): num_shares of them
                 // from first_slot on, wrapping around at num_slots (a region
-                // claimed by claim_range), or those in slots (claim_any).
+                // claimed by claim_range, or by claim_any if its slots are
+                // consecutive), or those in slots (claim_any otherwise).
                 // The share of the calling thread (or none), and whether the
                 // indices are taken from queues.
                 std::size_t num_shares = 0;
@@ -236,12 +251,14 @@ namespace hpx::execution::experimental {
                 hpx::detail::small_vector<std::uint32_t, 64> slots;
                 std::size_t caller_share = static_cast<std::size_t>(-1);
                 bool dynamic = false;
+                // with dynamic scheduling: whether the queues whose last
+                // items were taken are counted (see queues_emptied)
+                bool count_emptied = false;
 
                 // The fields above are only read while the region runs, by
-                // all of its threads, and the one below is changed by all of
-                // them: it gets a cache line of its own, so that the reads
-                // don't wait for the changes. (The region lives on the
-                // stack: it is padded, not aligned to cache lines.)
+                // all of its threads, and the two below are changed by all of
+                // them: they get a cache line of their own, so that the reads
+                // don't wait for the changes.
                 char remaining_padding[threads::get_cache_line_size()];
 
                 // What is left of a region. Its count (count_mask): the
@@ -259,14 +276,30 @@ namespace hpx::execution::experimental {
                 static constexpr std::uint64_t caller_parked_bit =
                     std::uint64_t(1) << 63;
 
-                char remaining_end_padding[threads::get_cache_line_size()];
+                // With dynamic scheduling, for a region whose slots span more
+                // than one domain at the coarsest level (sockets, say) and
+                // that has more items than shares (see run_claimed_region): the
+                // queues whose last items were taken, counted by the share
+                // that took them (see region_ranges). The share that counts
+                // the last queue marks the region drained, so that the others
+                // don't look at all queues, most of them remote, before they
+                // stop. Within one domain that costs less than the counter.
+                // On the cache line of remaining, which is also changed as
+                // the region ends; the shares read the fields below whenever
+                // they go on to the next queue.
+                std::atomic<std::size_t> queues_emptied = 0;
+
+                char remaining_end_padding[threads::get_cache_line_size() -
+                    sizeof(std::atomic<std::size_t>)];
 
                 // With dynamic scheduling: filled once the calling thread
-                // filled all queues of the region, drained once a share took
-                // the items of all queues after that, or once the work is
-                // done (see region_ranges), so that no items are left to
-                // run. Then the worker threads that have not taken their
-                // offer yet are left out (see revoke_children).
+                // filled all queues of the region, drained once a share
+                // found all queues empty after that, or took the last items
+                // of the last queue if they are counted (see queues_emptied),
+                // or once the work is done (see region_ranges), so that no
+                // items are left to run. Then the worker threads that have
+                // not taken their offer yet are left out (see
+                // revoke_children).
                 std::atomic<bool> filled = false;
                 std::atomic<bool> drained = false;
 
@@ -282,6 +315,8 @@ namespace hpx::execution::experimental {
                 hpx::lcos::local::detail::condition_variable caller_cv;
                 bool caller_notified = false;
                 std::atomic<bool> caller_released = false;
+
+                char tail_padding[threads::get_cache_line_size()];
 
                 std::size_t shares() const noexcept
                 {
@@ -445,6 +480,10 @@ namespace hpx::execution::experimental {
             // by cores), for the slots of a region that holds the calling
             // thread's slot (see slot_domains::region_start).
             slot_domains domains_;
+
+            // whether the slots of a region span more than one domain at
+            // the coarsest level
+            bool spans_domains(region const& r) const noexcept;
 
             // fills domains_ from the PUs of the slots
             void init_domains(std::vector<std::size_t> const& slot_pus);
@@ -668,11 +707,25 @@ namespace hpx::execution::experimental {
             auto const divisor = static_cast<std::uint32_t>(shares);
             do
             {
-                // process the own items first, then steal from the other shares
+                // Process the own items first, then steal from the other
+                // shares. The share that takes the last items of the last
+                // queue marks the region drained (see queues_emptied): the
+                // other shares stop at their next queue instead of looking at
+                // all of them, which takes long over several sockets as they
+                // all do it at the end.
+                bool emptied = false;
                 if (auto const chunk = offset == 0 ?
-                        queue->pop_left_chunk(divisor) :
-                        queue->pop_right_chunk(divisor))
+                        queue->pop_left_chunk(divisor, emptied) :
+                        queue->pop_right_chunk(divisor, emptied))
                 {
+                    if (emptied && r.count_emptied &&
+                        r.queues_emptied.fetch_add(
+                            1, std::memory_order_acq_rel) +
+                                1 ==
+                            shares)
+                    {
+                        data.mark_drained(r);
+                    }
                     first = chunk->first;
                     last = chunk->second;
                     return true;
@@ -720,7 +773,7 @@ namespace hpx::execution::experimental {
             dependent_region(
                 Graph const& graph, Body& body_, std::uint32_t const shares)
               : layout(graph)
-              , remaining(graph.jobs())
+              , finish(graph.jobs())
             {
                 body.set_body(body_);
                 layout.lay_out(shares);
@@ -773,7 +826,7 @@ namespace hpx::execution::experimental {
             // region_body::work_done).
             std::atomic<bool> const* done_flag() const noexcept
             {
-                return &done.data_;
+                return &finish.done;
             }
 
         private:
@@ -811,10 +864,10 @@ namespace hpx::execution::experimental {
                                 }
                             });
                         count != 0 &&
-                        remaining.fetch_sub(count, std::memory_order_acq_rel) ==
-                            count)
+                        finish.remaining.fetch_sub(
+                            count, std::memory_order_acq_rel) == count)
                     {
-                        done.data_.store(true, std::memory_order_release);
+                        finish.done.store(true, std::memory_order_release);
                     }
 
                     if (ready_owner != layout_type::no_entry)
@@ -860,13 +913,12 @@ namespace hpx::execution::experimental {
                     {
                         hpx::util::yield_while(
                             [&] {
-                                if (remaining.load(std::memory_order_acquire) ==
-                                    0)
+                                if (finish.done.load(std::memory_order_acquire))
                                 {
                                     return false;
                                 }
                                 found =
-                                    layout.find_entry(self, true, &done.data_);
+                                    layout.find_entry(self, true, &finish.done);
                                 return !found;
                             },
                             "suspending_fork_join_executor::"
@@ -892,19 +944,40 @@ namespace hpx::execution::experimental {
                 skip_jobs.store(true, std::memory_order_relaxed);
             }
 
+            // Read by every share for every job and search, changed only after
+            // an exception (skip_jobs).
             layout_type layout;
             hpx::parallel::execution::detail::erased_body body;
-
-            // the jobs that haven't been released yet (run or skipped)
-            std::atomic<std::uint32_t> remaining;
             std::atomic<bool> skip_jobs{false};
 
-            // Set by the release that brings remaining to 0: the searches of
-            // the other shares stop (see find_entry), and so does the region
-            // (see region_body::work_done). On a cache line of its own, as
-            // the searches of all shares read it while the releases change
-            // remaining.
-            hpx::util::cache_aligned_data<std::atomic<bool>> done{false};
+            // The two fields that all shares change or poll, each on a cache
+            // line of its own, so that the reads above don't wait for their
+            // changes. (The state lives on the caller's stack: it is padded,
+            // not aligned to cache lines.)
+            struct padded_end
+            {
+                explicit padded_end(std::uint32_t const jobs) noexcept
+                  : remaining(jobs)
+                {
+                }
+
+                char remaining_padding[threads::get_cache_line_size()];
+
+                // The jobs that haven't been released yet (run or skipped),
+                // changed by every share that leaves an entry.
+                std::atomic<std::uint32_t> remaining;
+
+                char done_padding[threads::get_cache_line_size()];
+
+                // Set by the release that brings remaining to 0: the waiting
+                // shares (see wait_for_entry) and their searches (see
+                // find_entry) stop, and so does the region (see
+                // region_body::work_done). Written once, read by all shares.
+                std::atomic<bool> done{false};
+
+                char done_end_padding[threads::get_cache_line_size()];
+            };
+            padded_end finish;
 
             // never yields: a yield could throw an interruption out of the
             // noexcept store_exception

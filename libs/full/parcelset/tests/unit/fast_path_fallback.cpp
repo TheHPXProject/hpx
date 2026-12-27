@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -98,6 +99,15 @@ std::int32_t add_counted_plain(counted_plain c, std::int32_t b)
     return c.value + b;
 }
 HPX_PLAIN_ACTION(add_counted_plain)
+
+// counted_plain with ids: the parcel needs the preprocessing pass only if
+// one of the ids isn't unmanaged
+std::int32_t add_counted_ids(
+    counted_plain c, std::vector<hpx::id_type> const& ids)
+{
+    return c.value + static_cast<std::int32_t>(ids.size());
+}
+HPX_PLAIN_ACTION(add_counted_ids)
 
 ///////////////////////////////////////////////////////////////////////////////
 // throws once from a save that no preprocessing save of the same value came
@@ -176,11 +186,12 @@ HPX_PLAIN_ACTION(call_through)
 static_assert(!hpx::traits::needs_preprocessing_v<hpx::naming::gid_type>);
 static_assert(hpx::traits::needs_preprocessing_v<hpx::id_type>);
 
-// asks as the parcel does, through base_action
-template <typename Action>
-bool action_needs_preprocessing()
+// asks as the parcel does, through base_action, for an action with the
+// given arguments
+template <typename Action, typename... Ts>
+bool action_needs_preprocessing(Ts&&... vs)
 {
-    hpx::actions::transfer_action<Action> action;
+    hpx::actions::transfer_action<Action> action(std::forward<Ts>(vs)...);
     hpx::actions::base_action const& base = action;
     return base.needs_preprocessing();
 }
@@ -190,8 +201,15 @@ void test_action_needs_preprocessing()
     HPX_TEST(!action_needs_preprocessing<add_action>());
     HPX_TEST(!action_needs_preprocessing<add_counted_plain_action>());
     HPX_TEST(action_needs_preprocessing<add_counted_action>());
-    HPX_TEST(action_needs_preprocessing<call_through_action>());
     HPX_TEST(action_needs_preprocessing<add_future_action>());
+
+    // the answer depends on the id: an empty or unmanaged one is saved as it
+    // is, a managed one splits its credit in the preprocessing pass
+    HPX_TEST(!action_needs_preprocessing<call_through_action>());
+    HPX_TEST(
+        !action_needs_preprocessing<call_through_action>(hpx::find_here()));
+    HPX_TEST(action_needs_preprocessing<call_through_action>(
+        hpx::components::new_<value_server>(hpx::find_here()).get()));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -251,6 +269,60 @@ int hpx_main(hpx::program_options::variables_map& vm)
         {
             HPX_TEST_EQ(preprocessing_saves.load(), 20);
         }
+
+        // the same with ids: the localities' ids are unmanaged, so these
+        // parcels take the fast path as well (the answer for the values of
+        // the arguments)
+        saves = 0;
+        preprocessing_saves = 0;
+        std::vector<hpx::id_type> const unmanaged{hpx::find_here(), there};
+        for (std::int32_t i = 0; i != 20; ++i)
+        {
+            counted_plain c;
+            c.value = i;
+            HPX_TEST_EQ(
+                hpx::async<add_counted_ids_action>(there, c, unmanaged).get(),
+                i + 2);
+        }
+
+        HPX_TEST_EQ(saves.load(), 20);
+        if (vm.count("fast-path") != 0 || vm.count("plain-fast-path") != 0)
+        {
+            HPX_TEST_LT(preprocessing_saves.load(), 20);
+        }
+        else if (vm.count("no-fast-path") != 0)
+        {
+            HPX_TEST_EQ(preprocessing_saves.load(), 20);
+        }
+
+        // a managed id splits its credit in the preprocessing pass: every
+        // parcel takes it (more than once if it waits for a split). With the
+        // fast path forced on, a parcel first tries the single pass, which
+        // saves counted_plain before the id gives up, and then takes both
+        // passes: up to two saves for each parcel
+        saves = 0;
+        preprocessing_saves = 0;
+        std::vector<hpx::id_type> const managed{
+            hpx::components::new_<value_server>(there).get()};
+        for (std::int32_t i = 0; i != 20; ++i)
+        {
+            counted_plain c;
+            c.value = i;
+            HPX_TEST_EQ(
+                hpx::async<add_counted_ids_action>(there, c, managed).get(),
+                i + 1);
+        }
+
+        if (vm.count("fast-path") != 0)
+        {
+            HPX_TEST_LTE(20, saves.load());
+            HPX_TEST_LTE(saves.load(), 40);
+        }
+        else
+        {
+            HPX_TEST_EQ(saves.load(), 20);
+        }
+        HPX_TEST_LTE(20, preprocessing_saves.load());
 
         // a save that throws in the one-pass encode: the parcel takes the
         // usual path, the caller sees no exception; the save throws in the

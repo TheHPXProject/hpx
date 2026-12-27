@@ -179,16 +179,18 @@ void test_on_event_exhausted_credits(hpx::id_type const& remote)
     HPX_TEST_LT(elapsed, block_duration_ms / 2000.0);
     HPX_TEST(!f.is_ready());
 
-    // Once locality 1 has answered, the subscription is satisfied with a gid
-    // that carries its own credits.
+    // Detach the name while the subscription is waiting for its incref.
+    // Unbind must hand back the replenished credits, not the old balance.
+    auto removal = hpx::agas::unregister_name(name);
+    hpx::id_type const removed = removal.get();
+    HPX_TEST(same_object(removed, id));
+    HPX_TEST_EQ(hpx::naming::detail::get_credit_from_gid(removed.get_gid()),
+        std::int64_t(HPX_GLOBALCREDIT_INITIAL));
+
     hpx::id_type const result = f.get();
     HPX_TEST(same_object(result, id));
     HPX_TEST(hpx::naming::detail::has_credits(result.get_gid()));
-
     blocked.get();
-
-    HPX_TEST(
-        hpx::agas::unregister_name(hpx::launch::sync, name) != hpx::invalid_id);
 }
 
 // Registering an id with exhausted credits under a name has to request new

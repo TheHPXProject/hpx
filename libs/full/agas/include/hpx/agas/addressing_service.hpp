@@ -1392,7 +1392,8 @@ namespace hpx::agas {
         /// Record the current LVA of an object which is resident again.
         ///
         /// \p f, if not empty, is called while the migration state is
-        /// locked: it must not suspend.
+        /// locked: it must not suspend, other than by yielding while it
+        /// waits for a lock of the object (as in mark_as_migrated).
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 

@@ -9,6 +9,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/serialization/detail/to_size.hpp>
+#include <hpx/serialization/input_archive.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/needs_preprocessing.hpp>
@@ -29,6 +30,10 @@ namespace hpx::serialization {
         ar >> sz;
 
         std::size_t const count = detail::to_size(sz);
+        if constexpr (detail::needs_full_size_v<T>)
+        {
+            ar.check_bytes_left(count, sizeof(T));
+        }
         arr.resize(count);
 
         if (count == 0)
@@ -58,5 +63,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::valarray<T>>
       : std::bool_constant<needs_preprocessing_v<T>>
     {
+        static bool call(std::valarray<T> const& v) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                std::begin(v), std::end(v));
+        }
     };
 }    // namespace hpx::traits
