@@ -457,7 +457,8 @@ namespace {
 
     // A batch of parcels whose second one fails to serialize: nothing is
     // sent, the credit split for the id in the first one is returned, so the
-    // component goes away with its last id.
+    // component goes away with its last id. The failure isn't thrown, every
+    // write handler gets it (see parcelport::put_parcels).
     void test_failing_batch()
     {
         std::size_t const alive_before = servers_alive;
@@ -469,8 +470,16 @@ namespace {
             ps.push_back(make_action_parcel<hold_id_action>(&hold_id, held));
             ps.push_back(make_action_parcel<fail_to_send_action>(
                 &fail_to_send, failing{}));
+
+            int errors = 0;
             std::vector<hpx::parcelset::write_handler_type> handlers(2,
-                [](std::error_code const&, hpx::parcelset::parcel const&) {});
+                [&errors](
+                    std::error_code const& ec, hpx::parcelset::parcel const&) {
+                    if (ec)
+                    {
+                        ++errors;
+                    }
+                });
 
             bool caught = false;
             try
@@ -487,7 +496,8 @@ namespace {
             {
                 caught = true;
             }
-            HPX_TEST(caught);
+            HPX_TEST(!caught);
+            HPX_TEST_EQ(errors, 2);
         }
 
         for (int i = 0; i != 500 && servers_alive != alive_before; ++i)

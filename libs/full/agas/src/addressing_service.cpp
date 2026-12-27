@@ -1592,20 +1592,35 @@ namespace hpx::agas {
     {
         if (HPX_UNLIKELY(nullptr == threads::get_self_ptr()))
         {
-            // reschedule this call as an HPX thread
+            // Reschedule this call as an HPX thread. The parcel and f go with
+            // the thread: if it can't be registered (the runtime is
+            // stopping), f is completed with the error through the copies.
+            // The caller can't do that anymore, it gave f away.
             void (addressing_service::*route_ptr)(parcelset::parcel,
                 hpx::function<void(
                     std::error_code const&, parcelset::parcel const&)>&&,
                 threads::thread_priority) = &addressing_service::route;
 
-            threads::thread_init_data data(
-                threads::make_thread_function_nullary(
-                    route_ptr, this, HPX_MOVE(p), HPX_MOVE(f), local_priority),
-                "addressing_service::route", threads::thread_priority::normal,
-                threads::thread_schedule_hint(),
-                threads::thread_stacksize::default_,
-                threads::thread_schedule_state::pending, true);
-            threads::register_thread(data);
+            parcelset::parcel const hold_p = p;
+            auto const hold_f = f;
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    threads::thread_init_data data(
+                        threads::make_thread_function_nullary(route_ptr, this,
+                            HPX_MOVE(p), HPX_MOVE(f), local_priority),
+                        "addressing_service::route",
+                        threads::thread_priority::normal,
+                        threads::thread_schedule_hint(),
+                        threads::thread_stacksize::default_,
+                        threads::thread_schedule_state::pending, true);
+                    threads::register_thread(data);
+                },
+                [&](std::exception_ptr const& ep) {
+                    if (hold_f)
+                    {
+                        hold_f(hpx::make_error_code(ep), hold_p);
+                    }
+                });
             return;
         }
 

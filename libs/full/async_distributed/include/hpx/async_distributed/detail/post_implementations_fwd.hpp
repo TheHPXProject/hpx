@@ -80,6 +80,18 @@ namespace hpx::detail {
     bool post_cb_impl(
         hpx::id_type const& id, hpx::launch policy, Callback&& cb, Ts&&... vs);
 
+#if defined(HPX_HAVE_NETWORKING)
+    HPX_CXX_EXPORT template <typename Action, typename Continuation,
+        typename Callback, typename... Ts>
+        requires(traits::is_continuation_v<Continuation>)
+    bool post_cb_impl(Continuation&& c, hpx::id_type const& id,
+        naming::address&& addr, hpx::launch policy, Callback&& cb, Ts&&... vs);
+
+    HPX_CXX_EXPORT template <typename Action, typename Callback, typename... Ts>
+    bool post_cb_impl(hpx::id_type const& id, naming::address&& addr,
+        hpx::launch policy, Callback&& cb, Ts&&... vs);
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     template <typename Component>
     constexpr bool pin_count_is_valid(naming::address_type lva) noexcept

@@ -8,6 +8,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_NETWORKING)
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
@@ -17,14 +18,17 @@
 #include <hpx/parcelset_base/detail/locality_interface_functions.hpp>
 #include <hpx/parcelset_base/locality.hpp>
 #include <hpx/parcelset_base/locality_interface.hpp>
+#include <hpx/parcelset_base/locality_lost_error.hpp>
 #include <hpx/parcelset_base/parcel_interface.hpp>
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
 
 namespace hpx::parcelset {
 
@@ -237,6 +241,11 @@ namespace hpx::parcelset {
         return data_->schedule_action(num_thread);
     }
 
+    bool parcel::trigger_continuation_error(std::exception_ptr const& e)
+    {
+        return data_ && data_->trigger_continuation_error(e);
+    }
+
     // returns true if parcel was migrated, false if scheduled locally
     bool parcel::load_schedule(serialization::input_archive& ar,
         std::size_t num_thread, bool& deferred_schedule,
@@ -295,6 +304,24 @@ namespace hpx::parcelset {
     std::string dump_parcel(parcel const& p)
     {
         return hpx::util::to_string(p);
+    }
+
+    std::exception_ptr make_send_error(std::error_code const& ec,
+        parcel const& p, char const* function, bool const lost)
+    {
+        if (lost)
+        {
+            // The name of the destination isn't serialized: a caller on
+            // another locality can tell that the error means a lost locality,
+            // but not which one (see is_locality_lost_error).
+            return with_lost_locality(
+                HPX_GET_EXCEPTION(
+                    hpx::error_code(hpx::error::locality_was_disconnected,
+                        hpx::throwmode::lightweight),
+                    function, dump_parcel(p)),
+                p.destination_locality_id());
+        }
+        return HPX_GET_EXCEPTION(ec, function, dump_parcel(p));
     }
 }    // namespace hpx::parcelset
 

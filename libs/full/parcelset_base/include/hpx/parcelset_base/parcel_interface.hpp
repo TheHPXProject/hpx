@@ -25,9 +25,11 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #endif
@@ -123,6 +125,10 @@ namespace hpx::parcelset::detail {
         virtual std::size_t& buffer_size() = 0;
 
         virtual bool schedule_action(std::size_t num_thread) = 0;
+
+        // see parcel::trigger_continuation_error
+        virtual bool trigger_continuation_error(
+            std::exception_ptr const& e) = 0;
 
         virtual void load(serialization::input_archive& ar, unsigned n) = 0;
         virtual void save(
@@ -226,6 +232,25 @@ namespace hpx::parcelset {
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
 
+        // Passes the error of a failed send to the continuation of the
+        // parcel's action: the error is sent to the LCO the continuation
+        // targets, as an action that fails sends its error. This is for the
+        // one that completes the parcel after sending it failed, if nobody
+        // else can tell the continuation: a locality that forwarded the
+        // parcel (AGAS routes it), or one that sent it without a write
+        // handler of its own (see parcelhandler::make_write_handler). The
+        // write handler of a parcel is called once, so this is done at most
+        // once for each send of the parcel.
+        //
+        // Returns false if the parcel's action has no continuation, or one
+        // without an LCO (nothing is sent then), true once the error was sent.
+        // Must not be called once the parcel's action was scheduled. Sending
+        // the error moves the credits of the continuation's id into the
+        // error's parcel (see hpx::set_lco_error), which changes the parcel
+        // (all copies share its state, hence not const): the parcel mustn't
+        // be sent again afterwards.
+        bool trigger_continuation_error(std::exception_ptr const& e);
+
         // Loads the next parcel from ar and schedules its action if it can.
         // The parcel holds what was loaded afterwards only if its action
         // wasn't scheduled: a parcel that is scheduled isn't allocated.
@@ -253,6 +278,15 @@ namespace hpx::parcelset {
     HPX_CXX_EXPORT HPX_EXPORT std::ostream& operator<<(
         std::ostream& os, parcel const& p);
     HPX_CXX_EXPORT HPX_EXPORT std::string dump_parcel(parcel const& p);
+
+    /// The exception that tells the one waiting for a parcel (the future of a
+    /// call, the LCO of a continuation) that sending it failed with \a ec. A
+    /// lost destination (\a lost) is reported as locality_was_disconnected,
+    /// naming the destination (see with_lost_locality()), any other error as
+    /// itself. \a function names the code that reports the error.
+    HPX_CXX_EXPORT HPX_EXPORT std::exception_ptr make_send_error(
+        std::error_code const& ec, parcel const& p, char const* function,
+        bool lost);
 }    // namespace hpx::parcelset
 
 #include <hpx/config/warnings_suffix.hpp>

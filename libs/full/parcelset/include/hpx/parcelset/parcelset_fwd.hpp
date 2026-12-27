@@ -73,12 +73,13 @@ namespace hpx::parcelset {
     /// default one, as the vtables of hpx::function are not shared between
     /// modules. default_write_handler would then be called for errors the
     /// installed handler has dealt with already.
-    HPX_CXX_EXPORT HPX_EXPORT void put_parcel(parcel&& p);
+    HPX_CXX_EXPORT HPX_EXPORT void put_parcel(parcel&& p) noexcept;
 
     /// Hand a parcel to the underlying parcel layer for delivery, and call
-    /// \a f once it has been sent, or sending it has failed.
+    /// \a f once it has been sent, or sending it has failed. Neither overload
+    /// throws, an error is reported only through the handlers.
     HPX_CXX_EXPORT HPX_EXPORT void put_parcel(
-        parcel&& p, write_handler_type&& f);
+        parcel&& p, write_handler_type&& f) noexcept;
 
     /// Hand a parcel to the underlying parcel layer for delivery.
     /// Wait for the operation to finish before returning to the user.

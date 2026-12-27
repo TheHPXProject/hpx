@@ -303,29 +303,24 @@ void test_put_parcel_unknown_locality_synchronous()
 
         bool const tolerant = hpx::tolerate_node_faults();
 
+        // put_parcel doesn't throw: the handler gets the error before
+        // put_parcel returns, as it is (bad_parameter) unless the installed
+        // parcel write handler tolerates it
         bool threw = false;
         try
         {
             hpx::get_runtime_distributed().get_parcel_handler().put_parcel(
                 generate_missing_locality_parcel(), handler);
         }
-        catch (hpx::exception const& e)
+        catch (hpx::exception const&)
         {
             threw = true;
-            HPX_TEST_EQ(static_cast<int>(e.get_error()),
-                static_cast<int>(hpx::error::bad_parameter));
         }
-        if (tolerant)
-        {
-            HPX_TEST(!threw);
-            HPX_TEST(called);
-            HPX_TEST_EQ(got.value(), expected_tolerated_error());
-        }
-        else
-        {
-            HPX_TEST(threw);
-            HPX_TEST(!called);
-        }
+        HPX_TEST(!threw);
+        HPX_TEST(called);
+        HPX_TEST_EQ(got.value(),
+            tolerant ? expected_tolerated_error() :
+                       static_cast<int>(hpx::error::bad_parameter));
     }).get();
 }
 

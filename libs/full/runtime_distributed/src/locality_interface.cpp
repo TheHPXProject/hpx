@@ -115,7 +115,7 @@ namespace hpx::parcelset {
         }
 
         ///////////////////////////////////////////////////////////////////////
-        void put_parcel(parcelset::parcel&& p, write_handler_type&& f)
+        void put_parcel(parcelset::parcel&& p, write_handler_type&& f) noexcept
         {
             parcelset::parcelhandler& ph =
                 hpx::get_runtime_distributed().get_parcel_handler();

@@ -14,6 +14,8 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -24,6 +26,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <mutex>
 #include <utility>
 
@@ -44,17 +47,17 @@ HPX_PLAIN_ACTION_ID(hpx::detail::update_agas_cache, update_agas_cache_action,
 
 namespace hpx::agas::server {
 
-    void route_impl(primary_namespace& server, parcelset::parcel&& p)
-    {
-        LPT_(debug).format("agas::server::route_impl: {}", p.parcel_id());
+    namespace {
 
-        naming::gid_type const& gid = p.destination();
-        naming::address& addr = p.addr();
-        primary_namespace::resolved_type cache_address;
-
-        // resolve destination addresses, we should be able to resolve all of
-        // them, otherwise it's an error
+        // Resolve the destination of the parcel, throws if it can't be
+        // resolved
+        primary_namespace::resolved_type resolve_destination(
+            primary_namespace& server, parcelset::parcel& p)
         {
+            naming::gid_type const& gid = p.destination();
+            naming::address& addr = p.addr();
+            primary_namespace::resolved_type cache_address;
+
             std::unique_lock<primary_namespace::mutex_type> l(server.mutex());
 
             error_code& ec = throws;
@@ -75,7 +78,7 @@ namespace hpx::agas::server {
                     "primary_namespace::route",
                     "can't route parcel to unknown gid: {}", gid);
 
-                return;
+                return cache_address;
             }
 
             // retain don't store in cache flag
@@ -92,12 +95,44 @@ namespace hpx::agas::server {
             addr.locality_ = g.prefix;
             addr.type_ = g.type;
             addr.address_ = g.lva();
+
+            return cache_address;
+        }
+    }    // namespace
+
+    void route_impl(primary_namespace& server, parcelset::parcel&& p)
+    {
+        LPT_(debug).format("agas::server::route_impl: {}", p.parcel_id());
+
+        // This runs the route action, whose caller doesn't wait for it. The
+        // parcel's continuation is waited for, though, usually by the future
+        // of a call on another locality. If the destination can't be
+        // resolved, nothing else will complete that continuation: the error
+        // goes to it instead (see parcel::trigger_continuation_error). A
+        // parcel without a continuation rethrows the error, as before. Once
+        // the destination is known, the parcel is handed on: the parcel layer
+        // doesn't throw, and passes a failed send to the continuation itself
+        // (see parcelhandler::invoke_if_not_default_handler).
+        primary_namespace::resolved_type cache_address;
+        std::exception_ptr const error = hpx::detail::try_catch_exception_ptr(
+            [&] {
+                cache_address = resolve_destination(server, p);
+                return std::exception_ptr();
+            },
+            [](std::exception_ptr const& ep) { return ep; });
+        if (error)
+        {
+            if (!p.trigger_continuation_error(error))
+            {
+                std::rethrow_exception(error);
+            }
+            return;
         }
 
         hpx::id_type const source = p.source_id();
 
         // either send the parcel on its way or execute actions locally
-        if (naming::get_locality_id_from_gid(addr.locality_) ==
+        if (naming::get_locality_id_from_gid(p.addr().locality_) ==
             agas::get_locality_id())
         {
             // destination is local
@@ -128,8 +163,23 @@ namespace hpx::agas::server {
 
                 HPX_ASSERT(naming::is_locality(source));
 
-                hpx::post<update_agas_cache_action>(
-                    source, id, address, g.count, g.offset);
+                // Best effort, the parcel was handed on already: a failure
+                // (the source may be gone) mustn't end this locality, the
+                // source resolves the id again next time.
+                hpx::detail::try_catch_exception_ptr(
+                    [&] {
+                        hpx::post<update_agas_cache_action>(
+                            source, id, address, g.count, g.offset);
+                    },
+                    [&](std::exception_ptr const& ep) {
+                        parcelset::detail::log_message(
+                            hpx::util::logging::level::warning, [&] {
+                                return hpx::util::format(
+                                    "agas::server::route_impl: updating the "
+                                    "cache of {} failed: {}",
+                                    source, hpx::get_error_what(ep));
+                            });
+                    });
             }
         }
     }

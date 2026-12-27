@@ -1016,37 +1016,35 @@ namespace {
 namespace {
 
     // Serializing a parcel fails after an argument has registered data that
-    // is still being produced: the error is passed on right away, and the
-    // archive tracking that data is kept until the data is ready.
+    // is still being produced: the error is passed on right away, to the
+    // write handler (parcel_await_apply doesn't throw), and the archive
+    // tracking that data is kept until the data is ready.
     void test_failing_serialization()
     {
         std::size_t const alive_before = buffers_alive;
 
         close_gate();
-        bool caught = false;
-        try
-        {
-            hpx::parcelset::detail::parcel_await_apply(
-                make_action_parcel<check_failing_action>(&check_failing,
-                    delayed_data{65536, 7, {}}, failing_argument{}),
-                [](std::error_code const&, hpx::parcelset::parcel const&) {},
-                archive_flags(true),
-                [](hpx::parcelset::parcel&&,
-                    hpx::parcelset::write_handler_type&&) {
-                    // nothing is sent
-                    HPX_TEST(false);
-                },
-                test_threshold);
-        }
-        catch (std::exception const& e)
-        {
-            caught = std::string(e.what()).find("failing_argument") !=
-                std::string::npos;
-        }
+
+        // the handler gets a std::error_code, the text of the exception is
+        // lost
+        bool failed = false;
+        hpx::parcelset::detail::parcel_await_apply(
+            make_action_parcel<check_failing_action>(
+                &check_failing, delayed_data{65536, 7, {}}, failing_argument{}),
+            [&failed](
+                std::error_code const& ec, hpx::parcelset::parcel const&) {
+                failed = static_cast<bool>(ec);
+            },
+            archive_flags(true),
+            [](hpx::parcelset::parcel&&, hpx::parcelset::write_handler_type&&) {
+                // nothing is sent
+                HPX_TEST(false);
+            },
+            test_threshold);
 
         // the error was passed on while the data was still being produced,
         // its buffer is kept until then
-        HPX_TEST(caught);
+        HPX_TEST(failed);
         HPX_TEST(!gate.is_ready());
         HPX_TEST_EQ(buffers_alive.load(), alive_before + 1);
 

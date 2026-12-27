@@ -21,6 +21,7 @@
 #include <hpx/modules/naming_base.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #endif
@@ -98,6 +99,49 @@ namespace hpx {
             return detail::make_rvalue_impl<T>::call(v);
         }
 
+#if defined(HPX_HAVE_NETWORKING)
+        ///////////////////////////////////////////////////////////////////////
+        // The write handler of the parcel that carries a value to an LCO. The
+        // parcel layer doesn't throw, a failed send is reported here: unless
+        // the LCO's locality went away, the LCO gets the error instead of the
+        // value (for instance, if the value couldn't be serialized), else the
+        // caller would wait for it forever.
+        HPX_CXX_EXPORT struct HPX_EXPORT set_lco_value_handler
+        {
+            hpx::id_type lco;    // unmanaged: this may run on any thread
+
+            void operator()(
+                std::error_code const& ec, parcelset::parcel const& p) const;
+        };
+
+        template <typename Action, typename... Ts>
+        void post_lco_value(hpx::id_type const& target, naming::address&& addr,
+            launch::async_policy policy, Ts&&... vs)
+        {
+            detail::post_cb_impl<Action>(target, HPX_MOVE(addr), policy,
+                set_lco_value_handler{hpx::id_type(target.get_gid(),
+                    hpx::id_type::management_type::unmanaged)},
+                HPX_FORWARD(Ts, vs)...);
+        }
+
+        template <typename Action, typename Continuation, typename... Ts>
+        void post_lco_value(Continuation&& c, hpx::id_type const& target,
+            naming::address&& addr, launch::async_policy policy, Ts&&... vs)
+        {
+            detail::post_cb_impl<Action>(HPX_FORWARD(Continuation, c), target,
+                HPX_MOVE(addr), policy,
+                set_lco_value_handler{hpx::id_type(target.get_gid(),
+                    hpx::id_type::management_type::unmanaged)},
+                HPX_FORWARD(Ts, vs)...);
+        }
+#else
+        template <typename Action, typename... Ts>
+        void post_lco_value(Ts&&... vs)
+        {
+            detail::post_impl<Action>(HPX_FORWARD(Ts, vs)...);
+        }
+#endif
+
         ///////////////////////////////////////////////////////////////////////
         template <typename Action, typename Result>
         void set_lco_value(hpx::id_type id, naming::address&& addr, Result&& t,
@@ -114,12 +158,12 @@ namespace hpx {
                     hpx::id_type::management_type::managed_move_credit);
                 id.make_unmanaged();
 
-                detail::post_impl<Action>(target, HPX_MOVE(addr), policy,
+                detail::post_lco_value<Action>(target, HPX_MOVE(addr), policy,
                     detail::make_rvalue<Result>(t));
             }
             else
             {
-                detail::post_impl<Action>(
+                detail::post_lco_value<Action>(
                     id, HPX_MOVE(addr), policy, detail::make_rvalue<Result>(t));
             }
         }
@@ -130,6 +174,9 @@ namespace hpx {
         void set_lco_value(hpx::id_type id, naming::address&& addr, Result&& t,
             hpx::id_type const& cont, bool move_credits)
         {
+            constexpr launch::async_policy policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             if (move_credits &&
                 id.get_management_type() !=
                     hpx::id_type::management_type::unmanaged)
@@ -138,17 +185,18 @@ namespace hpx {
                     hpx::id_type::management_type::managed_move_credit);
                 id.make_unmanaged();
 
-                detail::post_impl<Action>(
+                detail::post_lco_value<Action>(
                     actions::typed_continuation<LocalResult, RemoteResult>(
                         cont),
-                    target, HPX_MOVE(addr), detail::make_rvalue<Result>(t));
+                    target, HPX_MOVE(addr), policy,
+                    detail::make_rvalue<Result>(t));
             }
             else
             {
-                detail::post_impl<Action>(
+                detail::post_lco_value<Action>(
                     actions::typed_continuation<LocalResult, RemoteResult>(
                         cont),
-                    id, HPX_MOVE(addr), detail::make_rvalue<Result>(t));
+                    id, HPX_MOVE(addr), policy, detail::make_rvalue<Result>(t));
             }
         }
     }    // namespace detail
@@ -242,3 +290,7 @@ namespace hpx {
 }    // namespace hpx
 
 #include <hpx/async_distributed/detail/post.hpp>
+#if defined(HPX_HAVE_NETWORKING)
+// post_lco_value sends through post_r_p_cb
+#include <hpx/async_distributed/detail/post_callback.hpp>
+#endif

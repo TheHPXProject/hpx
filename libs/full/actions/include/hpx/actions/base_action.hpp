@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2021 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c)      2011 Thomas Heller
 //
@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <type_traits>
 #include <utility>
 #endif
@@ -57,6 +58,23 @@ namespace hpx::actions {
         virtual action_flavor get_action_type() const = 0;
 
         virtual bool has_continuation() const = 0;
+
+        /// Pass the given error to the continuation of this action, as
+        /// continuation::trigger_error does: the error is sent to the LCO the
+        /// continuation targets. The parcel layer calls this if sending the
+        /// parcel of this action failed and nobody else can tell the
+        /// continuation, for instance on a locality that forwarded the
+        /// parcel (see parcelset::parcel::trigger_continuation_error).
+        ///
+        /// \returns false if the action has no continuation, or one without
+        ///          an LCO to send the error to (nothing was done then), true
+        ///          once the error was passed on.
+        ///
+        /// \note    May throw, for instance if the continuation's LCO can't
+        ///          be resolved. A failed send of the error is reported by
+        ///          the parcel layer.
+        virtual bool trigger_continuation_error(
+            std::exception_ptr const& e) = 0;
 
         /// The \a get_thread_function constructs a proper thread function for
         /// a \a thread, encapsulating the functionality and the arguments

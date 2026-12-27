@@ -675,6 +675,13 @@ namespace hpx::parcelset::detail {
         return deferred_schedule ? loaded::kept : loaded::scheduled;
     }
 
+    // The action holds the continuation. A parcel whose action was
+    // scheduled has handed the continuation on, a reset parcel has no action.
+    bool parcel::trigger_continuation_error(std::exception_ptr const& e)
+    {
+        return action_ && action_->trigger_continuation_error(e);
+    }
+
     bool parcel::schedule_action(std::size_t num_thread)
     {
         // make sure this parcel destination matches the proper locality

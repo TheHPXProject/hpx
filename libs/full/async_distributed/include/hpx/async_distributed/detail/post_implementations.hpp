@@ -416,4 +416,91 @@ namespace hpx::detail {
             "unexpected attempt to send a parcel with networking disabled");
 #endif
     }
+#if defined(HPX_HAVE_NETWORKING)
+    // As post_impl with a known address, with a callback that gets the outcome
+    // of the send (a local call succeeds as soon as it is scheduled).
+    HPX_CXX_EXPORT template <typename Action, typename Continuation,
+        typename Callback, typename... Ts>
+        requires(traits::is_continuation_v<Continuation>)
+    bool post_cb_impl(Continuation&& c, hpx::id_type const& id,
+        naming::address&& addr, hpx::launch policy, Callback&& cb, Ts&&... vs)
+    {
+        if (!addr)
+        {
+            return post_cb_impl<Action>(HPX_FORWARD(Continuation, c), id,
+                policy, HPX_FORWARD(Callback, cb), HPX_FORWARD(Ts, vs)...);
+        }
+
+        using action_type = hpx::traits::extract_action_t<Action>;
+
+        if (!traits::action_is_target_valid<action_type>::call(id))
+        {
+            invoke_callback(HPX_FORWARD(Callback, cb),
+                make_system_error_code(hpx::error::bad_parameter));
+            return false;
+        }
+
+        if (locality_is_disconnected(id))
+        {
+            invoke_callback(HPX_FORWARD(Callback, cb),
+                make_system_error_code(hpx::error::locality_was_disconnected));
+            return false;
+        }
+
+        if (naming::get_locality_id_from_gid(addr.locality_) ==
+            agas::get_locality_id())
+        {
+            bool const result =
+                hpx::detail::post_l_p<action_type>(HPX_FORWARD(Continuation, c),
+                    id, HPX_MOVE(addr), policy, HPX_FORWARD(Ts, vs)...);
+
+            invoke_callback(HPX_FORWARD(Callback, cb));
+            return result;
+        }
+
+        return hpx::detail::post_r_p_cb<action_type>(HPX_MOVE(addr),
+            HPX_FORWARD(Continuation, c), id, policy, HPX_FORWARD(Callback, cb),
+            HPX_FORWARD(Ts, vs)...);
+    }
+
+    HPX_CXX_EXPORT template <typename Action, typename Callback, typename... Ts>
+    bool post_cb_impl(hpx::id_type const& id, naming::address&& addr,
+        hpx::launch policy, Callback&& cb, Ts&&... vs)
+    {
+        if (!addr)
+        {
+            return post_cb_impl<Action>(
+                id, policy, HPX_FORWARD(Callback, cb), HPX_FORWARD(Ts, vs)...);
+        }
+
+        using action_type = hpx::traits::extract_action_t<Action>;
+
+        if (!traits::action_is_target_valid<action_type>::call(id))
+        {
+            invoke_callback(HPX_FORWARD(Callback, cb),
+                make_system_error_code(hpx::error::bad_parameter));
+            return false;
+        }
+
+        if (locality_is_disconnected(id))
+        {
+            invoke_callback(HPX_FORWARD(Callback, cb),
+                make_system_error_code(hpx::error::locality_was_disconnected));
+            return false;
+        }
+
+        if (naming::get_locality_id_from_gid(addr.locality_) ==
+            agas::get_locality_id())
+        {
+            bool const result = hpx::detail::post_l_p<action_type>(
+                id, HPX_MOVE(addr), policy, HPX_FORWARD(Ts, vs)...);
+
+            invoke_callback(HPX_FORWARD(Callback, cb));
+            return result;
+        }
+
+        return hpx::detail::post_r_p_cb<action_type>(HPX_MOVE(addr), id, policy,
+            HPX_FORWARD(Callback, cb), HPX_FORWARD(Ts, vs)...);
+    }
+#endif
 }    // namespace hpx::detail
