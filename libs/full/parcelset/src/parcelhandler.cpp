@@ -899,6 +899,47 @@ namespace hpx::parcelset {
         return !locality_ids.empty();
     }
 
+    void parcelhandler::reachability_changed(parcelport& pp)
+    {
+        // The parcelports that come after pp in the order they are tried in
+        // (see find_appropriate_destination). They don't change anymore once
+        // they run, the lock is taken as for any traversal (see
+        // on_start_thread).
+        std::vector<parcelport const*> later;
+        {
+            std::lock_guard<std::mutex> l(pports_mtx_);
+            bool after = false;
+            for (auto const& [idx, p] : pports_)
+            {
+                if (after)
+                {
+                    later.push_back(p.get());
+                }
+                else if (p.get() == &pp)
+                {
+                    after = true;
+                }
+            }
+        }
+
+        std::lock_guard<mutex_type> l(destinations_mtx_);
+        destinations_.erase([&](auto const& entry) {
+            auto const& [chosen, endpoint] = *entry.second;
+            if (chosen.get() == &pp)
+            {
+                // destinations are kept only once all parcelports can be
+                // used (true)
+                return !pp.can_connect(endpoint, true);
+            }
+            // pp is preferred to this one, and may reach the locality now
+            return std::ranges::find(later, chosen.get()) != later.end();
+        });
+
+        // a choice that is being made concurrently, with what pp could reach
+        // before, isn't kept either (see find_appropriate_destination)
+        ++destinations_removed_;
+    }
+
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(
         naming::gid_type const& dest_gid)
     {
@@ -1367,8 +1408,9 @@ namespace hpx::parcelset {
         return addr || agas::resolve_local(p.destination(), addr);
     }
 
-    parcelhandler::destination_ptr parcelhandler::dispatch_parcel(
-        parcel& p, write_handler_type& f, bool const resolved_locally)
+    parcelhandler::destination_ptr parcelhandler::dispatch_parcel(parcel& p,
+        write_handler_type& f, bool const resolved_locally,
+        destination_ptr destination)
     {
         if (!resolved_locally)
         {
@@ -1389,8 +1431,10 @@ namespace hpx::parcelset {
         // The address was resolved locally, the parcel goes directly to the
         // destination (one that was disconnected throws, the handler gets that
         // error).
-        destination_ptr destination =
-            find_appropriate_destination(p.addr().locality_);
+        if (!destination)
+        {
+            destination = find_appropriate_destination(p.addr().locality_);
+        }
 
         // dispatch to the message handler which is associated with the
         // encapsulated action
@@ -1519,8 +1563,13 @@ namespace hpx::parcelset {
 
             hpx::detail::try_catch_exception_ptr(
                 [&] {
-                    destination_ptr const destination =
-                        dispatch_parcel(p, f, resolved[i] != 0);
+                    // All parcels go to the same locality, those that are sent
+                    // together through one parcelport: it is chosen once. What
+                    // it reaches may change meanwhile (see
+                    // reachability_changed), choosing again could give
+                    // another one.
+                    destination_ptr destination =
+                        dispatch_parcel(p, f, resolved[i] != 0, resolved_dest);
                     if (!destination)
                     {
                         return;    // it was routed, or a message handler has it
@@ -1529,14 +1578,7 @@ namespace hpx::parcelset {
                     // the space is reserved, this doesn't throw
                     resolved_parcels.emplace_back(HPX_MOVE(p));
                     resolved_handlers.emplace_back(HPX_MOVE(f));
-                    if (!resolved_dest)
-                    {
-                        resolved_dest = destination;
-                    }
-                    else
-                    {
-                        HPX_ASSERT(*resolved_dest == *destination);
-                    }
+                    resolved_dest = HPX_MOVE(destination);
                 },
                 [&](std::exception_ptr const& ep) {
                     detail::complete_with_error(p, f, ep);

@@ -276,6 +276,29 @@ namespace hpx::parcelset {
         void remove_from_connection_cache(naming::gid_type const& gid,
             endpoints_type const& endpoints, bool forced = false);
 
+        /// \brief Tell that what a parcelport can reach has changed
+        ///
+        /// The parcelport a parcel to a locality goes through is chosen once:
+        /// the first enabled one (by priority) whose can_connect accepts the
+        /// locality's endpoint. The choice is kept for the locality until it
+        /// is disconnected. A parcelport whose reach changes meanwhile calls
+        /// this after each change, once for several of them is enough. An
+        /// example is one whose peers come and go: a peer joins it later than
+        /// it was first addressed, or it learns that a peer is gone before
+        /// HPX does.
+        ///
+        /// For the next parcel the choice is made again
+        /// - for the localities reached through \a pp whose endpoint its
+        ///   can_connect doesn't accept anymore,
+        /// - for all localities reached through a parcelport that comes after
+        ///   \a pp, as \a pp may be preferred now. It finds the same
+        ///   parcelport again if nothing has changed for them.
+        ///
+        /// \param pp  The parcelport whose reach has changed. Its can_connect
+        ///            is called with a lock held: it must neither suspend nor
+        ///            call the parcelhandler.
+        void reachability_changed(parcelport& pp);
+
         /// \brief return the endpoints associated with this parcelhandler
         /// \returns all connection information for the enabled parcelports
         endpoints_type const& endpoints() const
@@ -517,8 +540,10 @@ namespace hpx::parcelset {
         // the parcelport that has to send it: p and f (now with the
         // bookkeeping of a sent parcel) are still the caller's. If this
         // throws, the caller completes f, which is empty if it was taken.
-        destination_ptr dispatch_parcel(
-            parcel& p, write_handler_type& f, bool resolved_locally);
+        // destination is the parcelport chosen for the parcel's locality
+        // already, if any.
+        destination_ptr dispatch_parcel(parcel& p, write_handler_type& f,
+            bool resolved_locally, destination_ptr destination = {});
 
         // put_parcels_impl without the rescheduling: throws only before it
         // takes the first parcel
@@ -616,7 +641,9 @@ namespace hpx::parcelset {
         mutable std::mutex pports_mtx_;
 
         /// The destinations found so far, by locality id. Filled only once all
-        /// parcelports can be used, they don't change anymore then.
+        /// parcelports can be used, they don't change anymore then. An entry
+        /// goes when its locality is disconnected, or when a parcelport's
+        /// reach changes (see reachability_changed).
         using destination_cache_type =
             hpx::util::cache::lru_cache<std::uint32_t, destination_ptr>;
         mutex_type destinations_mtx_;
