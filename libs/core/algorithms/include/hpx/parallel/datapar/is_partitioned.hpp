@@ -78,7 +78,9 @@ namespace hpx::parallel::detail {
         if (first_false == last)
             return partition_status::is_partitioned;
 
-        if (datapar_find_position<ExPolicy>(first_false, last, f) != last)
+        // (pred isn't called again with the element it doesn't hold for)
+        if (datapar_find_position<ExPolicy>(std::next(first_false), last, f) !=
+            last)
             return partition_status::cancelled;
 
         return first_false == first ? partition_status::is_not_partitioned :
