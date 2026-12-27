@@ -431,9 +431,10 @@ id that travels with it, and sends these messages:
      * teal
      * The action of a received parcel has run on the thread that handled the
        parcel. This is how direct actions run if that thread is an |hpx| thread
-       with enough stack space. Otherwise, for example if the TCP parcelport
-       received the parcel, and for all other actions, the action runs as a
-       task of its own and there is no such message.
+       with enough stack space, and on any thread during the startup, before
+       the thread manager is running. Otherwise, for example if the TCP
+       parcelport receives the parcel later, and for all other actions, the
+       action runs as a task of its own and there is no such message.
 
 To follow a parcel, search for its id in the *Messages* window of the sending
 and of the receiving trace. Always use both halves of the id: the lower half
