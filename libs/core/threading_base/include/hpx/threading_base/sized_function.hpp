@@ -423,7 +423,9 @@ struct hpx::traits::get_task_timing<hpx::threads::timed_function<F>>
     [[nodiscard]] static constexpr threads::task_size_and_time call(
         hpx::threads::timed_function<F> const& f) noexcept
     {
-        return threads::task_size_and_time{f.timing.size, f.timing.time};
+        return threads::task_size_and_time{
+            get_task_size<hpx::threads::timed_function<F>>::call(f),
+            f.timing.time};
     }
 };
 

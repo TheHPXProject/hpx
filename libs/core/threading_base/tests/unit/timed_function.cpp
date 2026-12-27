@@ -98,6 +98,8 @@ namespace {
     using sized_deferred =
         decltype(hpx::util::deferred_call(sized_by_wrapper{}, 1));
     using sized_one_shot = decltype(hpx::util::one_shot(sized_by_wrapper{}));
+    using sized_timed = decltype(hpx::timed_task(
+        sized_by_wrapper{}, std::chrono::nanoseconds(0)));
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
     // (otherwise annotated_function returns the function itself)
     using sized_annotated =
@@ -122,6 +124,7 @@ HPX_TEST_SIZED_WRAPPER(sized_bind_front);
 HPX_TEST_SIZED_WRAPPER(sized_bind_back);
 HPX_TEST_SIZED_WRAPPER(sized_deferred);
 HPX_TEST_SIZED_WRAPPER(sized_one_shot);
+HPX_TEST_SIZED_WRAPPER(sized_timed);
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 HPX_TEST_SIZED_WRAPPER(sized_annotated);
 #endif
@@ -287,6 +290,8 @@ namespace {
         check_timed(hpx::bind_back(f{}, 1), task_size::large, 0);
         check_timed(hpx::util::deferred_call(f{}, 1), task_size::large, 0);
         check_timed(hpx::util::one_shot(f{}), task_size::large, 0);
+        check_timed(
+            hpx::timed_task(f{}, picoseconds(250)), task_size::large, 250);
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
         check_timed(hpx::annotated_function(f{}, "sized"), task_size::large, 0);
 #endif
