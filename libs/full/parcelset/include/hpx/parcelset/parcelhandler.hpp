@@ -523,10 +523,14 @@ namespace hpx::parcelset {
         ///          hpx::function are not shared between modules, so
         ///          f.target() finds nothing in one made elsewhere (see
         ///          parcelset::put_parcel(parcel&&)). If \a f is skipped and
-        ///          \a ec reports an error that wasn't \a handled, the error
-        ///          is reported (written to std::cerr, and logged) instead of
-        ///          rethrown: this runs on a thread of the parcelport, where an
-        ///          exception would end the program.
+        ///          \a ec reports an error, nothing is rethrown: this runs on a
+        ///          thread of the parcelport, where an exception would end the
+        ///          program. If the action of \a p has a continuation, the
+        ///          error is sent to the continuation's LCO instead (see
+        ///          parcel::trigger_continuation_error), on a thread of its
+        ///          own: a parcel this locality forwarded is waited for by its
+        ///          caller. Otherwise an error that wasn't \a handled is
+        ///          reported (written to std::cerr, and logged).
         static void invoke_if_not_default_handler(write_handler_type const& f,
             std::error_code const& ec, parcel const& p, bool handled = false);
 

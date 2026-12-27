@@ -1138,6 +1138,97 @@ namespace hpx::parcelset {
         }
     }    // namespace detail
 
+    namespace detail {
+
+        // Report the error of a send that nobody handles: write it to
+        // std::cerr, as an exception that isn't rethrown, with the same
+        // information default_write_handler would have thrown. The parcel
+        // logs are disabled by default, and this error would otherwise go
+        // unnoticed.
+        void report_unhandled_send_error(
+            std::error_code const& ec, parcel const& p)
+        {
+            hpx::detail::report_exception_and_continue(
+                hpx::detail::get_exception(hpx::exception(ec),
+                    "parcelhandler::invoke_if_not_default_handler", __FILE__,
+                    __LINE__, parcelset::dump_parcel(p)));
+
+            LPT_(error).format(
+                "parcelhandler: sending a parcel failed, and the error wasn't "
+                "handled: {}, {}",
+                ec.message(), parcelset::dump_parcel(p));
+        }
+
+        // The error the LCO of a parcel's continuation receives if sending
+        // the parcel failed: the same one the caller's future receives if its
+        // own send fails (see packaged_action's parcel_write_handler). A lost
+        // destination is reported as locality_was_disconnected, naming the
+        // destination. That name is known only on the locality that makes
+        // the error (see parcelset::with_lost_locality, the name isn't
+        // serialized): a caller on another locality can tell that the error
+        // means a lost locality (parcelset::is_locality_lost_error(e)), but
+        // not which one (is_locality_lost_error(e, id) is false for every id).
+        std::exception_ptr make_send_error(
+            std::error_code const& ec, parcel const& p)
+        {
+            if (parcelset::is_locality_lost_error(ec))
+            {
+                return parcelset::with_lost_locality(
+                    HPX_GET_EXCEPTION(
+                        hpx::error_code(hpx::error::locality_was_disconnected,
+                            hpx::throwmode::lightweight),
+                        "parcelhandler::invoke_if_not_default_handler",
+                        parcelset::dump_parcel(p)),
+                    p.destination_locality_id());
+            }
+            return HPX_GET_EXCEPTION(ec,
+                "parcelhandler::invoke_if_not_default_handler",
+                parcelset::dump_parcel(p));
+        }
+
+        // Pass the error of a failed send to the continuation of the parcel
+        // (see parcel::trigger_continuation_error), else report it if it
+        // wasn't handled. Nothing is thrown: this completes a parcel, nobody
+        // could handle an exception.
+        void complete_continuation_with_error(
+            std::error_code const& ec, parcel const& p, bool const handled)
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    if (p.trigger_continuation_error(make_send_error(ec, p)))
+                    {
+                        LPT_(info).format(
+                            "parcelhandler: sending a parcel failed, the "
+                            "error was passed to its continuation: {}, {}",
+                            ec.message(), parcelset::dump_parcel(p));
+                        return;
+                    }
+
+                    if (!handled)
+                    {
+                        report_unhandled_send_error(ec, p);
+                    }
+                },
+                [&](std::exception_ptr const& ep) {
+                    // Sending the error failed before its parcel was
+                    // accepted (an error after that goes to the write
+                    // handler of that parcel), or reporting failed. Report
+                    // both errors, reporting mustn't throw either.
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            hpx::detail::report_exception_and_continue(ep);
+                            LPT_(error).format(
+                                "parcelhandler: sending a parcel failed, and "
+                                "passing the error to its continuation "
+                                "failed: {} (the error was {}), {}",
+                                hpx::get_error_what(ep), ec.message(),
+                                parcelset::dump_parcel(p));
+                        },
+                        [](std::exception_ptr const&) {});
+                });
+        }
+    }    // namespace detail
+
     void parcelhandler::invoke_if_not_default_handler(
         write_handler_type const& f, std::error_code const& ec, parcel const& p,
         bool const handled)
@@ -1156,29 +1247,90 @@ namespace hpx::parcelset {
         // installed parcel write handler, which is what it would run first.
         // Its other part, rethrowing an error that handler hasn't taken, would
         // end the program, as this runs on a thread of the parcelport, and
-        // nobody waits for this parcel. Report such an error instead, so it
-        // isn't lost.
+        // the sender doesn't wait for this parcel.
         //
         // 'ec' can report an error the installed handler has handled: a
         // destination that went away is passed on as such in any case (see
         // write_handler_error_code), for the handlers that wait for a reply.
-        // Only an error that wasn't handled is reported here.
-        if (ec && !handled)
+        if (!ec)
         {
-            // Write it to std::cerr, as an exception that isn't rethrown, with
-            // the same information default_write_handler would have thrown:
-            // the parcel logs are disabled by default, and this error would
-            // otherwise go unnoticed.
-            hpx::detail::report_exception_and_continue(
-                hpx::detail::get_exception(hpx::exception(ec),
-                    "parcelhandler::invoke_if_not_default_handler", __FILE__,
-                    __LINE__, parcelset::dump_parcel(p)));
-
-            LPT_(error).format(
-                "parcelhandler: sending a parcel failed, and the error wasn't "
-                "handled: {}, {}",
-                ec.message(), parcelset::dump_parcel(p));
+            return;
         }
+
+        // A parcel whose action has a continuation is still waited for: by
+        // the LCO the continuation targets, usually the future of a call on
+        // another locality. If this locality forwarded the parcel (AGAS
+        // routes the parcels of an object to the locality the object lives
+        // on), the caller's own send succeeded, and only this locality knows
+        // that the parcel is lost. The error goes to that LCO, as the error
+        // of an action that fails does, instead of being reported here only.
+        // The write handler is called once, so the continuation receives at
+        // most one error from here.
+        //
+        // A parcelport may report a lost destination after it wrote the
+        // message (the acknowledgment didn't arrive, see the TCP sender), so
+        // the parcel may have been executed and its result sent nevertheless.
+        // The future of a call (packaged_action) keeps only the first of the
+        // two (see outstanding_call::claim_completion), as for a send of its
+        // own that fails this way. Other LCOs don't, an error after a result
+        // is a second completion for them; this is the case only in builds
+        // with HPX_WITH_FORCE_DISCONNECT, as only those report errors after a
+        // message was written.
+        //
+        // This is done on a thread of its own: sending the error runs
+        // arbitrary code (it may wait for AGAS), which mustn't happen on a
+        // thread of the parcelport, or inside a send that completes its
+        // parcels inline (see detail::complete_with_error). An error that
+        // nobody handles is reported there, if the parcel has no
+        // continuation. Nothing is sent once the runtime has stopped, or if
+        // no thread can be created: the error is reported here instead, if
+        // it wasn't handled.
+        //
+        // Nothing may leave here, this runs on a thread of the parcelport or
+        // completes a parcel (creating the thread allocates, reporting does
+        // as well).
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (!hpx::is_stopped() &&
+                    hpx::threads::threadmanager_is(hpx::state::running))
+                {
+                    error_code tec(throwmode::lightweight);
+                    reschedule_parcel_send(
+                        "parcelhandler::complete_continuation_with_error",
+                        [ec, p, handled]() {
+                            detail::complete_continuation_with_error(
+                                ec, p, handled);
+                        },
+                        tec);
+                    if (!tec)
+                    {
+                        return;
+                    }
+                }
+
+                if (!handled)
+                {
+                    detail::report_unhandled_send_error(ec, p);
+                }
+            },
+            [&](std::exception_ptr const& ep) {
+                // The error of this send is lost: write what is possible to
+                // std::cerr (the parcel logs are disabled by default) and
+                // log it.
+                hpx::detail::try_catch_exception_ptr(
+                    [&] {
+                        std::cerr << "parcelhandler: sending a parcel failed ("
+                                  << ec.message()
+                                  << "), and handling the error failed: "
+                                  << hpx::get_error_what(ep) << "\n"
+                                  << std::flush;
+                        LPT_(error).format(
+                            "parcelhandler: sending a parcel failed ({}), "
+                            "and handling the error failed: {}",
+                            ec.message(), hpx::get_error_what(ep));
+                    },
+                    [](std::exception_ptr const&) {});
+            });
     }
 
     void parcelhandler::put_parcel(parcelset::parcel p)

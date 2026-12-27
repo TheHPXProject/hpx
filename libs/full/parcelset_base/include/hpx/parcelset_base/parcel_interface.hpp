@@ -26,6 +26,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
+#include <exception>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -124,6 +125,10 @@ namespace hpx::parcelset::detail {
         virtual std::size_t& buffer_size() = 0;
 
         virtual bool schedule_action(std::size_t num_thread) = 0;
+
+        // see parcel::trigger_continuation_error
+        virtual bool trigger_continuation_error(
+            std::exception_ptr const& e) = 0;
 
         virtual void load(serialization::input_archive& ar, unsigned n) = 0;
         virtual void save(
@@ -231,6 +236,25 @@ namespace hpx::parcelset {
 
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
+
+        // Passes the error of a failed send to the continuation of the
+        // parcel's action: the error is sent to the LCO the continuation
+        // targets, as an action that fails sends its error. This is for the
+        // one that completes the parcel after sending it failed, if nobody
+        // else can tell the continuation: a locality that forwarded the
+        // parcel (AGAS routes it), or one that sent it with the default write
+        // handler (see parcelhandler::invoke_if_not_default_handler). The
+        // write handler of a parcel is called once (see set_accepted), so this
+        // is done at most once for each send of the parcel.
+        //
+        // Returns false if the parcel's action has no continuation, or one
+        // without an LCO (nothing is sent then), true once the error was sent.
+        // May throw, as any send before its parcel was accepted. Must not be
+        // called once the parcel's action was scheduled. Sending the error
+        // moves the credits of the continuation's id into the error's parcel
+        // (see hpx::set_lco_error): the parcel mustn't be sent again
+        // afterwards.
+        bool trigger_continuation_error(std::exception_ptr const& e) const;
 
         // A parcel is accepted once the parcel layer has taken over its
         // delivery, that is, once something holds the parcel together with

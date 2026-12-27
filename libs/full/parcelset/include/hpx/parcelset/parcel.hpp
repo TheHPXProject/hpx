@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <iosfwd>
 #include <map>
 #include <memory>
@@ -143,6 +144,8 @@ namespace hpx::parcelset::detail {
         std::size_t& buffer_size() override;
 
         bool schedule_action(std::size_t num_thread) override;
+
+        bool trigger_continuation_error(std::exception_ptr const& e) override;
 
         // Loads the next parcel from ar into one on the stack and schedules
         // its action if it can; moves the parcel into p only if its action

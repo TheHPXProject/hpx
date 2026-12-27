@@ -254,6 +254,11 @@ namespace hpx::parcelset {
         return data_->schedule_action(num_thread);
     }
 
+    bool parcel::trigger_continuation_error(std::exception_ptr const& e) const
+    {
+        return data_ && data_->trigger_continuation_error(e);
+    }
+
     // returns true if parcel was migrated, false if scheduled locally
     bool parcel::load_schedule(serialization::input_archive& ar,
         std::size_t num_thread, bool& deferred_schedule,
