@@ -14,9 +14,12 @@
 #include <hpx/modules/parcelport_mailbox.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -248,15 +251,16 @@ void test_generations()
     // a peer that never joined has none; generation 0 names whichever run
     // is there (the AGAS locality), any other none yet
     HPX_TEST_EQ(m.generation(1), std::uint64_t(0));
-    HPX_TEST(m.is_run(1, 0));
-    HPX_TEST(!m.is_run(1, 11));
+    HPX_TEST(m.state_of_run(1, 0) == member_state::absent);
+    HPX_TEST(m.state_of_run(1, 11) == member_state::absent);
 
     // the first run of peer 1 joins with its generation
     HPX_TEST(m.join(1, 11));
     HPX_TEST(m.state(1) == member_state::joining);
     HPX_TEST_EQ(m.generation(1), std::uint64_t(11));
-    HPX_TEST(m.is_run(1, 11));
-    HPX_TEST(!m.is_run(1, 12));
+    HPX_TEST(m.state_of_run(1, 0) == member_state::joining);
+    HPX_TEST(m.state_of_run(1, 11) == member_state::joining);
+    HPX_TEST(m.state_of_run(1, 12) == member_state::absent);
 
     // only an absent peer joins: the run that is there keeps its generation
     HPX_TEST(!m.join(1, 12));
@@ -273,12 +277,12 @@ void test_generations()
     HPX_TEST(m.change(1, member_state::gone, member_state::absent));
     HPX_TEST(m.join(1, 12));
     HPX_TEST_EQ(m.generation(1), std::uint64_t(12));
-    HPX_TEST(m.is_run(1, 12));
-    HPX_TEST(!m.is_run(1, 11));
+    HPX_TEST(m.state_of_run(1, 12) == member_state::joining);
+    HPX_TEST(m.state_of_run(1, 11) == member_state::absent);
 
     // a pe out of range has no run, and no generation
     HPX_TEST_EQ(m.generation(3), std::uint64_t(0));
-    HPX_TEST(!m.is_run(3, 0));
+    HPX_TEST(m.state_of_run(3, 0) == member_state::absent);
 
     // nor has any pe of a parcelport that isn't enabled
     mailbox::membership<true> const not_enabled;
@@ -427,6 +431,138 @@ void test_snapshot()
     HPX_TEST_EQ(s.generation, std::uint64_t(0));
 }
 
+// Whether a run is reached is decided from one look at the peer: while runs
+// come and go on a pe, one that is over is never found to be a member, which
+// is what a member that has just joined would make of it if the generation
+// and the state were read one after the other.
+void test_run_while_others_join()
+{
+    mailbox::membership<true> m(2, 0);
+    std::atomic<bool> stop(false);
+
+    // The last run known to be over. Its generation is stored after the peer
+    // is absent, and generations only grow.
+    std::atomic<std::uint64_t> over(0);
+
+    std::atomic<bool> started(false);
+    std::thread reader([&] {
+        started.store(true, std::memory_order_release);
+        std::uint64_t wrong = 0;
+        while (!stop.load(std::memory_order_acquire))
+        {
+            std::uint64_t const generation =
+                over.load(std::memory_order_acquire);
+            if (generation != 0 &&
+                m.state_of_run(1, generation) != member_state::absent)
+            {
+                ++wrong;
+            }
+        }
+        HPX_TEST_EQ(wrong, std::uint64_t(0));
+    });
+
+    while (!started.load(std::memory_order_acquire))
+    {
+        std::this_thread::yield();
+    }
+    for (std::uint64_t generation = 1; generation != 100000; ++generation)
+    {
+        m.join(1, generation);
+        m.change(1, member_state::joining, member_state::member);
+        m.make_gone(1, generation);
+        m.change(1, member_state::gone, member_state::absent);
+        over.store(generation, std::memory_order_release);
+    }
+    stop.store(true, std::memory_order_release);
+    reader.join();
+}
+
+// Two threads that tell of different runs of an absent peer: one of them
+// joins, and the generation is that one's, whatever the other one did.
+void test_concurrent_joins()
+{
+    mailbox::membership<true> m(2, 0);
+    std::uint64_t wrong = 0;
+    for (std::uint64_t i = 0; i != 2000; ++i)
+    {
+        std::uint64_t const first = 2 * i + 1;
+        std::uint64_t const second = 2 * i + 2;
+
+        std::atomic<int> ready(0);
+        bool joined = false;
+        auto const join = [&](std::uint64_t const generation) {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (ready.load(std::memory_order_acquire) != 2)
+            {
+                std::this_thread::yield();
+            }
+            return m.join(1, generation);
+        };
+        std::thread other([&] { joined = join(second); });
+        bool const won = join(first);
+        other.join();
+
+        if (won == joined || m.generation(1) != (won ? first : second))
+        {
+            ++wrong;
+        }
+        m.make_gone(1);
+        m.change(1, member_state::gone, member_state::absent);
+    }
+    HPX_TEST_EQ(wrong, std::uint64_t(0));
+}
+
+// The work is done once for a version, again if it says that it isn't
+// finished, and by one thread at a time. A thread that comes back to the gate
+// from inside of the work leaves again (e.g. a handler that progresses the
+// transport).
+void test_version_gate()
+{
+    mailbox::version_gate gate;
+    int num_runs = 0;
+    auto const count = [&](bool const finished) {
+        return [&num_runs, finished] {
+            ++num_runs;
+            return finished;
+        };
+    };
+
+    // version 0 is that of the start: nothing has changed
+    gate.run(0, count(true));
+    HPX_TEST_EQ(num_runs, 0);
+
+    gate.run(1, count(false));
+    gate.run(1, count(true));
+    HPX_TEST_EQ(num_runs, 2);
+    gate.run(1, count(true));
+    HPX_TEST_EQ(num_runs, 2);
+
+    // while the work for version 2 is done nobody else does any
+    gate.run(2, [&] {
+        gate.run(3, count(true));
+        std::thread([&] { gate.run(3, count(true)); }).join();
+        return true;
+    });
+    HPX_TEST_EQ(num_runs, 2);
+
+    gate.run(3, count(true));
+    HPX_TEST_EQ(num_runs, 3);
+
+    // work that throws isn't finished, and the gate is open again
+    bool caught = false;
+    try
+    {
+        gate.run(4, []() -> bool { throw std::runtime_error("test"); });
+    }
+    catch (std::runtime_error const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    gate.run(4, count(true));
+    HPX_TEST_EQ(num_runs, 4);
+}
+
 void test_names()
 {
     HPX_TEST_EQ(std::string(mailbox::name(member_state::absent)), "absent");
@@ -449,6 +585,9 @@ int main()
     test_reach_report();
     test_change_named_run();
     test_snapshot();
+    test_run_while_others_join();
+    test_concurrent_joins();
+    test_version_gate();
     test_names();
     return hpx::util::report_errors();
 }
