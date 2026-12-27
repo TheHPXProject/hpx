@@ -110,6 +110,8 @@ namespace hpx::threads::policies {
             states_[i].data_.store(
                 hpx::state::initialized, std::memory_order::relaxed);
         }
+        polling_role_.data_.set(thread_queue_init.polling_workers_,
+            thread_queue_init.polling_count_);
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         sleep_mask_ =

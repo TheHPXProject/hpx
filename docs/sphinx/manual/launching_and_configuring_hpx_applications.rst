@@ -327,7 +327,10 @@ The |hpx| configuration section
        their background work only as long as no idle worker thread holds the
        role; ``load=k`` (``k`` greater than zero) lets up to ``k`` idle worker
        threads hold the role at once, and busy worker threads poll while
-       fewer than ``k`` hold it.
+       fewer than ``k`` hold it. The scheduler ``local-priority-tuned-fifo``
+       makes this a tunable setting of the same name: ``0`` for ``all`` and
+       ``k`` for ``load=k`` (a tuner that changes it replaces a number ``N``
+       of worker threads chosen here).
    * * ``hpx.max_idle_loop_count``
      * This setting defines the number of consecutive scheduling loop
        iterations without work after which a worker thread goes to sleep (idle

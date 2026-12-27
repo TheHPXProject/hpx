@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -89,8 +90,27 @@ namespace hpx::threads::policies {
                 "hpx.scheduler_policy.wake_one_max_size");
             HPX_ASSERT(
                 wake_one_max_size_id_ != scheduler_tuning_parameters::npos);
+
+            // the workers that may poll the network: 0 for all of them, k for
+            // up to k by load (load=k); the first N workers (fixed) are only
+            // chosen in the configuration, which the setting keeps until a
+            // tuner changes it
+            std::uint32_t const max_holders = static_cast<std::uint32_t>(
+                (std::max) (init.num_queues_, std::size_t(1)));
+            polling_workers_synced_ =
+                this->thread_queue_init_.polling_workers_ ==
+                    polling_workers::load ?
+                static_cast<std::uint32_t>(
+                    (std::min) (this->thread_queue_init_.polling_count_,
+                        std::size_t(max_holders))) :
+                0;
+            polling_workers_id_ = this->rules_.parameters().add(
+                "hpx.polling_workers", std::uint32_t(0), max_holders,
+                /*per_worker*/ false, polling_workers_synced_);
+
             this->rules_.set_tuner(create_scheduler_tuner("static"));
             sync_wake_one_max_size();
+            sync_polling_workers();
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             // rule 1a of scheduling_policy, fixed while the scheduler runs
             this->set_wake_one_unsized(init.policy_init_.wake_one_unsized_);
@@ -124,8 +144,9 @@ namespace hpx::threads::policies {
             this->remove_polling_function(&tuner_polling_);
             this->rules_.set_tuner(HPX_MOVE(tuner));
 
-            // the tuner may have changed it in attach
+            // the tuner may have changed them in attach
             sync_wake_one_max_size();
+            sync_polling_workers();
 
             // a tuner without an update period needs no updates
             auto const period = this->rules_.update_period();
@@ -274,8 +295,9 @@ namespace hpx::threads::policies {
                     std::memory_order_relaxed);
             }
 
-            // the tuner may have changed it (also before it failed)
+            // the tuner may have changed them (also before it failed)
             sync_wake_one_max_size();
+            sync_polling_workers();
             updating_.store(false, std::memory_order_release);
         }
 
@@ -294,7 +316,39 @@ namespace hpx::threads::policies {
 #endif
         }
 
+        // The workers that may poll the network (hpx.polling_workers) are
+        // chosen in scheduler_base, which the scheduling loop and the
+        // parcelports ask. Chosen again from the setting whenever the tuner
+        // changed it: after its attach and after each of its updates, so
+        // that a choice the setting can't express (the first N workers)
+        // stays until a tuner picks another one.
+        void sync_polling_workers() noexcept
+        {
+            auto const value =
+                this->rules_.parameters().template get<std::uint32_t>(
+                    polling_workers_id_);
+            if (value == polling_workers_synced_)
+            {
+                return;
+            }
+            polling_workers_synced_ = value;
+            if (value == 0)
+            {
+                this->set_polling_workers(polling_workers::all);
+            }
+            else
+            {
+                this->set_polling_workers(polling_workers::load, value);
+            }
+        }
+
         std::size_t wake_one_max_size_id_ = scheduler_tuning_parameters::npos;
+        std::size_t polling_workers_id_ = scheduler_tuning_parameters::npos;
+
+        // the value of hpx.polling_workers chosen last (see
+        // sync_polling_workers), read and written only by the worker that
+        // updates the tuner, or before the workers start
+        std::uint32_t polling_workers_synced_ = 0;
 
         detail::polling_function const tuner_polling_{
             &poll_tuner, nullptr, this};

@@ -13,6 +13,7 @@ set(tests
     min_tasks_to_steal_staged
     numa_hint_schedulers
     numa_stealing_domains
+    polling_workers_tuning
     queue_length_all_threads
     run_now_placement
     schedule_last
@@ -68,6 +69,8 @@ set(steal_pending_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(wake_by_task_size_PARAMETERS THREADS_PER_LOCALITY 4)
 # the stop of a suspended pool needs a second pool, see the test
 set(scheduler_tuning_update_PARAMETERS THREADS_PER_LOCALITY 2)
+# the tests expect four workers
+set(polling_workers_tuning_PARAMETERS THREADS_PER_LOCALITY 4)
 
 # ##############################################################################
 foreach(test ${tests})

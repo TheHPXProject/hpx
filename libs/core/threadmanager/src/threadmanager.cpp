@@ -47,6 +47,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -82,7 +83,7 @@ namespace hpx::threads {
                     ec != std::errc() || ptr != end || count == 0)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                        "threadmanager::create_pools",
+                        "threadmanager::get_init_parameters",
                         "hpx.polling_workers must be all, load, load=k or N "
                         "with k and N greater than zero, not '{}'",
                         value);
@@ -408,7 +409,7 @@ namespace hpx::threads {
         std::ptrdiff_t const huge_stacksize =
             rtcfg_.get_stack_size(thread_stacksize::huge);
 
-        return policies::thread_queue_init_parameters(max_thread_count,
+        policies::thread_queue_init_parameters parameters(max_thread_count,
             min_tasks_to_steal_pending, min_tasks_to_steal_staged,
             min_add_new_count, max_add_new_count, min_delete_count,
             max_delete_count, max_terminated_threads, init_threads_count,
@@ -417,6 +418,12 @@ namespace hpx::threads {
             min_tasks_to_steal_staged_early, idle_loop_count_steal_staged,
             min_tasks_to_steal_pending_early, min_idle_backoff_time,
             idle_backoff_steal_check_interval);
+
+        // the workers that may poll the network, the same choice in every
+        // pool (a scheduler takes it on construction)
+        std::tie(parameters.polling_workers_, parameters.polling_count_) =
+            polling_workers_setting(rtcfg_);
+        return parameters;
     }
 
     void threadmanager::create_scheduler_user_defined(
@@ -1241,15 +1248,6 @@ namespace hpx::threads {
 
             // update the thread_offset for the next pool
             thread_offset += num_threads_in_pool;
-        }
-
-        // the workers that may poll the network, the same choice in every pool
-        auto const [polling_mode, polling_count] =
-            polling_workers_setting(rtcfg_);
-        for (auto const& pool_iter : pools_)
-        {
-            pool_iter->get_scheduler()->set_polling_workers(
-                polling_mode, polling_count);
         }
 
         // fill the thread-lookup table

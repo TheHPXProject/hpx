@@ -19,6 +19,23 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies {
 
+    /// Which workers of a scheduler may poll the network in their background
+    /// work (hpx.polling_workers, see scheduler_base::may_poll_network).
+    HPX_CXX_CORE_EXPORT enum class polling_workers : std::uint8_t {
+        /// every worker that does background work (the default)
+        all = 0,
+
+        /// the first workers of the pool, as many as given to
+        /// scheduler_base::set_polling_workers
+        fixed = 1,
+
+        /// by load: up to k idle workers (as many as given to
+        /// scheduler_base::set_polling_workers, 1 by default) hold the
+        /// polling role, each keeps it until it finds work or goes to sleep,
+        /// and a busy worker polls while fewer than k workers hold it
+        load = 2
+    };
+
     HPX_CXX_CORE_EXPORT struct thread_queue_init_parameters
     {
         explicit thread_queue_init_parameters(
@@ -130,5 +147,12 @@ namespace hpx::threads::policies {
         // a spinning idle worker looks at the queues it steals from every
         // this many microseconds (see HPX_IDLE_BACKOFF_STEAL_CHECK_INTERVAL)
         double idle_backoff_steal_check_interval_;
+
+        // the workers that may poll the network (hpx.polling_workers), and
+        // their number (polling_workers::fixed) or the number of holders of
+        // the polling role (polling_workers::load), see
+        // scheduler_base::set_polling_workers
+        polling_workers polling_workers_ = polling_workers::all;
+        std::size_t polling_count_ = 0;
     };
 }    // namespace hpx::threads::policies

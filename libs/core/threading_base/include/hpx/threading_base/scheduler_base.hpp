@@ -76,23 +76,6 @@ namespace hpx::threads::policies {
         };
     }    // namespace detail
 
-    /// Which workers of a scheduler may poll the network in their background
-    /// work (hpx.polling_workers, see scheduler_base::may_poll_network).
-    HPX_CXX_CORE_EXPORT enum class polling_workers : std::uint8_t {
-        /// every worker that does background work (the default)
-        all = 0,
-
-        /// the first workers of the pool, as many as given to
-        /// scheduler_base::set_polling_workers
-        fixed = 1,
-
-        /// by load: up to k idle workers (as many as given to
-        /// scheduler_base::set_polling_workers, 1 by default) hold the
-        /// polling role, each keeps it until it finds work or goes to sleep,
-        /// and a busy worker polls while fewer than k workers hold it
-        load = 2
-    };
-
     /// What a worker was doing when it started a step of its background
     /// work (see scheduler_base::set_background_phase).
     HPX_CXX_CORE_EXPORT enum class background_phase : std::uint8_t {
