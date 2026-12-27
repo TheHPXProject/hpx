@@ -138,7 +138,11 @@ namespace {
     //
     // Each waiter is completed and on_completed (if given) is called for it
     // whatever fails: the caller may count the waiters as in flight until
-    // then (see callbacks_in_flight_), and shutdown waits for them.
+    // then (see callbacks_in_flight_), and shutdown waits for them. A waiter
+    // whose thread can't be made is completed by the calling thread, and a
+    // continuation of it that blocks holds up the waiters after it: the
+    // callers that must not be held up (a publication, a sweep) call this
+    // on a thread of its own.
     template <typename Waiters, typename Result>
     void complete_waiters(Waiters waiters, Result const& result,
         hpx::function<void()> const& on_completed = {})
@@ -357,35 +361,42 @@ namespace hpx::supervision::server {
             return entry.deadline <= now;
         };
 
+        // First make room for the waiters of every (target, epoch) that
+        // expired only in part, before any waiter is moved: if an allocation
+        // fails, no promise has been taken out yet (and none is destroyed
+        // under mtx_).
+        for (auto& [key, entries] : waiters_)
+        {
+            auto const count = static_cast<std::size_t>(
+                std::ranges::count_if(entries, is_expired));
+            if (count != 0 && count != entries.size())
+            {
+                expired[key].reserve(count);
+            }
+        }
+
+        // Then take them out, which doesn't allocate anymore.
         for (auto it = waiters_.begin(); it != waiters_.end(); /**/)
         {
             auto& entries = it->second;
-            auto const count = static_cast<std::size_t>(
-                std::ranges::count_if(entries, is_expired));
-
-            // all waiters of the (target, epoch) expired: move the node,
-            // which doesn't allocate
-            if (count == entries.size())
+            if (auto const taken = expired.find(it->first);
+                taken != expired.end())
             {
-                expired.insert(waiters_.extract(it++));
-                continue;
-            }
-
-            if (count != 0)
-            {
-                // Some did: make room for them before any is moved, so that
-                // a failing allocation leaves all of them in place. (A moved
-                // waiter keeps its deadline.)
-                auto& taken = expired[it->first];
-                taken.reserve(count);
+                // expired in part (a moved waiter keeps its deadline)
                 for (waiter_entry& entry : entries)
                 {
                     if (is_expired(entry))
                     {
-                        taken.push_back(HPX_MOVE(entry));
+                        taken->second.push_back(HPX_MOVE(entry));
                     }
                 }
                 std::erase_if(entries, is_expired);
+            }
+            else if (std::ranges::all_of(entries, is_expired))
+            {
+                // all waiters of the (target, epoch) expired: move the node
+                expired.insert(waiters_.extract(it++));
+                continue;
             }
 
             // the waiters that survive the sweep: fold their deadlines into
@@ -462,7 +473,13 @@ namespace hpx::supervision::server {
             expired = drain_expired_waiters_locked(l, now);
         }
 
-        complete_expired_waiters(HPX_MOVE(expired));
+        // on a thread of its own, see apply_event()
+        if (!expired.empty())
+        {
+            run_on_new_thread([expired = HPX_MOVE(expired)]() mutable {
+                complete_expired_waiters(HPX_MOVE(expired));
+            });
+        }
     }
 
     // Arms (or re-arms) sweep_timer_ for earliest_deadline_ unless it is
@@ -728,22 +745,25 @@ namespace hpx::supervision::server {
             }
         }
 
-        if (!superseded.empty())
+        // On a thread of their own, as before, which starts the thread of
+        // each waiter: if one of those can't be made, its waiter is
+        // completed there, not by the publisher (see complete_waiters()).
+        if (!superseded.empty() || !reached.empty())
         {
-            complete_waiters(
-                HPX_MOVE(superseded), [epoch](waiter_key const& w) {
-                    return waiter_error(hpx::error::stale_state,
-                        "supervision_manager::apply_event",
-                        "await_terminal() waiter for target {} was "
-                        "invalidated: epoch advanced to {} before the awaited "
-                        "epoch {} reached a terminal event",
-                        w.target, epoch, w.epoch);
-                });
-        }
-        if (!reached.empty())
-        {
-            complete_waiters(HPX_MOVE(reached),
-                [&state](waiter_key const&) { return state; });
+            run_on_new_thread([epoch, state, superseded = HPX_MOVE(superseded),
+                                  reached = HPX_MOVE(reached)]() mutable {
+                complete_waiters(
+                    HPX_MOVE(superseded), [epoch](waiter_key const& w) {
+                        return waiter_error(hpx::error::stale_state,
+                            "supervision_manager::apply_event",
+                            "await_terminal() waiter for target {} was "
+                            "invalidated: epoch advanced to {} before the "
+                            "awaited epoch {} reached a terminal event",
+                            w.target, epoch, w.epoch);
+                    });
+                complete_waiters(HPX_MOVE(reached),
+                    [&state](waiter_key const&) { return state; });
+            });
         }
 
         return {.result = publish_result::applied,
