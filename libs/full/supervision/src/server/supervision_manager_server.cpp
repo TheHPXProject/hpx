@@ -1056,23 +1056,29 @@ namespace hpx::supervision::server {
         //   the next one tells the same. (The first event of target stays a
         //   heartbeat: no delivery of target is outstanding then, it isn't
         //   skipped.)
-        // - A synchronous event::started that opens a new epoch while events
-        //   of target published in the background are still being delivered
-        //   (e.g. the completed of a locality that left, and joins again)
-        //   goes behind them: every observer gets the end of the old epoch
-        //   before the start of the new one. It isn't waited for then;
+        // - A synchronous non-terminal event published while events of
+        //   target published in the background are still being delivered
+        //   goes behind them: e.g. the started of a locality that left (its
+        //   completed still being delivered) and joins again, and also the
+        //   running that follows that started, which would otherwise
+        //   overtake both. Every observer gets the end of the old epoch
+        //   before the start of the new one, and the new epoch's events in
+        //   the order they were recorded. Such an event isn't waited for;
         //   waiting for it would mean waiting for the earlier deliveries,
         //   which may be stuck, or run the callback that published this
-        //   event. ordered_publications_mtx_ is held, so no delivery can be
-        //   registered meanwhile: one that is pending now was so when the
-        //   event was recorded.
+        //   event. A terminal event published synchronously still may
+        //   overtake them: each observer's agent latches it per target and
+        //   drops what is left of its epoch (agent_server.cpp). Once nothing
+        //   of target is pending in the background, synchronous events are
+        //   delivered synchronously again. ordered_publications_mtx_ is held,
+        //   so no delivery can be registered meanwhile: one that is pending
+        //   now was so when the event was recorded.
         bool const changes_state = had_state_before &&
             (previous_event != notification.event ||
                 previous_epoch != notification.epoch);
         if ((mode == delivery_mode::heartbeat && changes_state) ||
-            (mode == delivery_mode::wait && ev == event::started &&
-                had_state_before && notification.epoch > previous_epoch &&
-                background_delivery_pending(target)))
+            (mode == delivery_mode::wait && had_state_before &&
+                !is_terminal(ev) && background_delivery_pending(target)))
         {
             mode = delivery_mode::background;
         }

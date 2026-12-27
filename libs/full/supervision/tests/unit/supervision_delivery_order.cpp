@@ -14,7 +14,8 @@
 //     (it isn't ordered against events published in the background), but the
 //     observers never get a non-terminal event of that epoch after it;
 //   - a synchronous publication that opens a new epoch is delivered after the
-//     stuck event of the old epoch.
+//     stuck event of the old epoch, and so is the synchronous publication that
+//     follows it in the new epoch (it must not overtake either).
 // And, without a stuck observer: an agent that observes two targets (through
 // supervision_manager::register_observer()) still gets the events of one
 // after the other has ended.
@@ -256,22 +257,30 @@ void test_new_epoch_after_old_terminal()
         [&] { return stuck->entered.load(std::memory_order_relaxed); }));
 
     // a new epoch, opened synchronously (as a locality that joins again
-    // does)
+    // does), and its next event, published synchronously as well while the
+    // old epoch's end is still stuck
     HPX_TEST(
         hpx::supervision::publish_event(hpx::launch::sync, here, target,
             event::started, 2) == hpx::supervision::publish_result::applied);
+    HPX_TEST(
+        hpx::supervision::publish_event(hpx::launch::sync, here, target,
+            event::running, 2) == hpx::supervision::publish_result::applied);
 
     stuck->released.store(true, std::memory_order_relaxed);
 
-    // the recording observer gets the end of the old epoch first
+    // the recording observer gets the end of the old epoch first, then the
+    // new epoch's events in the order they were published
     HPX_TEST(wait_until(
         [&] {
             return recorder->got(event::completed, 1) &&
-                recorder->got(event::started, 2);
+                recorder->got(event::started, 2) &&
+                recorder->got(event::running, 2);
         },
         arrival_timeout));
     HPX_TEST_LT(
         recorder->find(event::completed, 1), recorder->find(event::started, 2));
+    HPX_TEST_LT(
+        recorder->find(event::started, 2), recorder->find(event::running, 2));
 
     hpx::supervision::unregister_observer(stuck_handle);
     hpx::supervision::unregister_observer(recorder_handle);
