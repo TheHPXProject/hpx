@@ -186,10 +186,11 @@
 // from libs/plugin_factories/device_conduit_factory.hpp
 // A conduit compiled into HPX: defines device_conduit_<name>_factory_init,
 // which the generated list of compiled-in conduits calls (see the parcelports
-// module, HPX_STATIC_DEVICE_CONDUIT_PLUGINS).
+// module, HPX_STATIC_DEVICE_CONDUIT_PLUGINS). An executable can define one as
+// well, thus HPX_ALWAYS_EXPORT (see HPX_REGISTER_PARCELPORT_).
 #define HPX_REGISTER_DEVICE_CONDUIT(Conduit, name)                             \
     template struct hpx::plugins::device_conduit_factory<Conduit>;             \
-    HPX_EXPORT hpx::plugins::device_conduit_factory_base* HPX_PP_CAT(          \
+    HPX_ALWAYS_EXPORT hpx::plugins::device_conduit_factory_base* HPX_PP_CAT(   \
         HPX_PP_CAT(device_conduit_, name), _factory_init)(                     \
         std::vector<hpx::plugins::device_conduit_factory_base*> & factories)   \
     {                                                                          \
