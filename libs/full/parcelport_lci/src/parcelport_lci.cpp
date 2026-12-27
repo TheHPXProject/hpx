@@ -239,7 +239,10 @@ namespace hpx::parcelset::policies::lci {
     bool parcelport::background_work(
         std::size_t num_thread, parcelport_background_mode mode)
     {
-        if (stopped_)
+        // nothing when the worker may not poll the network now (no_poll: the
+        // progress of the sender and receiver is the polling); the threads of
+        // the progress pool don't come here
+        if (stopped_ || (mode & parcelport_background_mode::no_poll))
             return false;
 
         bool has_work = false;
