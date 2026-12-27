@@ -974,7 +974,7 @@ namespace {
         // Every event applied to the mirrored state advances its sequence
         // number by one: the events of the peer, which are signs of life, and
         // the suspicions this locality publishes itself (see
-        // suspect_silent_peers()), which are not. losing_locality can't follow
+        // suspect_peer()), which are not. losing_locality can't follow
         // itself, so there is an event of the peer between any two suspicions:
         // the peer was silent if nothing was applied, or a single suspicion. A
         // heartbeat followed by a suspicion advances the number by two.
@@ -1239,11 +1239,14 @@ namespace {
             return;
         }
 
+        std::uint32_t const here = hpx::get_locality_id();
         for (auto const& peer : peers)
         {
-            if (std::ranges::find(lost,
-                    hpx::naming::get_locality_id_from_id(peer.peer_locality)) !=
-                lost.end())
+            // never this locality itself, as in suspect_silent_peers()
+            std::uint32_t const locality =
+                hpx::naming::get_locality_id_from_id(peer.peer_locality);
+            if (locality != here &&
+                std::ranges::find(lost, locality) != lost.end())
             {
                 // on a thread of its own, it takes about poll_timeout
                 start_probe(

@@ -49,11 +49,11 @@ namespace hpx::supervision {
         /// The locality hosting the actor/component is becoming unavailable
         /// (e.g. due to node failure or planned decommissioning). The
         /// failure detection of the supervision dispatcher publishes it for a
-        /// peer locality that has missed two heartbeat intervals, as a
-        /// suspicion before it fences the peer: the peer's next heartbeat
-        /// clears it again (\c running), a peer that leaves normally ends
-        /// with \c completed, a peer that stays silent is fenced
-        /// (\c failed).
+        /// peer locality that has missed two heartbeat intervals, or that a
+        /// parcelport has lost, as a suspicion before it fences the peer: the
+        /// peer's next heartbeat clears it again (\c running), a peer that
+        /// leaves normally ends with \c completed, a peer that stays silent is
+        /// fenced (\c failed).
         losing_locality,
     };
 
