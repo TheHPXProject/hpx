@@ -1318,6 +1318,9 @@ namespace hpx::agas {
         future<hpx::id_type> on_symbol_namespace_event(
             std::string const& name, bool call_for_past_events = false) const;
 
+        future<bool> on_symbol_namespace_event(std::string const& name,
+            bool call_for_past_events, hpx::id_type const& lco) const;
+
         future<bool> cancel_symbol_namespace_event(
             std::string const& name, hpx::id_type const& lco) const;
 

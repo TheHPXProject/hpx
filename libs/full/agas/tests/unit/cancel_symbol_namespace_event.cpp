@@ -9,42 +9,54 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/agas.hpp>
-#include <hpx/modules/agas_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <string>
 
 namespace {
 
     using milliseconds = std::chrono::milliseconds;
 
+    using promise_type =
+        hpx::distributed::promise<hpx::id_type, hpx::naming::gid_type>;
+
     void subscribe(std::string const& name, hpx::id_type const& lco,
         bool call_for_past_events = false)
     {
-        hpx::id_type const target =
-            hpx::agas::symbol_namespace::symbol_namespace_locality(name);
-        hpx::agas::server::symbol_namespace::on_event_action const action;
-        HPX_TEST(
-            hpx::async(action, target, name, call_for_past_events, lco).get());
+        HPX_TEST(hpx::agas::on_symbol_namespace_event(
+            name, call_for_past_events, lco)
+                .get());
+    }
+
+    // Nothing else completes the promise of a cancelled subscription, and its
+    // LCO is released only once it is completed.
+    void abandon(promise_type& p, hpx::future<hpx::id_type>& f)
+    {
+        p.set_exception(std::make_exception_ptr(
+            hpx::exception(hpx::error::future_cancelled, "lookup cancelled")));
+        HPX_TEST(f.has_exception());
     }
 
     void test_cancel_without_subscription(std::string const& name)
     {
-        hpx::distributed::promise<hpx::id_type, hpx::naming::gid_type> p;
+        promise_type p;
         hpx::future<hpx::id_type> f = p.get_future();
         HPX_TEST(
             !hpx::agas::cancel_symbol_namespace_event(name, p.get_id()).get());
         HPX_TEST(f.wait_for(milliseconds(0)) == hpx::future_status::timeout);
+        abandon(p, f);
     }
 
     void test_cancel_pending(std::string const& name)
     {
-        hpx::distributed::promise<hpx::id_type, hpx::naming::gid_type> p;
+        promise_type p;
         hpx::future<hpx::id_type> f = p.get_future();
         hpx::id_type const lco = p.get_id();
 
@@ -56,6 +68,7 @@ namespace {
         hpx::id_type const here = hpx::find_here();
         HPX_TEST(hpx::agas::register_name(hpx::launch::sync, name, here));
         HPX_TEST(f.wait_for(milliseconds(100)) == hpx::future_status::timeout);
+        abandon(p, f);
 
         hpx::id_type const unregistered =
             hpx::agas::unregister_name(hpx::launch::sync, name);
@@ -64,8 +77,8 @@ namespace {
 
     void test_cancel_one_of_two(std::string const& name)
     {
-        hpx::distributed::promise<hpx::id_type, hpx::naming::gid_type> p1;
-        hpx::distributed::promise<hpx::id_type, hpx::naming::gid_type> p2;
+        promise_type p1;
+        promise_type p2;
         hpx::future<hpx::id_type> f1 = p1.get_future();
         hpx::future<hpx::id_type> f2 = p2.get_future();
 
@@ -80,6 +93,7 @@ namespace {
 
         HPX_TEST_EQ(f2.get().get_gid(), here.get_gid());
         HPX_TEST(f1.wait_for(milliseconds(100)) == hpx::future_status::timeout);
+        abandon(p1, f1);
         HPX_TEST(
             !hpx::agas::cancel_symbol_namespace_event(name, p2.get_id()).get());
 
@@ -93,7 +107,7 @@ namespace {
         hpx::id_type const here = hpx::find_here();
         HPX_TEST(hpx::agas::register_name(hpx::launch::sync, name, here));
 
-        hpx::distributed::promise<hpx::id_type, hpx::naming::gid_type> p;
+        promise_type p;
         hpx::future<hpx::id_type> f = p.get_future();
         hpx::id_type const lco = p.get_id();
 

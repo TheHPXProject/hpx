@@ -323,6 +323,25 @@ namespace hpx::agas {
     on_symbol_namespace_event(
         std::string const& name, bool call_for_past_events);
 
+    /// Register the given LCO as a listener for a symbol namespace event.
+    ///
+    /// The LCO is triggered with the global id that is bound to \a name. In
+    /// contrast to the overload above, the caller owns the promise that belongs
+    /// to the LCO, so it can give up waiting for the name with
+    /// \a cancel_symbol_namespace_event.
+    ///
+    /// \param name [in] The global name to listen for.
+    /// \param call_for_past_events [in] Trigger the LCO right away if the name
+    ///             is already bound.
+    /// \param lco  [in] The id of the LCO to trigger, for instance the id of a
+    ///             \a hpx::distributed::promise<hpx::id_type, naming::gid_type>.
+    ///
+    /// \returns A future instance encapsulating whether the request succeeded.
+    ///          It becomes ready without waiting for the name to be bound.
+    HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> on_symbol_namespace_event(
+        std::string const& name, bool call_for_past_events,
+        hpx::id_type const& lco);
+
     ///////////////////////////////////////////////////////////////////////////
     /// Cancel a pending listener for the given symbol namespace event.
     ///
@@ -335,6 +354,13 @@ namespace hpx::agas {
     ///
     /// \returns A future instance encapsulating whether a pending listener was
     ///          removed.
+    ///
+    /// \note Cancelling doesn't complete the LCO. A promise whose id was
+    ///       retrieved is not broken by its destructor, and its LCO is released
+    ///       only once its shared state is completed. If the returned future
+    ///       holds \a true, nothing else triggers the LCO anymore, so the
+    ///       caller has to complete the promise itself, for instance with an
+    ///       exception. Otherwise the LCO is leaked.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> cancel_symbol_namespace_event(
         std::string const& name, hpx::id_type const& lco);
 
