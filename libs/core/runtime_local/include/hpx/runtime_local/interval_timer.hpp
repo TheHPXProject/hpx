@@ -54,10 +54,7 @@ namespace hpx::util::detail {
         bool restart(bool evaluate);
 
         [[nodiscard]] bool is_started() const;
-        [[nodiscard]] constexpr bool is_terminated() const noexcept
-        {
-            return is_terminated_;
-        }
+        [[nodiscard]] bool is_terminated() const;
 
         [[nodiscard]] std::int64_t get_interval() const;
 
