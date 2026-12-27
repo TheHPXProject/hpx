@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011      Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -326,6 +326,12 @@ namespace hpx::threads::policies {
             std::size_t num_thread, bool delete_all) override
         {
             return queues_[num_thread]->cleanup_terminated(delete_all);
+        }
+
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            return queues_[num_thread]->release_dirty_stacks(max_count);
         }
 
         ///////////////////////////////////////////////////////////////////////

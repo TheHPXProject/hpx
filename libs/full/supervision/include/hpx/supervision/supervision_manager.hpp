@@ -53,12 +53,8 @@ namespace hpx::supervision {
         ///        and returns once it is recorded; the observers are notified
         ///        in the background.
         ///
-        /// Internal, not part of the public supervision API: used by the
-        /// asynchronous hpx::supervision::publish_event() and by the
-        /// supervision dispatcher, which waits a limited time for the
-        /// deliveries when its locality leaves. See
-        /// server::supervision_manager::publish_event_in_background() for
-        /// the order of the deliveries.
+        /// Internal, not part of the public supervision API. See
+        /// server::supervision_manager::publish_event_tracked().
         ///
         /// \param target Target whose supervision state is updated. Must
         ///               live on this locality.

@@ -35,25 +35,14 @@ namespace hpx::supervision::server {
         {
         }
 
-        // Invokes the callback with notify, unless the agent was deactivated
-        // or notify is outdated: a non-terminal event of an epoch whose
-        // terminal event (or that of a later epoch) the callback got already
-        // for the same target (notify.actor).
-        // The events published with the synchronous publish_event() aren't
-        // ordered against those published in the background (see
-        // supervision_manager::publish_event_in_background()), so a fence
-        // (failed) may overtake a suspicion or a heartbeat of the same epoch
-        // that was recorded before it. Such an event is dropped if it arrives
-        // after the terminal one. The check is made when the callback is
-        // entered, not for its whole run: a delivery that passed it before
-        // the terminal event arrived may still be in its callback, or about
-        // to enter it, when the terminal one is delivered, and then runs
-        // after it. Ordering callback entries would mean holding a delivery
-        // back until an earlier one has returned, and a fence must not wait
-        // for a callback that blocks. The terminal event stays final either
-        // way: the state of the target is terminal, and the callback can
-        // check it with query_state(). Returns whether the agent stays
-        // registered.
+        // Invokes the callback with notify, unless the agent was deactivated,
+        // or notify is a non-terminal event of an epoch that has ended already
+        // for its target: a terminal event published synchronously may overtake
+        // events of its epoch still being delivered in the background, these
+        // are dropped then. This is checked when the callback is entered, so a
+        // callback entered before the terminal event arrived may still return
+        // after the one for the terminal event; a fence must not wait for a
+        // callback that blocks. Returns whether the agent stays registered.
         bool invoke_if_active(lifecycle_event_notification const& notify);
 
         struct invoke_if_active_action
@@ -83,14 +72,9 @@ namespace hpx::supervision::server {
         bool active_ = true;
         std::size_t in_flight_ = 0;
 
-        // For each target (lifecycle_event_notification::actor), the latest
-        // epoch the callback got a terminal event for, see invoke_if_active().
-        // Kept per target, as supervision_manager::register_observer() lets
-        // one agent observe several targets: the end of one of them must not
-        // hide the events of the others. A target without an entry had no
-        // terminal event delivered yet. Entries are never removed; an agent
-        // observes a few targets and goes away with its registration.
-        // Guarded by mtx_.
+        // The latest epoch the callback got a terminal event for, by target
+        // (one agent may observe several), see invoke_if_active(). Entries go
+        // away with the agent. Guarded by mtx_.
         std::map<hpx::id_type, std::uint64_t> terminal_epochs_;
     };
 

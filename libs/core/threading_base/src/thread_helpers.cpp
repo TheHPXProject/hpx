@@ -434,6 +434,7 @@ namespace hpx::threads {
 
 namespace hpx::this_thread {
 
+#if defined(HPX_HAVE_TRACING)
     namespace {
         char const* get_suspend_reason(
             threads::thread_description const& description) noexcept
@@ -442,6 +443,7 @@ namespace hpx::this_thread {
                 description, "this_thread::suspend");
         }
     }    // namespace
+#endif
 
     // The function 'suspend' will return control to the thread manager
     // (suspends the current thread). It sets the new state of this thread to
@@ -503,7 +505,8 @@ namespace hpx::this_thread {
                 });
 #endif
 #ifdef HPX_HAVE_THREAD_DESCRIPTION
-            threads::detail::reset_lco_description desc(id, description, ec);
+            threads::detail::reset_lco_description desc(
+                get_thread_id_data(id), description);
 #endif
 #ifdef HPX_HAVE_THREAD_BACKTRACE_ON_SUSPENSION
             threads::detail::reset_backtrace bt(id, ec);
@@ -511,8 +514,10 @@ namespace hpx::this_thread {
 #ifdef HPX_HAVE_MODULE_LIKWID
             hpx::likwid::suspend_region region;
 #endif
+#if defined(HPX_HAVE_TRACING)
             hpx::tracing::fiber_suspend_region tracy_suspend(
                 get_suspend_reason(description));
+#endif
 
             if (state == threads::thread_schedule_state::pending ||
                 state == threads::thread_schedule_state::pending_boost)
@@ -631,7 +636,8 @@ namespace hpx::this_thread {
                 });
 #endif
 #ifdef HPX_HAVE_THREAD_DESCRIPTION
-            threads::detail::reset_lco_description desc(id, description, ec);
+            threads::detail::reset_lco_description desc(
+                get_thread_id_data(id), description);
 #endif
 #ifdef HPX_HAVE_THREAD_BACKTRACE_ON_SUSPENSION
             threads::detail::reset_backtrace bt(id, ec);
@@ -639,8 +645,10 @@ namespace hpx::this_thread {
 #ifdef HPX_HAVE_MODULE_LIKWID
             hpx::likwid::suspend_region region;
 #endif
+#if defined(HPX_HAVE_TRACING)
             hpx::tracing::fiber_suspend_region tracy_suspend(
                 get_suspend_reason(description));
+#endif
 
             // The timer belongs to the suspension below, which follows right
             // after it is set: switching from active to suspended increments

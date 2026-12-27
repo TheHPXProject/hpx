@@ -150,18 +150,12 @@ namespace hpx::supervision {
     /// except that it returns only once all observers of \a target were
     /// notified.
     ///
-    /// One exception: an event that opens a new epoch of \a target while
-    /// events of an earlier epoch published with the asynchronous
-    /// \a publish_event() are still being delivered (e.g. the \c completed
-    /// of a locality that left and joins again) is delivered after them, in
-    /// the background, and this function doesn't wait for its observers
-    /// then. An observer that gets both gets the earlier epoch's events
-    /// before the new one's. This says nothing about events an observer
-    /// doesn't get: one whose epoch filter selects the new epoch gets only
-    /// its \c started, and a new epoch may open without a terminal event of
-    /// the earlier one. Code that needs an observer's reaction before it goes
-    /// on must have that observer acknowledge it, rather than rely on this
-    /// function returning.
+    /// One exception: a non-terminal event published while events of
+    /// \a target published with the asynchronous \a publish_event() are
+    /// still being delivered (e.g. a locality that joins again while its
+    /// \c completed is on the way) is delivered after them, in the
+    /// background, and this function returns without waiting for its
+    /// observers.
     ///
     /// \param locality [in] The locality on which the supervision manager
     ///                 responsible for \a target is running.
@@ -240,12 +234,7 @@ namespace hpx::supervision {
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
     ///               synchronously as part of this call, with the exception
-    ///               the remote synchronous overload describes: an event
-    ///               that opens a new epoch while events of an earlier
-    ///               epoch published with the asynchronous \a
-    ///               publish_event() are still being delivered is delivered
-    ///               after them, in the background, and this call may
-    ///               return before its observers run.
+    ///               described for the remote synchronous overload.
     /// \note         The futures returned from \a await_terminal() are made
     ///               ready on a separate HPX thread, possibly only after this
     ///               call has returned.
@@ -556,16 +545,11 @@ namespace hpx::supervision {
     ///                 was killed), the observer is unregistered. Any other
     ///                 delivery failure, including an exception thrown by
     ///                 the callback itself, is logged.
-    /// \note           Events published synchronously aren't ordered against
-    ///                 those published in the background, so a terminal
-    ///                 event may overtake an earlier event of its epoch. A
-    ///                 non-terminal event of an epoch that arrives after the
-    ///                 terminal event of that epoch is dropped. A callback
-    ///                 that was already entered, or admitted just before the
-    ///                 terminal event arrived, may still run after the
-    ///                 callback for the terminal event: a terminal event
-    ///                 doesn't wait for callbacks, which may block. The
-    ///                 terminal event stays final (see \a query_state()).
+    /// \note           A terminal event published synchronously may overtake
+    ///                 earlier events of its epoch that are still being
+    ///                 delivered in the background; these are dropped then. A
+    ///                 callback already entered at that time may return after
+    ///                 the one for the terminal event.
     /// \note           A failed send is told apart from an exception thrown
     ///                 by the callback by the locality the error was raised
     ///                 on. A callback that rethrows a
