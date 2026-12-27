@@ -358,9 +358,11 @@ namespace hpx::agas {
     /// \note Cancelling doesn't complete the LCO. A promise whose id was
     ///       retrieved is not broken by its destructor, and its LCO is released
     ///       only once its shared state is completed. If the returned future
-    ///       holds \a true, nothing else triggers the LCO anymore, so the
-    ///       caller has to complete the promise itself, for instance with an
-    ///       exception. Otherwise the LCO is leaked.
+    ///       holds \a true, this subscription doesn't trigger the LCO anymore,
+    ///       so the caller has to complete the promise itself, for instance
+    ///       with an exception. Otherwise the LCO is leaked. Use a separate
+    ///       promise for each subscription, as another pending subscription
+    ///       of the same LCO would still trigger it.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> cancel_symbol_namespace_event(
         std::string const& name, hpx::id_type const& lco);
 
