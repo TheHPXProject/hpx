@@ -1469,6 +1469,46 @@ void test_gone_while_in_flight(std::size_t slots)
     HPX_TEST(run1.reset_gone());
 }
 
+// A receive from a peer that is gone while the credit for one of its pages
+// is in flight ends as failed once that credit has arrived, not before.
+// test_gone_while_in_flight drives the receive through the receiver, which
+// doesn't show how the receive ended; this checks that with the connection
+// itself.
+template <typename Policy>
+void test_receive_fails_after_credit(std::size_t slots)
+{
+    using run = typename restart_fixture<Policy>::run;
+    using receiver_connection_type =
+        typename restart_fixture<Policy>::receiver_connection_type;
+    restart_fixture<Policy> f(slots);
+    int const delay = 3;
+    run run0(f.net, 0, slots, delay);
+    run run1(f.net, 1, slots, delay);
+    f.connect(run0, run1);
+
+    f.send(run0, 1, make_message(3 * slots * payload));
+    run0.sender.background_work();
+    f.net.deliver(1);
+
+    receiver_connection_type connection(0, run1.mailboxes, &run1.pp);
+    for (int i = 0; i != 100 && !run1.mailboxes.transport().credit_in_flight(0);
+        ++i)
+    {
+        HPX_TEST(!connection.receive());
+    }
+    HPX_TEST(run1.mailboxes.transport().credit_in_flight(0));
+
+    HPX_TEST(run1.mailboxes.get_membership().make_gone(0));
+    HPX_TEST(!connection.receive());    // the credit is still in flight
+
+    bool done = false;
+    for (int i = 0; !done && i != 100; ++i)
+        done = connection.receive();
+    HPX_TEST(done && connection.failed());
+    HPX_TEST(!run1.mailboxes.transport().credit_in_flight(0));
+    connection.dispatch_received();
+}
+
 template <typename Policy>
 void test_starting_again()
 {
@@ -1481,6 +1521,7 @@ void test_starting_again()
         test_peer_leaves<Policy>(slots);
         test_old_run_connection<Policy>(slots);
         test_gone_while_in_flight<Policy>(slots);
+        test_receive_fails_after_credit<Policy>(slots);
     }
 }
 
