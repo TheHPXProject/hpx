@@ -420,10 +420,11 @@ namespace hpx::parallel::detail {
 
     // sequential non segmented OutIter implementation
     template <typename Algo, typename ExPolicy, typename SegIter,
-        typename OutIter, typename T, typename Op, typename F1, typename F2>
+        typename OutIter, typename T, typename Op, typename Conv, typename F1,
+        typename F2>
     static util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_scan_seq_non(ExPolicy const& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, F1&& f1, F2&& f2)
+        OutIter dest, T const& init, Op&& op, Conv&& conv, F1&& f1, F2&& f2)
     {
         using result = util::detail::algorithm_result<ExPolicy, OutIter>;
 
@@ -450,7 +451,7 @@ namespace hpx::parallel::detail {
             if (beg != end)
             {
                 results.push_back(dispatch(traits::get_id(sit), Algo(), policy,
-                    std::true_type(), beg, end, op));
+                    std::true_type(), beg, end, op, conv));
             }
         }
         else
@@ -462,7 +463,7 @@ namespace hpx::parallel::detail {
             if (beg != end)
             {
                 results.push_back(dispatch(traits::get_id(sit), Algo(), policy,
-                    std::true_type(), beg, end, op));
+                    std::true_type(), beg, end, op, conv));
             }
 
             // handle all partitions
@@ -473,7 +474,7 @@ namespace hpx::parallel::detail {
                 if (beg != end)
                 {
                     results.push_back(dispatch(traits::get_id(sit), Algo(),
-                        policy, std::true_type(), beg, end, op));
+                        policy, std::true_type(), beg, end, op, conv));
                 }
             }
 
@@ -483,7 +484,7 @@ namespace hpx::parallel::detail {
             if (beg != end)
             {
                 results.push_back(dispatch(traits::get_id(sit), Algo(), policy,
-                    std::true_type(), beg, end, op));
+                    std::true_type(), beg, end, op, conv));
             }
         }
 
@@ -676,10 +677,11 @@ namespace hpx::parallel::detail {
 
     // parallel non-segmented OutIter implementation
     template <typename Algo, typename ExPolicy, typename SegIter,
-        typename OutIter, typename T, typename Op, typename F1, typename F2>
+        typename OutIter, typename T, typename Op, typename Conv, typename F1,
+        typename F2>
     static typename util::detail::algorithm_result<ExPolicy, OutIter>::type
     segmented_scan_par_non(ExPolicy const& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, F1&& f1, F2&& f2)
+        OutIter dest, T const& init, Op&& op, Conv&& conv, F1&& f1, F2&& f2)
     {
         using result = util::detail::algorithm_result<ExPolicy, OutIter>;
 
@@ -719,7 +721,7 @@ namespace hpx::parallel::detail {
             if (beg != end)
             {
                 results.push_back(dispatch_async(traits::get_id(sit), Algo(),
-                    policy, forced_seq(), beg, end, op));
+                    policy, forced_seq(), beg, end, op, conv));
                 segment_sizes.push_back(std::distance(beg, end));
             }
         }
@@ -732,7 +734,7 @@ namespace hpx::parallel::detail {
             if (beg != end)
             {
                 results.push_back(dispatch_async(traits::get_id(sit), Algo(),
-                    policy, forced_seq(), beg, end, op));
+                    policy, forced_seq(), beg, end, op, conv));
                 segment_sizes.push_back(std::distance(beg, end));
             }
 
@@ -744,7 +746,7 @@ namespace hpx::parallel::detail {
                 if (beg != end)
                 {
                     results.push_back(dispatch_async(traits::get_id(sit),
-                        Algo(), policy, forced_seq(), beg, end, op));
+                        Algo(), policy, forced_seq(), beg, end, op, conv));
                     segment_sizes.push_back(std::distance(beg, end));
                 }
             }
@@ -755,7 +757,7 @@ namespace hpx::parallel::detail {
             if (beg != end)
             {
                 results.push_back(dispatch_async(traits::get_id(sit), Algo(),
-                    policy, forced_seq(), beg, end, op));
+                    policy, forced_seq(), beg, end, op, conv));
                 segment_sizes.push_back(std::distance(beg, end));
             }
         }
