@@ -163,7 +163,6 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/foreach_partitioner.hpp>
-#include <hpx/parallel/util/loop.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -191,10 +190,21 @@ namespace hpx::parallel {
             return first;
         }
 
+        HPX_CXX_CORE_EXPORT template <typename Iter>
+        Iter sequential_destroy_n(Iter first, std::size_t count)
+        {
+            for (/* */; count != 0; (void) ++first, --count)
+            {
+                std::destroy_at(std::addressof(*first));
+            }
+            return first;
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // The chunk function of hpx::destroy and hpx::destroy_n: destroys the
-        // objects of a part. A named type, so that executors can recognize
-        // the chunks.
+        // objects of a part, one by one for all policies (there is nothing to
+        // do for packs). A named type, so that executors can recognize the
+        // chunks.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
         struct destroy_iteration
         {
@@ -202,10 +212,7 @@ namespace hpx::parallel {
 
             auto operator()(Iter first, std::size_t count, std::size_t) const
             {
-                return util::const_loop_n<ExPolicy>(
-                    first, count, [](Iter it) -> void {
-                        std::destroy_at(std::addressof(*it));
-                    });
+                return sequential_destroy_n(first, count);
             }
         };
 
@@ -264,18 +271,6 @@ namespace hpx::parallel {
     // destroy_n
     namespace detail {
         /// \cond NOINTERNAL
-
-        // provide our own implementation of std::destroy as some versions of
-        // MSVC horribly fail at compiling it for some types T
-        HPX_CXX_CORE_EXPORT template <typename Iter>
-        Iter sequential_destroy_n(Iter first, std::size_t count)
-        {
-            for (/* */; count != 0; (void) ++first, --count)
-            {
-                std::destroy_at(std::addressof(*first));
-            }
-            return first;
-        }
 
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct destroy_n : public algorithm<destroy_n<FwdIter>, FwdIter>
