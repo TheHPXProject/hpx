@@ -896,7 +896,8 @@ namespace {
     //     may still be in its current grace window after finalize() returns,
     //     though: it no longer fences, and returns at its next stop check (or
     //     as soon as the pre-shutdown invalidation of all waiters ends that
-    //     wait).
+    //     wait). A probe that has fenced its peer already may still be waiting
+    //     for the observers of the fence, for at most one heartbeat interval.
 
     void pace_consecutive_sweeps(std::atomic<bool> const& flag,
         std::chrono::milliseconds const& poll_interval)
@@ -1493,11 +1494,12 @@ namespace {
 
                 // The probe started for this peer by an earlier sweep is
                 // still running, it decides (and fences) by itself. Its fence
-                // may have latched already, though, while completing the calls
-                // to the peer, which follows the fence, takes long. Evict the peer then, as below for a peer
-                // whose probe has finished, so that snapshot_peers() stops
-                // listing it. evict_fenced() checks the entry's generation
-                // and the terminal state again by itself.
+                // may have latched already, though, while handling the loss of
+                // the peer, which follows the fence, takes long. Evict the
+                // peer then, as below for a peer whose probe has finished, so
+                // that snapshot_peers() stops listing it. evict_fenced()
+                // checks the entry's generation and the terminal state again
+                // by itself.
                 if (probes.contains(make_probe_key(peer)))
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
