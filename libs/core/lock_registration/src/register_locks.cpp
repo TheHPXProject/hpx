@@ -278,13 +278,25 @@ namespace hpx::util {
     {
         std::string message;
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
+        // The report may become part of an exception that is sent to another
+        // locality (the caller of an action that suspended), which refuses it
+        // if its limit for the size of a message is set lower: the size
+        // mustn't grow with the number of locks held.
+        constexpr std::size_t max_locks_reported = 4;
+
+        std::size_t num_locks = 0;
         for (auto const& entry : detail::register_locks::get_lock_map())
         {
-            if (!entry.second.ignore_)
+            if (!entry.second.ignore_ && ++num_locks <= max_locks_reported)
             {
                 message += "\na lock that is held was taken at:\n";
                 message += entry.second.backtrace_.trace();
             }
+        }
+        if (num_locks > max_locks_reported)
+        {
+            message += "\nmore locks that are held: " +
+                std::to_string(num_locks - max_locks_reported) + "\n";
         }
 #endif
         return message;

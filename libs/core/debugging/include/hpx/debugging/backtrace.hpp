@@ -37,8 +37,9 @@ namespace hpx::util {
         }
     };
 
-    HPX_CXX_CORE_EXPORT std::string trace(
-        std::size_t frames_no = HPX_HAVE_THREAD_BACKTRACE_DEPTH)
+    HPX_CXX_CORE_EXPORT inline std::string trace(
+        [[maybe_unused]] std::size_t frames_no =
+            HPX_HAVE_THREAD_BACKTRACE_DEPTH)
     {
         return {};
     }
