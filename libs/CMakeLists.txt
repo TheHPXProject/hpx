@@ -509,21 +509,41 @@ if(HPX_WITH_CXX_MODULES)
     string(APPEND cxx_macro_standard_headers "#include <${_macro_hdr}>\n")
   endforeach()
 
-  # generate header file that #includes all required standard headers. Ensure
-  # <version> is included first so feature-test macros are defined for guards.
-  set(cxx_standard_headers "#include <version>\n")
-  foreach(std_header ${HPX_STANDARD_HEADERS})
+  function(_hpx_append_std_header out_var std_header)
     if(NOT std_header STREQUAL "<version>")
       string(REGEX REPLACE "^<|>$" "" _clean_header "${std_header}")
       string(REGEX REPLACE "[^a-zA-Z0-9_]" "_" _var_suffix "${_clean_header}")
       set(_guard_var "_std_header_guard_${_var_suffix}")
+      set(_text "${${out_var}}")
       if(DEFINED ${_guard_var})
-        string(APPEND cxx_standard_headers
+        string(APPEND _text
                "#if ${${_guard_var}}\n# include ${std_header}\n#endif\n"
         )
       else()
-        string(APPEND cxx_standard_headers "#include ${std_header}\n")
+        string(APPEND _text "#include ${std_header}\n")
       endif()
+      set(${out_var}
+          "${_text}"
+          PARENT_SCOPE
+      )
+    endif()
+  endfunction()
+
+  # generate header file that #includes all required standard headers. Ensure
+  # <version> is included first so feature-test macros are defined for guards.
+  set(cxx_standard_headers "#include <version>\n")
+  foreach(std_header ${HPX_STANDARD_HEADERS})
+    _hpx_append_std_header(cxx_standard_headers "${std_header}")
+  endforeach()
+
+  # When using import std;, include the remaining headers from
+  # standard_headers.inc before importing HPX modules so sources that include
+  # headers not used in module interfaces (e.g. <regex>, <any>) do not hit
+  # redefinitions after import HPX.Core;.
+  set(cxx_extra_standard_headers "")
+  foreach(std_header ${_all_std_headers})
+    if(NOT std_header IN_LIST HPX_STANDARD_HEADERS)
+      _hpx_append_std_header(cxx_extra_standard_headers "${std_header}")
     endif()
   endforeach()
 
