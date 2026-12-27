@@ -25,6 +25,7 @@
 #include <hpx/parcelport_mailbox/peer_reset.hpp>
 #include <hpx/parcelport_mailbox/receiver.hpp>
 #include <hpx/parcelport_mailbox/sender.hpp>
+#include <hpx/parcelport_mailbox/version_gate.hpp>
 
 #include <asio/io_context.hpp>
 #include <asio/post.hpp>
@@ -597,6 +598,13 @@ namespace hpx::parcelset::policies::mailbox {
         // the worker threads (progress_gated) or the io drivers
         // (io_service_work, worker_progress = 0).
         //
+        // It also tells the parcel handler when the state of any peer has
+        // changed: who is reached through this parcelport depends on it (see
+        // can_connect), and the choices made before may be wrong now (see
+        // parcelhandler::reachability_changed). A run that came and went
+        // since the last look counts as well: it has changed the version of
+        // the membership, though its peer has the same state again.
+        //
         // What of it calls the transport is serialized as progress() is:
         // with 'gated', for a library that allows only one thread at a
         // time, under serialized_mtx_, and skipped (to be done again) if
@@ -629,6 +637,17 @@ namespace hpx::parcelset::policies::mailbox {
                         std::size_t const pe, std::uint64_t const generation) {
                         fail_parcels_to(pe, generation);
                     });
+
+                reach_gate_.run(mailboxes_.get_membership().version(), [this] {
+                    // none if the runtime has ended already, while this
+                    // parcelport still gives up on what a peer that died has
+                    // left (see do_stop): nothing is sent anymore then
+                    if (auto* ph = parcelset::get_parcel_handler_ptr())
+                    {
+                        ph->reachability_changed(*this);
+                    }
+                    return true;
+                });
             }
         }
 
@@ -736,6 +755,10 @@ namespace hpx::parcelset::policies::mailbox {
         mailbox_type mailboxes_;
         sender_type sender_;
         receiver<Policy, parcelport_base> receiver_;
+
+        // whether the parcel handler knows of the last change of a peer's
+        // state (see reset_peers)
+        version_gate reach_gate_;
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

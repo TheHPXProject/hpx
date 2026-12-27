@@ -39,17 +39,13 @@
 
 #include <hpx/modules/statistics.hpp>
 
-#include <boost/spirit/home/x3/char.hpp>
-#include <boost/spirit/home/x3/core.hpp>
-#include <boost/spirit/home/x3/numeric.hpp>
-#include <boost/spirit/home/x3/operator.hpp>
-
-#include <boost/version.hpp>
-
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -776,6 +772,33 @@ HPX_DEFINE_GET_COMPONENT_TYPE(rolling_max_count_counter_type::wrapped_type)
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::performance_counters::detail {
 
+    namespace {
+
+        // Parse a comma separated list of unsigned integers. Parsing stops at
+        // the first invalid item, anything from there on is ignored. The
+        // result is empty if the first item is invalid.
+        std::vector<std::size_t> parse_counter_parameters(std::string_view list)
+        {
+            std::vector<std::size_t> result;
+
+            char const* first = list.data();
+            char const* const last = first + list.size();
+            while (true)
+            {
+                unsigned int value = 0;
+                auto const [ptr, ec] = std::from_chars(first, last, value);
+                if (ec != std::errc())
+                    break;
+
+                result.push_back(value);
+                if (ptr == last || *ptr != ',')
+                    break;
+                first = ptr + 1;
+            }
+            return result;
+        }
+    }    // namespace
+
     /// Creation function for aggregating performance counters to be registered
     /// with the counter types.
     naming::gid_type statistics_counter_creator(
@@ -811,9 +834,8 @@ namespace hpx::performance_counters::detail {
         if (!paths.parameters_.empty())
         {
             // try to interpret the additional parameters
-            namespace x3 = boost::spirit::x3;
-            if (!x3::parse(paths.parameters_.begin(), paths.parameters_.end(),
-                    x3::uint_ % ',', parameters))
+            parameters = parse_counter_parameters(paths.parameters_);
+            if (parameters.empty())
             {
                 HPX_THROWS_IF(ec, hpx::error::bad_parameter,
                     "statistics_counter_creator",

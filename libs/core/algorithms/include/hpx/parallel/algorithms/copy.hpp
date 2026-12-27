@@ -574,11 +574,37 @@ namespace hpx::parallel {
 
                 std::shared_ptr<bool[]> flags(new bool[count]);
 
-                std::size_t init = 0;
+                // For forward outputs, step 1 supplies a match count and
+                // step 2 advances the previous output position by that count.
+                struct output_position
+                {
+                    std::size_t matches = 0;
+                    FwdIter3 out{};
+                };
+
+                struct advance_output
+                {
+                    output_position operator()(output_position const& prev,
+                        output_position const& part) const
+                    {
+                        return {0, std::next(prev.out, part.matches)};
+                    }
+                };
+
+                constexpr bool random_access =
+                    std::random_access_iterator<FwdIter3>;
+                using scan_result = std::conditional_t<random_access,
+                    std::size_t, output_position>;
+                using combine = std::conditional_t<random_access,
+                    std::plus<std::size_t>, advance_output>;
+
+                scan_result init{};
+                if constexpr (!random_access)
+                    init.out = dest;
 
                 using hpx::get;
                 typedef util::scan_partitioner<ExPolicy,
-                    util::in_out_result<FwdIter1, FwdIter3>, std::size_t>
+                    util::in_out_result<FwdIter1, FwdIter3>, scan_result>
                     scan_partitioner_type;
 
                 // an iteration of step 1 has the size of the predicate called
@@ -587,10 +613,27 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1, Proj>>(pred, first);
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](
-                              zip_iterator part_begin,
-                              std::size_t part_size) -> std::size_t {
-                    return sequential_copy_if<ExPolicy>(
-                        part_begin, part_size, pred, proj);
+                              zip_iterator part_begin, std::size_t part_size,
+                              auto const&... start)
+                    requires(sizeof...(start) == 0 ||
+                        !std::random_access_iterator<FwdIter3>)
+                {
+                    if constexpr (sizeof...(start) != 0)
+                    {
+                        // A single chunk can copy directly to the output.
+                        auto const in = get<0>(part_begin.get_iterator_tuple());
+                        output_position const initial(start...);
+                        return output_position{0,
+                            sequential_copy_if<ExPolicy>(in,
+                                std::next(in, part_size), initial.out, pred,
+                                proj)
+                                .out};
+                    }
+                    else
+                    {
+                        return scan_result{sequential_copy_if<ExPolicy>(
+                            part_begin, part_size, pred, proj)};
+                    }
                 };
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -601,9 +644,12 @@ namespace hpx::parallel {
                 using loop_policy_type = std::decay_t<ExPolicy>;
 #endif
                 auto f3 = [dest, flags](zip_iterator part_begin,
-                              std::size_t part_size, std::size_t val) mutable {
+                              std::size_t part_size, scan_result val) mutable {
                     HPX_UNUSED(flags);
-                    std::advance(dest, val);
+                    if constexpr (random_access)
+                        std::advance(dest, val);
+                    else
+                        dest = val.out;
                     util::const_loop_n<loop_policy_type>(part_begin, part_size,
                         [&dest](zip_iterator it) mutable {
                             if (get<1>(*it))
@@ -612,14 +658,17 @@ namespace hpx::parallel {
                 };
 
                 auto f4 = [first, count, dest, flags](
-                              std::vector<std::size_t>&& items,
+                              std::vector<scan_result>&& items,
                               std::vector<hpx::future<void>>&& data) mutable
                     -> util::in_out_result<FwdIter1, FwdIter3> {
                     HPX_UNUSED(flags);
 
                     auto dist = items.back();
                     std::advance(first, count);
-                    std::advance(dest, dist);
+                    if constexpr (random_access)
+                        std::advance(dest, dist);
+                    else
+                        dest = dist.out;
 
                     // make sure iterators embedded in function object that is
                     // attached to futures are invalidated
@@ -636,7 +685,7 @@ namespace hpx::parallel {
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size1),
                     // step 2 propagates the partition results from left
                     // to right
-                    std::plus<std::size_t>(),
+                    combine(),
                     // step 3 runs final accumulation on each partition
                     HPX_MOVE(f3),
                     // step 4 use this return value

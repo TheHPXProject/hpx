@@ -814,8 +814,8 @@ instead, as any ``std::chrono`` duration, also one below a nanosecond
 so the scheduler sees a size as before, and ``task_size_chunk_size`` takes the
 time itself as the run time of one iteration. For a loop body the time is that
 of one element of the loop, whatever the execution policy.
-``hpx::traits::get_task_time`` reads the time, which is zero for a function
-that gives none:
+``hpx::traits::get_task_timing`` reads the size and the time (as an
+``hpx::task_size_and_time``), the time is zero for a function that gives none:
 
 .. code-block:: c++
 
@@ -955,8 +955,9 @@ the parallel algorithms create around their loop bodies, for instance) do. A
 wrapper of your own can do the same by specializing
 ``hpx::traits::get_task_size``, the same way wrappers forward annotations with
 ``hpx::traits::get_function_annotation``; a time given with
-``hpx::timed_task`` is forwarded by specializing ``hpx::traits::get_task_time``
-the same way. It derives from the specialization
+``hpx::timed_task`` is forwarded by specializing
+``hpx::traits::get_task_timing``. A specialization of ``get_task_size``
+derives from the specialization
 for the wrapped function, which gives it ``value``, and forwards ``call``:
 
 .. code-block:: c++

@@ -120,62 +120,15 @@ struct hpx::traits::get_task_size<sized_function, Size>
 };
 
 template <>
-struct hpx::traits::get_task_time<sized_function>
+struct hpx::traits::get_task_timing<sized_function>
 {
-    static constexpr hpx::chrono::picoseconds call(
+    static constexpr threads::task_size_and_time call(
         sized_function const& f) noexcept
     {
-        return hpx::chrono::picoseconds(
-            static_cast<hpx::chrono::picoseconds::rep>(f.bytes * 1000));
-    }
-};
-
-template <>
-struct hpx::traits::get_task_bytes<sized_function>
-{
-    static constexpr std::size_t call(sized_function const& f) noexcept
-    {
-        return f.bytes;
-    }
-};
-
-template <>
-struct hpx::traits::get_task_bytes_factor<sized_function>
-{
-    static constexpr float call(sized_function const&) noexcept
-    {
-        return 2.f;
-    }
-};
-
-template <>
-struct hpx::traits::get_task_footprint<sized_function>
-{
-    static constexpr std::size_t call(sized_function const& f) noexcept
-    {
-        return f.bytes * 4;
-    }
-};
-
-template <>
-struct hpx::traits::get_task_operations_time<sized_function>
-{
-    static constexpr hpx::chrono::picoseconds call(
-        sized_function const& f) noexcept
-    {
-        return hpx::chrono::picoseconds(
-            static_cast<hpx::chrono::picoseconds::rep>(f.bytes * 500));
-    }
-};
-
-template <>
-struct hpx::traits::get_task_core_cost<sized_function>
-{
-    static constexpr std::chrono::nanoseconds call(
-        sized_function const& f) noexcept
-    {
-        return std::chrono::nanoseconds(
-            static_cast<std::chrono::nanoseconds::rep>(f.bytes * 10));
+        using hpx::chrono::picoseconds;
+        auto const bytes = static_cast<picoseconds::rep>(f.bytes);
+        return {f.size, picoseconds(bytes * 1000), f.bytes, 2.f, f.bytes * 4,
+            picoseconds(bytes * 500), std::chrono::nanoseconds(bytes * 10)};
     }
 };
 
@@ -348,27 +301,19 @@ void test_run_time_values()
         (hpx::traits::get_task_size_for<wrapper<sized_function>, int>::call(
              w) == task_size::medium));
 
-    HPX_TEST(hpx::traits::get_task_time<wrapper<sized_function>>::call(w) ==
-        hpx::chrono::picoseconds(16000));
-    HPX_TEST_EQ(
-        hpx::traits::get_task_bytes<wrapper<sized_function>>::call(w), 16u);
-    HPX_TEST_EQ(
-        hpx::traits::get_task_bytes<wrapper<wrapper<sized_function>>>::call(ww),
-        16u);
-    HPX_TEST_EQ(
-        hpx::traits::get_task_bytes_factor<wrapper<sized_function>>::call(w),
-        2.f);
-
-    HPX_TEST_EQ(
-        hpx::traits::get_task_footprint<wrapper<wrapper<sized_function>>>::call(
-            ww),
-        64u);
-    HPX_TEST(hpx::traits::get_task_operations_time<
-                 wrapper<wrapper<sized_function>>>::call(ww) ==
-        hpx::chrono::picoseconds(8000));
-    HPX_TEST(
-        hpx::traits::get_task_core_cost<wrapper<wrapper<sized_function>>>::call(
-            ww) == std::chrono::nanoseconds(160));
+    for (auto const& timing :
+        {hpx::traits::get_task_timing<wrapper<sized_function>>::call(w),
+            hpx::traits::get_task_timing<
+                wrapper<wrapper<sized_function>>>::call(ww)})
+    {
+        HPX_TEST(timing.size == task_size::medium);
+        HPX_TEST(timing.time == hpx::chrono::picoseconds(16000));
+        HPX_TEST_EQ(timing.bytes, 16u);
+        HPX_TEST_EQ(timing.factor, 2.f);
+        HPX_TEST_EQ(timing.footprint, 64u);
+        HPX_TEST(timing.operations == hpx::chrono::picoseconds(8000));
+        HPX_TEST(timing.core_cost == std::chrono::nanoseconds(160));
+    }
     HPX_TEST(hpx::traits::get_stack_size<wrapper<sized_function>>::call(w) ==
         thread_stacksize::large);
 
@@ -377,7 +322,8 @@ void test_run_time_values()
     HPX_TEST(hpx::traits::get_task_size<member_wrapper<sized_function>>::call(
                  m) == task_size::small_);
     HPX_TEST_EQ(
-        hpx::traits::get_task_bytes<member_wrapper<sized_function>>::call(m),
+        hpx::traits::get_task_timing<member_wrapper<sized_function>>::call(m)
+            .bytes,
         8u);
     HPX_TEST_EQ(&hpx::traits::unwrap_function(m), &m.wrapped_function());
 

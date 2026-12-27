@@ -152,7 +152,8 @@ Registering observers
     it at most one heartbeat interval, the delivery goes on in the
     background. The dispatcher also publishes
     ``event::losing_locality`` into the mirrored state of a peer that has
-    missed two heartbeat intervals, as a suspicion before it fences the peer;
+    missed two heartbeat intervals, or that a parcelport has lost, as a
+    suspicion before it fences the peer;
     the peer's next heartbeat clears it (``event::running``), and a suspected
     peer may still leave normally (``event::completed``).
 
