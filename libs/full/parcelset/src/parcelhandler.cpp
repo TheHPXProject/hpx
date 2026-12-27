@@ -35,10 +35,12 @@
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin_factories.hpp>
 #include <hpx/parcelset/detail/held_parcels.hpp>
+#include <hpx/parcelset/detail/parcel_await.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/init_parcelports.hpp>
 #include <hpx/parcelset/message_handler_fwd.hpp>
 #include <hpx/parcelset/parcelhandler.hpp>
+#include <hpx/parcelset/reschedule_send.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -210,8 +212,7 @@ namespace hpx::parcelset {
         }
 
         template <typename F>
-        void reschedule_parcel_send(
-            char const* name, F&& f, error_code& ec = throws)
+        void reschedule_parcel_send(char const* name, F&& f, error_code& ec)
         {
             threads::thread_init_data data(
                 threads::make_thread_function_nullary(HPX_FORWARD(F, f)), name,
@@ -229,12 +230,35 @@ namespace hpx::parcelset {
     // This function is synchronous.
     void parcelhandler::sync_put_parcel(parcel p)    //-V669
     {
+        // inform termination detection of a sent message
+        if (!p.does_termination_detection())
+        {
+            hpx::detail::dijkstra_make_black();
+        }
+
+        // As put_parcel, but this waits until the parcel was sent, and throws
+        // the error the installed parcel write handler didn't take.
         hpx::promise<void> promise;
         future<void> sent_future = promise.get_future();
-        put_parcel(
-            HPX_MOVE(p), [&promise](std::error_code const&, parcel const&) {
-                promise.set_value();
-            });               // schedule parcel send
+        put_parcel_impl(HPX_MOVE(p),
+            [this, &promise](std::error_code const& ec, parcel const& pc) {
+                hpx::detail::try_catch_exception_ptr(
+                    [&] {
+                        if (bool const handled = invoke_write_handler(ec, pc);
+                            ec && !handled)
+                        {
+                            promise.set_exception(make_send_error(ec, pc,
+                                "parcelhandler::sync_put_parcel",
+                                is_locality_lost_error(ec)));
+                            return;
+                        }
+                        promise.set_value();
+                    },
+                    [&](std::exception_ptr const& ep) {
+                        // the installed handler threw
+                        promise.set_exception(ep);
+                    });
+            });
         sent_future.get();    // wait for the parcel to be sent
     }
 
@@ -950,96 +974,6 @@ namespace hpx::parcelset {
             strm.str());
     }
 
-    parcelhandler::destination_ptr parcelhandler::find_destination_or_complete(
-        naming::gid_type const& dest_gid, parcel const& p,
-        write_handler_type const& f)
-    {
-        // hpx::post_cb doesn't throw for a destination that is recorded as
-        // disconnected: it completes the callback with
-        // locality_was_disconnected (see post_cb_impl), and a parcel queued
-        // just before its destination left reaches the write handler with
-        // the same error. A destination that disconnects concurrently (for
-        // instance, two localities that call hpx::disconnect at the same time
-        // and tell each other to drop their connections) may be recorded only
-        // after that check, while this locality resolves it in AGAS: report it
-        // in the same way, instead of throwing an exception the caller doesn't
-        // expect (and that escapes from a broadcast that is meant to ignore
-        // disconnected localities).
-        try
-        {
-            return find_appropriate_destination(dest_gid);
-        }
-        catch (hpx::exception const& e)
-        {
-            // any other error is still reported to the caller as before
-            if (e.get_error() != hpx::error::locality_was_disconnected)
-            {
-                throw;
-            }
-
-            LPT_(debug).format("parcelhandler::put_parcel: destination of {} "
-                               "was disconnected: {}",
-                p.parcel_id(), e.what());
-        }
-
-        // Complete the parcel on a thread of its own, the way a parcelport
-        // completes a send. The write handler runs arbitrary code, which may
-        // throw. Called here, inside put_parcel, its exception would be taken
-        // for a failed send by the callers' recovery code, which would then
-        // call this handler again (and, for a batch, the handlers of the
-        // parcels completed before it).
-        auto complete = [f, p]() {
-            f(make_error_code(hpx::error::locality_was_disconnected,
-                  throwmode::lightweight),
-                p);
-        };
-
-        if (hpx::threads::threadmanager_is(hpx::state::running))
-        {
-            // The runtime may begin to stop after the check above: the
-            // registration fails then, and the parcel is completed here
-            // instead. complete is copied, it is still needed for that.
-            error_code ec(throwmode::lightweight);
-            reschedule_parcel_send(
-                "parcelhandler::complete_disconnected_parcel", complete, ec);
-            if (!ec)
-            {
-                return nullptr;
-            }
-        }
-
-        // No thread can be scheduled: complete the parcel here. An exception
-        // from the handler is reported the way one leaving the thread above
-        // would be (see scheduled_thread_pool::report_error), and not passed
-        // on to the caller, whose recovery code would call the handler again.
-        try
-        {
-            complete();
-        }
-        catch (...)
-        {
-            // The handler that reports the error (the on_error callback of
-            // the runtime) may throw as well. That exception mustn't leave
-            // here either: it would reach the same recovery code. It is
-            // logged instead.
-            std::exception_ptr const handler_error = std::current_exception();
-            try
-            {
-                hpx::report_error(handler_error);
-            }
-            catch (...)
-            {
-                LPT_(error).format(
-                    "parcelhandler::complete_disconnected_parcel: reporting "
-                    "the exception of a write handler failed: {} (the "
-                    "exception was {})",
-                    hpx::get_error_what(std::current_exception()),
-                    hpx::get_error_what(handler_error));
-            }
-        }
-        return nullptr;
-    }
-
     locality parcelhandler::find_endpoint(
         endpoints_type const& eps, std::string const& name)
     {
@@ -1084,6 +1018,123 @@ namespace hpx::parcelset {
                 p.parcel_id().get_lsb(), p.size(), p.destination_locality_id());
 #endif
         }
+
+        // The handler of a parcel that AGAS routes. agas::route sends a parcel
+        // of its own (that of the route action), and its write handler gets
+        // that parcel. If the send fails, f gets p instead: p's continuation
+        // is the one to tell (see invoke_if_not_default_handler), the route
+        // action has none. If the send succeeds, f gets the parcel the handler
+        // was given: p may be worked on by another thread already (if it was
+        // routed here).
+        //
+        // f is copied, not moved: if making the new handler throws, the
+        // caller's f is still there to be completed with the error.
+        write_handler_type route_write_handler(
+            parcelset::parcel const& p, write_handler_type const& f)
+        {
+            return [p, f](std::error_code const& ec,
+                       parcelset::parcel const& routed) {
+                f(ec, ec ? p : routed);
+            };
+        }
+
+        // Report the error of a send that nobody handles (std::cerr, and the
+        // log), with the information default_write_handler would have thrown.
+        void report_unhandled_send_error(
+            std::error_code const& ec, parcel const& p) noexcept
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    // the parcel goes into the auxinfo of the exception, as
+                    // default_write_handler would have it
+                    detail::report_and_log_error(
+                        hpx::detail::get_exception(hpx::exception(ec),
+                            "parcelhandler::invoke_if_not_default_handler",
+                            __FILE__, __LINE__, parcelset::dump_parcel(p)),
+                        [&] {
+                            return hpx::util::format(
+                                "parcelhandler: sending a parcel failed, and "
+                                "the error wasn't handled: {}, {}",
+                                ec.message(), parcelset::dump_parcel(p));
+                        });
+                },
+                [&](std::exception_ptr const& ep) {
+                    // making the exception failed
+                    detail::log_error([&] {
+                        return hpx::util::format(
+                            "parcelhandler: sending a parcel failed ({}), "
+                            "and reporting it failed: {}",
+                            ec.message(), hpx::get_error_what(ep));
+                    });
+                });
+        }
+
+        // Pass the error of a failed send to those who wait for the parcel: the
+        // LCO it carries a value to, and the LCO of its continuation. If there
+        // is none, report the error if it wasn't handled (see
+        // invoke_if_not_default_handler). Runs on a thread of its own, nothing
+        // may leave here.
+        void pass_on_send_error(
+            std::error_code const& ec, parcel& p, bool const handled) noexcept
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    // nobody can be found through an empty parcel
+                    if (!p)
+                    {
+                        if (!handled)
+                        {
+                            report_unhandled_send_error(ec, p);
+                        }
+                        return;
+                    }
+
+                    // Each one is told on its own: a failure doesn't keep the
+                    // other one waiting. It counts as told, the failure is
+                    // reported.
+                    auto const tell = [&](auto&& trigger) -> bool {
+                        return hpx::detail::try_catch_exception_ptr(
+                            trigger, [&](std::exception_ptr const& ep) {
+                                report_and_log_error(ep, [&] {
+                                    return hpx::util::format(
+                                        "parcelhandler: sending a parcel "
+                                        "failed ({}), and passing the error on "
+                                        "failed: {}, {}",
+                                        ec.message(), hpx::get_error_what(ep),
+                                        parcelset::dump_parcel(p));
+                                });
+                                return true;
+                            });
+                    };
+
+                    bool const lost = is_locality_lost_error(ec) ||
+                        parcelset::locality_was_disconnected(
+                            p.destination_locality_id());
+                    std::exception_ptr const e = make_send_error(ec, p,
+                        "parcelhandler::invoke_if_not_default_handler", lost);
+
+                    // An LCO that waits for the value in this parcel can only
+                    // be told if its locality is still there.
+                    bool const told_destination = !lost &&
+                        tell([&] { return p.trigger_destination_error(e); });
+                    bool const told_continuation =
+                        tell([&] { return p.trigger_continuation_error(e); });
+
+                    if (!told_destination && !told_continuation && !handled)
+                    {
+                        report_unhandled_send_error(ec, p);
+                    }
+                },
+                [&](std::exception_ptr const& ep) {
+                    // making the exception failed
+                    report_and_log_error(ep, [&] {
+                        return hpx::util::format(
+                            "parcelhandler: sending a parcel failed ({}), and "
+                            "handling the error failed: {}",
+                            ec.message(), hpx::get_error_what(ep));
+                    });
+                });
+        }
     }    // namespace detail
 
     void parcelhandler::invoke_if_not_default_handler(
@@ -1093,43 +1144,145 @@ namespace hpx::parcelset {
         using parcel_write_handler_function_type =
             void (*)(std::error_code const&, parcel const&);
 
-        auto const target = f.target<parcel_write_handler_function_type>();
-        if (target == nullptr || *target != &default_write_handler)
+        if (f)
         {
-            f(ec, p);
-            return;
+            auto const target = f.target<parcel_write_handler_function_type>();
+            if (target == nullptr || *target != &default_write_handler)
+            {
+                f(ec, p);
+                return;
+            }
         }
 
-        // default_write_handler isn't run: the caller has already run the
-        // installed parcel write handler, which is what it would run first.
-        // Its other part, rethrowing an error that handler hasn't taken, would
-        // end the program, as this runs on a thread of the parcelport, and
-        // nobody waits for this parcel. Report such an error instead, so it
-        // isn't lost.
+        // No handler was given (put_parcel(parcel)), or it is
+        // default_write_handler, which isn't run: the caller has already run
+        // the installed parcel write handler, which is what it would run
+        // first. Its other part, rethrowing an error that handler hasn't
+        // taken, would end the program, as this may run on a thread of the
+        // parcelport, and the sender doesn't wait for this parcel.
         //
         // 'ec' can report an error the installed handler has handled: a
         // destination that went away is passed on as such in any case (see
-        // write_handler_error_code), for the handlers that wait for a reply.
-        // Only an error that wasn't handled is reported here.
-        if (ec && !handled)
+        // write_handler_error_code), for those that wait for a reply.
+        if (!ec)
         {
-            // Write it to std::cerr, as an exception that isn't rethrown, with
-            // the same information default_write_handler would have thrown:
-            // the parcel logs are disabled by default, and this error would
-            // otherwise go unnoticed.
-            hpx::detail::report_exception_and_continue(
-                hpx::detail::get_exception(hpx::exception(ec),
-                    "parcelhandler::invoke_if_not_default_handler", __FILE__,
-                    __LINE__, parcelset::dump_parcel(p)));
-
-            LPT_(error).format(
-                "parcelhandler: sending a parcel failed, and the error wasn't "
-                "handled: {}, {}",
-                ec.message(), parcelset::dump_parcel(p));
+            return;
         }
+
+        // A parcel whose action has a continuation is still waited for, by the
+        // LCO the continuation targets (usually the future of a call on
+        // another locality). If this locality forwarded the parcel (AGAS
+        // routes the parcels of an object to the locality it lives on), the
+        // caller's own send succeeded, and only this locality knows that the
+        // parcel is lost: the error goes to that LCO, as the error of an
+        // action that fails does (see parcel::trigger_continuation_error).
+        // The same holds for a parcel that sets the value of an LCO: the LCO
+        // gets the error instead, unless its locality is lost (see
+        // parcel::trigger_destination_error). If nobody waits for the parcel,
+        // an error that wasn't handled is reported.
+        //
+        // Limit: builds with HPX_WITH_FORCE_DISCONNECT report a lost
+        // destination also after a message was written, if its
+        // acknowledgment doesn't arrive. The receiver may have run the action
+        // and sent its result by then, and the LCO gets the error after the
+        // result (a promise_lco may be gone already). Telling such an error
+        // from one before the write would need the parcelports to report
+        // them differently.
+        //
+        // Sending the error runs arbitrary code (it may wait for AGAS), which
+        // mustn't happen on a thread of the parcelport, or inside a send that
+        // completes its parcels right away: it is done on a thread of its own.
+        // If no thread can be made (the runtime is stopping), the error is
+        // only reported, if it wasn't handled.
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (!hpx::is_stopped() &&
+                    hpx::threads::threadmanager_is(hpx::state::running))
+                {
+                    error_code thread_ec(throwmode::lightweight);
+                    reschedule_parcel_send(
+                        "parcelhandler::pass_on_send_error",
+                        // a non-const copy: sending the error moves the
+                        // credits of the continuation's id
+                        [ec, p = parcel(p), handled]() mutable {
+                            detail::pass_on_send_error(ec, p, handled);
+                        },
+                        thread_ec);
+                    if (!thread_ec)
+                    {
+                        return;
+                    }
+                }
+
+                if (!handled)
+                {
+                    detail::report_unhandled_send_error(ec, p);
+                }
+            },
+            [&](std::exception_ptr const& ep) {
+                // the error of the send is lost
+                detail::log_error([&] {
+                    return hpx::util::format(
+                        "parcelhandler: sending a parcel failed ({}), and "
+                        "handling the error failed: {}, {}",
+                        ec.message(), hpx::get_error_what(ep),
+                        parcelset::dump_parcel(p));
+                });
+            });
     }
 
-    void parcelhandler::put_parcel(parcelset::parcel p)
+    write_handler_type parcelhandler::make_write_handler(write_handler_type f)
+    {
+        // The installed parcel write handler sees every completed send first.
+        // f gets the outcome then (see write_handler_error_code). Without f,
+        // an error goes to those who wait for the parcel (the LCO it sets, the
+        // continuation of its action), else it is reported if the installed
+        // handler didn't take it (see invoke_if_not_default_handler).
+        return [this, f = HPX_MOVE(f)](
+                   std::error_code const& ec, parcel const& p) {
+            // This runs on a thread of the parcelport, or on the sender's
+            // thread if the send failed early: an exception from either handler
+            // can't go anywhere, it is reported instead. Each is guarded on its
+            // own: if the installed handler throws, the error is still passed
+            // on to f (or the continuation), as one it didn't handle.
+            auto const report = [&](std::exception_ptr const& ep) {
+                detail::report_and_log_error(ep, [&] {
+                    return hpx::util::format(
+                        "parcelhandler: the write handler of {} threw: {}",
+                        parcelset::dump_parcel(p), hpx::get_error_what(ep));
+                });
+            };
+
+            bool const handled = hpx::detail::try_catch_exception_ptr(
+                [&] { return invoke_write_handler(ec, p); },
+                [&](std::exception_ptr const& ep) {
+                    report(ep);
+                    return false;
+                });
+
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    invoke_if_not_default_handler(
+                        f, write_handler_error_code(ec, handled), p, handled);
+                },
+                report);
+
+            // (an empty parcel has no id)
+            if (p)
+            {
+                LPT_(debug).format(
+                    "parcelhandler::put_parcel: handled: {}", p.parcel_id());
+            }
+        };
+    }
+
+    void parcelhandler::put_parcel(parcelset::parcel p) noexcept
+    {
+        put_parcel(HPX_MOVE(p), write_handler_type());
+    }
+
+    void parcelhandler::put_parcel(
+        parcelset::parcel p, write_handler_type f) noexcept
     {
         LPT_(debug).format(
             "parcelhandler::put_parcel: submitted: {}", p.parcel_id());
@@ -1140,169 +1293,130 @@ namespace hpx::parcelset {
             hpx::detail::dijkstra_make_black();
         }
 
-        auto handler = [this](std::error_code const& ec,
-                           parcelset::parcel const& pc) -> void {
-            [[maybe_unused]] bool const r = invoke_write_handler(ec, pc);
-
-            LPT_(debug).format(
-                "parcelhandler::put_parcel: handled: {}", pc.parcel_id());
-        };
-
-        if (hpx::tolerate_node_faults())
-        {
-            parcelset::parcel const hold_p = p;
-            auto hold_handler = handler;
-            hpx::detail::try_catch_exception_ptr(
-                [&]() { put_parcel_impl(HPX_MOVE(p), HPX_MOVE(handler)); },
-                [&](std::exception_ptr const& ep) {
-                    // The handler takes a std::error_code: building a new
-                    // exception here would be wasted, and it may suspend the
-                    // thread, which may hold locks (see agas::decref).
-                    error_code const ec = hpx::make_error_code(ep);
-                    hold_handler(ec, hold_p);
-                });
-        }
-        else
-        {
-            put_parcel_impl(HPX_MOVE(p), HPX_MOVE(handler));
-        }
+        put_parcel_impl(HPX_MOVE(p), make_write_handler(HPX_MOVE(f)));
     }
 
-    void parcelhandler::put_parcel(parcelset::parcel p, write_handler_type f)
-    {
-        LPT_(debug).format(
-            "parcelhandler::put_parcel (with handler): submitted: {}",
-            p.parcel_id());
-
-        // inform termination detection of a sent message
-        if (!p.does_termination_detection())
-        {
-            hpx::detail::dijkstra_make_black();
-        }
-
-        auto handler = [this, f = HPX_MOVE(f)](std::error_code const& ec,
-                           parcelset::parcel const& pc) -> void {
-            bool const handled = invoke_write_handler(ec, pc);
-            invoke_if_not_default_handler(
-                f, write_handler_error_code(ec, handled), pc, handled);
-
-            LPT_(debug).format(
-                "parcelhandler::put_parcel: handled: {}", pc.parcel_id());
-        };
-
-        if (hpx::tolerate_node_faults())
-        {
-            parcelset::parcel const hold_p = p;
-            auto hold_handler = handler;
-            hpx::detail::try_catch_exception_ptr(
-                [&]() { put_parcel_impl(HPX_MOVE(p), HPX_MOVE(handler)); },
-                [&](std::exception_ptr const& ep) {
-                    // The handler takes a std::error_code: building a new
-                    // exception here would be wasted, and it may suspend the
-                    // thread, which may hold locks (see agas::decref).
-                    error_code const ec = hpx::make_error_code(ep);
-                    hold_handler(ec, hold_p);
-                });
-        }
-        else
-        {
-            put_parcel_impl(HPX_MOVE(p), HPX_MOVE(handler));
-        }
-    }
-
-    void parcelhandler::put_parcel_impl(parcel&& p, write_handler_type&& f)
+    void parcelhandler::put_parcel_impl(
+        parcel&& p, write_handler_type&& f) noexcept
     {
         HPX_ASSERT(is_networking_enabled_);
 
-        naming::gid_type const& gid = p.destination();
-        naming::address& addr = p.addr();
-
-        // During bootstrap this is handled separately (see
-        // addressing_service::resolve_locality.
-
-        // if this isn't an HPX thread, the stack space check will return false
-        if (!this_thread::has_sufficient_stack_space() &&
-            hpx::threads::threadmanager_is(hpx::state::running))
-        {
-            LPT_(debug).format("parcelhandler::put_parcel_impl: reschedule: {}",
-                p.parcel_id());
-
-            // reschedule request as an HPX thread to avoid hangs
-            parcel hold_p = p;
-            write_handler_type hold_f = f;
-
-            reschedule_parcel_send("parcelhandler::put_parcel",
-                [this, p = HPX_MOVE(p), f = HPX_MOVE(f),
-                    hold_p = HPX_MOVE(hold_p),
-                    hold_f = HPX_MOVE(hold_f)]() mutable {
-                    hpx::detail::try_catch_exception_ptr(
-                        [&]() {
-                            this->put_parcel_impl(HPX_MOVE(p), HPX_MOVE(f));
-                        },
-                        [&](std::exception_ptr const& ep) {
-                            LPT_(error).format(
-                                "parcelhandler::put_parcel: rescheduled send "
-                                "of {} failed: {}",
-                                hold_p.parcel_id(), hpx::get_error_what(ep));
-                            error_code const ec = hpx::make_error_code(ep);
-                            hold_f(ec, hold_p);
-                        });
-                });
-            return;
-        }
-
-        // properly initialize parcel
-        init_parcel(p);
-
-        bool resolved_locally = true;
-
-        if (!addr)
-        {
-            resolved_locally = agas::resolve_local(gid, addr);
-        }
-
-        write_handler_type wrapped_f =
-            hpx::bind_front(&detail::parcel_sent_handler, HPX_MOVE(f));
-
-        // If we were able to resolve the address(es) locally we send the
-        // parcel directly to the destination.
-        if (resolved_locally)
-        {
-            // dispatch to the message handler which is associated with the
-            // encapsulated action
-            destination_ptr const destination =
-                find_destination_or_complete(addr.locality_, p, wrapped_f);
-            if (!destination)
-            {
-                return;    // the parcel was completed already
-            }
-            destination_type const& dest = *destination;
-
-            if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
-            {
-                if (policies::message_handler* mh =
-                        p.get_message_handler(dest.second))
+        // Nothing here throws: whatever goes wrong before the parcel is handed
+        // on is reported through its handler, as the parcelports and the
+        // message handlers do once they have it.
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                // if this isn't an HPX thread, the stack space check will
+                // return false
+                if (!this_thread::has_sufficient_stack_space() &&
+                    hpx::threads::threadmanager_is(hpx::state::running))
                 {
-                    mh->put_parcel(
-                        dest.second, HPX_MOVE(p), HPX_MOVE(wrapped_f));
+                    LPT_(debug).format(
+                        "parcelhandler::put_parcel_impl: reschedule: {}",
+                        p.parcel_id());
+
+                    // reschedule the send as an HPX thread to avoid hangs
+                    reschedule_send(
+                        "parcelhandler::put_parcel", HPX_MOVE(p), HPX_MOVE(f),
+                        [this](parcel&& p, write_handler_type&& f) {
+                            put_parcel_impl(HPX_MOVE(p), HPX_MOVE(f));
+                        },
+                        threads::thread_priority::boost,
+                        threads::thread_stacksize::medium);
                     return;
                 }
-            }
 
-            dest.first->put_parcel(
-                dest.second, HPX_MOVE(p), HPX_MOVE(wrapped_f));
-            return;
-        }
-
-        // At least one of the addresses is locally unknown, route the parcel
-        // to the AGAS managing the destination.
-        ++count_routed_;
-
-        agas::route(HPX_MOVE(p), HPX_MOVE(wrapped_f));
+                if (destination_ptr const dest =
+                        dispatch_parcel(p, f, initialize_parcel(p)))
+                {
+                    dest->first->put_parcel(
+                        dest->second, HPX_MOVE(p), HPX_MOVE(f));
+                }
+            },
+            [&](std::exception_ptr const& ep) {
+                detail::complete_with_error(p, f, ep);
+            });
     }
 
-    void parcelhandler::put_parcels(std::vector<parcel> parcels)
+    void route_migrated_parcel(parcel p) noexcept
     {
+        // the handler keeps p, and gets it if the send fails
+        write_handler_type f;
+
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                // the object isn't there anymore, the locality that manages its
+                // id fills in the new address
+                p.addr() = naming::address();
+
+                f = detail::route_write_handler(
+                    p, &detail::parcel_route_handler);
+                agas::route(
+                    parcel(p), HPX_MOVE(f), threads::thread_priority::normal);
+            },
+            [&](std::exception_ptr const& ep) {
+                detail::complete_with_error(p, f, ep);
+            });
+    }
+
+    bool parcelhandler::initialize_parcel(parcel& p)
+    {
+        init_parcel(p);
+
+        naming::address& addr = p.addr();
+        return addr || agas::resolve_local(p.destination(), addr);
+    }
+
+    parcelhandler::destination_ptr parcelhandler::dispatch_parcel(
+        parcel& p, write_handler_type& f, bool const resolved_locally)
+    {
+        if (!resolved_locally)
+        {
+            f = detail::route_write_handler(p, f);
+        }
+        f = hpx::bind_front(&detail::parcel_sent_handler, HPX_MOVE(f));
+
+        // The address is locally unknown, route the parcel to the AGAS
+        // managing the destination. Routing takes the parcel by value: it is
+        // given a copy, the error needs the original if routing throws.
+        if (!resolved_locally)
+        {
+            ++count_routed_;
+            agas::route(parcel(p), HPX_MOVE(f));
+            return {};
+        }
+
+        // The address was resolved locally, the parcel goes directly to the
+        // destination (one that was disconnected throws, the handler gets that
+        // error).
+        destination_ptr destination =
+            find_appropriate_destination(p.addr().locality_);
+
+        // dispatch to the message handler which is associated with the
+        // encapsulated action
+        if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
+        {
+            if (policies::message_handler* mh =
+                    p.get_message_handler(destination->second))
+            {
+                mh->put_parcel(destination->second, HPX_MOVE(p), HPX_MOVE(f));
+                return {};
+            }
+        }
+        return destination;
+    }
+
+    void parcelhandler::put_parcels(std::vector<parcel> parcels) noexcept
+    {
+        std::vector<write_handler_type> funcs(parcels.size());
+        put_parcels(HPX_MOVE(parcels), HPX_MOVE(funcs));
+    }
+
+    void parcelhandler::put_parcels(std::vector<parcel> parcels,
+        std::vector<write_handler_type> funcs) noexcept
+    {
+        HPX_ASSERT(parcels.size() == funcs.size());
+
         LPT_(debug).format("parcelhandler::put_parcels: submitted: {} parcels",
             parcels.size());
 
@@ -1316,179 +1430,66 @@ namespace hpx::parcelset {
             }
         }
 
-        std::vector<write_handler_type> handlers(parcels.size(),
-            [this](std::error_code const& ec, parcel const& p) -> void {
-                [[maybe_unused]] bool const r = invoke_write_handler(ec, p);
-
-                LPT_(debug).format(
-                    "parcelhandler::put_parcels: handled: {}", p.parcel_id());
-            });
-
-        if (hpx::tolerate_node_faults())
+        for (auto& f : funcs)
         {
-            std::vector<parcel> const hold_parcels = parcels;
-            std::vector<write_handler_type> const hold_handlers = handlers;
-            hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(handlers));
-                },
-                [&](std::exception_ptr const& ep) {
-                    // The handler takes a std::error_code: building a new
-                    // exception here would be wasted, and it may suspend the
-                    // thread, which may hold locks (see agas::decref).
-                    error_code const ec = hpx::make_error_code(ep);
-                    for (std::size_t i = 0; i != hold_parcels.size(); ++i)
-                    {
-                        hold_handlers[i](ec, hold_parcels[i]);
-                    }
-                });
-        }
-        else
-        {
-            put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(handlers));
-        }
-    }
-
-    void parcelhandler::put_parcels(
-        std::vector<parcel> parcels, std::vector<write_handler_type> funcs)
-    {
-        LPT_(debug).format(
-            "parcelhandler::put_parcels (with handlers): submitted: {} parcels",
-            parcels.size());
-
-        // inform termination detection of a sent message
-        for (auto const& p : parcels)
-        {
-            if (!p.does_termination_detection())
-            {
-                hpx::detail::dijkstra_make_black();
-                break;
-            }
+            f = make_write_handler(HPX_MOVE(f));
         }
 
-        std::vector<write_handler_type> handlers;
-
-        handlers.reserve(parcels.size());
-        for (std::size_t i = 0; i != parcels.size(); ++i)
-        {
-            handlers.emplace_back([this, f = HPX_MOVE(funcs[i])](
-                                      std::error_code const& ec,
-                                      parcel const& p) -> void {
-                bool const handled = invoke_write_handler(ec, p);
-                invoke_if_not_default_handler(
-                    f, write_handler_error_code(ec, handled), p, handled);
-
-                LPT_(debug).format(
-                    "parcelhandler::put_parcels: handled: {}", p.parcel_id());
-            });
-        }
-
-        if (hpx::tolerate_node_faults())
-        {
-            std::vector<parcel> const hold_parcels = parcels;
-            std::vector<write_handler_type> const hold_handlers = handlers;
-            hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(handlers));
-                },
-                [&](std::exception_ptr const& ep) {
-                    // The handler takes a std::error_code: building a new
-                    // exception here would be wasted, and it may suspend the
-                    // thread, which may hold locks (see agas::decref).
-                    error_code const ec = hpx::make_error_code(ep);
-                    for (std::size_t i = 0; i != hold_parcels.size(); ++i)
-                    {
-                        hold_handlers[i](ec, hold_parcels[i]);
-                    }
-                });
-        }
-        else
-        {
-            put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(handlers));
-        }
+        put_parcels_impl(HPX_MOVE(parcels), HPX_MOVE(funcs));
     }
 
     void parcelhandler::put_parcels_impl(std::vector<parcel>&& parcels,
-        std::vector<write_handler_type>&& handlers)
+        std::vector<write_handler_type>&& handlers) noexcept
     {
         HPX_ASSERT(is_networking_enabled_);
+        HPX_ASSERT(parcels.size() == handlers.size());
 
-        if (parcels.size() != handlers.size())
-        {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "parcelhandler::put_parcels",
-                "mismatched number of parcels and handlers");
-        }
+        // As put_parcel_impl: nothing here throws, the parcels get their
+        // errors through their handlers. Until the loop below takes them one
+        // by one, a failure concerns all of them.
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                // if this isn't an HPX thread, the stack space check will
+                // return false
+                if (!this_thread::has_sufficient_stack_space() &&
+                    hpx::threads::threadmanager_is(hpx::state::running))
+                {
+                    LPT_(debug).format(
+                        "parcelhandler::put_parcels_impl: rescheduling: {}",
+                        parcels.size());
 
-        // if this isn't an HPX thread, the stack space check will return false
-        if (!this_thread::has_sufficient_stack_space() &&
-            hpx::threads::threadmanager_is(hpx::state::running))
-        {
-            LPT_(debug).format(
-                "parcelhandler::put_parcels_impl: rescheduling: {}",
-                parcels.size());
-
-            // reschedule request as an HPX thread to avoid hangs
-            std::vector<parcel> hold_parcels = parcels;
-            std::vector<write_handler_type> hold_handlers = handlers;
-
-            reschedule_parcel_send("parcelhandler::put_parcels",
-                [this, parcels = HPX_MOVE(parcels),
-                    handlers = HPX_MOVE(handlers),
-                    hold_parcels = HPX_MOVE(hold_parcels),
-                    hold_handlers = HPX_MOVE(hold_handlers)]() mutable {
-                    hpx::detail::try_catch_exception_ptr(
-                        [&]() {
-                            this->put_parcels_impl(
+                    // as in put_parcel_impl
+                    reschedule_send(
+                        "parcelhandler::put_parcels", HPX_MOVE(parcels),
+                        HPX_MOVE(handlers),
+                        [this](std::vector<parcel>&& parcels,
+                            std::vector<write_handler_type>&& handlers) {
+                            put_parcels_impl(
                                 HPX_MOVE(parcels), HPX_MOVE(handlers));
                         },
-                        [&](std::exception_ptr const& ep) {
-                            LPT_(error).format(
-                                "parcelhandler::put_parcels: rescheduled send "
-                                "of {} parcels failed: {}",
-                                hold_parcels.size(), hpx::get_error_what(ep));
-                            error_code const ec = hpx::make_error_code(ep);
-                            for (std::size_t i = 0; i != hold_parcels.size();
-                                ++i)
-                            {
-                                hold_handlers[i](ec, hold_parcels[i]);
-                            }
-                        });
-                });
-            return;
-        }
+                        threads::thread_priority::boost,
+                        threads::thread_stacksize::medium);
+                    return;
+                }
+
+                put_parcels_resolved(parcels, handlers);
+            },
+            [&](std::exception_ptr const& ep) {
+                detail::complete_with_error(parcels, handlers, ep);
+            });
+    }
+
+    void parcelhandler::put_parcels_resolved(
+        std::vector<parcel>& parcels, std::vector<write_handler_type>& handlers)
+    {
+        std::size_t const num_parcels = parcels.size();
 
         // partition parcels depending on whether their destination can be
         // resolved locally
-        std::size_t const num_parcels = parcels.size();
-
-        std::vector<parcel> resolved_parcels;
-        resolved_parcels.reserve(num_parcels);
-        std::vector<write_handler_type> resolved_handlers;
-        resolved_handlers.reserve(num_parcels);
-
-        destination_ptr resolved_dest;
-
-        std::vector<parcel> nonresolved_parcels;
-        std::vector<write_handler_type> nonresolved_handlers;
-
-        nonresolved_parcels.reserve(num_parcels);
-        nonresolved_handlers.reserve(num_parcels);
-
         std::vector<char> resolved(num_parcels, 1);
         for (std::size_t i = 0; i != num_parcels; ++i)
         {
-            parcel& p = parcels[i];
-
-            // properly initialize parcel
-            init_parcel(p);
-
-            naming::address& addr = p.addr();
-            if (!addr)
-            {
-                resolved[i] =
-                    agas::resolve_local(p.destination(), addr) ? 1 : 0;
-            }
+            resolved[i] = initialize_parcel(parcels[i]) ? 1 : 0;
         }
 
         for (std::size_t i = 1; i < num_parcels; ++i)
@@ -1503,72 +1504,51 @@ namespace hpx::parcelset {
             }
         }
 
+        std::vector<parcel> resolved_parcels;
+        resolved_parcels.reserve(num_parcels);
+        std::vector<write_handler_type> resolved_handlers;
+        resolved_handlers.reserve(num_parcels);
+        destination_ptr resolved_dest;
+
+        // From here on, each parcel is taken care of on its own: one that
+        // fails gets its error, the others are still sent.
         for (std::size_t i = 0; i != num_parcels; ++i)
         {
             parcel& p = parcels[i];
-            bool const resolved_locally = resolved[i] != 0;
-            naming::address& addr = p.addr();
+            write_handler_type& f = handlers[i];
 
-            write_handler_type f = hpx::bind_front(
-                &detail::parcel_sent_handler, HPX_MOVE(handlers[i]));
-
-            // If we were able to resolve the address(es) locally we would send
-            // the parcel directly to the destination.
-            if (resolved_locally)
-            {
-                // dispatch to the message handler which is associated with the
-                // encapsulated action
-                destination_ptr const destination =
-                    find_destination_or_complete(addr.locality_, p, f);
-                if (!destination)
-                {
-                    continue;    // the parcel was completed already
-                }
-                destination_type const& dest = *destination;
-
-                if (load_message_handlers_)
-                {
-                    if (policies::message_handler* mh =
-                            p.get_message_handler(dest.second))
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    destination_ptr const destination =
+                        dispatch_parcel(p, f, resolved[i] != 0);
+                    if (!destination)
                     {
-                        mh->put_parcel(dest.second, HPX_MOVE(p), HPX_MOVE(f));
-                        continue;
+                        return;    // it was routed, or a message handler has it
                     }
-                }
 
-                resolved_parcels.emplace_back(HPX_MOVE(p));
-                resolved_handlers.emplace_back(HPX_MOVE(f));
-                if (!resolved_dest)
-                {
-                    resolved_dest = destination;
-                }
-                else
-                {
-                    HPX_ASSERT(*resolved_dest == dest);
-                }
-            }
-            else
-            {
-                nonresolved_parcels.emplace_back(HPX_MOVE(p));
-                nonresolved_handlers.emplace_back(HPX_MOVE(f));
-            }
+                    // the space is reserved, this doesn't throw
+                    resolved_parcels.emplace_back(HPX_MOVE(p));
+                    resolved_handlers.emplace_back(HPX_MOVE(f));
+                    if (!resolved_dest)
+                    {
+                        resolved_dest = destination;
+                    }
+                    else
+                    {
+                        HPX_ASSERT(*resolved_dest == *destination);
+                    }
+                },
+                [&](std::exception_ptr const& ep) {
+                    detail::complete_with_error(p, f, ep);
+                });
         }
 
-        // handle parcel that have been locally resolved
+        // the parcels that have been resolved locally go together
         if (!resolved_parcels.empty())
         {
             HPX_ASSERT(resolved_dest);
             resolved_dest->first->put_parcels(resolved_dest->second,
                 HPX_MOVE(resolved_parcels), HPX_MOVE(resolved_handlers));
-        }
-
-        // At least one of the addresses is locally unknown, route the
-        // parcel to the AGAS managing the destination.
-        for (std::size_t i = 0; i != nonresolved_parcels.size(); ++i)
-        {
-            ++count_routed_;
-            agas::route(HPX_MOVE(nonresolved_parcels[i]),
-                HPX_MOVE(nonresolved_handlers[i]));
         }
     }
 

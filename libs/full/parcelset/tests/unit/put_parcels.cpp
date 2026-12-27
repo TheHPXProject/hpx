@@ -293,39 +293,35 @@ void test_put_parcel_unknown_locality_synchronous()
     hpx::async(exec, [] {
         HPX_TEST(hpx::this_thread::has_sufficient_stack_space());
 
-        bool called = false;
+        // the handler has to be called exactly once
+        int calls = 0;
         std::error_code got;
         auto handler = [&](std::error_code const& ec,
                            hpx::parcelset::parcel const&) {
             got = ec;
-            called = true;
+            ++calls;
         };
 
         bool const tolerant = hpx::tolerate_node_faults();
 
+        // put_parcel doesn't throw: the handler gets the error before
+        // put_parcel returns, as it is (bad_parameter) unless the installed
+        // parcel write handler tolerates it
         bool threw = false;
         try
         {
             hpx::get_runtime_distributed().get_parcel_handler().put_parcel(
                 generate_missing_locality_parcel(), handler);
         }
-        catch (hpx::exception const& e)
+        catch (hpx::exception const&)
         {
             threw = true;
-            HPX_TEST_EQ(static_cast<int>(e.get_error()),
-                static_cast<int>(hpx::error::bad_parameter));
         }
-        if (tolerant)
-        {
-            HPX_TEST(!threw);
-            HPX_TEST(called);
-            HPX_TEST_EQ(got.value(), expected_tolerated_error());
-        }
-        else
-        {
-            HPX_TEST(threw);
-            HPX_TEST(!called);
-        }
+        HPX_TEST(!threw);
+        HPX_TEST_EQ(calls, 1);
+        HPX_TEST_EQ(got.value(),
+            tolerant ? expected_tolerated_error() :
+                       static_cast<int>(hpx::error::bad_parameter));
     }).get();
 }
 
