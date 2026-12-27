@@ -30,7 +30,8 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
 #endif
-#ifdef HPX_HAVE_THREAD_STEALING_COUNTS
+#if defined(HPX_HAVE_THREAD_STEALING_COUNTS) ||                                \
+    defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
 #include <hpx/modules/util.hpp>
 #endif
 
@@ -42,6 +43,7 @@
 #include <atomic>
 #include <exception>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -148,6 +150,9 @@ namespace hpx::threads::policies {
             {
                 p = threads::thread_data_stackful::create(
                     data, this, stacksize);
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+                stack_allocations_.fetch_add(1, std::memory_order_relaxed);
+#endif
             }
             return thread_id_ref_type(p, thread_id_addref::no);
         }
@@ -398,6 +403,11 @@ namespace hpx::threads::policies {
             auto* thrd_data = get_thread_id_data(thrd);
             HPX_ASSERT_MSG(thrd_data != nullptr, "invalid thread id");
 
+            // a stack waiting to be released (hpx.stacks.unbind_on_reset=3)
+            // makes release_dirty_stacks look at the pools again
+            if (thrd_data->stack_dirty())
+                may_have_dirty_stacks_ = true;
+
             switch (std::ptrdiff_t const size = thrd_data->get_stack_size();
                 get_stacksize_enum_from_size(size))
             {
@@ -452,10 +462,113 @@ namespace hpx::threads::policies {
                 return;
             }
 
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+            // The heap for this size was full. A stackless object has no
+            // stack of its own, so it is not counted, the same as in
+            // allocate_thread_object.
+            if (thrd_data->get_stack_size() != parameters_.nostack_stacksize_)
+                stack_cache_overflows_.fetch_add(1, std::memory_order_relaxed);
+#endif
             deallocate(thrd_data);
         }
 
     public:
+        // The most dirty stacks one call to release_dirty_stacks handles: the
+        // thread objects it takes out of the pools are kept in a fixed array,
+        // so that nothing is allocated while they are out.
+        static constexpr std::size_t max_release_batch = 8;
+
+        // Release the stacks of up to max_count (at most max_release_batch)
+        // pooled thread objects whose last thread went below the resident
+        // part of its stack (hpx.stacks.unbind_on_reset=3). Called by an idle
+        // worker for its own queue. The oldest entries go first: new threads
+        // take thread objects from the back. The objects leave the pools while
+        // their stacks are advised, so that no thread can be started on them,
+        // and the queue's lock is not held during the madvise calls. Returns
+        // how many dirty stacks it handled (released, or cleaned without
+        // advice where madvise failed).
+        std::size_t release_dirty_stacks(std::size_t max_count)
+        {
+            max_count = (std::min) (max_count, max_release_batch);
+
+            std::unique_lock<mutex_type> lk(mtx_, std::try_to_lock);
+            if (!lk.owns_lock())
+                return 0;    // busy: try again in a later idle round
+
+            // nothing pooled since the last scan that found no dirty stack
+            if (!may_have_dirty_stacks_)
+                return 0;
+
+            std::array<std::pair<thread_heap_type*, thread_id_type>,
+                max_release_batch>
+                taken;
+            std::size_t count = 0;
+            for (thread_heap_type* heap :
+                {&thread_heap_small_, &thread_heap_medium_, &thread_heap_large_,
+                    &thread_heap_huge_})
+            {
+                for (auto it = heap->begin();
+                    it != heap->end() && count < max_count;)
+                {
+                    if (get_thread_id_data(*it)->stack_dirty())
+                    {
+                        taken[count].first = heap;
+                        taken[count].second = HPX_MOVE(*it);
+                        ++count;
+                        it = heap->erase(it);
+                    }
+                    else
+                    {
+                        ++it;
+                    }
+                }
+            }
+
+            // the scan reached the end of all pools: every dirty stack is
+            // taken now, and release_stack cleans it (even if madvise fails)
+            if (count < max_count)
+                may_have_dirty_stacks_ = false;
+            if (count == 0)
+                return 0;
+
+            lk.unlock();
+            for (std::size_t i = 0; i != count; ++i)
+                get_thread_id_data(taken[i].second)->release_stack();
+
+            // Back at the front, where they are reused last, but only where
+            // the pool has room without growing: erase kept the capacity, but
+            // threads recycled in the meantime may have used it. An object
+            // that doesn't fit is destroyed, as recycle_thread does when a
+            // pool is full, so that nothing here allocates (or can throw).
+            lk.lock();
+            for (std::size_t i = 0; i != count; ++i)
+            {
+                auto& [heap, thrd] = taken[i];
+                if (heap->size() < heap->capacity() &&
+                    heap->size() < parameters_.cached_threads_count_)
+                {
+                    heap->insert(heap->begin(), HPX_MOVE(thrd));
+                }
+                else
+                {
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+                    // Counted as recycle_thread counts a full pool, but only
+                    // if the configured limit was reached: room missing below
+                    // it (the capacity erase kept was used meanwhile) isn't
+                    // an overflow of the cache. The stacks released here are
+                    // never those of stackless objects.
+                    if (heap->size() >= parameters_.cached_threads_count_)
+                    {
+                        stack_cache_overflows_.fetch_add(
+                            1, std::memory_order_relaxed);
+                    }
+#endif
+                    deallocate(get_thread_id_data(thrd));
+                }
+            }
+            return count;
+        }
+
         // This function makes sure all threads which are marked for deletion
         // (state is terminated) are properly destroyed.
         //
@@ -666,6 +779,10 @@ namespace hpx::threads::policies {
           , stolen_to_pending_(0)
           , stolen_to_staged_(0)
 #endif
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+          , stack_allocations_(0)
+          , stack_cache_overflows_(0)
+#endif
         {
             new_tasks_count_.data_.store(0, std::memory_order_relaxed);
             holds_cache_size_.data_.store(
@@ -863,6 +980,18 @@ namespace hpx::threads::policies {
         static constexpr void increment_num_stolen_to_staged(
             std::size_t /* num */ = 1) noexcept
         {
+        }
+#endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(bool reset) noexcept
+        {
+            return util::get_and_reset_value(stack_allocations_, reset);
+        }
+
+        std::int64_t get_num_stack_cache_overflows(bool reset) noexcept
+        {
+            return util::get_and_reset_value(stack_cache_overflows_, reset);
         }
 #endif
 
@@ -1351,8 +1480,12 @@ namespace hpx::threads::policies {
                         thrd->set_state(thread_schedule_state::pending,
                             thread_restart_state::abort);
 
-                    // thread holds self-reference
-                    HPX_ASSERT(thrd->count_ > 1);
+                    // A suspended thread is alive (the lock keeps it from
+                    // being recycled), the reference created below schedules
+                    // it. There need not be more than one reference: a thread
+                    // waiting in a condition variable (e.g. for a future) is
+                    // known there by a non-owning id only.
+                    HPX_ASSERT(thrd->count_ > 0);
                     schedule_thread(thread_id_ref_type(thrd));
                 }
             }
@@ -1576,6 +1709,9 @@ namespace hpx::threads::policies {
                     threads::thread_data_stackful::create(init_data, this,
                         parameters_.small_stacksize_, thread_id_addref::no);
                 HPX_ASSERT(p);
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+                stack_allocations_.fetch_add(1, std::memory_order_relaxed);
+#endif
 
                 // Finally, store the thread for later use
                 thread_heap_small_.emplace_back(p);
@@ -1659,6 +1795,10 @@ namespace hpx::threads::policies {
         thread_heap_type thread_heap_huge_;
         thread_heap_type thread_heap_nostack_;
 
+        // set when a thread object with a dirty stack is pooled, cleared when
+        // release_dirty_stacks has taken all of them (protected by mtx_)
+        bool may_have_dirty_stacks_ = false;
+
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
         std::uint64_t add_new_time_;
         std::uint64_t cleanup_terminated_time_;
@@ -1679,6 +1819,14 @@ namespace hpx::threads::policies {
         std::atomic<std::int64_t> stolen_to_pending_;
         // count of new_tasks stolen to this queue from other queues
         std::atomic<std::int64_t> stolen_to_staged_;
+#endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        // Atomic since thread objects are created with the queue unlocked
+        // (create_thread_object) and the counters are read without the lock.
+        // The overflows are counted under the lock but read without it.
+        std::atomic<std::int64_t> stack_allocations_;
+        std::atomic<std::int64_t> stack_cache_overflows_;
 #endif
 
         void pending_added(std::uint64_t const previous) noexcept

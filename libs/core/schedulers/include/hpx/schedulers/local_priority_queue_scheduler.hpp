@@ -29,6 +29,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <exception>
+#include <initializer_list>
 #include <mutex>
 #include <string_view>
 #include <type_traits>
@@ -729,6 +730,55 @@ namespace hpx::threads::policies {
         }
 #endif
 
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_allocations(reset);
+            });
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_cache_overflows(reset);
+            });
+        }
+
+    private:
+        // A worker's count covers the same queues as get_num_pending_misses:
+        // its own queues, its high priority queue if it has one, and the
+        // shared low priority queue for the last worker. -1 means all queues.
+        template <typename F>
+        std::int64_t sum_queue_counts(std::size_t num_thread, F&& f)
+        {
+            std::int64_t result = 0;
+            if (num_thread == static_cast<std::size_t>(-1))
+            {
+                for (std::size_t i = 0; i != num_high_priority_queues_; ++i)
+                    result += f(*queues_[i].high_priority_queue_);
+                for (std::size_t i = 0; i != num_queues_; ++i)
+                {
+                    result += f(*queues_[i].bound_queue_);
+                    result += f(*queues_[i].queue_);
+                }
+                return result + f(low_priority_queue_);
+            }
+
+            result += f(*queues_[num_thread].bound_queue_);
+            result += f(*queues_[num_thread].queue_);
+            if (num_thread < num_high_priority_queues_)
+                result += f(*queues_[num_thread].high_priority_queue_);
+            if (num_thread == num_queues_ - 1)
+                result += f(low_priority_queue_);
+            return result;
+        }
+
+    public:
+#endif
+
         ///////////////////////////////////////////////////////////////////////
         void abort_all_suspended_threads() override
         {
@@ -794,6 +844,28 @@ namespace hpx::threads::policies {
                     empty;
             }
             return empty;
+        }
+
+        // Release up to max_count dirty stacks of this worker's pooled thread
+        // objects (hpx.stacks.unbind_on_reset=3), one queue after the other.
+        // The low priority queue is shared by all workers: the last one, which
+        // starts it (on_start_thread), releases its stacks.
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            auto& q = queues_[num_thread];
+            std::size_t handled = 0;
+            for (thread_queue_type* queue : {q.queue_, q.bound_queue_,
+                     num_thread < num_high_priority_queues_ ?
+                         q.high_priority_queue_ :
+                         nullptr,
+                     num_thread == num_queues_ - 1 ? &low_priority_queue_ :
+                                                     nullptr})
+            {
+                if (queue != nullptr && handled < max_count)
+                    handled += queue->release_dirty_stacks(max_count - handled);
+            }
+            return handled;
         }
 
         ///////////////////////////////////////////////////////////////////////

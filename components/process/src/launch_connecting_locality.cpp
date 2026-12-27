@@ -26,9 +26,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if defined(HPX_WINDOWS)
+#include <cstring>
+#endif
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -61,17 +65,35 @@ namespace {
         return env;
     }
 
+    enum class env_target
+    {
+        local,
+        posix_host
+    };
+
+    // The prefix includes the '=' so a longer name cannot match.
+    bool has_env_prefix(std::string const& entry, std::string_view prefix,
+        [[maybe_unused]] env_target target)
+    {
+#if defined(HPX_WINDOWS)
+        if (target == env_target::local)
+            return ::_strnicmp(entry.c_str(), prefix.data(), prefix.size()) ==
+                0;
+#endif
+        return entry.starts_with(prefix);
+    }
+
     // Replace any inherited entry for the given name. The environment is handed to
     // execve verbatim and getenv returns the first match, so appending alone would
     // leave an inherited entry shadowing the value set here.
     void set_env_var(std::vector<std::string>& env, std::string const& name,
-        std::string const& value)
+        std::string const& value, env_target target = env_target::local)
     {
         std::string const prefix = name + "=";
 
         env.erase(std::ranges::remove_if(env,
-                      [&prefix](std::string const& entry) {
-                          return entry.starts_with(prefix);
+                      [&prefix, target](std::string const& entry) {
+                          return has_env_prefix(entry, prefix, target);
                       })
                       .begin(),
             env.end());
@@ -80,17 +102,18 @@ namespace {
     }
 
     // entries of the form name=value, or a name for an empty value
-    void set_env_vars(
-        std::vector<std::string>& env, std::vector<std::string> const& entries)
+    void set_env_vars(std::vector<std::string>& env,
+        std::vector<std::string> const& entries,
+        env_target target = env_target::local)
     {
         std::ranges::for_each(entries, [&](std::string const& e) {
             if (std::size_t const pos = e.find('='); pos != std::string::npos)
             {
-                set_env_var(env, e.substr(0, pos), e.substr(pos + 1));
+                set_env_var(env, e.substr(0, pos), e.substr(pos + 1), target);
             }
             else
             {
-                set_env_var(env, e, "");
+                set_env_var(env, e, "", target);
             }
         });
     }
@@ -136,17 +159,19 @@ namespace {
     // where a new locality finds AGAS, and the name under which it finds the
     // promise it sends its id to (the variable is named after the latch that
     // was used before)
-    void set_connection(std::vector<std::string>& env, std::string const& latch)
+    void set_connection(std::vector<std::string>& env, std::string const& latch,
+        env_target target = env_target::local)
     {
-        set_env_var(env, "HPX_AGAS_SERVER_ADDRESS", get_agas_address());
+        set_env_var(env, "HPX_AGAS_SERVER_ADDRESS", get_agas_address(), target);
         set_env_var(env, "HPX_AGAS_SERVER_PORT",
             hpx::get_config_entry(
-                "hpx.agas.port", std::to_string(HPX_INITIAL_IP_PORT)));
+                "hpx.agas.port", std::to_string(HPX_INITIAL_IP_PORT)),
+            target);
 
         // Hand the launched locality port 0 and let the operating system pick.
-        set_env_var(env, "HPX_PARCEL_SERVER_PORT", "0");
+        set_env_var(env, "HPX_PARCEL_SERVER_PORT", "0", target);
 
-        set_env_var(env, "HPX_ON_STARTUP_WAIT_ON_LATCH", latch);
+        set_env_var(env, "HPX_ON_STARTUP_WAIT_ON_LATCH", latch, target);
     }
 
     // the IP address of a host
@@ -306,9 +331,9 @@ namespace hpx::components::process {
         if (char const* const value = std::getenv(library_path);
             value != nullptr)
         {
-            set_env_var(env, library_path, value);
+            set_env_var(env, library_path, value, env_target::posix_host);
         }
-        set_env_vars(env, outer_env);
+        set_env_vars(env, outer_env, env_target::posix_host);
 
         constexpr char const* address = "HPX_PARCEL_SERVER_ADDRESS=";
         if (std::ranges::none_of(env,
@@ -322,7 +347,7 @@ namespace hpx::components::process {
         std::string latch = "on_host/" +
             std::to_string(hpx::get_locality_id()) + "/" +
             std::to_string(next_launch_number());
-        set_connection(env, latch);
+        set_connection(env, latch, env_target::posix_host);
 
         // The locality runs in the directory of the executable, so a relative
         // path isn't valid there. (This is a path of the other host: a / at

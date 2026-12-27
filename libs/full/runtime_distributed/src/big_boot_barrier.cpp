@@ -155,7 +155,7 @@ namespace hpx::agas::detail {
             {
                 hpx::actions::detail::action_registry& registry =
                     hpx::actions::detail::action_registry::instance();
-                std::uint32_t max_id = registry.max_id_;
+                std::uint32_t max_id = registry.get_max_registered_id();
 
                 for (std::string const& s : unassigned_ids.action_typenames)
                 {
