@@ -760,9 +760,10 @@ namespace hpx::tracing {
     /// \param tag_msb              High 64 bits of the parcel id.
     /// \param tag_lsb              Low 64 bits of the parcel id.
     /// \param action_name          Name of the action the parcel carries.
-    /// \param target_locality_id   Destination locality id (see send_parcel),
-    ///                             not known if the parcel is routed through
-    ///                             AGAS.
+    /// \param target_locality_id   Destination locality id (see send_parcel). If
+    ///                             the parcel is routed through AGAS, this is
+    ///                             the locality that created the id of the
+    ///                             destination.
     /// \param parent_thread_id     Parent of the HPX thread that created the
     ///                             parcel; may be 0 when unavailable.
     HPX_CXX_CORE_EXPORT inline void parcel_created(std::uint64_t tag_msb,

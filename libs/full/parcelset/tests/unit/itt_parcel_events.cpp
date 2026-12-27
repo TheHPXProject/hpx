@@ -233,34 +233,15 @@ std::vector<std::uint64_t> parcel_ids(
 }
 HPX_PLAIN_ACTION(parcel_ids)
 
-std::int64_t num_routed()
-{
-    return hpx::get_runtime_distributed()
-        .get_parcel_handler()
-        .get_parcel_routed_count(false);
-}
-
 // Returns whether every parcel was reported only once as created, and with its
-// target unless it was routed through AGAS (the locality that creates such a
-// parcel doesn't know where it goes).
+// target. This includes the parcels that are routed through AGAS.
 bool check_created()
 {
-    // A parcel is counted as routed shortly after its creation was reported,
-    // so wait for the stragglers.
-    for (auto const end = deadline();;)
+    for (auto const& m : parcel_markers())
     {
-        std::int64_t no_target = 0;
-        for (auto const& m : parcel_markers())
-        {
-            if (m.name == "parcel_created" && m.destroyed &&
-                m.metadata.count("target_locality") == 0)
-                ++no_target;
-        }
-        if (no_target <= num_routed())
-            break;
-        if (std::chrono::steady_clock::now() > end)
+        if (m.name == "parcel_created" && m.destroyed &&
+            m.metadata.count("target_locality") == 0)
             return false;
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     std::vector<std::uint64_t> const ids =

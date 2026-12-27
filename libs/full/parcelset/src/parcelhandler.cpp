@@ -1434,8 +1434,8 @@ namespace hpx::parcelset {
         // Report a parcel that was given a new id. A parcel that is routed
         // through AGAS keeps its id, so that it is reported only once, by the
         // locality that created it. This is done after trying to resolve the
-        // address: the target locality is known for all parcels that aren't
-        // routed.
+        // address: the target is the locality the parcel is sent to, for a
+        // routed parcel the one that created the id of the destination.
         if (is_new)
         {
             hpx::tracing::parcel_created(p.parcel_id().get_msb(),
