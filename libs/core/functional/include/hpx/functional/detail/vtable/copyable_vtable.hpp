@@ -24,12 +24,16 @@ namespace hpx::util::detail {
         static void* _copy(void* storage, std::size_t storage_size,
             void const* src, bool destroy)
         {
+            void* buffer = storage;
             if (destroy)
             {
+                // reuse the storage of the destroyed target
                 std::destroy_at(std::addressof(vtable::get<T>(storage)));
             }
-
-            void* buffer = vtable::allocate<T>(storage, storage_size);
+            else
+            {
+                buffer = vtable::allocate<T>(storage, storage_size);
+            }
             // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
             return ::new (buffer) T(vtable::get<T>(src));
         }

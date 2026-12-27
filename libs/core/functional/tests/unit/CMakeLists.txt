@@ -24,6 +24,7 @@ set(function_tests
     function_object_size
     function_ref
     function_ref_wrapper
+    function_relocation
     function_target
     function_test
     is_invocable

@@ -14,6 +14,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <new>
 #include <type_traits>
 #endif
 
@@ -56,12 +57,26 @@ namespace hpx::util::detail {
             return *reinterpret_cast<T const*>(obj);
         }
 
+        // A target is stored in the small buffer only if it fits, if it is
+        // not over-aligned for the buffer (which is aligned like a pointer),
+        // and if it can be relocated without throwing (the move operations
+        // of the function objects are noexcept). Otherwise it is stored on
+        // the heap.
+        template <typename T>
+        [[nodiscard]] static constexpr bool is_stored_locally(
+            std::size_t storage_size) noexcept
+        {
+            return sizeof(T) <= storage_size && alignof(T) <= alignof(void*) &&
+                (std::is_nothrow_move_constructible_v<T> ||
+                    hpx::experimental::is_trivially_relocatable_v<T>);
+        }
+
         template <typename T>
         static void* allocate(void* storage, std::size_t storage_size)
         {
             using storage_t = hpx::aligned_storage_t<sizeof(T), alignof(T)>;
 
-            if (sizeof(T) > storage_size)
+            if (!is_stored_locally<T>(storage_size))
             {
                 return new storage_t;
             }
@@ -79,17 +94,50 @@ namespace hpx::util::detail {
                 std::destroy_at(std::addressof(get<T>(obj)));
             }
 
-            if (sizeof(T) > storage_size)
+            if (!is_stored_locally<T>(storage_size))
             {
                 delete static_cast<storage_t*>(obj);
             }
         }
         void (*deallocate)(void*, std::size_t storage_size, bool) noexcept;
 
+        // Moves the target in the small buffer src to the small buffer dst
+        // and destroys it in src.
+        template <typename T>
+        static void _relocate(void* dst, void* src) noexcept
+        {
+            T& obj = get<T>(src);
+            ::new (dst) T(HPX_MOVE(obj));
+            std::destroy_at(std::addressof(obj));
+        }
+
+        // nullptr if copying the bytes of the small buffer relocates the
+        // target (it is trivially relocatable); used only for targets that
+        // are stored in the small buffer
+        void (*relocate)(void* dst, void* src) noexcept;
+
         template <typename T>
         explicit constexpr vtable(construct_vtable<T>) noexcept
           : deallocate(&vtable::_deallocate<T>)
+          , relocate(get_relocate<T>())
         {
+        }
+
+    private:
+        using relocate_type = void (*)(void*, void*) noexcept;
+
+        template <typename T>
+        static constexpr relocate_type get_relocate() noexcept
+        {
+            if constexpr (!hpx::experimental::is_trivially_relocatable_v<T> &&
+                std::is_nothrow_move_constructible_v<T>)
+            {
+                return &vtable::_relocate<T>;
+            }
+            else
+            {
+                return nullptr;
+            }
         }
     };
 }    // namespace hpx::util::detail

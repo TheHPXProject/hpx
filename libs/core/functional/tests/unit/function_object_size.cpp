@@ -141,7 +141,8 @@ void serialize(Archive&, foo&, unsigned)
 int main()
 {
     {
-        if (sizeof(small_object) <= hpx::util::detail::function_storage_size)
+        if (hpx::util::detail::vtable::is_stored_locally<small_object>(
+                hpx::util::detail::function_storage_size))
             std::cout << "object is small\n";
         else
             std::cout << "object is large\n";
@@ -162,7 +163,8 @@ int main()
     }
 
     {
-        if (sizeof(big_object) <= hpx::util::detail::function_storage_size)
+        if (hpx::util::detail::vtable::is_stored_locally<big_object>(
+                hpx::util::detail::function_storage_size))
             std::cout << "object is small\n";
         else
             std::cout << "object is large\n";
@@ -186,7 +188,8 @@ int main()
 
     // non serializable version
     {
-        if (sizeof(small_object) <= hpx::util::detail::function_storage_size)
+        if (hpx::util::detail::vtable::is_stored_locally<small_object>(
+                hpx::util::detail::function_storage_size))
             std::cout << "object is small\n";
         else
             std::cout << "object is large\n";
@@ -207,7 +210,8 @@ int main()
     }
 
     {
-        if (sizeof(big_object) <= hpx::util::detail::function_storage_size)
+        if (hpx::util::detail::vtable::is_stored_locally<big_object>(
+                hpx::util::detail::function_storage_size))
             std::cout << "object is small\n";
         else
             std::cout << "object is large\n";
