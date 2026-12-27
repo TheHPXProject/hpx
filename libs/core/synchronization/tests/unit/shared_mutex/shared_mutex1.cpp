@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
@@ -353,6 +354,13 @@ void test_unlocking_last_reader_only_unblocks_one_writer()
         unblocked_count_mutex, max_simultaneous_writers, 1u);
 }
 
+// Exercises try_lock(), lock(), try_lock_shared(), try_lock_upgrade(), and
+// try_unlock_shared_and_lock() concurrently under contention. Note that on x86
+// this test passes even without the acq_rel fix in shared_mutex_data::set_state
+// because every CAS instruction acts as a full memory barrier there; the
+// missing acquire ordering on CAS retry can only manifest on weakly ordered
+// architectures (such as ARM64) or under ThreadSanitizer, and only when a CAS
+// is actually retried.
 void test_contention_visibility()
 {
     constexpr std::size_t num_writers = 2;
