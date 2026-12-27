@@ -16,7 +16,9 @@
 #include <hpx/latch.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
 #include <algorithm>
@@ -25,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -638,6 +641,123 @@ void test_static_large_range()
         [&sum](std::size_t i) { sum.fetch_add(i, std::memory_order_relaxed); });
 
     HPX_TEST_EQ(sum.load(), expected_sum);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// The placement modes say which indices each share gets, neighboring ones
+// (depth-first, the default) or every n-th one of n shares (breadth-first),
+// and whether it starts with the last one. is_static: each share runs its own
+// indices only.
+template <typename Executor>
+void test_placement_modes(Executor const& exec, bool const is_static)
+{
+    using hpx::threads::thread_placement_hint;
+    namespace ex = hpx::execution::experimental;
+
+    for (auto const mode :
+        {thread_placement_hint::none, thread_placement_hint::depth_first,
+            thread_placement_hint::breadth_first,
+            thread_placement_hint::depth_first_reverse,
+            thread_placement_hint::breadth_first_reverse})
+    {
+        bool const reverse =
+            mode == thread_placement_hint::depth_first_reverse ||
+            mode == thread_placement_hint::breadth_first_reverse;
+        bool const breadth_first =
+            mode == thread_placement_hint::breadth_first ||
+            mode == thread_placement_hint::breadth_first_reverse;
+
+        hpx::threads::thread_schedule_hint hint;
+        hint.placement_mode(mode);
+        auto const hinted = ex::with_hint(exec, hint);
+        std::size_t const cores = ex::processing_units_count(hinted);
+
+        for (std::size_t const size : {std::size_t(1), std::size_t(2), cores,
+                 cores + 1, std::size_t(1000), std::size_t(1003)})
+        {
+            std::vector<std::size_t> indices(size);
+            std::iota(indices.begin(), indices.end(), std::size_t(0));
+
+            // on one core all indices are those of one share
+            std::vector<std::size_t> order;
+            hpx::parallel::execution::bulk_sync_execute(
+                ex::with_processing_units_count(hinted, 1),
+                [&](std::size_t const i) { order.push_back(i); }, indices);
+            HPX_TEST_EQ(order.size(), size);
+            HPX_TEST(reverse ? std::equal(order.begin(), order.end(),
+                                   indices.rbegin(), indices.rend()) :
+                               order == indices);
+
+            // on all cores each index runs once, its result is in its place
+            std::vector<std::atomic<int>> calls(size);
+            std::vector<std::vector<std::size_t>> run_by(
+                hpx::get_num_worker_threads());
+            auto const results = hpx::parallel::execution::bulk_sync_execute(
+                hinted,
+                [&](std::size_t const i) {
+                    ++calls[i];
+                    run_by[hpx::get_worker_thread_num()].push_back(i);
+                    return i;
+                },
+                indices);
+            HPX_TEST(results == indices);
+            HPX_TEST(std::all_of(calls.begin(), calls.end(),
+                [](std::atomic<int> const& n) { return n.load() == 1; }));
+
+            // each index also runs once if each one has a task of its own
+            hpx::threads::thread_schedule_hint independent = hint;
+            independent.sharing_mode(
+                hpx::threads::thread_sharing_hint::do_not_combine_tasks);
+            std::vector<std::atomic<int>> independent_calls(size);
+            hpx::parallel::execution::bulk_sync_execute(
+                ex::with_hint(exec, independent),
+                [&](std::size_t const i) { ++independent_calls[i]; }, indices);
+            HPX_TEST(
+                std::all_of(independent_calls.begin(), independent_calls.end(),
+                    [](std::atomic<int> const& n) { return n.load() == 1; }));
+
+            // the indices of each share, in the order they ran in
+            if (!is_static)
+            {
+                continue;
+            }
+
+            // The breadth-first modes deal the indices out in turn if all
+            // shares run on one NUMA node, otherwise they are depth-first.
+            auto const numa_node = [](std::size_t const worker) {
+                return hpx::threads::get_topology().get_numa_node_number(
+                    hpx::resource::get_partitioner().get_pu_num(worker));
+            };
+            std::vector<std::size_t> nodes;
+            for (std::size_t w = 0; w != run_by.size(); ++w)
+            {
+                if (!run_by[w].empty())
+                {
+                    nodes.push_back(numa_node(w));
+                }
+            }
+            std::size_t const shares = (std::min) (cores, size);
+            HPX_TEST_EQ(nodes.size(), shares);
+            bool const one_node = std::adjacent_find(nodes.begin(), nodes.end(),
+                                      std::not_equal_to<>()) == nodes.end();
+            std::size_t const step = breadth_first && one_node ? shares : 1;
+            for (std::vector<std::size_t>& run : run_by)
+            {
+                if (reverse)
+                {
+                    std::reverse(run.begin(), run.end());
+                }
+                HPX_TEST(std::adjacent_find(run.begin(), run.end(),
+                             [step](std::size_t a, std::size_t b) {
+                                 return b != a + step;
+                             }) == run.end());
+                if (step != 1 && !run.empty())
+                {
+                    HPX_TEST_LT(run.front(), shares);
+                }
+            }
+        }
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1466,6 +1586,9 @@ int hpx_main()
     test_min_chunk_time();
 
     test_static_large_range();
+    test_placement_modes(
+        hpx::execution::experimental::shared_suspending_fork_join_executor(),
+        false);
 
     for (auto const schedule : {
              suspending_fork_join_executor::loop_schedule::static_,
@@ -1477,6 +1600,10 @@ int hpx_main()
         test_external_caller(schedule);
         test_concurrent_regions(schedule);
         test_regions_across_slot_words(schedule);
+        test_placement_modes(
+            suspending_fork_join_executor(hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_, schedule),
+            schedule == suspending_fork_join_executor::loop_schedule::static_);
     }
 
     test_nested_use();

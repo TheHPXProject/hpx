@@ -163,6 +163,14 @@ parallelism). ``shared_suspending_fork_join_executor`` can:
   (see below). The worker threads get the priority ``bound`` if the
   priority is ``default_`` (as it is by default), so that they stay on their
   cores, while the tasks of the ``parallel_executor`` can be stolen.
+* The placement mode of a hint says which iterations each thread of a region
+  gets: neighboring ones by default and with the depth-first modes, every
+  n-th one of n threads with the breadth-first modes. If the threads run on
+  several NUMA nodes, the breadth-first modes give them neighboring ones as
+  well. With the reverse modes each thread starts with its last iteration. The
+  algorithms that search ask for breadth-first placement (from the end if they
+  look for the last match) if the executor has no placement mode. This also
+  applies to ``suspending_fork_join_executor``.
 * A hint with ``thread_sharing_hint::do_not_combine_tasks`` says that the
   iterations depend on each other: each iteration then runs as a task of its
   own on the ``parallel_executor``. The algorithms that need a task for each
