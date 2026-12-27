@@ -29,10 +29,12 @@
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <istream>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -836,6 +838,41 @@ void test_placement_modes(Executor const& exec, bool const is_static)
             }
         }
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// The elements of a shape that can be read only once
+struct stream_shape
+{
+    using iterator = std::istream_iterator<int>;
+    using const_iterator = iterator;
+    using value_type = int;
+
+    iterator begin() const
+    {
+        return iterator(*stream);
+    }
+    iterator end() const
+    {
+        return {};
+    }
+    std::size_t size() const
+    {
+        return count;
+    }
+
+    std::istream* stream;
+    std::size_t count;
+};
+
+template <typename Executor>
+void test_single_pass_shape(Executor const& exec)
+{
+    std::istringstream stream("10 20 30 40 50");
+    std::vector<int> const results =
+        hpx::parallel::execution::bulk_sync_execute(
+            exec, [](int const i) { return i; }, stream_shape{&stream, 5});
+    HPX_TEST(results == std::vector<int>({10, 20, 30, 40, 50}));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1691,6 +1728,14 @@ int hpx_main()
         test_external_caller(schedule);
         test_concurrent_regions(schedule);
         test_regions_across_slot_words(schedule);
+
+        suspending_fork_join_executor const exec(
+            hpx::threads::thread_priority::bound,
+            hpx::threads::thread_stacksize::small_, schedule);
+        test_single_pass_shape(exec);
+        test_single_pass_shape(
+            hpx::execution::experimental::with_processing_units_count(exec, 1));
+
         test_placement_modes(
             suspending_fork_join_executor(hpx::threads::thread_priority::bound,
                 hpx::threads::thread_stacksize::small_, schedule),

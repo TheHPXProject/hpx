@@ -259,12 +259,14 @@ namespace hpx::execution::experimental {
             }
 
             // The share a position belongs to: the last one that starts at or
-            // before it. (The product overflows only for regions that are too
-            // large to ever finish.)
+            // before it. (With 64 bits the product overflows only for regions
+            // that are too large to ever finish.)
             std::size_t share_of(std::size_t const position) const noexcept
             {
-                return spread_ ? index_of(position) % shares_ :
-                                 ((position + 1) * shares_ - 1) / size_;
+                return spread_ ?
+                    index_of(position) % shares_ :
+                    static_cast<std::size_t>(
+                        ((std::uint64_t(position) + 1) * shares_ - 1) / size_);
             }
 
             std::size_t size_;
@@ -293,8 +295,8 @@ namespace hpx::execution::experimental {
             }
         };
 
-        // Gives the iterator to the i-th element of a shape. Regions run most
-        // indices one by one. If the iterators of the shape have no random
+        // Gives access to the elements of a shape by their index. Regions run
+        // most indices one by one. If the iterators of the shape have no random
         // access, walking to each index anew takes quadratic time: this keeps
         // the iterators to all elements then.
         HPX_CXX_CORE_EXPORT template <typename Iter>
@@ -315,23 +317,37 @@ namespace hpx::execution::experimental {
                 if constexpr (!random_access)
                 {
                     iterators_.reserve(size);
+                    // (it++ gives a proxy for some iterators)
                     std::generate_n(std::back_inserter(iterators_), size,
-                        [it = first]() mutable { return it++; });
+                        [it = first]() mutable {
+                            Iter const current = it;
+                            ++it;
+                            return current;
+                        });
                 }
             }
 
-            // i is less than the size of the shape
-            Iter operator[](std::size_t const i) const
+            // Call f(i, element) for the elements i to last. (An iterator that
+            // was kept is not advanced: that of a single pass shape can't go
+            // on from its element.)
+            template <typename F>
+            void for_each(std::size_t i, std::size_t const last, F&& f) const
             {
                 if constexpr (random_access)
                 {
                     Iter it = first_;
                     it += static_cast<typename traits::difference_type>(i);
-                    return it;
+                    for (/**/; i != last; ++i, ++it)
+                    {
+                        f(i, *it);
+                    }
                 }
                 else
                 {
-                    return iterators_[i];
+                    for (/**/; i != last; ++i)
+                    {
+                        f(i, *iterators_[i]);
+                    }
                 }
             }
 
@@ -1564,13 +1580,14 @@ namespace hpx::execution::experimental {
                 hpx::util::begin(shape), size);
             if constexpr (std::is_void_v<result_type>)
             {
-                auto body = [&, f = f](
-                                std::size_t i, std::size_t const last) mutable {
-                    for (auto it = elements[i]; i != last; ++i, ++it)
-                    {
-                        invoke_element(
-                            index_pack_type{}, f, *it, argument_pack);
-                    }
+                auto body = [&, f = f](std::size_t const first,
+                                std::size_t const last) mutable {
+                    elements.for_each(
+                        first, last, [&](std::size_t, auto&& element) {
+                            invoke_element(index_pack_type{}, f,
+                                HPX_FORWARD(decltype(element), element),
+                                argument_pack);
+                        });
                 };
                 run_region(body, size);
             }
@@ -1582,13 +1599,14 @@ namespace hpx::execution::experimental {
                     std::is_same_v<result_type, std::vector<bool>>;
                 std::conditional_t<is_bool, std::vector<char>, result_type>
                     results(size);
-                auto body = [&, f = f](
-                                std::size_t i, std::size_t const last) mutable {
-                    for (auto it = elements[i]; i != last; ++i, ++it)
-                    {
-                        results[i] = invoke_element(
-                            index_pack_type{}, f, *it, argument_pack);
-                    }
+                auto body = [&, f = f](std::size_t const first,
+                                std::size_t const last) mutable {
+                    elements.for_each(
+                        first, last, [&](std::size_t const i, auto&& element) {
+                            results[i] = invoke_element(index_pack_type{}, f,
+                                HPX_FORWARD(decltype(element), element),
+                                argument_pack);
+                        });
                 };
                 run_region(body, size);
                 if constexpr (is_bool)
