@@ -14,6 +14,7 @@
 #include <hpx/threading_base/scheduler_mode.hpp>
 #include <hpx/threading_base/scheduler_state.hpp>
 #include <hpx/threading_base/thread_init_data.hpp>
+#include <hpx/threading_base/thread_num_tss.hpp>
 #include <hpx/threading_base/thread_pool_base.hpp>
 
 #if defined(HPX_HAVE_SCHEDULER_LOCAL_STORAGE)
@@ -101,6 +102,7 @@ namespace hpx::threads::policies {
       , thread_queue_init_(thread_queue_init)
       , parent_pool_(nullptr)
       , background_thread_count_(0)
+      , background_phases_(num_threads)
     {
         for (std::size_t i = 0; i != num_threads; ++i)
         {
@@ -473,6 +475,9 @@ namespace hpx::threads::policies {
     void scheduler_base::suspend(std::size_t num_thread)
     {
         HPX_ASSERT(num_thread < suspend_conds_.size());
+
+        // a suspended worker doesn't poll
+        release_polling_role(num_thread);
 
         std::unique_lock<pu_mutex_type> l(suspend_mtxs_[num_thread]);
         hpx::state expected_pre_sleep = hpx::state::pre_sleep;
@@ -1094,3 +1099,21 @@ namespace hpx::threads::policies {
         return os;
     }
 }    // namespace hpx::threads::policies
+
+namespace hpx::threads {
+
+    bool may_poll_network() noexcept
+    {
+        thread_data const* self = get_self_id_data();
+        if (self == nullptr)
+        {
+            return true;
+        }
+        std::size_t const num_thread = hpx::get_local_worker_thread_num();
+        if (num_thread == static_cast<std::size_t>(-1))
+        {
+            return true;
+        }
+        return self->get_scheduler_base()->may_poll_network(num_thread);
+    }
+}    // namespace hpx::threads

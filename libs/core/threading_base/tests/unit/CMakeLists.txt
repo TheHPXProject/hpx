@@ -8,6 +8,7 @@
 set(tests
     execution_agent
     polling_functions
+    polling_role
     scoped_annotation_description
     scheduling_policy_idle_step
     set_thread_affinity

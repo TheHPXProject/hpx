@@ -33,16 +33,20 @@
 #include <hpx/modules/util.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <iosfwd>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -50,6 +54,54 @@
 namespace hpx::threads {
 
     namespace {
+
+        // The workers that may poll the network (hpx.polling_workers): all
+        // (the default), load, or a number of workers (the first ones of
+        // each pool). Anything else is an error.
+        std::pair<policies::polling_workers, std::size_t>
+        polling_workers_setting(util::runtime_configuration const& cfg)
+        {
+            std::string const value =
+                cfg.get_entry("hpx.polling_workers", "all");
+            if (value.empty() || value == "all")
+            {
+                return {policies::polling_workers::all, 0};
+            }
+            if (value == "load")
+            {
+                return {policies::polling_workers::load, 1};
+            }
+
+            // a positive number, N or the k of load=k
+            auto const number = [&value](std::string_view const digits,
+                                    std::size_t const max) -> std::size_t {
+                std::size_t count = 0;
+                char const* const first = std::to_address(digits.begin());
+                char const* const end = std::to_address(digits.end());
+                if (auto const [ptr, ec] = std::from_chars(first, end, count);
+                    ec != std::errc() || ptr != end || count == 0 ||
+                    count > max)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "threadmanager::create_pools",
+                        "hpx.polling_workers must be all, load, load=k with k "
+                        "from 1 to {} or a number of workers greater than "
+                        "zero, not '{}'",
+                        policies::detail::max_polling_holders, value);
+                }
+                return count;
+            };
+
+            constexpr std::string_view load_prefix = "load=";
+            if (std::string_view(value).starts_with(load_prefix))
+            {
+                return {policies::polling_workers::load,
+                    number(std::string_view(value).substr(load_prefix.size()),
+                        policies::detail::max_polling_holders)};
+            }
+            return {policies::polling_workers::fixed,
+                number(value, (std::numeric_limits<std::size_t>::max)())};
+        }
 
         // Waits until busy() returned false required_count times in a row,
         // or until abs_time (if given) has passed or stop_requested() returned
@@ -1193,6 +1245,15 @@ namespace hpx::threads {
 
             // update the thread_offset for the next pool
             thread_offset += num_threads_in_pool;
+        }
+
+        // the workers that may poll the network, the same choice in every pool
+        auto const [polling_mode, polling_count] =
+            polling_workers_setting(rtcfg_);
+        for (auto const& pool_iter : pools_)
+        {
+            pool_iter->get_scheduler()->set_polling_workers(
+                polling_mode, polling_count);
         }
 
         // fill the thread-lookup table

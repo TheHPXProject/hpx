@@ -188,6 +188,7 @@ The |hpx| configuration section
    scheduler = local-priority-fifo
    numa_sensitive = 1
    max_background_threads = ${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}
+   polling_workers = ${HPX_POLLING_WORKERS:all}
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
    fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
@@ -315,6 +316,18 @@ The |hpx| configuration section
        smallest indices in each thread pool), see
        :ref:`thread_scheduler_background_work`. By default this is the number
        of worker threads (``hpx.os_threads``).
+   * * ``hpx.polling_workers``
+     * This setting chooses which worker threads may poll the network in
+       their background work, for the parcelports that ask the scheduler:
+       ``all`` (the default) lets every worker thread that does background
+       work poll; a number ``N`` lets the first ``N`` worker threads of each
+       thread pool poll; ``load`` lets one idle worker thread poll, which
+       keeps that role until it finds work or goes to sleep and then hands it
+       to the next idle worker thread, while busy worker threads poll in
+       their background work only as long as no idle worker thread holds the
+       role; ``load=k`` (``k`` from 1 to 8) lets up to ``k`` idle worker
+       threads hold the role at once, and busy worker threads poll while
+       fewer than ``k`` hold it.
    * * ``hpx.max_idle_loop_count``
      * This setting defines the number of consecutive scheduling loop
        iterations without work after which a worker thread goes to sleep (idle

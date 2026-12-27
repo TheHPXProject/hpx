@@ -38,6 +38,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
 #include <vector>
 #endif
@@ -73,6 +74,174 @@ namespace hpx::threads::policies {
             std::size_t (*work_count)(void* context) = nullptr;
 
             void* context = nullptr;
+        };
+    }    // namespace detail
+
+    /// Which workers of a scheduler may poll the network in their background
+    /// work (hpx.polling_workers, see scheduler_base::may_poll_network).
+    HPX_CXX_CORE_EXPORT enum class polling_workers : std::uint8_t {
+        /// every worker that does background work (the default)
+        all = 0,
+
+        /// the first workers of the pool, as many as given to
+        /// scheduler_base::set_polling_workers
+        fixed = 1,
+
+        /// by load: up to k idle workers (as many as given to
+        /// scheduler_base::set_polling_workers, 1 by default) hold the
+        /// polling role, each keeps it until it finds work or goes to sleep,
+        /// and a busy worker polls while fewer than k workers hold it
+        load = 2
+    };
+
+    /// What a worker was doing when it started a step of its background
+    /// work (see scheduler_base::set_background_phase).
+    HPX_CXX_CORE_EXPORT enum class background_phase : std::uint8_t {
+        /// the worker found no work in the last round of its scheduling loop
+        idle = 0,
+
+        /// the worker has run max_busy_loop_count threads without an empty
+        /// round
+        busy = 1
+    };
+
+    namespace detail {
+
+        /// The most workers of a scheduler that hold the polling role of
+        /// polling_workers::load at once (see polling_role).
+        HPX_CXX_CORE_EXPORT inline constexpr std::size_t max_polling_holders =
+            8;
+
+        /// The choice of the workers of a scheduler that may poll the network
+        /// (see scheduler_base::may_poll_network), and the polling role of
+        /// polling_workers::load: up to k slots, each free or held by one
+        /// worker. All of it fits into one cache line.
+        HPX_CXX_CORE_EXPORT class polling_role
+        {
+        public:
+            /// Choose which workers may poll (see polling_workers): all, the
+            /// first count of them, or up to count at a time by load (1 to
+            /// max_polling_holders; 0 means 1). Every choice frees the role.
+            /// A worker that takes a slot while the number of slots shrinks
+            /// may keep one outside of them until the next choice, which
+            /// costs nothing but a poller less.
+            void set(
+                polling_workers const choice, std::size_t count = 0) noexcept
+            {
+                if (choice == polling_workers::load)
+                {
+                    count =
+                        std::clamp(count, std::size_t(1), max_polling_holders);
+                }
+                count_.store(count, std::memory_order_relaxed);
+                choice_.store(choice, std::memory_order_relaxed);
+                std::ranges::for_each(slots_, [](auto& slot) {
+                    slot.store(0, std::memory_order_relaxed);
+                });
+            }
+
+            [[nodiscard]] polling_workers choice() const noexcept
+            {
+                return choice_.load(std::memory_order_relaxed);
+            }
+
+            /// Whether the given worker may poll in a step of its background
+            /// work it started in the given phase. polling_workers::load:
+            /// in an idle step if the worker holds a slot or takes a free
+            /// one, in a busy step if a slot is free.
+            [[nodiscard]] bool may_poll(
+                std::size_t const worker, background_phase const phase) noexcept
+            {
+                switch (choice())
+                {
+                case polling_workers::fixed:
+                    return worker < count_.load(std::memory_order_relaxed);
+
+                case polling_workers::load:
+                {
+                    auto const slots = held_slots();
+                    if (phase == background_phase::busy)
+                    {
+                        return std::ranges::any_of(slots, [](auto const& slot) {
+                            return slot.load(std::memory_order_relaxed) == 0;
+                        });
+                    }
+
+                    // a worker holds at most one slot, and only the worker
+                    // puts itself into one
+                    auto const self = static_cast<std::uint32_t>(worker + 1);
+                    if (std::ranges::any_of(slots, [self](auto const& slot) {
+                            return slot.load(std::memory_order_relaxed) == self;
+                        }))
+                    {
+                        return true;
+                    }
+                    return std::ranges::any_of(slots, [self](auto& slot) {
+                        std::uint32_t free = 0;
+                        return slot.load(std::memory_order_relaxed) == 0 &&
+                            slot.compare_exchange_strong(
+                                free, self, std::memory_order_relaxed);
+                    });
+                }
+
+                case polling_workers::all:
+                    break;
+                }
+                return true;
+            }
+
+            /// Hand the slot on if the given worker holds one.
+            void release(std::size_t const worker) noexcept
+            {
+                if (choice() == polling_workers::load)
+                {
+                    auto const self = static_cast<std::uint32_t>(worker + 1);
+                    auto const slots = held_slots();
+                    if (auto const it = std::ranges::find_if(slots,
+                            [self](auto const& slot) {
+                                return slot.load(std::memory_order_relaxed) ==
+                                    self;
+                            });
+                        it != slots.end())
+                    {
+                        it->store(0, std::memory_order_relaxed);
+                    }
+                }
+            }
+
+            /// The worker that holds the given slot, -1 if nobody does.
+            [[nodiscard]] std::size_t holder(
+                std::size_t const slot = 0) const noexcept
+            {
+                return static_cast<std::size_t>(
+                           slots_[slot].load(std::memory_order_relaxed)) -
+                    1;
+            }
+
+            /// How many workers hold a slot.
+            [[nodiscard]] std::size_t holder_count() const noexcept
+            {
+                return static_cast<std::size_t>(
+                    std::ranges::count_if(slots_, [](auto const& slot) {
+                        return slot.load(std::memory_order_relaxed) != 0;
+                    }));
+            }
+
+        private:
+            // the slots of polling_workers::load (count_ of them)
+            [[nodiscard]] std::span<std::atomic<std::uint32_t>>
+            held_slots() noexcept
+            {
+                return {slots_.data(), count_.load(std::memory_order_relaxed)};
+            }
+
+            std::atomic<polling_workers> choice_{polling_workers::all};
+            // polling_workers::fixed: the number of workers that poll;
+            // polling_workers::load: the number of slots
+            std::atomic<std::size_t> count_{0};
+            // per slot the worker that holds it plus one, 0 if free
+            std::array<std::atomic<std::uint32_t>, max_polling_holders>
+                slots_{};
         };
     }    // namespace detail
 
@@ -687,6 +856,69 @@ namespace hpx::threads::policies {
             return count_polling_work(active);
         }
 
+        /// Choose which workers may poll the network (hpx.polling_workers):
+        /// all of them, the first \a count of them (polling_workers::fixed),
+        /// or up to \a count at a time by load (polling_workers::load, 1 to
+        /// detail::max_polling_holders). May be called while the workers run
+        /// (see detail::polling_role::set).
+        void set_polling_workers(
+            polling_workers const choice, std::size_t const count = 0) noexcept
+        {
+            polling_role_.data_.set(choice, count);
+        }
+
+        /// The current choice of set_polling_workers.
+        [[nodiscard]] polling_workers get_polling_workers() const noexcept
+        {
+            return polling_role_.data_.choice();
+        }
+
+        /// Called by the scheduling loop of the given worker before each
+        /// step of its background work. Only polling_workers::load looks at
+        /// it; otherwise this is one load and a branch.
+        void set_background_phase(
+            std::size_t const num_thread, background_phase const phase) noexcept
+        {
+            if (get_polling_workers() == polling_workers::load)
+            {
+                background_phases_[num_thread].data_ = phase;
+            }
+        }
+
+        /// Called by the given worker when it found work, before it goes to
+        /// sleep or is suspended, and when it leaves its scheduling loop:
+        /// hand the polling role on if this worker holds it. Otherwise this
+        /// is one load and a branch (two under polling_workers::load).
+        void release_polling_role(std::size_t const num_thread) noexcept
+        {
+            polling_role_.data_.release(num_thread);
+        }
+
+        /// Whether the given worker may poll the network in the step of its
+        /// background work it is running (asked by the parcelports through
+        /// hpx::threads::may_poll_network), see detail::polling_role.
+        [[nodiscard]] bool may_poll_network(
+            std::size_t const num_thread) noexcept
+        {
+            return polling_role_.data_.may_poll(
+                num_thread, background_phases_[num_thread].data_);
+        }
+
+        /// The worker that holds the given slot of the polling role, or -1
+        /// if no worker holds it (always under polling_workers other than
+        /// load).
+        [[nodiscard]] std::size_t get_polling_role_holder(
+            std::size_t const slot = 0) const noexcept
+        {
+            return polling_role_.data_.holder(slot);
+        }
+
+        /// How many workers hold a slot of the polling role.
+        [[nodiscard]] std::size_t get_polling_role_holder_count() const noexcept
+        {
+            return polling_role_.data_.holder_count();
+        }
+
         // almost all schedulers support direct execution
         virtual bool supports_direct_execution() const noexcept
         {
@@ -910,6 +1142,17 @@ namespace hpx::threads::policies {
             outside_creation_unit - 1;
         std::atomic<std::uint64_t> workers_in_loop_{0};
 
+        // Which workers may poll the network, and the polling role (see
+        // set_polling_workers). On a cache line of its own: every worker
+        // reads the choice for every thread it finds, the slots change only
+        // under polling_workers::load.
+        util::aligned_line_data<detail::polling_role> polling_role_;
+
+        // the phase of each worker's current background step (see
+        // set_background_phase), written and read only by the worker
+        std::vector<util::aligned_line_data<background_phase>>
+            background_phases_;
+
         // The registered polling functions (see add_polling_function): a bit
         // per occupied slot and the functions. Every worker reads them in
         // every round of its scheduling loop, so they are on a cache line of
@@ -980,5 +1223,14 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::ostream& operator<<(
         std::ostream& os, scheduler_base const& scheduler);
 }    // namespace hpx::threads::policies
+
+namespace hpx::threads {
+
+    /// Whether the calling worker may poll the network now, by the choice of
+    /// its scheduler (hpx.polling_workers, see
+    /// policies::scheduler_base::may_poll_network). For the parcelports'
+    /// background work; true when called from outside a worker.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool may_poll_network() noexcept;
+}    // namespace hpx::threads
 
 #include <hpx/config/warnings_suffix.hpp>

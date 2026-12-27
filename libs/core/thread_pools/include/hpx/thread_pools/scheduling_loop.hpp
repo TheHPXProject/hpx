@@ -272,7 +272,8 @@ namespace hpx::threads::detail {
             {
                 background.start();
             }
-            background.step(next_thrd, context_storage);
+            background.step(
+                next_thrd, context_storage, policies::background_phase::idle);
             return false;
         }
 
@@ -366,6 +367,10 @@ namespace hpx::threads::detail {
             scheduler, num_thread, params, counters, idle_loop_count);
         background.start();
 
+        // a worker that leaves its scheduling loop doesn't poll anymore
+        auto const release_role = hpx::experimental::scope_exit(
+            [&]() noexcept { background.release_polling_role(); });
+
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage =
                 hpx::execution_base::this_thread::detail::get_agent_storage();
@@ -430,6 +435,9 @@ namespace hpx::threads::detail {
                 scheduler.on_found_work(num_thread, idle_loop_count);
                 idle_loop_count = 0;
                 ++busy_loop_count;
+
+                // a busy worker hands the polling role on (if it holds it)
+                background.release_polling_role();
 
                 // stop do_some_work from notifying this (now busy) worker
                 scheduler.reset_idle_backoff(num_thread);
@@ -802,7 +810,8 @@ namespace hpx::threads::detail {
                     continue;
                 }
 
-                background.step(next_thrd, context_storage);
+                background.step(next_thrd, context_storage,
+                    policies::background_phase::idle);
 
                 // call back into invoking context
                 if (!params.inner_.empty())
@@ -824,7 +833,8 @@ namespace hpx::threads::detail {
             {
                 busy_loop_count = 0;
 
-                background.step(next_thrd, context_storage);
+                background.step(next_thrd, context_storage,
+                    policies::background_phase::busy);
             }
             // fast idle mode takes the next backoff step sooner (see
             // scheduler_base::idle_round_limit), but not while the worker is
