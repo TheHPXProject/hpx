@@ -46,7 +46,11 @@ int hpx_main()
     // all tags have to be supported by MPI
     void* max_tag = nullptr;
     int flag = 0;
-    MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_TAG_UB, &max_tag, &flag);
+    {
+        // the parcelport may use MPI at the same time
+        mpi_environment::scoped_lock l;
+        MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_TAG_UB, &max_tag, &flag);
+    }
     HPX_TEST(flag);
     if (flag)
     {
