@@ -585,9 +585,7 @@ void test_when_each_throwing_callback(MakeFuture&& make_future)
         }
     };
 
-    auto check = [&calls](auto&& f) {
-        calls = 0;
-
+    auto expect_exception = [&calls](auto&& f) {
         std::string what;
         try
         {
@@ -599,6 +597,7 @@ void test_when_each_throwing_callback(MakeFuture&& make_future)
         }
         HPX_TEST_EQ(what, std::string("callback 1"));
         HPX_TEST_EQ(calls, 3u);
+        calls = 0;
     };
 
     auto make_futures = [&]() {
@@ -610,26 +609,27 @@ void test_when_each_throwing_callback(MakeFuture&& make_future)
         return futures;
     };
 
-    check([&]() {
+    // when_each itself must not throw, the exception is in the future
+    {
         hpx::future<void> f = hpx::when_each(callback, make_futures());
-        f.get();
-    });
-    check([&]() {
+        expect_exception([&] { f.get(); });
+    }
+    {
         auto futures = make_futures();
         auto f = hpx::when_each(callback, futures.begin(), futures.end());
-        f.get();
-    });
-    check([&]() {
+        expect_exception([&] { f.get(); });
+    }
+    {
         auto futures = make_futures();
         auto f = hpx::when_each_n(callback, futures.begin(), futures.size());
-        f.get();
-    });
-    check([&]() {
+        expect_exception([&] { f.get(); });
+    }
+    {
         hpx::future<void> f = hpx::when_each(
             callback, make_future(0u), make_future(1u), make_future(2u));
-        f.get();
-    });
-    check([&]() { hpx::wait_each(callback, make_futures()); });
+        expect_exception([&] { f.get(); });
+    }
+    expect_exception([&] { hpx::wait_each(callback, make_futures()); });
 }
 
 void test_when_each_throwing_callback()
