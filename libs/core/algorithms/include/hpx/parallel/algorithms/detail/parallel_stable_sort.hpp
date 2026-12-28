@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -126,8 +127,8 @@ namespace hpx::parallel::detail {
                 comp, nthreads, range_buffer, chunk_size);
 
             // sample_sort leaves the buffer without any live elements
-            range_buffer =
-                parallel::util::uninit_move(range_buffer, range_first);
+            std::uninitialized_move(
+                range_first.begin(), range_first.end(), range_buffer.begin());
             construct = true;
 
             range_initial = parallel::util::half_merge(

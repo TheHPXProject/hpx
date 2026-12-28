@@ -9,6 +9,7 @@
 // std::string.
 
 #include <hpx/algorithm.hpp>
+#include <hpx/exception.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -103,6 +105,54 @@ void test_string(std::size_t size)
     HPX_TEST(std::is_sorted(values.begin(), values.end()));
 }
 
+// If moving an element to the buffer throws, the elements that are in the buffer
+// already must be destroyed.
+std::atomic<bool> throw_on_move(false);
+
+struct throwing_move : tracked
+{
+    using tracked::tracked;
+
+    throwing_move(throwing_move&& rhs)
+      : tracked(static_cast<tracked&&>(rhs))
+    {
+        if (throw_on_move && value == 50010)
+        {
+            throw std::runtime_error("move failed");
+        }
+    }
+
+    throwing_move& operator=(throwing_move&& rhs) = default;
+};
+
+void test_throwing_move()
+{
+    // Both halves are sorted, so that the elements are moved to the buffer only
+    // to merge the halves.
+    int const half = 50000;
+    std::vector<throwing_move> values;
+    values.reserve(2 * half);
+    for (int i = 0; i != 2 * half; ++i)
+    {
+        values.emplace_back(i < half ? i + half : i - half);
+    }
+
+    bool caught = false;
+    throw_on_move = true;
+    try
+    {
+        hpx::stable_sort(hpx::execution::par, values.begin(), values.end());
+    }
+    catch (hpx::exception_list const&)
+    {
+        caught = true;
+    }
+    throw_on_move = false;
+
+    HPX_TEST(caught);
+    HPX_TEST_EQ(live_objects.load(), values.size());
+}
+
 int hpx_main()
 {
     // Each half of the smaller size is sorted sequentially, without using the
@@ -112,6 +162,8 @@ int hpx_main()
         test_tracked(size);
         test_string(size);
     }
+
+    test_throwing_move();
 
     return hpx::local::finalize();
 }
