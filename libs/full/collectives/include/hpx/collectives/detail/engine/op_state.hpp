@@ -52,7 +52,8 @@ namespace hpx::collectives::detail::engine {
         std::uint32_t dest_site = 0;
     };
 
-    /// Maps a peer index in a schedule program to its locality and site.
+    /// Maps a peer index to its locality and site. It has to accept all sites,
+    /// also the ones that the schedule of this site doesn't use.
     HPX_CXX_EXPORT using route_fn_type =
         hpx::move_only_function<peer_route(std::uint32_t)>;
 
@@ -65,7 +66,8 @@ namespace hpx::collectives::detail::engine {
     /// and the completion callback run without holding mtx_.
     ///
     /// A failed operation tells the sites it sends to, as these would wait for
-    /// its messages forever otherwise. They fail and tell their own peers.
+    /// its messages forever otherwise. They fail and tell their own peers. A
+    /// site that finds a mismatch tells all others.
     HPX_CXX_EXPORT template <typename T>
     class op_state final : public registry_entry
     {

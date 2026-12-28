@@ -82,8 +82,9 @@ namespace hpx::collectives::detail::engine {
     /// One operation at one site. Several sites may share a locality.
     ///
     /// A generation is used by one operation only. The kind is not part of the
-    /// identity: sites that disagree on it are found out if a message shows it
-    /// before its destination has finished.
+    /// identity: sites that disagree on it, on the payload type or on the root
+    /// are found out only if a message shows it to a site that has not finished.
+    /// Otherwise some may wait forever.
     HPX_CXX_EXPORT struct registry_key
     {
         comm_key comm;
