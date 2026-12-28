@@ -1621,32 +1621,23 @@ namespace hpx::parallel {
                 util::cancellation_token<difference_type> tok(count);
 
                 // an iteration compares a copy of an element with each
-                // element of [s_first, s_last); the length of that range
-                // doesn't change an unknown or large size, so it isn't
-                // counted then (for a forward iterator that would walk the
-                // whole range before the search starts), nor if the cost of
-                // the loop gives the time of an iteration
+                // element of [s_first, s_last), whose length is counted only
+                // where the size depends on it
                 constexpr auto cost = parts_iteration_cost_v<
                     sequential_find_first_of_t<policy_kind_t<ExPolicy>>,
                     FwdIter, FwdIter2, Pred, Proj1, Proj2>;
-                hpx::threads::task_size const compare_size =
+                auto const size = task_size_of_calls(cost,
                     task_size_of_iteration<ExPolicy,
                         task_size_argument_as_t<
                             std::decay_t<std::iter_reference_t<FwdIter>>&,
                             Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
                         cost, op, first, s_first)
-                        .size;
-                auto const size = task_size_with_cost(cost,
-                    {cost.time.count() > 0 ||
-                                compare_size ==
-                                    hpx::threads::task_size::unknown ||
-                                compare_size == hpx::threads::task_size::large ?
-                            compare_size :
-                            hpx::threads::bulk_task_size(compare_size,
-                                static_cast<std::size_t>(
-                                    hpx::parallel::detail::distance(
-                                        s_first, s_last)))});
+                        .size,
+                    [&] {
+                        return static_cast<std::size_t>(
+                            hpx::parallel::detail::distance(s_first, s_last));
+                    });
                 auto f1 = find_first_of_iteration<policy_type, FwdIter2, Sent2,
                     difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
                     std::decay_t<Proj2>>{s_first, s_last, tok,

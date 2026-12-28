@@ -132,6 +132,24 @@ namespace hpx::parallel::detail {
         return size;
     }
 
+    // The size of an iteration that makes count() calls of the size call, in a
+    // loop with the cost cost: the time the cost gives if there is one. The
+    // calls don't change an unknown or large size; count, which may have to
+    // walk a range, is called only where its result matters.
+    HPX_CXX_CORE_EXPORT template <typename Count>
+    [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_calls(
+        iteration_factors::iteration_cost const& cost,
+        hpx::threads::task_size call, Count const& count)
+    {
+        if (cost.time.count() <= 0 &&
+            call != hpx::threads::task_size::unknown &&
+            call != hpx::threads::task_size::large)
+        {
+            call = hpx::threads::bulk_task_size(call, count());
+        }
+        return task_size_with_cost(cost, {call});
+    }
+
     // The size of an iteration that does nothing but call f with arguments of
     // the types Args, in a loop with the cost cost: that of the call, whose
     // bytes and operations are f's own, unless the cost gives the time.

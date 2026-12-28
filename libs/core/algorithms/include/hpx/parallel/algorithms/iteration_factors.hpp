@@ -34,7 +34,8 @@
 // do the tuning tools, which time loops by the work HPX estimates for them.
 namespace hpx::experimental::iteration_factors {
 
-    // A factor: a pair of integers, so that times are scaled exactly.
+    // A factor: a pair of integers, so that times are scaled exactly. They are
+    // meant to be small: num * den has to fit into 64 bits.
     HPX_CXX_CORE_EXPORT struct ratio
     {
         std::int64_t num = 1;
