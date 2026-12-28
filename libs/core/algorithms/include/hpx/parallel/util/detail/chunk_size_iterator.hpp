@@ -15,11 +15,13 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/util.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {

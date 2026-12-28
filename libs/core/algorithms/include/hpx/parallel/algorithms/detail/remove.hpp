@@ -16,11 +16,13 @@
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
