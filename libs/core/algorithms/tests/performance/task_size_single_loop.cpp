@@ -244,6 +244,34 @@ namespace {
         bool operator==(boxed const&) const = default;
     };
 
+    // the loops run without --loops, and those that --loops=all adds
+    constexpr char const* default_loops =
+        "copy,transform_plus,reduce_plus,equal,equal_char,find,"
+        "min_element,max_element,minmax_element,merge,count,"
+        "replace,remove,unique,count_coin,replace_coin,remove_coin,"
+        "unique_coin,partition_copy_coin";
+    constexpr char const* more_loops =
+        "find_last,find_last_scalar,all_of,any_of,none_of,copy_n,"
+        "copy_if,copy_if_coin,move,transform,swap_ranges,"
+        "swap_ranges_scalar,reverse,reverse_scalar,reverse_copy,"
+        "rotate,rotate_copy,shift_left,is_partitioned,"
+        "is_partitioned_scalar,partition_coin,"
+        "stable_partition_coin,transform_inclusive_scan,"
+        "transform_exclusive_scan,count_scalar,count_coin_scalar,"
+        "equal_two,equal_two_scalar,mismatch,mismatch_scalar,"
+        "lexicographical_compare,lexicographical_compare_scalar,"
+        "remove_scalar,remove_coin_scalar,adjacent_difference,"
+        "adjacent_difference_scalar";
+
+    // the iterations the algorithm runs for the given number of elements:
+    // reverse swaps two elements in each
+    std::size_t num_iterations(
+        std::string const& name, std::size_t const elements)
+    {
+        return name == "reverse" || name == "reverse_scalar" ? elements / 2 :
+                                                               elements;
+    }
+
     // the data of a loop: inputs a and b (and their values, to write them
     // back), the outputs c and rest, chars for equal on chars
     struct data
@@ -1068,9 +1096,14 @@ namespace {
                 float const factor = chosen.bytes == 0 ? 0.f :
                     chosen.factor == 0.f               ? 1.f :
                                                          chosen.factor;
-                double const measured = bytes == 0 ?
+                // (HPX's bytes are those of an iteration, ns the time of an
+                // element)
+                double const bytes_per_element = static_cast<double>(bytes) *
+                    static_cast<double>(num_iterations(name, elements)) /
+                    static_cast<double>(elements);
+                double const measured = bytes_per_element == 0.0 ?
                     0.0 :
-                    (ns / static_cast<double>(bytes)) /
+                    (ns / bytes_per_element) /
                         (copy_ns / static_cast<double>(copy_bytes));
                 std::cout << name << ',' << elements << ',' << ns << ','
                           << bytes << ',' << factor << ',' << measured
@@ -1123,7 +1156,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::chrono::milliseconds(vm["warmup_ms"].as<int>()),
         std::chrono::microseconds(vm["pause_us"].as<int>())};
 
-    std::vector<std::string> const loops = split(vm["loops"].as<std::string>());
+    std::string loop_list = vm["loops"].as<std::string>();
+    if (loop_list == "all")
+        loop_list = std::string(default_loops) + ',' + more_loops;
+    std::vector<std::string> const loops = split(loop_list);
     std::vector<std::size_t> sizes;
     bool const factors = vm.count("factors") != 0;
     // (the factors matter where the work is small: in the caches)
@@ -1209,12 +1245,8 @@ int main(int argc, char* argv[])
 
     // clang-format off
     desc_commandline.add_options()
-        ("loops", value<std::string>()->default_value(
-            "copy,transform_plus,reduce_plus,equal,equal_char,find,"
-            "min_element,max_element,minmax_element,merge,count,replace,"
-            "remove,unique,count_coin,replace_coin,remove_coin,unique_coin,"
-            "partition_copy_coin"),
-            "the loops to run, separated by commas")
+        ("loops", value<std::string>()->default_value(default_loops),
+            "the loops to run, separated by commas, or all")
         ("elements", value<std::string>()->default_value(
             "16384,65536,262144,1048576,4194304"),
             "the numbers of elements, separated by commas")

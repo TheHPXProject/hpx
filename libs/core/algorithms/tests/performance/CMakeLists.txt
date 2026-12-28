@@ -196,6 +196,7 @@ add_hpx_performance_test(
   PSEUDO_DEPS_NAME task_size_single_loop
   THREADS_PER_LOCALITY 2
   ARGS --factors
+       --loops=all
        --executor=shared_suspending_fork_join
        --elements=4096
        --time_per_case_ms=0

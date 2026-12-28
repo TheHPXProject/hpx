@@ -69,8 +69,12 @@ def collect(arguments):
     for machine, file in arguments:
         for row in read_rows(file):
             loop, factor = row["loop"], float(row["factor"])
-            if compiled.setdefault(loop, factor) != factor:
-                sys.exit(f"{file}: HPX's factor of {loop} differs between the files")
+            # (0: not known, for instance for a range too small to partition)
+            known = compiled.setdefault(loop, factor)
+            if known == 0:
+                compiled[loop] = factor
+            elif factor not in (0, known):
+                sys.exit(f"{file}: HPX's factor of {loop} differs from {known:g}")
             by_size = measured.setdefault(loop, {}).setdefault(machine, {})
             value = float(row["measured_factor"])
             if value > 0:
