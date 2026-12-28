@@ -247,9 +247,12 @@ namespace hpx::parallel::detail {
     // on: the iterators, the function (or the type of the value) and the
     // projections, decayed. The kind is the one the dispatch point is called
     // with: policy_kind_no_unseq_t for those that run no unsequenced loops (the
-    // first step of the scans, unique). for_each and transform name one
-    // dispatch point for the loops with and without projections (loop_n_t,
-    // transform_loop_n_t, transform_binary_loop_n_t), Args tell the two apart.
+    // first step of the scans, unique). Tag has the kind also where the
+    // algorithm calls the dispatch point with the policy itself (find_if, for
+    // instance): the kind has all of the policy that the choice of the loop
+    // depends on. for_each and transform name one dispatch point for the loops
+    // with and without projections (loop_n_t, transform_loop_n_t,
+    // transform_binary_loop_n_t), Args tell the two apart.
     //
     // The primary template is for the loops that take the time of their bytes.
     // Each other dispatch point has a specialization for all kinds and Args
