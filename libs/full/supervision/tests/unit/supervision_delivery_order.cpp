@@ -5,7 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The order in which an observer gets the events of a target that are published
-// while it is stuck with an event published in the background:
+// while it is stuck with an event published in the background.
 //   - a heartbeat that changes the state of the target is delivered after the
 //     stuck event, not skipped (only a heartbeat that repeats the current
 //     state may be skipped);

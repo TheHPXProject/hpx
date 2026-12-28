@@ -7,7 +7,7 @@
 // Two registries on one locality share the state they mirror for a peer (the
 // shadow). An observer next to them that never returns from its callback for
 // the end of the peer's epoch must keep neither of them from following the
-// peer: the first registry still mirrors that end, so that the observers of
+// peer. The first registry still mirrors that end, so that the observers of
 // the shadow learn that the peer left normally, and a second registry that
 // joins the peer in its next epoch still mirrors that epoch.
 //
@@ -16,9 +16,9 @@
 //   1. an observer on locality 0 that watches the peer directly is
 //      registered first, then registry R1 on locality 0 joins the peer, and a
 //      "hub" on locality 0 watches the shadow;
-//   2. the peer leaves (finalize()): its completed (epoch E) reaches the
-//      observer, which gets stuck with it, and R1, which mirrors it: the hub
-//      has to get completed (E);
+//   2. the peer leaves (finalize()), and its completed (epoch E) reaches the
+//      observer, which gets stuck with it, and R1, which mirrors it, so the
+//      hub has to get completed (E);
 //   3. the peer initializes again, epoch E + 1;
 //   4. registry R2 on locality 0 joins the peer and mirrors E + 1;
 //   5. the observer is released.

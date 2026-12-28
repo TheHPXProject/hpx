@@ -1119,7 +1119,7 @@ namespace hpx::supervision::server {
             std::shared_ptr<initial_delivery_state> initial;
 
             // An earlier heartbeat that wasn't delivered to the observer yet,
-            // if any: this event has to be delivered after it.
+            // if any. This event has to be delivered after it.
             hpx::shared_future<void> heartbeat;
 
             // Only if this event is published in the background: the event
@@ -1150,14 +1150,14 @@ namespace hpx::supervision::server {
                 return result;
             }
 
-            // Before anything is recorded below: each entry recorded there has
-            // to be removed again by a delivery.
+            // Before anything is recorded below, as each entry recorded there
+            // has to be removed again by a delivery.
             deliveries.reserve(observers_it->second.size());
             result.reserve(observers_it->second.size());
 
             // If recording the event for one of the observers throws, it isn't
             // sent to any of them. Undo what was recorded for the ones before,
-            // the last one first: nothing would remove those entries, and all
+            // the last one first. Nothing would remove those entries, and all
             // later heartbeats would skip the observers.
             auto const undo = hpx::experimental::scope_fail([&]() noexcept {
                 for (observer_delivery& delivery :
@@ -1200,14 +1200,22 @@ namespace hpx::supervision::server {
                 delivery.agent = entry.agent;
 
                 auto const key = std::make_pair(target, entry.agent);
+
+                // An observer that has an entry is still busy with an earlier
+                // event, see finish_delivery(). Don't queue up heartbeats for
+                // it, the next one tells it the same.
+                if (mode == delivery_mode::heartbeat &&
+                    outstanding_deliveries_.contains(key))
+                {
+                    continue;
+                }
+
                 if (auto const pending_it =
                         pending_initial_notifications_.find(key);
                     pending_it != pending_initial_notifications_.end() &&
                     !pending_it->second->delivered.is_ready())
                 {
-                    // Don't queue up heartbeats for an observer that is still
-                    // busy with an earlier notification, the next one tells it
-                    // the same.
+                    // busy with that notification, see above
                     if (mode == delivery_mode::heartbeat)
                     {
                         continue;
@@ -1229,20 +1237,11 @@ namespace hpx::supervision::server {
                     done = delivery.delivered->get_future().share();
                 }
 
-                // An entry that exists already has a delivery that isn't
-                // done yet, see finish_delivery().
-                auto const [outstanding_it, is_idle] =
-                    outstanding_deliveries_.try_emplace(key);
-                outstanding_delivery& outstanding = outstanding_it->second;
+                outstanding_delivery& outstanding =
+                    outstanding_deliveries_.try_emplace(key).first->second;
 
                 if (mode == delivery_mode::heartbeat)
                 {
-                    // busy with an earlier event, see above
-                    if (!is_idle)
-                    {
-                        continue;
-                    }
-
                     delivery.id = ++next_delivery_id_;
                     outstanding.heartbeat = pending_delivery{
                         .id = delivery.id, .delivered = HPX_MOVE(done)};
@@ -1285,13 +1284,29 @@ namespace hpx::supervision::server {
         }
 
         // The observers are independent of each other, also those on the same
-        // locality: one whose callback doesn't return, or whose locality
+        // locality. One whose callback doesn't return, or whose locality
         // crashed after it received the event (it doesn't reply until failure
         // detection has fenced it), must not keep the others from getting the
         // event. They would miss the heartbeats of this locality otherwise, and
         // could fence it although it is alive.
+        //
+        // If starting one of the deliveries throws below, the ones that were
+        // not started yet are removed again, see above.
+        std::size_t started = 0;
+        auto const remove_unstarted =
+            hpx::experimental::scope_fail([&]() noexcept {
+                for (std::size_t i = started; i != deliveries.size(); ++i)
+                {
+                    finish_delivery(
+                        target, deliveries[i].agent, deliveries[i].id);
+                }
+            });
+
         for (observer_delivery& delivery : deliveries)
         {
+            // from here on the delivery removes its entry itself
+            ++started;
+
             auto start_delivery = [&]() -> hpx::future<void> {
                 hpx::future<void> f = delivery.heartbeat.valid() ?
                     delivery.heartbeat.then(hpx::launch::sync,

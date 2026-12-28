@@ -560,7 +560,7 @@ namespace hpx::supervision {
     ///                 the observer is unregistered although it is still
     ///                 reachable.
     /// \note           The observers of \a target are notified independently
-    ///                 of each other: the callbacks of different observers may
+    ///                 of each other. The callbacks of different observers may
     ///                 run at the same time, also on the same locality.
     ///                 Callbacks that share data have to protect it.
     /// \note           If \a target already has a lifecycle state, the
@@ -570,7 +570,7 @@ namespace hpx::supervision {
     ///                 is invoked with the current state before it is invoked
     ///                 for any event published later, except for a terminal
     ///                 event that fences \a target (failure detection took it
-    ///                 for lost): such an event may come first, the state is
+    ///                 for lost). Such an event may come first, the state is
     ///                 dropped then. When invoked with the current state, it
     ///                 must not publish an event for \a target with
     ///                 \a publish_event(), which would wait for this

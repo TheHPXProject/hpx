@@ -2490,7 +2490,7 @@ namespace hpx::supervision {
         //
         // First make sure the current state has advanced to running, as completed
         // can't follow started. This is done as well if the heartbeat has
-        // published running already: heartbeats skip observers that are still
+        // published running already, as heartbeats skip observers still
         // busy with an earlier event, and an observer that has seen only
         // started would refuse completed.
         //
