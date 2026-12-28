@@ -381,26 +381,6 @@ namespace hpx::parcelset {
                 return;
             }
 
-            if (must_resend(dest))
-            {
-                hpx::detail::try_catch_exception_ptr(
-                    [&] {
-                        // nothing is moved if this runs out of memory
-                        std::vector<parcel> parcels;
-                        std::vector<write_handler_type> handlers;
-                        parcels.reserve(1);
-                        handlers.reserve(1);
-                        parcels.push_back(HPX_MOVE(p));
-                        handlers.push_back(HPX_MOVE(f));
-                        resend_or_complete(
-                            dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
-                    },
-                    [&](std::exception_ptr const& ep) {
-                        detail::complete_with_error(p, f, ep);
-                    });
-                return;
-            }
-
             if constexpr (connection_handler_traits<
                               ConnectionHandler>::is_connectionless::value &&
                 connection_handler_traits<
@@ -471,12 +451,6 @@ namespace hpx::parcelset {
                 detail::complete_with_error(parcels, handlers,
                     std::error_code(make_system_error_code(
                         hpx::error::locality_was_disconnected)));
-                return;
-            }
-
-            if (must_resend(dest))
-            {
-                resend_or_complete(dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
                 return;
             }
 
@@ -585,16 +559,6 @@ namespace hpx::parcelset {
             {
                 return false;
             }
-        }
-
-        // Whether a new parcel for loc has to take another parcelport: this one
-        // has lost the link, but the parcel handler had chosen it before it
-        // knew (see parcelhandler::reachability_changed). Not during startup:
-        // a peer may not have joined yet when the first parcel for it comes.
-        bool must_resend(locality const& loc)
-        {
-            return is_link_lost_impl(loc) &&
-                initialized_.load(std::memory_order_acquire);
         }
 
         // Take care of parcels for loc that weren't handed to the sender. If
@@ -831,19 +795,30 @@ namespace hpx::parcelset {
         // free again. Until the parcelport is initialized (bootstrap is
         // over), nothing would send queued parcels: the worker threads don't
         // run yet, so the (early) parcels are always sent right away then.
+        //
+        // If the link to the destination is lost, its parcels are queued as
+        // well: get_connection_and_send_parcels hands them on to another
+        // parcelport. The parcel handler may have chosen this one before it
+        // knew (see parcelhandler::reachability_changed), or the parcel had to
+        // wait for futures meanwhile.
         bool can_send_immediate_impl(locality const& dest)
         {
             if constexpr (connection_handler_traits<
                               ConnectionHandler>::send_immediate_parcels::value)
             {
+                if (!initialized_.load(std::memory_order_acquire))
+                {
+                    return connection_handler().can_send_immediate();
+                }
+                if (is_link_lost_impl(dest))
+                {
+                    return false;
+                }
+
                 if constexpr (requires(ConnectionHandler& ch) {
                                   ch.can_send_immediate(dest);
                               })
                 {
-                    if (!initialized_.load(std::memory_order_acquire))
-                    {
-                        return connection_handler().can_send_immediate();
-                    }
                     return connection_handler().can_send_immediate(dest);
                 }
                 else

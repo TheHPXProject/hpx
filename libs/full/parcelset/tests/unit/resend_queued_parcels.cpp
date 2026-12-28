@@ -20,6 +20,8 @@
 //    other locality, and an id whose credits were split for the first
 //    parcelport already;
 //  - no credit of that id is lost: its component is destroyed in the end;
+//  - a parcel arrives as well if the parcelport got it before the link was cut,
+//    but it had to wait for a future until after that;
 //  - the messages that were being written aren't sent again;
 //  - what is queued for a locality that failure detection has fenced isn't
 //    sent through another parcelport.
@@ -342,6 +344,14 @@ int call(int const i)
 }
 HPX_PLAIN_ACTION(call, call_action)
 
+// its parcel is sent once the future is ready
+int call_with_future(hpx::shared_future<int> const& f)
+{
+    num_calls.fetch_add(1, std::memory_order_relaxed);
+    return f.get();
+}
+HPX_PLAIN_ACTION(call_with_future, call_with_future_action)
+
 int take_num_calls()
 {
     return num_calls.exchange(0, std::memory_order_relaxed);
@@ -528,7 +538,13 @@ void test_resend(hpx::id_type const& peer,
     auto const posted = post_call(peer);
     wait_for_queued(6);
 
+    // not queued yet, its argument isn't ready
+    hpx::promise<int> argument;
+    hpx::future<int> waiting = hpx::async(
+        call_with_future_action(), peer, argument.get_future().share());
+
     cut(there, give_up);
+    argument.set_value(7);
 
     // everything that was queued arrives
     for (int i = 1; i != 4; ++i)
@@ -550,6 +566,14 @@ void test_resend(hpx::id_type const& peer,
         HPX_TEST_EQ(used.get(), 1);
     }
 
+    bool const has_waited =
+        waiting.wait_for(time_limit) == hpx::future_status::ready;
+    HPX_TEST(has_waited);
+    if (has_waited)
+    {
+        HPX_TEST_EQ(waiting.get(), 7);
+    }
+
     bool const was_received =
         received.wait_for(time_limit) == hpx::future_status::ready;
     HPX_TEST(was_received);
@@ -559,15 +583,16 @@ void test_resend(hpx::id_type const& peer,
     }
 
     // The messages that were being written have failed, and their calls never
-    // ran: only the five calls that were queued did, once each.
+    // ran: only the five calls that were queued and the one that waited for its
+    // argument did, once each.
     test_failed(written);
     HPX_TEST(wait_until([&] { return posted->total() != 0; }));
     int num_ran = 0;
     HPX_TEST(wait_until([&] {
         num_ran += take_num_calls_action()(peer);
-        return num_ran >= 5;
+        return num_ran >= 6;
     }));
-    HPX_TEST_EQ(num_ran, 5);
+    HPX_TEST_EQ(num_ran, 6);
     HPX_TEST_EQ(posted->succeeded.load(std::memory_order_acquire), 1);
     HPX_TEST_EQ(posted->total(), 1);
 
