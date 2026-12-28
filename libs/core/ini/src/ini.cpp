@@ -288,6 +288,8 @@ namespace hpx::util {
                 if (!force_entry(key) && verify_existing &&
                     !current->has_entry(l, key))
                 {
+                    // The exception handlers may read the configuration.
+                    l.unlock();
                     line_msg("Attempt to initialize unknown entry: ",
                         sourcename, linenum, line);
                 }

@@ -18,7 +18,7 @@
 #include <string>
 
 template <typename F>
-void test_missing(std::string const& name, F&& f)
+void test_missing(std::string const& name, hpx::error expected, F&& f)
 {
     hpx::error caught = hpx::error::success;
     std::string what;
@@ -31,7 +31,7 @@ void test_missing(std::string const& name, F&& f)
         caught = e.get_error();
         what = e.what();
     }
-    HPX_TEST(caught == hpx::error::bad_parameter);
+    HPX_TEST(caught == expected);
 
     // the message names what was looked for
     std::string const last = name.substr(name.find_last_of('.') + 1);
@@ -52,10 +52,19 @@ int hpx_main()
         {"no_such_name", "no_such_section.name", "hpx.no_such_name",
             "hpx.no_such_section.name", "hpx.stacks.no_such_name"})
     {
-        test_missing(name, [&](std::string const& n) { cfg.get_entry(n); });
-        test_missing(name, [&](std::string const& n) { cfg.get_section(n); });
-        test_missing(
-            name, [&](std::string const& n) { const_cfg.get_section(n); });
+        test_missing(name, hpx::error::bad_parameter,
+            [&](std::string const& n) { cfg.get_entry(n); });
+        test_missing(name, hpx::error::bad_parameter,
+            [&](std::string const& n) { cfg.get_section(n); });
+        test_missing(name, hpx::error::bad_parameter,
+            [&](std::string const& n) { const_cfg.get_section(n); });
+    }
+
+    // changing entries that don't exist
+    for (std::string const name : {"no_such_name", "hpx.no_such_name"})
+    {
+        test_missing(name, hpx::error::no_success,
+            [&](std::string const& n) { cfg.parse("test", n + "=1"); });
     }
 
     return hpx::local::finalize();
