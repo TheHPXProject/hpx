@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <locale>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,8 @@ namespace hpx { namespace performance_counters { namespace memory {
         std::string filename = hpx::util::format("/proc/{1}/statm", pid);
 
         std::ifstream in(filename);
+        // a global locale could treat the separating spaces as grouping
+        in.imbue(std::locale::classic());
 
         return static_cast<bool>(in >> ps.size >> ps.resident >> ps.share >>
             ps.text >> ps.lib >> ps.data >> ps.dt);

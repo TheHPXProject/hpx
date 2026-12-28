@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <locale>
 #include <string>
 #if defined(HPX_HAVE_UNISTD_H)
 #include <unistd.h>
@@ -65,6 +66,8 @@ namespace hpx { namespace performance_counters { namespace io {
 #endif
         std::string fn = hpx::util::format("/proc/{1}/io", pid);
         std::ifstream ins(fn);
+        // don't parse kernel data using the global locale
+        ins.imbue(std::locale::classic());
 
         if (!ins.is_open())
             HPX_THROW_EXCEPTION(hpx::error::no_success,
