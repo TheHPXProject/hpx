@@ -118,6 +118,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -216,6 +217,14 @@ namespace hpx::parallel {
             }
         };
 
+        // The cost of an iteration of the loop above (see parts_iteration_cost).
+        template <typename Kind, typename... Args>
+        struct parts_iteration_cost<is_partitioned_part_t<Kind>, Args...>
+        {
+            static constexpr iteration_factors::iteration_cost value =
+                iteration_factors::is_partitioned;
+        };
+
         /// \cond NOINTERNAL
         HPX_CXX_CORE_EXPORT template <typename T>
         inline bool sequential_is_partitioned(std::vector<T>&& res)
@@ -298,14 +307,13 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the predicate called with an
-                // element, or that of the loop the parts run (see
-                // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<ExPolicy, void,
-                    iteration_factors::is_partitioned,
-                    parts_iteration_factor<
-                        is_partitioned_part_t<std::decay_t<ExPolicy>>, Iter_,
+                // element
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter_, Proj>>(
+                    parts_iteration_cost_v<
+                        is_partitioned_part_t<policy_kind_t<ExPolicy>>, Iter_,
                         std::decay_t<Pred>, std::decay_t<Proj>>,
-                    task_size_argument_t<Iter_, Proj>>(pred, first);
+                    pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected(
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
                 util::cancellation_token<> tok;

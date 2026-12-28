@@ -777,6 +777,14 @@ namespace hpx::parallel {
             }
         };
 
+        // The cost of an iteration of the loop above (see parts_iteration_cost).
+        template <typename Kind, typename... Args>
+        struct parts_iteration_cost<sequential_merge_t<Kind>, Args...>
+        {
+            static constexpr iteration_factors::iteration_cost value =
+                iteration_factors::merge;
+        };
+
         // The number of output elements sequential_merge_t of the same
         // policy (kind) handles in one step of the size of a comparison:
         // one, unless the vector kernel merges the ranges (hpx_invoke,
@@ -1077,12 +1085,16 @@ namespace hpx::parallel {
             };
 
             // an iteration (an output element) has the size of the
-            // comparison of two elements (see iteration_factors::merge)
+            // comparison of two elements
             hpx::threads::task_size_and_time step =
-                task_size_of_iteration_with<ExPolicy, Iter3,
-                    iteration_factors::merge,
+                task_size_of_iteration_writing<ExPolicy, Iter3,
                     task_size_argument_t<Iter1, Proj1>,
-                    task_size_argument_t<Iter2, Proj2>>(comp, first1);
+                    task_size_argument_t<Iter2, Proj2>>(
+                    parts_iteration_cost_v<
+                        sequential_merge_t<policy_kind_t<ExPolicy>>, Iter1,
+                        Iter2, Iter3, std::decay_t<Comp>, std::decay_t<Proj1>,
+                        std::decay_t<Proj2>>,
+                    comp, first1);
 
             // The vector kernel handles a pack of output elements in such a
             // step: the run time of an element (from its time, or from its

@@ -296,6 +296,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/scan.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -381,16 +382,20 @@ namespace hpx::parallel {
 
                 // an iteration of steps 1 and 3 has the size of op called with
                 // the result so far and an element; step 1 reads an element
-                // and writes one, each call waiting for the one before it
-                // (iteration_factors::scan_chain), step 3 updates an element
-                // of dest
-                auto size1 = task_size_of_iteration_into_with<ExPolicy,
-                    FwdIter2, iteration_factors::scan_chain, T&,
-                    task_size_argument_t<FwdIter1>>(
+                // and writes one, each call waiting for the one before it, step
+                // 3 updates an element of dest
+                auto const size1 = task_size_of_iteration_into<ExPolicy,
+                    FwdIter2, T&, task_size_argument_t<FwdIter1>>(
+                    parts_iteration_cost_v<
+                        sequential_exclusive_scan_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, std::decay_t<Op>>,
                     op, dest, first, count != 0);
-                size1.core_cost += iteration_factors::scan_core_cost;
                 auto const size3 = task_size_of_iteration_updating<ExPolicy,
-                    T const&, task_size_argument_t<FwdIter2>>(op, dest);
+                    T const&, task_size_argument_t<FwdIter2>>(
+                    parts_iteration_cost_v<
+                        sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter2, std::decay_t<Op>>,
+                    op, dest);
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, last](zip_iterator part_begin,

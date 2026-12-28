@@ -14,6 +14,7 @@
 #include <hpx/parallel/algorithms/detail/count.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/transfer.hpp>
 
 #include <algorithm>
@@ -380,6 +381,14 @@ namespace hpx::parallel::detail {
             }
             return true_count;
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_partition_copy_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::partition_copy;
     };
 
 // The kind keeps the unsequenced policies apart: sequential_count has

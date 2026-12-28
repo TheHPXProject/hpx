@@ -104,7 +104,8 @@ namespace hpx { namespace parallel { namespace detail {
         else
         {
             return task_size_of_iteration<ExPolicy,
-                task_size_argument_t<InIter, Proj>>(f, first);
+                task_size_argument_t<InIter, Proj>>(
+                iteration_factors::memory_bound, f, first);
         }
     }
 

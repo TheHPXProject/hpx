@@ -14,6 +14,7 @@
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/compare_projected.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
@@ -54,6 +55,14 @@ namespace hpx::parallel::detail {
                     }
                 });
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_find_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::find;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -525,6 +534,14 @@ namespace hpx::parallel::detail {
                     }
                 });
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_find_last_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::find;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

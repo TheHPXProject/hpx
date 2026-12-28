@@ -250,6 +250,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -446,7 +447,11 @@ namespace hpx::parallel {
 
                 // an iteration has the size of f called with an element
                 auto const size = task_size_of_call<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>>(f1.f_);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIter,
+                        std::decay_t<F>, std::decay_t<Proj>>,
+                    f1.f_);
 
                 return util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
@@ -535,7 +540,11 @@ namespace hpx::parallel {
 
                 // an iteration has the size of f called with an element
                 auto const size = task_size_of_call<ExPolicy,
-                    task_size_argument_t<FwdIterB, Proj>>(f1.f_);
+                    task_size_argument_t<FwdIterB, Proj>>(
+                    parts_iteration_cost_v<
+                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIterB,
+                        std::decay_t<F>, std::decay_t<Proj>>,
+                    f1.f_);
 
                 return result_t::get(util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first,

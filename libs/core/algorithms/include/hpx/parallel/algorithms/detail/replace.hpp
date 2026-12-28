@@ -73,6 +73,14 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
+    };
+
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_replace_t<policy_kind_t<ExPolicy>>
@@ -105,6 +113,14 @@ namespace hpx::parallel::detail {
                     }
                 });
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_if_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -142,6 +158,14 @@ namespace hpx::parallel::detail {
             }
             return util::in_out_result<InIter, OutIter>{first, dest};
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_copy_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -183,6 +207,14 @@ namespace hpx::parallel::detail {
             }
             return util::in_out_result<InIter, OutIter>{first, dest};
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_copy_if_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -391,15 +423,18 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The size of an element in the parallel replace and replace_copy: that
-    // of its comparison with the old value (see iteration_factors::replace).
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
-        typename Proj, typename T>
+    // of its comparison with the old value. Tag is the dispatch point the parts
+    // call (see parts_iteration_cost).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Tag,
+        typename InIter, typename Proj, typename T>
     [[nodiscard]] hpx::threads::task_size_and_time replace_task_size(
         InIter const& first) noexcept
     {
-        return task_size_of_iteration_with<ExPolicy, void,
-            iteration_factors::replace, task_size_argument_t<InIter, Proj>,
-            T const&>(hpx::parallel::detail::equal_to{}, first);
+        return task_size_of_iteration<ExPolicy,
+            task_size_argument_t<InIter, Proj>, T const&>(
+            parts_iteration_cost_v<Tag, InIter, std::decay_t<T>,
+                std::decay_t<Proj>>,
+            hpx::parallel::detail::equal_to{}, first);
     }
 
     // The size of an element in the parallel replace_if and replace_copy_if
@@ -416,10 +451,16 @@ namespace hpx::parallel::detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return task_size_of_iteration_with<ExPolicy, void,
-                iteration_factors::replace,
-                task_size_argument_t<InIter,
-                    typename Iteration::projection_type>>(f.f_, first);
+            using kind = policy_kind_t<ExPolicy>;
+            using tag = std::conditional_t<Iteration::in_place,
+                sequential_replace_if_t<kind>,
+                sequential_replace_copy_if_t<kind>>;
+            using projection_type = typename Iteration::projection_type;
+            return task_size_of_iteration<ExPolicy,
+                task_size_argument_t<InIter, projection_type>>(
+                parts_iteration_cost_v<tag, InIter,
+                    typename Iteration::predicate_type, projection_type>,
+                f.f_, first);
         }
     };
 }    // namespace hpx::parallel::detail

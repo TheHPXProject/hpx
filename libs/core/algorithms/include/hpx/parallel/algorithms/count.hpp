@@ -214,6 +214,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/count.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -334,9 +335,13 @@ namespace hpx::parallel {
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                        task_size_of_iteration_with<ExPolicy, void,
-                            iteration_factors::count,
-                            task_size_argument_t<IterB, Proj>>(f1.op_, first)),
+                        task_size_of_iteration<ExPolicy,
+                            task_size_argument_t<IterB, Proj>>(
+                            parts_iteration_cost_v<
+                                sequential_count_t<policy_kind_t<ExPolicy>>,
+                                IterB, detail::compare_to<T>,
+                                std::decay_t<Proj>>,
+                            f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),
                             hpx::util::size(results), difference_type(0),
@@ -400,9 +405,12 @@ namespace hpx::parallel {
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                        task_size_of_iteration_with<ExPolicy, void,
-                            iteration_factors::count,
-                            task_size_argument_t<IterB, Proj>>(f1.op_, first)),
+                        task_size_of_iteration<ExPolicy,
+                            task_size_argument_t<IterB, Proj>>(
+                            parts_iteration_cost_v<
+                                sequential_count_t<policy_kind_t<ExPolicy>>,
+                                IterB, std::decay_t<Pred>, std::decay_t<Proj>>,
+                            f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),
                             hpx::util::size(results), difference_type(0),

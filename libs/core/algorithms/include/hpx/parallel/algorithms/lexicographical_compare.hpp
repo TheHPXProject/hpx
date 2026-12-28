@@ -170,6 +170,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/lexicographical_compare.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -285,6 +286,10 @@ namespace hpx::parallel {
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
+                    parts_iteration_cost_v<sequential_lexicographical_compare_t<
+                                               policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, std::decay_t<Pred>,
+                        std::decay_t<Proj1>, std::decay_t<Proj2>>,
                     pred, first1, first2);
                 auto f1 = lexicographical_compare_iteration<policy_type,
                     std::decay_t<Pred>, std::decay_t<Proj1>,

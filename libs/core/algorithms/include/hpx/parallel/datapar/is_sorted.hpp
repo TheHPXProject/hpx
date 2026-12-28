@@ -121,24 +121,26 @@ namespace hpx::parallel::detail {
     {
     };
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::is_sorted_kernel) instead of that of the
-    // element-wise loop (see parts_iteration_factor); for is_sorted and
+    // element-wise loop (see parts_iteration_cost); for is_sorted and
     // is_sorted_until.
     template <typename ExPolicy, typename Iter, typename PredProj>
         requires(is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
-    struct parts_iteration_factor<sequential_is_sorted_t<ExPolicy>, Iter,
+    struct parts_iteration_cost<sequential_is_sorted_t<ExPolicy>, Iter,
         PredProj>
     {
-        using factor = iteration_factors::is_sorted_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::is_sorted_kernel;
     };
 
     template <typename ExPolicy, typename Iter, typename PredProj>
         requires(is_sorted_kernel_applies<ExPolicy, Iter, PredProj>())
-    struct parts_iteration_factor<sequential_is_sorted_until_t<ExPolicy>, Iter,
+    struct parts_iteration_cost<sequential_is_sorted_until_t<ExPolicy>, Iter,
         PredProj>
     {
-        using factor = iteration_factors::is_sorted_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::is_sorted_kernel;
     };
 
     struct is_sorted_no_cancellation

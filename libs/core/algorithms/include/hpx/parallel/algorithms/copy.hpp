@@ -313,6 +313,7 @@ namespace hpx {
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
 #include <hpx/modules/execution.hpp>
@@ -610,7 +611,11 @@ namespace hpx::parallel {
                 // an iteration of step 1 has the size of the predicate called
                 // with an element, step 3 only copies the selected elements
                 auto const size1 = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter1, Proj>>(pred, first);
+                    task_size_argument_t<FwdIter1, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_copy_if_t<policy_kind_t<ExPolicy>>, FwdIter1,
+                        std::decay_t<Pred>, std::decay_t<Proj>>,
+                    pred, first);
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](
                               zip_iterator part_begin, std::size_t part_size,

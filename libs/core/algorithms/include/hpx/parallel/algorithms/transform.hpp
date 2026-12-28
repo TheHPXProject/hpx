@@ -288,6 +288,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -523,7 +524,12 @@ namespace hpx::parallel {
                     transform_iteration<ExPolicy, F, std::decay_t<Proj>>(
                         HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
                 auto size = task_size_of_iteration_writing<ExPolicy, FwdIter2,
-                    task_size_argument_t<FwdIter1B, Proj>>(iteration.f_, first);
+                    task_size_argument_t<FwdIter1B, Proj>>(
+                    parts_iteration_cost_v<
+                        util::transform_loop_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1B, FwdIter2, std::decay_t<F>,
+                        std::decay_t<Proj>>,
+                    iteration.f_, first);
                 if (task_size_writes_input(dest, first, first != last))
                 {
                     size = task_size_in_place<FwdIter2>(size);
@@ -781,6 +787,10 @@ namespace hpx::parallel {
                 auto size = task_size_of_iteration_writing<ExPolicy, FwdIter3,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
+                    parts_iteration_cost_v<util::transform_binary_loop_n_t<
+                                               policy_kind_t<ExPolicy>>,
+                        FwdIter1B, FwdIter2, FwdIter3, std::decay_t<F>,
+                        std::decay_t<Proj1>, std::decay_t<Proj2>>,
                     iteration.f_, first1, first2);
                 if (bool const has_elements = first1 != last1;
                     task_size_writes_input(dest, first1, has_elements) ||
@@ -875,6 +885,10 @@ namespace hpx::parallel {
                 auto size = task_size_of_iteration_writing<ExPolicy, FwdIter3,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2B, Proj2>>(
+                    parts_iteration_cost_v<util::transform_binary_loop_n_t<
+                                               policy_kind_t<ExPolicy>>,
+                        FwdIter1B, FwdIter2B, FwdIter3, std::decay_t<F>,
+                        std::decay_t<Proj1>, std::decay_t<Proj2>>,
                     iteration.f_, first1, first2);
                 if (bool const has_elements =
                         first1 != last1 && first2 != last2;

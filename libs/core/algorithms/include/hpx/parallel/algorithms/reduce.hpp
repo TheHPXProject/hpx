@@ -364,6 +364,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/accumulate.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/reduce.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -486,20 +487,16 @@ namespace hpx::parallel {
                 {
                     // an iteration has the size of r called with the result
                     // so far, a variable of the loop that r may write to, and
-                    // an element, which is const there. The parts may run
-                    // another loop than the scalar one, which then has its
-                    // own factor (see parts_iteration_factor)
+                    // an element, which is const there
                     using reduce_type = std::decay_t<Reduce>;
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_iteration<ExPolicy, T, reduce_type>{r, {}},
-                        task_size_of_parts_iteration<ExPolicy, void,
-                            iteration_factors::reduce<T>,
-                            parts_iteration_factor<
-                                sequential_reduce_t<policy_kind_t<ExPolicy>>,
-                                FwdIterB, T, reduce_type>,
-                            T&,
+                        task_size_of_iteration<ExPolicy, T&,
                             std::remove_reference_t<
                                 std::iter_reference_t<FwdIterB>> const&>(
+                            parts_iteration_cost_v<
+                                sequential_reduce_t<policy_kind_t<ExPolicy>>,
+                                FwdIterB, T, reduce_type>,
                             r, first));
 
                     return util::partitioner<ExPolicy, T>::call(
@@ -552,10 +549,12 @@ namespace hpx::parallel {
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_variant_iteration<ExPolicy, T, FwdIterB,
                             std::decay_t<Reduce>>{r},
-                        task_size_of_iteration_with<ExPolicy, void,
-                            iteration_factors::reduce<T>, T&,
+                        task_size_of_iteration<ExPolicy, T&,
                             std::remove_reference_t<
                                 std::iter_reference_t<FwdIterB>> const&>(
+                            parts_iteration_cost_v<
+                                sequential_reduce_t<policy_kind_t<ExPolicy>>,
+                                FwdIterB, T, std::decay_t<Reduce>>,
                             r, first));
 
                     return util::partitioner<ExPolicy, T, part_result>::call(

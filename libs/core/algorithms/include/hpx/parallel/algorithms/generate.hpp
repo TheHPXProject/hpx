@@ -211,6 +211,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/generate.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -272,7 +273,10 @@ namespace hpx::parallel {
                 ExPolicy&& policy, Iter first, Sent last, F&& f)
             {
                 // an iteration has the size of a call of the generator
-                auto const size = task_size_of_call<ExPolicy>(f);
+                auto const size = task_size_of_call<ExPolicy>(
+                    parts_iteration_cost_v<sequential_generate_t,
+                        policy_kind_t<ExPolicy>, Iter, std::decay_t<F>>,
+                    f);
                 auto f1 = generate_iteration<std::decay_t<ExPolicy>,
                     std::decay_t<F>, Iter>{policy, HPX_FORWARD(F, f)};
 
@@ -330,7 +334,10 @@ namespace hpx::parallel {
                 ExPolicy&& policy, FwdIter first, std::size_t count, F&& f)
             {
                 // an iteration has the size of a call of the generator
-                auto const size = task_size_of_call<ExPolicy>(f);
+                auto const size = task_size_of_call<ExPolicy>(
+                    parts_iteration_cost_v<sequential_generate_n_t,
+                        policy_kind_t<ExPolicy>, FwdIter, std::decay_t<F>>,
+                    f);
                 auto f1 = generate_n_iteration<std::decay_t<ExPolicy>,
                     std::decay_t<F>, FwdIter>{policy, HPX_FORWARD(F, f)};
 

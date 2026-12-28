@@ -156,18 +156,19 @@ namespace hpx::parallel::detail {
     }
 
     // Where the parts take find_if's loops on packs, an iteration has the
-    // factor of find_if's kernel (iteration_factors::find_kernel) instead of
+    // cost of find_if's kernel (iteration_factors::find_kernel) instead of
     // that of the element-wise loop (iteration_factors::is_partitioned; see
-    // parts_iteration_factor).
+    // parts_iteration_cost).
     template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
         requires(datapar_find_if_applies<ExPolicy, Iter, Pred, Proj>() ||
             (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
                 is_partitioned_datapar_compatible<ExPolicy, Iter, Iter, Pred,
                     Proj>()))
-    struct parts_iteration_factor<is_partitioned_part_t<ExPolicy>, Iter, Pred,
+    struct parts_iteration_cost<is_partitioned_part_t<ExPolicy>, Iter, Pred,
         Proj>
     {
-        using factor = iteration_factors::find_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::find_kernel;
     };
 
     // The parts of the parallel is_partitioned run find_if_not's and

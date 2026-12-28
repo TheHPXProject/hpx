@@ -472,6 +472,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/partition_copy.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -1514,9 +1515,12 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size1 = task_size_of_iteration_with<ExPolicy, void,
-                    iteration_factors::partition_copy,
-                    task_size_argument_t<FwdIter1, Proj>>(pred, first);
+                auto const size1 = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter1, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_partition_copy_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
+                    pred, first);
 
                 // Predicates that may be called twice for an element are
                 // called again in step 3. For any other predicate step 1

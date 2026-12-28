@@ -105,19 +105,20 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::adjacent_find_kernel) instead of that of the
     // element-wise loop (iteration_factors::adjacent_find; see
-    // parts_iteration_factor).
+    // parts_iteration_cost).
     template <typename ExPolicy, typename ZipIter, typename PredProj>
         requires(
             (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
                 datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>) &&
             datapar_zip_predicate_applies<ExPolicy, ZipIter, PredProj>())
-    struct parts_iteration_factor<sequential_adjacent_find_t<ExPolicy>, ZipIter,
+    struct parts_iteration_cost<sequential_adjacent_find_t<ExPolicy>, ZipIter,
         PredProj>
     {
-        using factor = iteration_factors::adjacent_find_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::adjacent_find_kernel;
     };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,

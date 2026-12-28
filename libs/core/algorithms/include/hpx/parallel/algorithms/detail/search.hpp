@@ -300,7 +300,12 @@ namespace hpx::parallel::detail {
             // most positions don't match the first element of the sequence
             auto const size = task_size_of_iteration<ExPolicy,
                 task_size_argument_t<FwdIter, Proj1>,
-                task_size_argument_t<FwdIter2, Proj2>>(op, first, s_first);
+                task_size_argument_t<FwdIter2, Proj2>>(
+                parts_iteration_cost_v<
+                    sequential_search_t<policy_kind_t<ExPolicy>>, FwdIter,
+                    FwdIter2, std::decay_t<Pred>, std::decay_t<Proj1>,
+                    std::decay_t<Proj2>>,
+                op, first, s_first);
             auto f1 = search_iteration<policy_type, FwdIter2, difference_type,
                 s_difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
                 std::decay_t<Proj2>>{diff, count, tok, s_first,
@@ -502,6 +507,9 @@ namespace hpx::parallel::detail {
             auto const size = hpx::threads::bulk_task_size(
                 task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter, Proj>, projected_type const&>(
+                    parts_iteration_cost_v<
+                        sequential_search_n_t<policy_kind_t<ExPolicy>>, FwdIter,
+                        std::decay_t<Pred>, std::decay_t<Proj>>,
                     pred, first)
                     .size,
                 max_start == 0 ? 0 : static_cast<std::size_t>(count));

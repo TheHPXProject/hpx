@@ -1002,6 +1002,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -1098,14 +1099,12 @@ namespace hpx::parallel {
                 util::cancellation_token<std::size_t> tok(count);
 
                 // an iteration has the size of the comparison of an element
-                // with the value, or that of the loop the parts run (see
-                // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<ExPolicy, void,
-                    iteration_factors::find,
-                    parts_iteration_factor<
+                // with the value
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter, Proj>, T const&>(
+                    parts_iteration_cost_v<
                         sequential_find_t<policy_kind_t<policy_type>>, Iter,
                         std::decay_t<T>, std::decay_t<Proj>>,
-                    task_size_argument_t<Iter, Proj>, T const&>(
                     hpx::parallel::detail::equal_to{}, first);
                 // a value that is an array stays with a lambda, which copies
                 // it (a member can't be initialized from an array)
@@ -1229,7 +1228,11 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<Iter, Proj>>(f, first);
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_find_if_t<policy_kind_t<ExPolicy>>, Iter,
+                        std::decay_t<F>, std::decay_t<Proj>>,
+                    f, first);
                 auto f1 = find_if_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj>>{
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
@@ -1335,7 +1338,11 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<Iter, Proj>>(f, first);
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_find_if_not_t<policy_kind_t<ExPolicy>>, Iter,
+                        std::decay_t<F>, std::decay_t<Proj>>,
+                    f, first);
                 auto f1 = find_if_not_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj>>{
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
@@ -1475,7 +1482,12 @@ namespace hpx::parallel {
                 // most positions don't match the first element of the sequence
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<Iter1, Proj1>,
-                    task_size_argument_t<Iter2, Proj2>>(op, first1, first2);
+                    task_size_argument_t<Iter2, Proj2>>(
+                    parts_iteration_cost_v<
+                        sequential_find_end_t<policy_kind_t<ExPolicy>>, Iter1,
+                        Iter2, std::decay_t<Pred>, std::decay_t<Proj1>,
+                        std::decay_t<Proj2>>,
+                    op, first1, first2);
                 auto f1 = find_end_iteration<policy_type, Iter2,
                     difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
                     std::decay_t<Proj2>>{diff, tok, first2,
@@ -1620,6 +1632,10 @@ namespace hpx::parallel {
                             std::decay_t<std::iter_reference_t<FwdIter>>&,
                             Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
+                        parts_iteration_cost_v<
+                            sequential_find_first_of_t<policy_kind_t<ExPolicy>>,
+                            FwdIter, FwdIter2, std::decay_t<Pred>,
+                            std::decay_t<Proj1>, std::decay_t<Proj2>>,
                         op, first, s_first)
                         .size;
                 auto const size =
@@ -2063,9 +2079,12 @@ namespace hpx::parallel::detail {
 
             // an iteration has the size of the comparison of an element with
             // the value
-            auto const size = task_size_of_iteration_with<ExPolicy, void,
-                iteration_factors::find, task_size_argument_t<Iter, Proj>,
-                T const&>(hpx::parallel::detail::equal_to{}, first);
+            auto const size = task_size_of_iteration<ExPolicy,
+                task_size_argument_t<Iter, Proj>, T const&>(
+                parts_iteration_cost_v<
+                    sequential_find_last_t<policy_kind_t<ExPolicy>>, Iter,
+                    std::decay_t<T>, std::decay_t<Proj>>,
+                hpx::parallel::detail::equal_to{}, first);
             // a value that is an array stays with a lambda, which copies it
             // (a member can't be initialized from an array)
             auto f1 = [&] {
@@ -2193,7 +2212,11 @@ namespace hpx::parallel::detail {
 
             // an iteration has the size of the predicate called with an element
             auto const size = task_size_of_iteration<ExPolicy,
-                task_size_argument_t<Iter, Proj>>(f, first);
+                task_size_argument_t<Iter, Proj>>(
+                parts_iteration_cost_v<
+                    sequential_find_last_if_t<policy_kind_t<ExPolicy>>, Iter,
+                    std::decay_t<F>, std::decay_t<Proj>>,
+                f, first);
             auto f1 = find_last_if_iteration<policy_type, difference_type,
                 std::decay_t<F>, std::decay_t<Proj>>{
                 HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};
@@ -2306,7 +2329,11 @@ namespace hpx::parallel::detail {
 
             // an iteration has the size of the predicate called with an element
             auto const size = task_size_of_iteration<ExPolicy,
-                task_size_argument_t<Iter, Proj>>(f, first);
+                task_size_argument_t<Iter, Proj>>(
+                parts_iteration_cost_v<
+                    sequential_find_last_if_not_t<policy_kind_t<ExPolicy>>,
+                    Iter, std::decay_t<F>, std::decay_t<Proj>>,
+                f, first);
             auto f1 = find_last_if_not_iteration<policy_type, difference_type,
                 std::decay_t<F>, std::decay_t<Proj>>{
                 HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj), tok};

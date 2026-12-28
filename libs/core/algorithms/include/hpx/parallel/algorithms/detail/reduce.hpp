@@ -12,6 +12,7 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
@@ -88,6 +89,32 @@ namespace hpx::parallel::detail {
                 });
             return init;
         }
+    };
+
+    // The cost of an iteration of the loops above (see parts_iteration_cost).
+    template <typename Kind, typename Iter, typename T, typename Reduce>
+    struct parts_iteration_cost<sequential_reduce_t<Kind>, Iter, T, Reduce>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce<T>;
+    };
+
+    template <typename Kind, typename Iter, typename T, typename Reduce,
+        typename Convert>
+    struct parts_iteration_cost<sequential_reduce_t<Kind>, Iter, T, Reduce,
+        Convert>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce<T>;
+    };
+
+    template <typename Kind, typename Iter1, typename Iter2, typename T,
+        typename Reduce, typename Convert>
+    struct parts_iteration_cost<sequential_reduce_t<Kind>, Iter1, Iter2, T,
+        Reduce, Convert>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::transform_reduce_binary<T>;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
