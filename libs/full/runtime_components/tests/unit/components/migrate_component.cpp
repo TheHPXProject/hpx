@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -442,15 +443,10 @@ bool test_migrate_component(
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// Calls through an unmanaged copy of the id have to follow the object as well.
-bool test_migrate_component_unmanaged_id(
+// Calls through an unmanaged id have to follow the object as well.
+bool test_unmanaged_id(test_client const& t1, hpx::id_type const& id,
     hpx::id_type const& source, hpx::id_type const& target)
 {
-    test_client const t1 = hpx::new_<test_client>(source, 42);
-    HPX_TEST_NEQ(hpx::invalid_id, t1.get_id());
-
-    hpx::id_type const id = hpx::unmanaged(t1.get_id());
-
     // without the migratable bit the calls below might never return
     bool const is_migratable = hpx::naming::detail::is_migratable(id.get_gid());
     HPX_TEST(is_migratable);
@@ -476,6 +472,33 @@ bool test_migrate_component_unmanaged_id(
     }
 
     return true;
+}
+
+bool test_migrate_component_unmanaged_id(
+    hpx::id_type const& source, hpx::id_type const& target)
+{
+    test_client const t1 = hpx::new_<test_client>(source, 42);
+    HPX_TEST_NEQ(hpx::invalid_id, t1.get_id());
+
+    return test_unmanaged_id(t1, hpx::unmanaged(t1.get_id()), source, target);
+}
+
+// A name which doesn't keep the component alive refers to an unmanaged id.
+bool test_migrate_component_registered_name(
+    hpx::id_type const& source, hpx::id_type const& target)
+{
+    static int count = 0;
+    std::string const name =
+        "/test/migrate_component/" + std::to_string(count++);
+
+    test_client t1 = hpx::new_<test_client>(source, 42);
+    HPX_TEST_NEQ(hpx::invalid_id, t1.get_id());
+    HPX_TEST(t1.register_as(hpx::launch::sync, name, false));
+
+    hpx::id_type const id = hpx::agas::resolve_name(hpx::launch::sync, name);
+    HPX_TEST_EQ(id, t1.get_id());
+
+    return test_unmanaged_id(t1, id, source, target);
 }
 
 bool test_migrate_lazy_component(
@@ -1065,6 +1088,13 @@ int main()
         hpx::cout << "test_migrate_component_unmanaged_id: <-" << id
                   << std::endl;
         HPX_TEST(test_migrate_component_unmanaged_id(id, hpx::find_here()));
+
+        hpx::cout << "test_migrate_component_registered_name: ->" << id
+                  << std::endl;
+        HPX_TEST(test_migrate_component_registered_name(hpx::find_here(), id));
+        hpx::cout << "test_migrate_component_registered_name: <-" << id
+                  << std::endl;
+        HPX_TEST(test_migrate_component_registered_name(id, hpx::find_here()));
     }
 
     for (hpx::id_type const& id : localities)
