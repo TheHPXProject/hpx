@@ -17,12 +17,14 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <variant>
@@ -53,6 +55,12 @@ namespace hpx::distributed {
         {
             return hpx::util::from_string<std::size_t>(
                 hpx::get_config_entry("hpx.lcos.collectives.arity", 32));
+        }
+
+        template <typename Communicator>
+        bool is_valid(Communicator const& comm) noexcept
+        {
+            return std::visit([](auto const& c) { return c.valid(); }, comm);
         }
     }    // namespace
 
@@ -147,9 +155,8 @@ namespace hpx::distributed {
       , rank_(other.rank_)
       , cut_off_(other.cut_off_)
       , generation_(other.generation_.load(std::memory_order_relaxed))
-      , comm_(std::move(other.comm_))
+      , comm_(other.exchange_communicator(hpx::collectives::communicator{}))
     {
-        other.comm_ = hpx::collectives::communicator{};
     }
 
     barrier& barrier::operator=(barrier&& other) noexcept
@@ -163,8 +170,8 @@ namespace hpx::distributed {
             cut_off_ = other.cut_off_;
             generation_.store(other.generation_.load(std::memory_order_relaxed),
                 std::memory_order_relaxed);
-            comm_ = std::move(other.comm_);
-            other.comm_ = hpx::collectives::communicator{};
+            exchange_communicator(
+                other.exchange_communicator(hpx::collectives::communicator{}));
         }
         return *this;
     }
@@ -174,14 +181,27 @@ namespace hpx::distributed {
         release();
     }
 
-    bool barrier::is_released() const noexcept
+    barrier::communicator_type barrier::get_communicator() const
     {
-        return std::visit([](auto const& c) { return !c.valid(); }, comm_);
+        std::lock_guard<hpx::spinlock> l(comm_mtx_);
+        return comm_;
+    }
+
+    // Returns the replaced communicator: destroying it unregisters its name,
+    // which must not happen while the lock is held.
+    barrier::communicator_type barrier::exchange_communicator(
+        communicator_type comm) noexcept
+    {
+        std::lock_guard<hpx::spinlock> l(comm_mtx_);
+        std::swap(comm_, comm);
+        return comm;
     }
 
     hpx::future<void> barrier::wait(hpx::launch::async_policy) const
     {
-        if (is_released())
+        // Use a copy, the barrier may be detached at any time.
+        communicator_type const comm = get_communicator();
+        if (!is_valid(comm))
         {
             return hpx::make_exceptional_future<void>(HPX_GET_EXCEPTION(
                 hpx::error::invalid_status, "hpx::distributed::barrier::wait",
@@ -191,12 +211,12 @@ namespace hpx::distributed {
 
         auto const gen = ++generation_;
         return std::visit(
-            [&](auto& c) -> hpx::future<void> {
+            [&](auto const& c) -> hpx::future<void> {
                 return hpx::collectives::barrier(c,
                     hpx::collectives::this_site_arg(rank_),
                     hpx::collectives::generation_arg(gen));
             },
-            comm_);
+            comm);
     }
 
     void barrier::wait() const
@@ -206,7 +226,7 @@ namespace hpx::distributed {
 
     void barrier::release()
     {
-        if (is_released())
+        if (!is_valid(get_communicator()))
         {
             return;
         }
@@ -236,12 +256,12 @@ namespace hpx::distributed {
 
         // Auto-unregister happens synchronously via the communicator's
         // shared-state dtor.
-        comm_ = hpx::collectives::communicator{};
+        detach();
     }
 
     void barrier::detach()
     {
-        comm_ = hpx::collectives::communicator{};
+        exchange_communicator(hpx::collectives::communicator{});
     }
 
     barrier barrier::create_global_barrier()
@@ -261,11 +281,8 @@ namespace hpx::distributed {
 
     void barrier::synchronize()
     {
-        barrier& b = get_global_barrier();
-        HPX_ASSERT(
-            !std::holds_alternative<hpx::collectives::communicator>(b.comm_) ||
-            std::get<hpx::collectives::communicator>(b.comm_).valid());
-        b.wait();
+        // reports an error if the global barrier is detached already
+        get_global_barrier().wait();
     }
 }    // namespace hpx::distributed
 
