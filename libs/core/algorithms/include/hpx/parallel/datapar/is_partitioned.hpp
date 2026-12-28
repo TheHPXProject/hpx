@@ -17,12 +17,14 @@
 #include <hpx/parallel/datapar/find.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 

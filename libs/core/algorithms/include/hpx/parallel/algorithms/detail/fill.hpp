@@ -12,14 +12,16 @@
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 
+#include <cstddef>
+#include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstddef>
-#include <cstring>
 #include <iterator>
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
