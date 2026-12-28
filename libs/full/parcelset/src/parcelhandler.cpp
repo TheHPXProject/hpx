@@ -1286,7 +1286,13 @@ namespace hpx::parcelset {
         {
             return [p, f](std::error_code const& ec,
                        parcelset::parcel const& routed) {
-                f(ec, ec ? p : routed);
+                if (ec)
+                {
+                    p.set_send_error(routed.send_error());
+                    f(ec, p);
+                    return;
+                }
+                f(ec, routed);
             };
         }
 

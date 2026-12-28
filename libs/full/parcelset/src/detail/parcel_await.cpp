@@ -416,7 +416,14 @@ namespace hpx::parcelset::detail {
         write_handler_type& handler, std::exception_ptr const& ep) noexcept
     {
         hpx::detail::try_catch_exception_ptr(
-            [&] { complete_with_error(p, handler, make_error_code(ep)); },
+            [&] {
+                if (handler)
+                {
+                    // the handler gets a std::error_code only
+                    p.set_send_error(ep);
+                    complete_with_error(p, handler, make_error_code(ep));
+                }
+            },
             [&](std::exception_ptr const& e) {
                 // converting the error failed (it allocates)
                 log_error([&] {

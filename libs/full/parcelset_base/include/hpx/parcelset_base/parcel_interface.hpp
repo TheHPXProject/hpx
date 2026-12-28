@@ -106,6 +106,10 @@ namespace hpx::parcelset::detail {
         virtual keep_alive_type const& keep_alive() const = 0;
         virtual void set_keep_alive(keep_alive_type&& keep_alive) = 0;
 
+        // see parcel::send_error
+        virtual std::exception_ptr const& send_error() const = 0;
+        virtual void set_send_error(std::exception_ptr const& e) = 0;
+
         // Calls f once the parcel is complete after a zero-copy receive:
         // right away, or when the steps that load() deferred until the
         // chunk data had arrived have finished (see post_receive_actions).
@@ -231,6 +235,14 @@ namespace hpx::parcelset {
         keep_alive_type const& keep_alive() const;
         void set_keep_alive(keep_alive_type&& keep_alive) const;
 
+        // The exception that kept the parcel from being sent (for instance,
+        // one thrown while an argument was serialized). The parcel layer sets
+        // it before it calls the write handler, whose std::error_code can't
+        // hold the exception. Null if the parcel was sent, if it is empty, or
+        // if the send failed without an exception (a network error).
+        [[nodiscard]] std::exception_ptr send_error() const;
+        void set_send_error(std::exception_ptr const& e) const;
+
         void on_receive_complete(hpx::move_only_function<void()> f) const;
 
         [[nodiscard]] std::size_t num_chunks() const;
@@ -305,8 +317,10 @@ namespace hpx::parcelset {
     /// The exception that tells the one waiting for a parcel (the future of a
     /// call, the LCO of a continuation) that sending it failed with \a ec. A
     /// lost destination (\a lost) is reported as locality_was_disconnected,
-    /// naming the destination (see with_lost_locality()), any other error as
-    /// itself. \a function names the code that reports the error.
+    /// naming the destination (see with_lost_locality()). An exception that
+    /// kept the parcel from being sent (see parcel::send_error) is returned
+    /// unchanged, any other error as an exception made from \a ec.
+    /// \a function names the code that reports the error.
     HPX_CXX_EXPORT HPX_EXPORT std::exception_ptr make_send_error(
         std::error_code const& ec, parcel const& p, char const* function,
         bool lost);

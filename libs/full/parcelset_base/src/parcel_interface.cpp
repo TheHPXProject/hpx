@@ -201,6 +201,19 @@ namespace hpx::parcelset {
         data_->set_keep_alive(HPX_MOVE(keep_alive));
     }
 
+    std::exception_ptr parcel::send_error() const
+    {
+        return data_ ? data_->send_error() : std::exception_ptr();
+    }
+
+    void parcel::set_send_error(std::exception_ptr const& e) const
+    {
+        if (data_)
+        {
+            data_->set_send_error(e);
+        }
+    }
+
     void parcel::on_receive_complete(hpx::move_only_function<void()> f) const
     {
         data_->on_receive_complete(HPX_MOVE(f));
@@ -332,6 +345,11 @@ namespace hpx::parcelset {
                         hpx::throwmode::lightweight),
                     function, ""),
                 p.destination_locality_id());
+        }
+
+        if (std::exception_ptr e = p.send_error())
+        {
+            return e;
         }
 
         // The parcel goes into the auxinfo of the exception, not into its

@@ -132,6 +132,9 @@ namespace hpx::parcelset::detail {
         keep_alive_type const& keep_alive() const override;
         void set_keep_alive(keep_alive_type&& keep_alive) override;
 
+        std::exception_ptr const& send_error() const override;
+        void set_send_error(std::exception_ptr const& e) override;
+
         void on_receive_complete(hpx::move_only_function<void()> f) override;
 
         std::size_t num_chunks() const override;
@@ -191,6 +194,7 @@ namespace hpx::parcelset::detail {
 
         mutable split_gids_type split_gids_;
         keep_alive_type keep_alive_;
+        std::exception_ptr send_error_;
         serialization::detail::post_receive_actions::actions_type
             post_receive_actions_;
         // completes after these steps and those of the parcels de-serialized

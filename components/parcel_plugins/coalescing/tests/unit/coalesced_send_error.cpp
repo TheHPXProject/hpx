@@ -177,16 +177,16 @@ void test_buffered_parcel_fails(hpx::id_type const& there)
         std::exit(1);
     }
 
-    // The error comes from the write handler, as a std::error_code: the text
-    // of the exception is lost.
+    // The error is the exception that kept the parcel from being sent.
     bool caught = false;
     try
     {
         synced.get();
     }
-    catch (hpx::exception const&)
+    catch (std::exception const& e)
     {
-        caught = true;
+        caught =
+            std::string(e.what()).find("failing_argument") != std::string::npos;
     }
     HPX_TEST_MSG(caught, "sync_put_parcel didn't throw the error");
     wait_for_received(there, 3);

@@ -273,6 +273,7 @@ namespace hpx::parcelset::detail {
       , action_(HPX_MOVE(rhs.action_))
       , split_gids_(std::exchange(rhs.split_gids_, split_gids_type{}))
       , keep_alive_(std::exchange(rhs.keep_alive_, keep_alive_type{}))
+      , send_error_(HPX_MOVE(rhs.send_error_))
       , post_receive_actions_(std::exchange(rhs.post_receive_actions_,
             serialization::detail::post_receive_actions::actions_type{}))
       , receive_completion_(HPX_MOVE(rhs.receive_completion_))
@@ -471,6 +472,16 @@ namespace hpx::parcelset::detail {
         // a later preprocessing round starts from these buffers and hands
         // back all of them
         keep_alive_ = HPX_MOVE(keep_alive);
+    }
+
+    std::exception_ptr const& parcel::send_error() const
+    {
+        return send_error_;
+    }
+
+    void parcel::set_send_error(std::exception_ptr const& e)
+    {
+        send_error_ = e;
     }
 
     std::size_t parcel::num_chunks() const
