@@ -727,8 +727,18 @@ void test_copy_if_automatic_dispatch()
         traits::datapar_backend_traits<backend>::has_fast_pack_operations &&
         traits::vector_pack_size_v<pack> > 1;
 
-    std::vector<int> input(4097, 1);
+    std::vector<int> input(4097);
+    for (std::size_t i = 0; i != input.size(); ++i)
+    {
+        int const value = static_cast<int>(i) + 1;
+        input[i] = i % 3 == 0 ? value : -value;
+    }
     std::vector<int> output(input.size());
+    std::vector<int> expected(input.size());
+    auto const expected_end = std::copy_if(input.begin(), input.end(),
+        expected.begin(), [](int value) { return value > 0; });
+    auto const bound = hpx::bind_back(std::greater<>{}, 0);
+
     std::atomic<unsigned> pack_calls{0};
     auto pred = [&pack_calls](auto const& x) {
         if constexpr (traits::is_vector_pack_v<std::decay_t<decltype(x)>>)
@@ -738,23 +748,32 @@ void test_copy_if_automatic_dispatch()
         return x > 0;
     };
 
-    auto const check = [&](auto const& policy) {
-        pack_calls = 0;
-        auto end = hpx::copy_if(
-            policy, input.begin(), input.end(), output.begin(), pred);
-        HPX_TEST(end == output.end());
+    auto const test_policy = [&](auto const& policy) {
+        auto const test_predicate = [&](auto const& predicate) {
+            std::fill(output.begin(), output.end(), 0);
+            auto const end = hpx::copy_if(
+                policy, input.begin(), input.end(), output.begin(), predicate);
+            HPX_TEST_EQ(end - output.begin(), expected_end - expected.begin());
+            HPX_TEST(output == expected);
+        };
+
+        test_predicate(pred);
         HPX_TEST_EQ(pack_calls.load(), 0u);
 
-        pack_calls = 0;
-        end = hpx::copy_if(policy, input.begin(), input.end(), output.begin(),
-            hpx::simd_safe(pred));
-        HPX_TEST(end == output.end());
+        test_predicate(hpx::simd_safe(pred));
         HPX_TEST_EQ(pack_calls.load() != 0, expect_packs);
-        HPX_TEST(input == output);
+
+        using policy_type = std::decay_t<decltype(policy)>;
+        static_assert(
+            hpx::parallel::detail::datapar_copy_if_auto_applies<policy_type,
+                std::vector<int>::iterator, decltype(bound), hpx::identity>() ==
+            expect_packs);
+        test_predicate(bound);
+        test_predicate([](int value) { return value > 0; });
     };
 
-    check(seq);
-    check(par.with(hpx::execution::experimental::static_chunk_size(127)));
+    test_policy(seq);
+    test_policy(par.with(hpx::execution::experimental::static_chunk_size(127)));
 }
 
 ///////////////////////////////////////////////////////////////////////////////

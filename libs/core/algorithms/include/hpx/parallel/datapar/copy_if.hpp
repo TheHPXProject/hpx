@@ -59,6 +59,15 @@ namespace hpx::parallel::detail {
     inline constexpr bool is_copy_if_datapar_compatible_v =
         is_copy_if_datapar_compatible_impl_v<Pred, Proj, Vector>;
 
+    template <typename T, typename Pred>
+    constexpr decltype(auto) datapar_copy_if_pack_predicate(Pred&& pred)
+    {
+        if constexpr (datapar_wrapped_bound_comparison<std::decay_t<Pred>, T>())
+            return datapar_unary_pack_function<T>(pred);
+        else
+            return HPX_FORWARD(Pred, pred);
+    }
+
     template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
     constexpr bool datapar_copy_if_auto_applies() noexcept
     {
@@ -71,13 +80,19 @@ namespace hpx::parallel::detail {
             using backend = traits::policy_datapar_backend_t<ExPolicy>;
             if constexpr (datapar_kernel_value_type_v<value_type, backend> &&
                 util::detail::iterator_datapar_compatible_v<Iter, backend> &&
-                hpx::traits::is_simd_safe_v<std::decay_t<Pred>, value_type>)
+                (datapar_wrapped_bound_comparison<std::decay_t<Pred>,
+                     value_type>() ||
+                    hpx::traits::is_simd_safe_v<std::decay_t<Pred>,
+                        value_type>) )
             {
                 using pack =
                     traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
                         value_type>;
                 return traits::vector_pack_size_v<pack> > 1 &&
-                    is_copy_if_datapar_compatible_v<Pred, Proj, pack>;
+                    is_copy_if_datapar_compatible_v<
+                        decltype(datapar_copy_if_pack_predicate<value_type>(
+                            std::declval<Pred>())),
+                        Proj, pack>;
             }
         }
         return false;
@@ -334,7 +349,9 @@ namespace hpx::parallel::detail {
         if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
             return datapar_copy_if<datapar_kernel_policy_t<ExPolicy>>::call(
-                first, last, dest, HPX_FORWARD(Pred, pred),
+                first, last, dest,
+                datapar_copy_if_pack_predicate<std::iter_value_t<InIter1>>(
+                    HPX_FORWARD(Pred, pred)),
                 HPX_FORWARD(Proj, proj));
         }
         else if constexpr (is_contiguous && is_datapar_compatible)
@@ -376,7 +393,9 @@ namespace hpx::parallel::detail {
         if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy>)
         {
             return datapar_copy_if<datapar_kernel_policy_t<ExPolicy>>::call(
-                part_begin, part_size, HPX_FORWARD(Pred, pred),
+                part_begin, part_size,
+                datapar_copy_if_pack_predicate<std::iter_value_t<Iter1>>(
+                    HPX_FORWARD(Pred, pred)),
                 HPX_FORWARD(Proj, proj));
         }
         else if constexpr (is_contiguous && is_datapar_compatible)
