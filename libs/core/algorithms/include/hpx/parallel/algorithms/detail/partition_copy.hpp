@@ -17,15 +17,17 @@
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/transfer.hpp>
 
-#include <algorithm>
-#include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 

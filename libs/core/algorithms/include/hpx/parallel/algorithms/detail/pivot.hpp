@@ -13,8 +13,10 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#endif
 
 namespace hpx::parallel::detail {
 
