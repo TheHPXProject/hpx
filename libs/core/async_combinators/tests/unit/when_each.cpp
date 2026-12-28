@@ -15,6 +15,7 @@
 #include <deque>
 #include <list>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -567,6 +568,79 @@ void test_when_each_deferred_futures()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////////
+// A callback that throws: the returned future holds the first exception, the
+// callback is still called for all futures.
+template <typename MakeFuture>
+void test_when_each_throwing_callback(MakeFuture&& make_future)
+{
+    unsigned calls = 0;
+    auto callback = [&calls](hpx::future<unsigned> fut) {
+        ++calls;
+
+        unsigned const id = fut.get();
+        if (id != 0)
+        {
+            throw std::runtime_error("callback " + std::to_string(id));
+        }
+    };
+
+    auto check = [&calls](auto&& f) {
+        calls = 0;
+
+        std::string what;
+        try
+        {
+            f();
+        }
+        catch (std::runtime_error const& e)
+        {
+            what = e.what();
+        }
+        HPX_TEST_EQ(what, std::string("callback 1"));
+        HPX_TEST_EQ(calls, 3u);
+    };
+
+    auto make_futures = [&]() {
+        std::vector<hpx::future<unsigned>> futures;
+        for (unsigned i = 0; i != 3; ++i)
+        {
+            futures.push_back(make_future(i));
+        }
+        return futures;
+    };
+
+    check([&]() {
+        hpx::future<void> f = hpx::when_each(callback, make_futures());
+        f.get();
+    });
+    check([&]() {
+        auto futures = make_futures();
+        auto f = hpx::when_each(callback, futures.begin(), futures.end());
+        f.get();
+    });
+    check([&]() {
+        auto futures = make_futures();
+        auto f = hpx::when_each_n(callback, futures.begin(), futures.size());
+        f.get();
+    });
+    check([&]() {
+        hpx::future<void> f = hpx::when_each(
+            callback, make_future(0u), make_future(1u), make_future(2u));
+        f.get();
+    });
+    check([&]() { hpx::wait_each(callback, make_futures()); });
+}
+
+void test_when_each_throwing_callback()
+{
+    test_when_each_throwing_callback(
+        [](unsigned i) { return hpx::make_ready_future(i); });
+    test_when_each_throwing_callback([](unsigned i) {
+        return hpx::make_ready_future_after(std::chrono::milliseconds(50), i);
+    });
+}
+
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
 
@@ -594,6 +668,8 @@ int hpx_main(variables_map&)
         test_when_each_late_future();
 
         test_when_each_deferred_futures();
+
+        test_when_each_throwing_callback();
     }
 
     hpx::local::finalize();
