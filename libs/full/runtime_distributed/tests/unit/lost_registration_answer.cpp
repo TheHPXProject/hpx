@@ -5,7 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // A locality that connects to a running application repeats its registration
-// until the root locality answers it (#9035). This test checks that:
+// until the root locality answers it (#9035). This test checks that
 //
 // - it connects after its next attempt if the first answer is lost, and is
 //   registered only once,

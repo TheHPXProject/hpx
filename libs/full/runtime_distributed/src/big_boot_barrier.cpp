@@ -534,7 +534,7 @@ namespace hpx::agas {
 
         // The answer to a registration that succeeded, without the endpoints
         // of the other localities (see apply_notification). It is the same
-        // each time it is built for a registration: ids that were assigned
+        // each time it is built for a registration, as ids that were assigned
         // stay the same. The caller holds the lock of the barrier, as this may
         // assign new ones.
         notification_header make_notification(big_boot_barrier const& bbb,
@@ -1004,7 +1004,7 @@ namespace hpx::agas {
         std::uint32_t const locality_id, std::uint32_t const first_core,
         parcelset::locality const& dest, notification_header const& hdr)
     {
-        // What the answer needs is kept: the other locality repeats its
+        // What the answer needs is kept. The other locality repeats its
         // registration until it gets an answer, and a repetition is answered
         // again (see repeat_answer), as this answer may get lost
         {
@@ -1113,7 +1113,7 @@ namespace hpx::agas {
     // The message may reach a root locality that is still shutting down its
     // previous runtime. That one either asks to try again, closes the
     // connection, or drops the message without any notice if its threads have
-    // stopped already. All repetitions have the same id: the root locality
+    // stopped already. All repetitions have the same id. The root locality
     // registers this one only once, and repeats its answer, which may have been
     // lost.
     void big_boot_barrier::register_with_root(registration_header const& hdr)

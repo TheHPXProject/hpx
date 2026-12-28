@@ -73,7 +73,7 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 endif()
 
 # A locality that connects late repeats its registration if the answer to it was
-# lost: launches itself as connecting localities
+# lost. The test launches itself as connecting localities
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(tests ${tests} lost_registration_answer)
   set(lost_registration_answer_FLAGS DEPENDENCIES process_component)

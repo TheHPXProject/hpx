@@ -79,8 +79,8 @@ namespace hpx::agas {
         };
         std::map<std::uint64_t, refusal> refusals;
 
-        // root locality: the late registrations that were answered, by id,
-        // with what is needed to answer them again, see repeat_answer
+        // On the root locality, the late registrations that were answered, by
+        // id, with what is needed to answer them again, see repeat_answer
         struct answer
         {
             std::uint32_t locality_id;
@@ -95,8 +95,8 @@ namespace hpx::agas {
         // this one, see refuse_registration
         std::string refused;
 
-        // other localities: the root locality has registered this one, see
-        // accept_answer
+        // On the other localities, whether the root locality has registered
+        // this one, see accept_answer
         bool answered = false;
 
         void spin();
@@ -244,8 +244,8 @@ namespace hpx::agas {
         /// Install a function that is called on the root locality whenever it
         /// answers a locality that registers after the startup, with the id
         /// that locality was given. The answer is sent as many times as the
-        /// function returns. For testing only: it allows to lose an answer
-        /// (zero), or to send it twice. An empty function removes it.
+        /// function returns. This is for testing only, it allows to lose an
+        /// answer (zero), or to send it twice. An empty function removes it.
         HPX_CXX_EXPORT HPX_EXPORT void set_late_answer_hook(
             hpx::function<std::size_t(std::uint32_t)> hook);
     }    // namespace testing
