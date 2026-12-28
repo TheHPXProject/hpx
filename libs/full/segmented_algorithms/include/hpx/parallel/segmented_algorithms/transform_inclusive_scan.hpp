@@ -54,7 +54,8 @@ namespace hpx::segmented {
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             hpx::execution::seq, first, last, dest, value_type{},
-            HPX_FORWARD(Op, op), std::true_type{}, HPX_FORWARD(Conv, conv));
+            HPX_FORWARD(Op, op), std::true_type{}, HPX_FORWARD(Conv, conv),
+            std::false_type{});
     }
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
@@ -81,7 +82,8 @@ namespace hpx::segmented {
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, value_type{},
-            HPX_FORWARD(Op, op), is_seq(), HPX_FORWARD(Conv, conv));
+            HPX_FORWARD(Op, op), is_seq(), HPX_FORWARD(Conv, conv),
+            std::false_type{});
     }
 
     HPX_CXX_EXPORT template <typename InIter, typename OutIter, typename T,

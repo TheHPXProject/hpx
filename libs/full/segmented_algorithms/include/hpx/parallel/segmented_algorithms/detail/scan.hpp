@@ -161,6 +161,36 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // does the scan of the first segment if there is no initial value: starts
+    // with the first converted element, does not return anything
+    template <typename Algo, typename T>
+    struct segmented_scan_void_no_init
+      : algorithm<segmented_scan_void_no_init<Algo, T>>
+    {
+        constexpr segmented_scan_void_no_init() noexcept
+          : algorithm<segmented_scan_void_no_init<Algo, T>>(
+                "segmented_scan_void_no_init")
+        {
+        }
+
+        template <typename ExPolicy, typename InIter, typename OutIter,
+            typename Conv, typename Op>
+        static hpx::util::unused_type sequential(ExPolicy&& policy,
+            InIter first, InIter last, OutIter dest, Conv&& conv, Op&& op)
+        {
+            if (first != last)
+            {
+                T init = HPX_INVOKE(conv, *first);
+                *dest = init;
+
+                Algo().sequential(HPX_FORWARD(ExPolicy, policy), ++first, last,
+                    ++dest, HPX_FORWARD(Conv, conv), HPX_MOVE(init),
+                    HPX_FORWARD(Op, op));
+            }
+            return hpx::util::unused;
+        }
+    };
+
     template <typename SegIter, typename OutIter>
     static bool is_segmented_the_same(
         SegIter, SegIter, OutIter, std::false_type)
@@ -299,12 +329,18 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////
     // sequential implementation
 
+    // The implementations below ignore init if HasInit is std::false_type. The
+    // scan then starts with the first element, op is not applied to init as it
+    // may not be the identity of op.
+
     // sequential segmented OutIter implementation
     template <typename Algo, typename ExPolicy, typename SegIter,
-        typename OutIter, typename T, typename Op, typename Conv>
+        typename OutIter, typename T, typename Op, typename Conv,
+        typename HasInit = std::true_type>
     static util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_scan_seq(ExPolicy const& policy, SegIter first, SegIter last,
-        OutIter dest, Conv&& conv, T const& init, Op&& op, std::true_type)
+        OutIter dest, Conv&& conv, T const& init, Op&& op, std::true_type,
+        HasInit = HasInit())
     {
         using result = util::detail::algorithm_result<ExPolicy, OutIter>;
 
@@ -401,6 +437,20 @@ namespace hpx::parallel::detail {
             using hpx::get;
             local_iterator_type_out out = out_iters[i];
 
+            if constexpr (!HasInit::value)
+            {
+                if (i == 0)
+                {
+                    dispatch(traits_out::get_id(out_segs[i]),
+                        segmented_scan_void_no_init<Algo, T>(), policy,
+                        std::true_type(), get<0>(in_iters[i]),
+                        get<1>(in_iters[i]), out, conv, op);
+
+                    last_value = results[i];
+                    continue;
+                }
+            }
+
             // 2. Step: use the init values to dispatch final scan for each
             // segment
             dispatch(traits_out::get_id(out_segs[i]),
@@ -421,10 +471,11 @@ namespace hpx::parallel::detail {
     // sequential non segmented OutIter implementation
     template <typename Algo, typename ExPolicy, typename SegIter,
         typename OutIter, typename T, typename Op, typename Conv, typename F1,
-        typename F2>
+        typename F2, typename HasInit = std::true_type>
     static util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_scan_seq_non(ExPolicy const& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, Conv&& conv, F1&& f1, F2&& f2)
+        OutIter dest, T const& init, Op&& op, Conv&& conv, F1&& f1, F2&& f2,
+        HasInit = HasInit())
     {
         using result = util::detail::algorithm_result<ExPolicy, OutIter>;
 
@@ -491,8 +542,21 @@ namespace hpx::parallel::detail {
         // merge results with given merge algorithm f1
         // update init value with function f2
         T last_value = init;
+        [[maybe_unused]] bool is_first = true;
         for (auto res : results)
         {
+            if constexpr (!HasInit::value)
+            {
+                if (is_first)
+                {
+                    // the scan of the first segment is already complete
+                    is_first = false;
+                    dest = std::copy(res.begin(), res.end(), dest);
+                    last_value = res.back();
+                    continue;
+                }
+            }
+
             dest = f1(res.begin(), res.end(), dest, last_value, op);
 #if defined(HPX_GCC_VERSION) && HPX_GCC_VERSION >= 100000
 #pragma GCC diagnostic push
@@ -511,10 +575,12 @@ namespace hpx::parallel::detail {
 
     // parallel segmented OutIter implementation
     template <typename Algo, typename ExPolicy, typename SegIter,
-        typename OutIter, typename T, typename Op, typename Conv>
+        typename OutIter, typename T, typename Op, typename Conv,
+        typename HasInit = std::true_type>
     static util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_scan_par(ExPolicy const& policy, SegIter first, SegIter last,
-        OutIter dest, Conv&& conv, T const& init, Op&& op, std::true_type)
+        OutIter dest, Conv&& conv, T const& init, Op&& op, std::true_type,
+        HasInit = HasInit())
     {
         using result = util::detail::algorithm_result<ExPolicy, OutIter>;
 
@@ -639,6 +705,27 @@ namespace hpx::parallel::detail {
             local_iterator_type_out out = out_iters[i];
             local_iterator_in_tuple in_tuple = in_iters[i];
 
+            if constexpr (!HasInit::value)
+            {
+                if (i == 0)
+                {
+                    // wait for 1. step, as below
+                    finalitems.push_back(hpx::dataflow(policy.executor(),
+                        hpx::unwrapping([=](T) mutable -> void {
+                            dispatch(traits_out::get_id(out_it),
+                                segmented_scan_void_no_init<Algo, T>(),
+                                hpx::execution::seq, std::true_type(),
+                                get<0>(in_tuple), get<1>(in_tuple), out,
+                                *conv_ptr, *op_ptr);
+                        }),
+                        res));
+
+                    workitems.push_back(res);
+                    ++i;
+                    continue;
+                }
+            }
+
             // 2. Step: use the init values to dispatch final scan for each
             // segment performed as soon as the init values are ready wait for
             // 1. step of current partition to prevent race condition when used
@@ -678,10 +765,11 @@ namespace hpx::parallel::detail {
     // parallel non-segmented OutIter implementation
     template <typename Algo, typename ExPolicy, typename SegIter,
         typename OutIter, typename T, typename Op, typename Conv, typename F1,
-        typename F2>
+        typename F2, typename HasInit = std::true_type>
     static typename util::detail::algorithm_result<ExPolicy, OutIter>::type
     segmented_scan_par_non(ExPolicy const& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, Conv&& conv, F1&& f1, F2&& f2)
+        OutIter dest, T const& init, Op&& op, Conv&& conv, F1&& f1, F2&& f2,
+        HasInit = HasInit())
     {
         using result = util::detail::algorithm_result<ExPolicy, OutIter>;
 
@@ -781,6 +869,28 @@ namespace hpx::parallel::detail {
 
         for (auto const& res : results)
         {
+            if constexpr (!HasInit::value)
+            {
+                if (segment_index == 0)
+                {
+                    // the scan of the first segment is already complete
+                    finalitems.push_back(hpx::dataflow(policy.executor(),
+                        hpx::unwrapping([=](vector_type r) {
+                            std::copy(r.begin(), r.end(), dest);
+                        }),
+                        res));
+
+                    std::advance(dest, segment_sizes[segment_index++]);
+
+                    workitems.push_back(hpx::dataflow(policy.executor(),
+                        hpx::unwrapping([=](vector_type v) -> T {
+                            return hpx::invoke(*f2_ptr, HPX_MOVE(v));
+                        }),
+                        res));
+                    continue;
+                }
+            }
+
             // collect all results with updated init values
             finalitems.push_back(hpx::dataflow(policy.executor(),
                 hpx::unwrapping([=](T last_value, vector_type r) mutable {
