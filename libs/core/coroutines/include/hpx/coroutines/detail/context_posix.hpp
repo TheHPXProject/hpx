@@ -334,11 +334,12 @@ namespace hpx::threads::coroutines {
                     thread_local alt_stack segv_stack;
                     segv_stack.install();
 
-                    // With SA_RESETHAND a fault while the handler reports one
-                    // gets the default action and ends the process, instead
-                    // of entering the handler again.
+                    // The handler stays installed for a second SIGSEGV:
+                    // terminate_on_signal waits for the reporting thread, or
+                    // restores the default action for a fault on the thread
+                    // that reports.
                     std::memset(&action, '\0', sizeof(action));
-                    action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+                    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
                     action.sa_sigaction =
                         &ucontext_context_impl::sigsegv_handler;
 
@@ -426,14 +427,36 @@ namespace hpx::threads::coroutines {
 
                 if (m_stack)
                 {
-                    if (posix::reset_stack(
-                            m_stack, static_cast<std::size_t>(m_stack_size)))
+                    if (posix::reset_stack(m_stack,
+                            static_cast<std::size_t>(m_stack_size),
+                            m_stack_dirty))
                     {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
                         increment_stack_unbind_count();
 #endif
                     }
                 }
+            }
+
+            // whether the stack waits for release_stack (unbind_on_reset=3)
+            bool stack_dirty() const noexcept
+            {
+                return m_stack_dirty;
+            }
+
+            // advise a dirty stack; the coroutine must not be running (a rebind
+            // clears the mark, so a suspended coroutine is never dirty)
+            bool release_stack() noexcept
+            {
+                if (!posix::release_stack(m_stack,
+                        static_cast<std::size_t>(m_stack_size), m_stack_dirty))
+                {
+                    return false;
+                }
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+                increment_stack_unbind_count();
+#endif
+                return true;
             }
 
             void rebind_stack()
@@ -445,6 +468,9 @@ namespace hpx::threads::coroutines {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
                     increment_stack_recycle_count();
 #endif
+                    posix::rebind_dirty_stack(m_stack,
+                        static_cast<std::size_t>(m_stack_size), m_stack_dirty);
+
                     [[maybe_unused]] int error = HPX_COROUTINE_MAKE_CONTEXT(
                         &m_ctx, m_stack, m_stack_size, funp_, this, nullptr);
 
@@ -496,6 +522,8 @@ namespace hpx::threads::coroutines {
             // declare m_stack_size first so we can use it to initialize m_stack
             std::ptrdiff_t m_stack_size;
             void* m_stack;
+            // set when the stack waits for release_stack (unbind_on_reset=3)
+            bool m_stack_dirty = false;
             void (*funp_)(void*);
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION)

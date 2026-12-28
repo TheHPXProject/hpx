@@ -16,6 +16,8 @@ set(tests
     device_conduit
     fast_path_fallback
     inactive_parcelport_endpoint
+    locality_fenced
+    needs_preprocessing_internal
     optimistic_archive
     put_parcels
     receive_device
@@ -49,6 +51,7 @@ endif()
 set(configured_parcelports_PARAMETERS LOCALITIES 2)
 set(device_conduit_PARAMETERS LOCALITIES 2)
 set(fast_path_fallback_PARAMETERS LOCALITIES 2)
+set(locality_fenced_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(put_parcels_PARAMETERS LOCALITIES 2)
 set(receive_device_PARAMETERS LOCALITIES 2)
 set(set_parcel_write_handler_PARAMETERS LOCALITIES 2)

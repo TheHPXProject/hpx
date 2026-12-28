@@ -74,8 +74,7 @@ namespace hpx::agas {
         // converts this into an error reported through its error_code
         // overloads.
         //
-        // Requests that are handled locally return a ready future, they are
-        // never delayed by this.
+        // A local unbind may still await credits from a remote owner.
         template <typename T>
         T wait_for_symbol_namespace(hpx::future<T>&& f, char const* name)
         {
@@ -255,16 +254,10 @@ namespace hpx::agas {
 
         if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
         {
-            naming::gid_type const raw_gid = server_->unbind(HPX_MOVE(key));
-
-            if (naming::detail::has_credits(raw_gid))
-            {
-                return hpx::make_ready_future(hpx::id_type(
-                    raw_gid, hpx::id_type::management_type::managed));
-            }
-
-            return hpx::make_ready_future(hpx::id_type(
-                raw_gid, hpx::id_type::management_type::unmanaged));
+            auto removed = server_->try_unbind_async(key);
+            if (removed.valid())
+                return removed;
+            return hpx::make_ready_future(hpx::invalid_id);
         }
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -278,8 +271,6 @@ namespace hpx::agas {
 
     hpx::id_type symbol_namespace::unbind(std::string key) const
     {
-        // the future is ready if the key is handled locally, otherwise bound
-        // the wait for the remote symbol namespace
         return wait_for_symbol_namespace(
             unbind_async(HPX_MOVE(key)), "symbol_namespace::unbind");
     }
@@ -292,8 +283,14 @@ namespace hpx::agas {
 
         if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
         {
-            removed = hpx::make_ready_future(
-                server_->unbind_if_equals(key, expected));
+            auto result = server_->try_unbind_async(key, &expected);
+            if (!result.valid())
+                return hpx::make_ready_future(false);
+            return result.then(
+                hpx::launch::sync, [](hpx::future<hpx::id_type> f) {
+                    f.get();
+                    return true;
+                });
         }
         else
         {

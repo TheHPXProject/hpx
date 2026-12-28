@@ -209,7 +209,7 @@ The |hpx| configuration section
    large_size = ${HPX_LARGE_STACK_SIZE:<hpx_large_stack_size>}
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
-   unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:3}
    keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}
 
 .. _ini_hpx:
@@ -474,16 +474,33 @@ The |hpx| configuration section
      * Controls how recycled mmap'd coroutine stacks are advised when an HPX
        thread terminates (Linux/FreeBSD with ``HPX_WITH_THREAD_STACK_MMAP=ON``;
        not used on Apple Silicon, which allocates stacks via ``calloc``).
-       ``0`` never advises (pages stay resident). ``1`` (default) uses
-       ``MADV_FREE`` when available, otherwise keeps pages resident; this
-       avoids the cross-CPU TLB shootdowns caused by ``MADV_DONTNEED`` on
-       recursive fork-join workloads (see :hpx-issue:`6793`). ``2`` restores
-       the legacy ``MADV_DONTNEED`` behaviour.
-       Modes ``0`` and ``1`` do **not** guarantee that recycled stack pages
-       are zero-filled before reuse: with ``MADV_FREE``, prior contents remain
-       visible until the kernel actually reclaims the page (and mode ``0``
-       never discards them). That can expose leftover stack data from one HPX
-       thread to a later HPX thread that reuses the same stack in the same
+       ``0`` never advises (pages stay resident). ``1`` uses ``MADV_FREE`` when
+       available, otherwise keeps pages resident; this avoids the cross-CPU TLB
+       shootdowns caused by ``MADV_DONTNEED`` on recursive fork-join workloads
+       (see :hpx-issue:`6793`). ``2`` restores the legacy ``MADV_DONTNEED``
+       behaviour. ``3`` (default) takes the advice off the thread's path: when
+       a thread that went below the resident part ends, its stack is only
+       marked, and a worker thread that has been idle long enough to clean up
+       terminated threads advises the marked stacks of its queues with
+       ``MADV_FREE`` (a few at a time, stopping as soon as it has work again).
+       Recycling a thread then costs what it costs in mode ``0``, and the
+       memory is given back when the program is idle; a program that is never
+       idle keeps its stacks resident, as in mode ``0``. "Idle long enough"
+       means ``hpx.max_idle_loop_count`` rounds without work in a row, or in
+       fast idle mode the fewer rounds after which a worker thread takes the
+       next step of its idle backoff (see ``hpx.max_idle_loop_count``). Each
+       worker thread advises only the stacks of its own queues: a worker thread
+       that always gets work again before that many rounds have passed, for
+       instance from frequent timers or a thread that polls, never advises its
+       stacks. Without ``MADV_FREE``, mode ``3`` never advises. Before |hpx|
+       2.1.0 the default was ``1``; set it to keep advising each stack when its
+       thread ends, for instance where workers are rarely idle and the stacks
+       should still be given back.
+       Modes ``0``, ``1`` and ``3`` do **not** guarantee that recycled stack
+       pages are zero-filled before reuse: with ``MADV_FREE``, prior contents
+       remain visible until the kernel actually reclaims the page (and mode
+       ``0`` never discards them). That can expose leftover stack data from one
+       HPX thread to a later HPX thread that reuses the same stack in the same
        process. On Linux, ``MADV_DONTNEED`` (mode ``2``) faults in fresh zero
        pages on next touch. FreeBSD's ``MADV_DONTNEED`` only lowers page
        priority and does **not** scrub residual stack data; ``MADV_FREE`` is
@@ -1711,6 +1728,7 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    max_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_MPI_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   sendimm = ${HPX_HAVE_PARCELPORT_MPI_SENDIMM:0}
    ack_handshake = 0
    max_header_receives = ${HPX_HAVE_PARCELPORT_MPI_MAX_HEADER_RECEIVES:0}
    device_memory = ${HPX_HAVE_PARCELPORT_MPI_DEVICE_MEMORY:1}
@@ -1795,6 +1813,15 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    * * ``hpx.parcel.mpi.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.mpi.sendimm``
+     * This property makes the MPI parcelport send each parcel as soon as it
+       is put, encoded in one pass where possible, instead of queuing the
+       parcels and sending them over the connections of its cache. The
+       one-pass encode starts with a buffer as large as what fits into the
+       header message (``hpx.parcel.mpi.zero_copy_serialization_threshold``
+       less the header's fixed part), so that a parcel sent in one message
+       doesn't have to grow it. The default is taken from
+       ``HPX_HAVE_PARCELPORT_MPI_SENDIMM`` (``0`` if not defined).
    * * ``hpx.parcel.mpi.ack_handshake``
      * This property enables acknowledgement handshakes for parcels
        transmitted via MPI to serialize delivery and avoid race conditions

@@ -13,7 +13,9 @@
 //                              the test calls start_supervision_action, or
 //                              not at all
 // The worker finalizes supervision and disconnects once the test calls
-// leave_action, unless the test makes it crash before.
+// leave_action, unless the test makes it crash before. It ends itself with
+// exit code 1 if the test doesn't tell it to leave in time (see
+// give_up_after).
 
 #include <hpx/config.hpp>
 
@@ -57,13 +59,39 @@ namespace {
             << std::endl;
     }
 
-    // waits until the given flag is set
-    void wait_for(std::atomic<bool> const& flag)
+    // How long after it started the worker waits to be told to start or to
+    // leave. Shorter than the timeout of the test (300 s), far longer than
+    // the test runs: a test whose process ended without letting the worker
+    // go (see release() in discovery_workers.hpp) won't tell it anymore, and
+    // the worker would keep running, and keep the output of the test open.
+    constexpr std::chrono::seconds give_up_after{240};
+
+    // Waits until f() returns true, returns false if that didn't happen
+    // before give_up_after.
+    template <typename F>
+    bool wait_until(F&& f)
     {
-        while (!flag.load())
+        while (!f())
         {
+            if (std::chrono::steady_clock::now() - worker_start >=
+                give_up_after)
+            {
+                return false;
+            }
             hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
+        return true;
+    }
+
+    // Ends the worker, without finalizing or disconnecting: both would wait
+    // for the test, which went away.
+    void give_up(std::uint32_t const locality, char const* waiting_for)
+    {
+        hpx::util::format_to(std::cerr,
+            "discovery_worker {}: {:.1f} s: not told to {} in time, giving up",
+            locality, seconds_since_start(), waiting_for)
+            << std::endl;
+        end_process(1);
     }
 
     hpx::supervision::discovery_policy make_policy(std::string const& name)
@@ -90,24 +118,27 @@ int hpx_main(hpx::program_options::variables_map& vm)
         .discovery = make_policy(vm["discovery"].as<std::string>()),
         .discovery_timeout = std::chrono::seconds(10)};
 
-    std::string const when = vm["init"].as<std::string>();
-    if (when == "later")
-    {
-        // leave_action ends the wait as well, a worker may be told to leave
-        // without ever being told to start
-        while (!start_requested.load() && !leave_requested.load())
-        {
-            hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-    }
     std::uint32_t const here = hpx::get_locality_id();
+    std::string const when = vm["init"].as<std::string>();
+
+    // leave_action ends the wait as well, a worker may be told to leave
+    // without ever being told to start
+    if (when == "later" && !wait_until([] {
+            return start_requested.load() || leave_requested.load();
+        }))
+    {
+        give_up(here, "start");
+    }
     if (when == "now" || (when == "later" && start_requested.load()))
     {
         hpx::supervision::init(hpx::launch::sync, params);
         progress(here, "supervision is initialized");
     }
 
-    wait_for(leave_requested);
+    if (!wait_until([] { return leave_requested.load(); }))
+    {
+        give_up(here, "leave");
+    }
     progress(here, "told to leave");
 
     // a no-op if init() was never called

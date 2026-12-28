@@ -88,6 +88,15 @@ namespace hpx::serialization::detail {
             return size;
         }
 
+        // Whether the window holds the bytes of count elements. The container
+        // may hold more.
+        [[nodiscard]] bool holds(std::size_t const count,
+            std::size_t const element_size) const noexcept
+        {
+            return current_ <= limit_ &&
+                count <= (limit_ - current_) / element_size;
+        }
+
         // values are written to data, up to (excluding) the position limit
         void write_to(char* data, std::size_t const limit) noexcept
         {

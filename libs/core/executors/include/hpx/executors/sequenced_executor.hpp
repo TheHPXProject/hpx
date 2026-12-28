@@ -275,6 +275,16 @@ namespace hpx::execution {
     };
 }    // namespace hpx::execution
 
+namespace hpx::traits {
+
+    // saves nothing
+    template <>
+    struct needs_preprocessing<hpx::execution::sequenced_executor>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
 namespace hpx::execution::experimental {
 
     /// \cond NOINTERNAL

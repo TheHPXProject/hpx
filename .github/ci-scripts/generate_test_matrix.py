@@ -112,6 +112,17 @@ def generate_matrix(ctest_output, num_buckets, exclude_files,
 
     return matrix
 
+# Move the tests and the targets of each matrix entry to files, <id>.tests and
+# <id>.targets: GitHub fails a job whose outputs are larger than 1 MB.
+def write_shard_files(matrix, shard_dir):
+    os.makedirs(shard_dir, exist_ok=True)
+    for entry in matrix["include"]:
+        for key in ("tests", "targets"):
+            # a shell reads the files, also on Windows
+            with open(os.path.join(shard_dir, f"{entry['id']}.{key}"), "w",
+                    newline="\n") as f:
+                f.write(entry.pop(key) + "\n")
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Split the tests listed by 'ctest -N' (read from stdin) "
@@ -132,6 +143,10 @@ if __name__ == "__main__":
     parser.add_argument("--include-regex", default=None, metavar="REGEX",
         help="keep only the tests whose names contain a match, as with "
         "ctest --tests-regex (default: all tests)")
+    parser.add_argument("--shard-dir", default=None, metavar="DIR",
+        help="write the tests (a regular expression) and the targets of each "
+        "matrix entry to DIR/<id>.tests and DIR/<id>.targets instead of the "
+        "matrix")
     args = parser.parse_args()
 
     try:
@@ -145,6 +160,8 @@ if __name__ == "__main__":
 
         matrix = generate_matrix(input_data, args.num_jobs, exclude_files,
             args.exclude_regex, args.include_regex)
+        if args.shard_dir:
+            write_shard_files(matrix, args.shard_dir)
         print(json.dumps(matrix))
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)

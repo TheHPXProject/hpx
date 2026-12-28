@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/serialization/access.hpp>
+#include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/traits/brace_initializable_traits.hpp>
 
 #if !defined(HPX_HAVE_CXX26_REFLECTION)
@@ -16,6 +17,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -41,9 +43,8 @@ namespace hpx::traits {
     // serializable and empty types false, structs serialized member by member
     // (brace-initializable structs, or C++26 reflection) false if none of
     // their members and bases answers true. Specialize it as false for a type
-    // whose saving never calls defer_to_preprocessing().
-    HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
-    struct needs_preprocessing;
+    // whose saving never calls defer_to_preprocessing(). (The template is
+    // declared in serialization_fwd.hpp.)
 
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool needs_preprocessing_v = needs_preprocessing<
@@ -166,4 +167,91 @@ namespace hpx::traits {
       : std::bool_constant<detail::needs_preprocessing_by_default<T>()>
     {
     };
+
+    namespace detail {
+
+        // whether the specialization for T answers for a value as well
+        // (a static call(T const&)), beyond its answer for the type
+        template <typename T, typename Enable = void>
+        struct has_needs_preprocessing_call : std::false_type
+        {
+        };
+
+        template <typename T>
+        struct has_needs_preprocessing_call<T,
+            std::void_t<decltype(needs_preprocessing<T>::call(
+                std::declval<T const&>()))>> : std::true_type
+        {
+        };
+
+        template <typename T>
+        inline constexpr bool has_needs_preprocessing_call_v =
+            has_needs_preprocessing_call<
+                std::remove_cv_t<std::remove_reference_t<T>>>::value;
+    }    // namespace detail
+
+    /// Whether saving the given value may need the preprocessing pass: false
+    /// if its type never does (needs_preprocessing_v). Otherwise the
+    /// specialization for the type answers for the value if it has a
+    /// static call(T const&) (an id_type needs the pass only if it is
+    /// managed, a container only if one of its elements does); a
+    /// specialization without one answers for its type only, so no
+    /// specialization has to add the run-time side.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    [[nodiscard]] constexpr bool needs_preprocessing_for(T const& t) noexcept
+    {
+        using type = std::remove_cv_t<std::remove_reference_t<T>>;
+        if constexpr (!needs_preprocessing_v<type>)
+        {
+            return false;
+        }
+        else if constexpr (detail::has_needs_preprocessing_call_v<type>)
+        {
+            return needs_preprocessing<type>::call(t);
+        }
+        else
+        {
+            return true;
+        }
+    }
+
+    namespace detail {
+
+        // The answer for the elements [first, last) of a container of Ts, for
+        // its call(): one by one if T answers for a value, otherwise for
+        // the type T (complete where a container of it is saved, so this is
+        // sharper than the container's own answer for its type).
+        template <typename T, typename Iterator>
+        constexpr bool elements_need_preprocessing_for(
+            Iterator first, Iterator last) noexcept
+        {
+            if constexpr (has_needs_preprocessing_call_v<T>)
+            {
+                return std::any_of(first, last,
+                    [](T const& t) { return needs_preprocessing_for(t); });
+            }
+            else
+            {
+                return needs_preprocessing_v<T>;
+            }
+        }
+
+        // the same for the keys and values of a map
+        template <typename Key, typename T, typename Map>
+        constexpr bool entries_need_preprocessing_for(Map const& m) noexcept
+        {
+            if constexpr (has_needs_preprocessing_call_v<Key> ||
+                has_needs_preprocessing_call_v<T>)
+            {
+                return std::any_of(m.begin(), m.end(), [](auto const& entry) {
+                    return needs_preprocessing_for(entry.first) ||
+                        needs_preprocessing_for(entry.second);
+                });
+            }
+            else
+            {
+                return any_needs_preprocessing_v<Key, T>;
+            }
+        }
+    }    // namespace detail
 }    // namespace hpx::traits

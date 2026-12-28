@@ -189,7 +189,21 @@ namespace hpx::components::server {
             bool force_disconnect);
 
         /// \brief Gracefully shutdown runtime system instances on all localities
-        void shutdown_all(double timeout);
+        ///
+        /// \param after_error [in] hpx_main has thrown on some locality (see
+        ///        runtime::finalize_after_error()): shut down without waiting
+        ///        for the application's work to end, see
+        ///        shutdown_all_after_error().
+        void shutdown_all(double timeout, bool after_error);
+
+        /// \brief Action: abort the suspended threads of this locality and
+        ///        wait for its threads to end, after the application has
+        ///        failed (see shutdown_all_after_error())
+        ///
+        /// \param requested_by [in] The id of the requesting locality, only
+        ///        a request of the root locality is accepted.
+        void abort_suspended_threads(
+            double timeout, std::uint32_t requested_by);
 
         /// \brief Shutdown this runtime system instance
         [[noreturn]] void terminate(hpx::id_type const& respond_to);
@@ -226,7 +240,14 @@ namespace hpx::components::server {
         /// by another one waits for it to finish instead of running it
         /// again, so that it never continues tearing down the runtime
         /// underneath callbacks that still run.
-        void call_shutdown_functions(bool pre_shutdown);
+        ///
+        /// \param after_error_requested_by [in] The id of the root locality
+        ///        if the application has failed (see
+        ///        shutdown_all_after_error()), naming::invalid_locality_id
+        ///        otherwise.
+        void call_shutdown_functions(bool pre_shutdown,
+            std::uint32_t after_error_requested_by =
+                naming::invalid_locality_id);
 
         /// \brief Force a garbage collection operation in the AGAS layer.
         void garbage_collect();
@@ -261,6 +282,7 @@ namespace hpx::components::server {
         // initiator can grow that limit for its next probe.
         void dijkstra_termination(std::uint32_t initiating_locality_id,
             std::uint64_t probe, std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::int64_t send_timeout_ms, bool dijkstra_token,
             bool send_timed_out);
 #endif
@@ -274,6 +296,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, call_shutdown_functions)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, shutdown)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, shutdown_all)
+        HPX_DEFINE_COMPONENT_ACTION(runtime_support, abort_suspended_threads)
         HPX_DEFINE_COMPONENT_ACTION(
             runtime_support, terminate_act, terminate_action)
         HPX_DEFINE_COMPONENT_ACTION(
@@ -493,6 +516,7 @@ namespace hpx::components::server {
             std::uint32_t target_locality_id,
             std::uint32_t initiating_locality_id, std::uint64_t probe,
             std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::chrono::milliseconds send_timeout, bool dijkstra_token,
             bool send_timed_out);
 
@@ -513,6 +537,43 @@ namespace hpx::components::server {
 
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
+
+        // The shutdown after an error (see shutdown_all_after_error()), as
+        // far as this locality knows it. Guarded by error_shutdown_mtx_,
+        // which is held while threads are aborted (that doesn't suspend), so
+        // that no early abort round runs once the shutdown functions have
+        // started.
+        struct error_shutdown_state
+        {
+            bool failed = false;     // the application has failed
+            bool aborted = false;    // suspended threads have been aborted
+            bool shutdown_functions_started = false;
+        };
+
+        hpx::spinlock error_shutdown_mtx_;
+        error_shutdown_state error_shutdown_;
+
+        // Record the failure of the application, if \a requested_by is the
+        // root locality (otherwise ignore it and return false).
+        bool enter_error_shutdown(std::uint32_t requested_by);
+        bool application_failed();
+
+        // The steps of shutdown_all() after an error.
+        void shutdown_all_after_error(
+            double timeout, bool shutdown_functions_done);
+        void shutdown_other_localities(double timeout);
+
+        // Abort the suspended threads of this locality in rounds until all
+        // threads have ended or the deadline (if \a use_timeout) has passed,
+        // at least once. \a before_shutdown_functions: only as long as the
+        // shutdown functions haven't started on this locality.
+        void abort_suspended_threads_until(bool use_timeout,
+            std::chrono::steady_clock::time_point deadline,
+            bool before_shutdown_functions);
+        void abort_suspended_threads_and_wait(double timeout);
+        bool abort_suspended_threads_once(bool before_shutdown_functions);
+        void flush_agas_reference_counts(
+            std::chrono::steady_clock::duration limit);
 
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;
@@ -537,6 +598,13 @@ namespace hpx::components::server {
         // waiting for the token. Guarded by dijkstra_mtx_, together with the
         // promise the token fulfills (dijkstra_token_arrived_).
         std::uint64_t dijkstra_awaited_probe_ = 0;
+
+        // On the initiator, observations from the last accepted return. On
+        // workers, the generation advanced when a token samples black.
+        // Guarded by dijkstra_mtx_.
+        std::vector<std::uint32_t> dijkstra_confirmed_ring_;
+        std::vector<std::uint64_t> dijkstra_confirmed_activity_;
+        detail::dijkstra_worker_activity dijkstra_worker_activity_;
 
         // On the other localities: the highest probe number whose token this
         // locality has forwarded. A token whose probe number is not higher is
@@ -840,6 +908,8 @@ HPX_ACTION_USES_MEDIUM_STACK(
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::shutdown_all_action)
 HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::components::server::runtime_support::abort_suspended_threads_action)
+HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::create_performance_counter_action)
 #if defined(HPX_HAVE_NETWORKING)
 HPX_ACTION_USES_MEDIUM_STACK(
@@ -860,6 +930,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::shutdown_all_action,
     shutdown_all_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::runtime_support::abort_suspended_threads_action,
+    abort_suspended_threads_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::terminate_action,
     terminate_action)

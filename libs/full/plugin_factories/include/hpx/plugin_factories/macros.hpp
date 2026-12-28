@@ -126,7 +126,9 @@
 ///////////////////////////////////////////////////////////////////////////////
 // from libs/plugin_factories/parcelport_factory.hpp
 // This macro is used create and to register a minimal parcelport factory with
-// Hpx.Plugin.
+// Hpx.Plugin. The functions it defines are marked HPX_ALWAYS_EXPORT, not
+// HPX_EXPORT: the latter means dllimport in an executable, which can register
+// a parcelport as well.
 #define HPX_REGISTER_PARCELPORT_(Parcelport, pluginname, pp)                   \
     using HPX_PP_CAT(pluginname, _plugin_factory_type) =                       \
         ::hpx::plugins::parcelport_factory<Parcelport>;                        \
@@ -139,7 +141,7 @@
         return HPX_PLUGIN_STRING;                                              \
     }                                                                          \
     template struct hpx::plugins::parcelport_factory<Parcelport>;              \
-    HPX_EXPORT ::hpx::plugins::parcelport_factory_base* HPX_PP_CAT(            \
+    HPX_ALWAYS_EXPORT ::hpx::plugins::parcelport_factory_base* HPX_PP_CAT(     \
         pluginname, _factory_init)(                                            \
         std::vector<::hpx::plugins::parcelport_factory_base*> & factories)     \
     {                                                                          \
@@ -184,10 +186,11 @@
 // from libs/plugin_factories/device_conduit_factory.hpp
 // A conduit compiled into HPX: defines device_conduit_<name>_factory_init,
 // which the generated list of compiled-in conduits calls (see the parcelports
-// module, HPX_STATIC_DEVICE_CONDUIT_PLUGINS).
+// module, HPX_STATIC_DEVICE_CONDUIT_PLUGINS). An executable can define one as
+// well, thus HPX_ALWAYS_EXPORT (see HPX_REGISTER_PARCELPORT_).
 #define HPX_REGISTER_DEVICE_CONDUIT(Conduit, name)                             \
     template struct hpx::plugins::device_conduit_factory<Conduit>;             \
-    HPX_EXPORT hpx::plugins::device_conduit_factory_base* HPX_PP_CAT(          \
+    HPX_ALWAYS_EXPORT hpx::plugins::device_conduit_factory_base* HPX_PP_CAT(   \
         HPX_PP_CAT(device_conduit_, name), _factory_init)(                     \
         std::vector<hpx::plugins::device_conduit_factory_base*> & factories)   \
     {                                                                          \

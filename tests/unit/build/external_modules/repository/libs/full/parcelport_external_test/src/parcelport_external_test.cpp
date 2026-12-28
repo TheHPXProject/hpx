@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <iostream>
@@ -96,22 +97,28 @@ namespace hpx::parcelset::policies::external_test {
             return false;
         }
 
-        void put_parcel(
-            parcelset::locality const&, parcel, write_handler_type) override
+        // These don't throw (see parcelset::parcelport::put_parcel): the
+        // handlers get the error.
+        void put_parcel(parcelset::locality const&, parcel p,
+            write_handler_type f) noexcept override
         {
-            cannot_send();
+            cannot_send(p, f);
         }
-        void put_parcels(parcelset::locality const&, std::vector<parcel>,
-            std::vector<write_handler_type>) override
+        void put_parcels(parcelset::locality const&, std::vector<parcel> ps,
+            std::vector<write_handler_type> fs) noexcept override
         {
-            cannot_send();
+            for (std::size_t i = 0; i != ps.size(); ++i)
+            {
+                cannot_send(ps[i], fs[i]);
+            }
         }
         void send_early_parcel(parcelset::locality const&, parcel) override
         {
             cannot_send();
         }
 
-        void remove_from_connection_cache(parcelset::locality const&) override
+        void remove_from_connection_cache(
+            parcelset::locality const&, bool) override
         {
         }
         util::io_service_pool* get_thread_pool(char const*) override
@@ -144,6 +151,23 @@ namespace hpx::parcelset::policies::external_test {
         }
 
     private:
+        static void cannot_send(
+            parcel const& p, write_handler_type const& f) noexcept
+        {
+            if (!f)
+            {
+                return;
+            }
+
+            // nothing can be done about a handler that throws
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    f(hpx::make_system_error_code(hpx::error::network_error),
+                        p);
+                },
+                [](std::exception_ptr const&) {});
+        }
+
         [[noreturn]] static void cannot_send()
         {
             HPX_THROW_EXCEPTION(hpx::error::network_error,

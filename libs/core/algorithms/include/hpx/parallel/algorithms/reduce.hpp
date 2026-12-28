@@ -419,6 +419,34 @@ namespace hpx::parallel {
             }
         };
 
+        // Whether the final fold of hpx::reduce may move the accumulated
+        // value and a chunk result into the reduction: it takes them as
+        // rvalues, and its result can be assigned to the accumulated value
+        // (an rvalue reference after materializing it, as it may refer to
+        // that value). Otherwise the fold passes them as the chunks do.
+        HPX_CXX_CORE_EXPORT template <typename Reduce, typename T,
+            typename Result>
+        constexpr bool reduce_fold_moves() noexcept
+        {
+            if constexpr (std::is_invocable_v<Reduce&, T&&, Result&&>)
+            {
+                using type = std::invoke_result_t<Reduce&, T&&, Result&&>;
+                if constexpr (std::is_rvalue_reference_v<type>)
+                {
+                    return std::is_constructible_v<T, type> &&
+                        std::is_move_assignable_v<T>;
+                }
+                else
+                {
+                    return std::is_assignable_v<T&, type>;
+                }
+            }
+            else
+            {
+                return false;
+            }
+        }
+
         HPX_CXX_CORE_EXPORT template <typename T>
         struct reduce : public algorithm<reduce<T>, T>
         {
@@ -456,18 +484,22 @@ namespace hpx::parallel {
                 if constexpr (std::is_convertible_v<
                                   std::iter_reference_t<FwdIterB>, T>)
                 {
-                    // the parts may run another loop than the scalar one,
-                    // which then has its own factor (see
-                    // parts_iteration_factor)
+                    // an iteration has the size of r called with the result
+                    // so far, a variable of the loop that r may write to, and
+                    // an element, which is const there. The parts may run
+                    // another loop than the scalar one, which then has its
+                    // own factor (see parts_iteration_factor)
                     using reduce_type = std::decay_t<Reduce>;
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_iteration<ExPolicy, T, reduce_type>{r, {}},
-                        task_size_of_parts_iteration<void,
+                        task_size_of_parts_iteration<ExPolicy, void,
                             iteration_factors::reduce<T>,
                             parts_iteration_factor<
                                 sequential_reduce_t<policy_kind_t<ExPolicy>>,
                                 FwdIterB, T, reduce_type>,
-                            T const&, std::iter_reference_t<FwdIterB>>(
+                            T&,
+                            std::remove_reference_t<
+                                std::iter_reference_t<FwdIterB>> const&>(
                             r, first));
 
                     return util::partitioner<ExPolicy, T>::call(
@@ -476,9 +508,40 @@ namespace hpx::parallel {
                         hpx::unwrapping([init = HPX_FORWARD(T_, init),
                                             r = HPX_FORWARD(Reduce, r)](
                                             auto&& results) mutable -> T {
-                            return detail::sequential_reduce<ExPolicy>(
-                                hpx::util::begin(results),
-                                hpx::util::size(results), init, r);
+                            // The results are this call's own: the fold
+                            // moves the accumulated value and each result
+                            // into the reduction, unless the reduction can't
+                            // take them as rvalues (a non-const lvalue
+                            // reference parameter); then it passes them as
+                            // the chunks do. std::for_each, as the results
+                            // are modified.
+                            T acc = HPX_MOVE(init);
+                            std::for_each(hpx::util::begin(results),
+                                hpx::util::end(results),
+                                [&acc, &r](auto& result) {
+                                    using result_type = std::remove_reference_t<
+                                        decltype(result)>;
+                                    if constexpr (!reduce_fold_moves<Reduce, T,
+                                                      result_type>())
+                                    {
+                                        acc = HPX_INVOKE(
+                                            r, acc, std::as_const(result));
+                                    }
+                                    else if constexpr (
+                                        std::is_rvalue_reference_v<
+                                            std::invoke_result_t<Reduce&, T&&,
+                                                result_type&&>>)
+                                    {
+                                        acc = T(HPX_INVOKE(r, HPX_MOVE(acc),
+                                            HPX_MOVE(result)));
+                                    }
+                                    else
+                                    {
+                                        acc = HPX_INVOKE(
+                                            r, HPX_MOVE(acc), HPX_MOVE(result));
+                                    }
+                                });
+                            return acc;
                         }));
                 }
                 else
@@ -489,9 +552,11 @@ namespace hpx::parallel {
                     auto f1 = hpx::threads::detail::with_task_size(
                         reduce_variant_iteration<ExPolicy, T, FwdIterB,
                             std::decay_t<Reduce>>{r},
-                        task_size_of_iteration_with<void,
-                            iteration_factors::reduce<T>, T const&,
-                            std::iter_reference_t<FwdIterB>>(r, first));
+                        task_size_of_iteration_with<ExPolicy, void,
+                            iteration_factors::reduce<T>, T&,
+                            std::remove_reference_t<
+                                std::iter_reference_t<FwdIterB>> const&>(
+                            r, first));
 
                     return util::partitioner<ExPolicy, T, part_result>::call(
                         HPX_FORWARD(ExPolicy, policy), first,

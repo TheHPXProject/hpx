@@ -814,8 +814,8 @@ instead, as any ``std::chrono`` duration, also one below a nanosecond
 so the scheduler sees a size as before, and ``task_size_chunk_size`` takes the
 time itself as the run time of one iteration. For a loop body the time is that
 of one element of the loop, whatever the execution policy.
-``hpx::traits::get_task_time`` reads the time, which is zero for a function
-that gives none:
+``hpx::traits::get_task_timing`` reads the size and the time (as an
+``hpx::task_size_and_time``), the time is zero for a function that gives none:
 
 .. code-block:: c++
 
@@ -955,8 +955,9 @@ the parallel algorithms create around their loop bodies, for instance) do. A
 wrapper of your own can do the same by specializing
 ``hpx::traits::get_task_size``, the same way wrappers forward annotations with
 ``hpx::traits::get_function_annotation``; a time given with
-``hpx::timed_task`` is forwarded by specializing ``hpx::traits::get_task_time``
-the same way. It derives from the specialization
+``hpx::timed_task`` is forwarded by specializing
+``hpx::traits::get_task_timing``. A specialization of ``get_task_size``
+derives from the specialization
 for the wrapped function, which gives it ``value``, and forwards ``call``:
 
 .. code-block:: c++
@@ -983,6 +984,59 @@ for the wrapped function, which gives it ``value``, and forwards ``call``:
            return hpx::traits::get_task_size<F, Size>::call(w.f);
        }
    };
+
+The run time of a generic function depends on the types it is called with.
+``hpx::traits::get_task_timing_for<F, Args...>`` gives the timing of a call
+of an ``F`` with arguments of the types ``Args``, as an
+``hpx::task_size_and_time``: the size and the run time of the call and, where
+they are known, the bytes it reads and writes and the time of its operations.
+Unless it is specialized, it returns what the traits above give for the
+function, whatever the arguments:
+
+.. code-block:: c++
+
+   struct scale
+   {
+       template <typename T>
+       void operator()(T& t) const
+       {
+           t *= 2;
+       }
+   };
+
+   // a quarter of a nanosecond for a float, half of one for a double
+   template <typename Arg>
+       requires(std::is_floating_point_v<std::remove_cvref_t<Arg>>)
+   struct hpx::traits::get_task_timing_for<scale, Arg>
+   {
+       static constexpr hpx::task_size_and_time call(scale const&) noexcept
+       {
+           return {hpx::task_size::nano,
+               hpx::chrono::picoseconds(
+                   sizeof(std::remove_cvref_t<Arg>) == 4 ? 250 : 500)};
+       }
+   };
+
+   // half a nanosecond for each element
+   std::vector<double> v(1000);
+   hpx::for_each(hpx::execution::par, v.begin(), v.end(), scale());
+
+The parallel algorithms look it up with the types they call the function with,
+including references and ``const``: ``double&`` for the elements above. They
+use the traits that don't depend on the arguments instead, so that a
+specialization doesn't have to handle these cases,
+
+- if they may call the function with vector packs: with the vectorizing
+  policies (``hpx::execution::simd``, ``hpx::execution::par_simd``) and, with
+  any policy, for a function marked with ``hpx::simd_safe``,
+- if the function runs a whole chunk of the loop, not one iteration, and
+- if they don't know the types: for elements passed through a projection and
+  for ``for_loop`` with a range, a stride, inductions or reductions.
+
+A specialization that gives the bytes of a call has to give their time as well.
+One for more than a single function should be constrained to unqualified types
+and leave out wrappers (``hpx::traits::wrapping_function``): |hpx| forwards
+from these to the function inside.
 
 An action binds a single function, so its size is the size of that function.
 ``HPX_ACTION_HAS_TASK_SIZE(action, size)`` gives an action a size, and an

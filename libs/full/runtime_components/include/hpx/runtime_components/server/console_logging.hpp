@@ -21,6 +21,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #endif
@@ -33,6 +34,18 @@ namespace hpx::components {
 
     HPX_CXX_EXPORT using messages_type = std::vector<message_type>;
 }    // namespace hpx::components
+
+namespace hpx::traits {
+
+    // the messages answer as their tuple does (an enum, a number and a
+    // string); the tuple is complete here, unlike the elements the vector's
+    // own answer has to allow for
+    template <>
+    struct needs_preprocessing<hpx::components::messages_type>
+      : std::bool_constant<needs_preprocessing_v<hpx::components::message_type>>
+    {
+    };
+}    // namespace hpx::traits
 
 //////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {

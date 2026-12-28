@@ -30,6 +30,7 @@
 #include <atomic>
 #include <exception>
 #include <new>
+#include <ranges>
 #include <utility>
 #endif
 
@@ -196,24 +197,22 @@ namespace hpx::parallel::execution::detail {
             return pu;
         }
 
-        static hpx::threads::mask_type limit_mask(
-            hpx::threads::mask_cref_type orgmask,
-            std::uint32_t const num_threads)
+        // The mask of the first num_threads workers of the operation: the
+        // processing units of the worker threads of the pool that spawn
+        // assigns to them (see pool_worker). The lowest processing units of
+        // the mask are other ones if the executor's cores wrap around.
+        hpx::threads::mask_type limit_mask(
+            std::uint32_t const num_threads) const
         {
-            std::uint32_t const num_cores =    //-V101
-                hpx::threads::hardware_concurrency();
-
             auto mask = hpx::threads::mask_type();
-            hpx::threads::resize(mask, num_cores);
-            for (std::uint32_t i = 0, j = 0; i != num_threads && j != num_cores;
-                ++j)
-            {
-                if (hpx::threads::test(orgmask, j))
-                {
-                    hpx::threads::set(mask, j);
-                    ++i;
-                }
-            }
+            hpx::threads::resize(mask, hpx::threads::hardware_concurrency());
+
+            auto const& rp = hpx::resource::get_partitioner();
+            std::ranges::for_each(
+                std::views::iota(std::uint32_t(0), num_threads),
+                [&](std::uint32_t const pu) {
+                    hpx::threads::set(mask, rp.get_pu_num(pool_worker(pu)));
+                });
             return mask;
         }
 
@@ -223,7 +222,7 @@ namespace hpx::parallel::execution::detail {
             if (work_items < num_threads)
             {
                 num_threads = work_items;
-                pu_mask = limit_mask(pu_mask, work_items);
+                pu_mask = limit_mask(work_items);
 
                 available_threads = (std::min) (available_threads, num_threads);
             }

@@ -289,3 +289,22 @@
         "declares it; a component type must be registered in exactly one "     \
         "module, remove this registration and use the declaration only");      \
     /**/
+
+// from hpx/components_base/traits/component_registers_itself.hpp
+//
+// Components that register themselves share their type id and heap between the
+// modules using them through symbols with default visibility. They aren't
+// shared between DLLs on Windows, where exporting them from the executable would
+// turn into importing them, which nothing provides.
+#if defined(HPX_WINDOWS)
+#define HPX_COMPONENT_REGISTERS_ITSELF_EXPORT
+#else
+#define HPX_COMPONENT_REGISTERS_ITSELF_EXPORT HPX_SYMBOL_EXPORT
+#endif
+
+#define HPX_ASSERT_COMPONENT_DOES_NOT_REGISTER_ITSELF(Component)               \
+    static_assert(!::hpx::traits::component_registers_itself_v<Component>,     \
+        "this component type registers itself (see "                           \
+        "hpx::traits::component_registers_itself), remove its registration "   \
+        "macro");                                                              \
+    /**/

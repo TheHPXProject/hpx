@@ -278,8 +278,20 @@ namespace hpx::parallel::execution::detail {
         // the ready entry of the lowest level, its own on a tie (see
         // lowest_level_first). A worker sees only its own entries unless it
         // may steal. self is no_entry for a thread that isn't a worker.
+        // A search over the other workers stops, and finds nothing, once
+        // stop (if given) is set: the executor sets it when no jobs are left,
+        // so that a search running then doesn't go on through the entries
+        // of all workers.
         hpx::optional<std::pair<std::uint32_t, bool>> find_entry(
-            std::uint32_t self, bool steal) noexcept;
+            std::uint32_t self, bool steal,
+            std::atomic<bool> const* stop = nullptr) noexcept;
+
+        // The first ready entry with jobs among the entries of the given
+        // worker, and whether it is self's own. A worker that made a node
+        // ready (see release, which names the owners of its entries) can
+        // go on with it this way, instead of searching for it.
+        hpx::optional<std::pair<std::uint32_t, bool>> find_entry_of(
+            std::uint32_t worker, std::uint32_t self) noexcept;
 
         // Make the given entry the current one of a position, which has none
         // (or has left it). It takes from the left of its own entries and
@@ -466,8 +478,8 @@ namespace hpx::parallel::execution::detail {
 
     template <typename Graph>
     hpx::optional<std::pair<std::uint32_t, bool>>
-    dependent_jobs_layout<Graph>::find_entry(
-        std::uint32_t const self, bool const steal) noexcept
+    dependent_jobs_layout<Graph>::find_entry(std::uint32_t const self,
+        bool const steal, std::atomic<bool> const* const stop) noexcept
     {
         std::uint32_t best = no_entry;
         std::uint32_t best_level = no_entry;
@@ -500,6 +512,11 @@ namespace hpx::parallel::execution::detail {
                 if (worker == self)
                     continue;
 
+                if (stop != nullptr && stop->load(std::memory_order_relaxed))
+                {
+                    return {};
+                }
+
                 // The entries are in level order: stop at the level of the
                 // best entry found so far.
                 std::uint32_t const end = entry_end_[worker];
@@ -527,6 +544,23 @@ namespace hpx::parallel::execution::detail {
             return {};
         }
         return std::pair<std::uint32_t, bool>(best, own);
+    }
+
+    template <typename Graph>
+    hpx::optional<std::pair<std::uint32_t, bool>>
+    dependent_jobs_layout<Graph>::find_entry_of(
+        std::uint32_t const worker, std::uint32_t const self) noexcept
+    {
+        entry const* const first = entries_ + first_entry(worker);
+        entry const* const last = entries_ + entry_end_[worker];
+        entry const* const found = std::find_if(first, last,
+            [&](entry const& e) { return !e.range.empty() && entry_ready(e); });
+        if (found == last)
+        {
+            return {};
+        }
+        return std::pair<std::uint32_t, bool>(
+            static_cast<std::uint32_t>(found - entries_), worker == self);
     }
 
     template <typename Graph>
@@ -818,16 +852,31 @@ namespace hpx::parallel::execution::detail {
                 return;
             }
 
-            std::uint64_t const size = jobs_of(node);
+            // Worker w gets the jobs from first + w * size / workers on,
+            // without a division per worker (they dominate the layout of a
+            // graph of many wide nodes): with size = q * workers + r, its
+            // part ends at (w + 1) * q + (w + 1) * r / workers, and the
+            // second term grows by one where adding r to the remainder
+            // carried so far reaches workers.
+            std::uint32_t const size = jobs_of(node);
+            std::uint32_t const q = size / workers;
+            std::uint32_t const r = size % workers;
+            std::uint32_t begin = first;
+            std::uint32_t carry = 0;
             for (std::uint32_t w = 0; w != workers; ++w)
             {
+                carry += r;
+                std::uint32_t end = begin + q;
+                if (carry >= workers)
+                {
+                    carry -= workers;
+                    ++end;
+                }
                 entry& e = entries_[entry_end_[w]++];
-                e.range.reset(
-                    static_cast<std::uint32_t>(first + w * size / workers),
-                    static_cast<std::uint32_t>(
-                        first + (w + 1) * size / workers));
+                e.range.reset(begin, end);
                 e.node = node;
                 e.level = level;
+                begin = end;
             }
         };
         for (std::uint32_t i = 0; i != nodes; ++i)
