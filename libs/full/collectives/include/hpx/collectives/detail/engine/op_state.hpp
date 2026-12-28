@@ -422,6 +422,7 @@ namespace hpx::collectives::detail::engine {
                     }
                 }
 
+                batch.reverse();    // the first error decides
                 try
                 {
                     if (lost)
@@ -478,6 +479,13 @@ namespace hpx::collectives::detail::engine {
             finish_success();
         }
 
+        [[nodiscard]] static bool is_sender(
+            step const& s, std::uint32_t site) noexcept
+        {
+            return std::find(s.recv_from.begin(), s.recv_from.end(), site) !=
+                s.recv_from.end();
+        }
+
         // Handle the first arrival of the batch.
         void accept(arrivals& batch)
         {
@@ -496,10 +504,15 @@ namespace hpx::collectives::detail::engine {
                 return;
             }
 
-            if (a.round < pc_ || a.round >= prog_->rounds.size())
+            // A message that is never used shows that the sites disagree. Fail
+            // now, as this site may wait for one that never comes.
+            if (a.round < pc_ || a.round >= prog_->rounds.size() ||
+                !is_sender(prog_->rounds[a.round], a.sender))
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "op_state::accept", "received a message for a wrong round");
+                    "op_state::accept",
+                    "received a message for a wrong round, or from an "
+                    "unexpected sender");
             }
             held_.splice_after(
                 held_.before_begin(), batch, batch.before_begin());

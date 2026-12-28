@@ -788,6 +788,39 @@ namespace {
         }
     }
 
+    // The sites use different roots. This one waits for a site that never sends
+    // to it, but another message shows that something is wrong.
+    void test_unexpected_message()
+    {
+        auto const kind = engine::op_kind::broadcast;
+        for (auto const& [round, sender] :
+            {std::pair(1u, 1u), std::pair(0u, 1u), std::pair(7u, 2u)})
+        {
+            auto const comm = new_communicator();
+            hpx::promise<int> p;
+            auto f = p.get_future();
+            input<int> in;
+            in.prog = engine::binomial_broadcast(3, 0, 2);
+            start<int>({comm, 0, 1, kind}, std::move(in), {}, true,
+                [&p](outcome<int> r) {
+                    if (r.error)
+                    {
+                        p.set_exception(r.error);
+                    }
+                    else
+                    {
+                        p.set_value(*r.value);
+                    }
+                });
+            auto header = header_for({comm, 0, 1, kind});
+            header.round = round;
+            header.sender = sender;
+            engine::deliver<int>(
+                header, engine::message_payload<int>::from_owned(1));
+            expect_error_soon(hpx::error::invalid_status, std::move(f));
+        }
+    }
+
     // The second start of an operation fails, the first one is not affected.
     void test_duplicate_start()
     {
@@ -990,6 +1023,7 @@ namespace {
                   << " failed" << std::endl;
         HPX_TEST_EQ(
             succeeded + failed, static_cast<int>(200 * n * generations));
+        HPX_TEST(failed != 0);
     }
 
     // Messages can still arrive while the runtime stops, after the registry was
@@ -1084,6 +1118,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_throwing_reducer(7, true);
     test_early_error();
     test_mismatch();
+    test_unexpected_message();
     test_duplicate_start();
     test_lost_locality();
     test_lost_locality_race();
