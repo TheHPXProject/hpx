@@ -21,3 +21,6 @@ configure_extra_options+=" -DHPX_WITH_CXX_STANDARD=${CXX_STD}"
 configure_extra_options+=" -DHPX_WITH_MALLOC=system"
 configure_extra_options+=" -DHPX_WITH_FETCH_ASIO=ON"
 configure_extra_options+=" -DHPX_WITH_TESTS_RUN_BENCHMARKS=ON"
+# jumps off 32-byte boundaries: the runs don't depend on where the code of
+# the loops lands relative to them (the JCC erratum of the node's processor)
+configure_extra_options+=" -DHPX_WITH_JCC_ERRATUM_MITIGATION=ON"

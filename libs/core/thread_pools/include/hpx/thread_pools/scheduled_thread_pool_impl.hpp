@@ -1436,7 +1436,7 @@ namespace hpx::threads::detail {
             reset_tfunc_total =
                 counter_data_[num].reset_background_tfunc_times_;
 
-            bg_total = counter_data_[num].background_duration_;
+            bg_total = counter_data_[num].background_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_overhead_;
 
             if (reset)
@@ -1496,7 +1496,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_duration_;
+            bg_total = counter_data_[num].background_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_duration_;
 
             if (reset)
@@ -1543,7 +1543,7 @@ namespace hpx::threads::detail {
             reset_tfunc_total =
                 counter_data_[num].reset_background_send_tfunc_times_;
 
-            bg_total = counter_data_[num].background_send_duration_;
+            bg_total = counter_data_[num].background_send_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_send_overhead_;
 
             if (reset)
@@ -1605,7 +1605,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_send_duration_;
+            bg_total = counter_data_[num].background_send_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_send_duration_;
 
             if (reset)
@@ -1653,7 +1653,7 @@ namespace hpx::threads::detail {
             reset_tfunc_total =
                 counter_data_[num].reset_background_receive_tfunc_times_;
 
-            bg_total = counter_data_[num].background_receive_duration_;
+            bg_total = counter_data_[num].background_receive_duration_.load();
             reset_bg_total =
                 counter_data_[num].reset_background_receive_overhead_;
 
@@ -1720,7 +1720,7 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_receive_duration_;
+            bg_total = counter_data_[num].background_receive_duration_.load();
             reset_bg_total =
                 counter_data_[num].reset_background_receive_duration_;
 
@@ -1938,15 +1938,8 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 10000LL;
-
-        HPX_ASSERT(tfunc_total >= exec_total);
-
-        double const percent = 1. -
-            (static_cast<double>(exec_total) /
-                static_cast<double>(tfunc_total));
-        return static_cast<std::int64_t>(10000. * percent);    // 0.01 percent
+        // the ratio of the summed times; the last value if no time moved
+        return idle_rate_all_.update(exec_total, tfunc_total);
     }
 
     template <typename Scheduler>
@@ -1975,14 +1968,8 @@ namespace hpx::threads::detail {
         exec_time -= reset_exec_time;
         tfunc_time -= reset_tfunc_time;
 
-        if (tfunc_time == 0)    // avoid division by zero
-            return 10000LL;
-
-        HPX_ASSERT(tfunc_time > exec_time);
-
-        double const percent = 1. -
-            (static_cast<double>(exec_time) / static_cast<double>(tfunc_time));
-        return static_cast<std::int64_t>(10000. * percent);    // 0.01 percent
+        // the last value if no time moved
+        return counter_data_[num].idle_rate_.update(exec_time, tfunc_time);
     }
 #endif    // HPX_HAVE_THREAD_IDLE_RATES
 

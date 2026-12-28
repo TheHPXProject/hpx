@@ -25,9 +25,11 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <iosfwd>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #endif
@@ -91,6 +93,9 @@ namespace hpx::parcelset::detail {
         virtual policies::message_handler* get_message_handler(
             locality const& loc) const = 0;
 
+        // whether saving the parcel's action may need the preprocessing pass
+        virtual bool needs_preprocessing() const = 0;
+
         virtual bool does_termination_detection() const = 0;
 
         virtual split_gids_type move_split_gids() const = 0;
@@ -112,10 +117,21 @@ namespace hpx::parcelset::detail {
         virtual std::size_t size() const = 0;
         virtual std::size_t& size() = 0;
 
+        // The bytes the parcel itself writes into the message buffer if the
+        // parcelport sends large chunks zero-copy: size() less the archive's
+        // header and the data of those chunks (see
+        // preprocess_zero_copy_chunks)
+        virtual std::size_t buffer_size() const = 0;
+        virtual std::size_t& buffer_size() = 0;
+
         virtual bool schedule_action(std::size_t num_thread) = 0;
 
-        virtual bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule) = 0;
+        // see parcel::trigger_continuation_error
+        virtual bool trigger_continuation_error(
+            std::exception_ptr const& e) = 0;
+
+        // see parcel::trigger_destination_error
+        virtual bool trigger_destination_error(std::exception_ptr const& e) = 0;
 
         virtual void load(serialization::input_archive& ar, unsigned n) = 0;
         virtual void save(
@@ -143,12 +159,26 @@ namespace hpx::parcelset {
         parcel();
         explicit parcel(detail::parcel_base* p);
 
+        // Takes a parcel created with std::make_shared: the parcel and the
+        // count of its owners in one allocation.
+        explicit parcel(std::shared_ptr<detail::parcel_base> p) noexcept;
+
         parcel(parcel const&);
         parcel(parcel&&) noexcept;
         parcel& operator=(parcel const&);
         parcel& operator=(parcel&&) noexcept;
 
         ~parcel();
+
+        // Whether this parcel holds anything. A default-constructed parcel,
+        // such as empty_parcel, doesn't. The callback of hpx::post_cb gets
+        // empty_parcel for a call that stayed local, and for an error found
+        // before a parcel was made. Unlike is_valid(), this doesn't check the
+        // contents of the parcel.
+        explicit operator bool() const noexcept
+        {
+            return data_ != nullptr;
+        }
 
         void reset() const;
 
@@ -188,6 +218,11 @@ namespace hpx::parcelset {
         policies::message_handler* get_message_handler(
             locality const& loc) const;
 
+        // Whether saving the parcel may need the preprocessing pass of the
+        // archive: a parcel that doesn't can be encoded in one pass (see
+        // encode_parcel_optimistic).
+        [[nodiscard]] bool needs_preprocessing() const;
+
         [[nodiscard]] bool does_termination_detection() const;
 
         split_gids_type move_split_gids() const;
@@ -204,12 +239,49 @@ namespace hpx::parcelset {
         [[nodiscard]] std::size_t size() const;
         std::size_t& size();
 
+        [[nodiscard]] std::size_t buffer_size() const;
+        std::size_t& buffer_size();
+
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
 
-        // returns true if parcel was migrated, false if scheduled locally
+        // Passes the error of a failed send to the continuation of the
+        // parcel's action: the error is sent to the LCO the continuation
+        // targets, as an action that fails sends its error. This is for the
+        // one that completes the parcel after sending it failed, if nobody
+        // else can tell the continuation: a locality that forwarded the
+        // parcel (AGAS routes it), or one that sent it without a write
+        // handler of its own (see parcelhandler::make_write_handler). The
+        // write handler of a parcel is called once, so this is done at most
+        // once for each send of the parcel.
+        //
+        // Returns false if the parcel's action has no continuation, or one
+        // without an LCO (nothing is sent then), true once the error was sent.
+        // Must not be called once the parcel's action was scheduled. Sending
+        // the error moves the credits of the continuation's id into the
+        // error's parcel (see hpx::set_lco_error), which changes the parcel
+        // (all copies share its state, hence not const): the parcel mustn't
+        // be sent again afterwards.
+        bool trigger_continuation_error(std::exception_ptr const& e);
+
+        // Passes the error of a failed send to the destination of the parcel,
+        // if that is an LCO the parcel's action would have given its value
+        // (see hpx::set_lco_value): it is waited for, and gets the error
+        // instead. For the same caller as trigger_continuation_error, and only
+        // if the destination's locality can still be reached.
+        //
+        // Returns false if the destination doesn't wait for the parcel
+        // (nothing is sent then), true once the error was sent.
+        bool trigger_destination_error(std::exception_ptr const& e);
+
+        // Loads the next parcel from ar and schedules its action if it can.
+        // The parcel holds what was loaded afterwards only if its action
+        // wasn't scheduled: a parcel that is scheduled isn't allocated.
+        // Returns true if the parcel's target was migrated. action_name, if
+        // given, receives the name of the parcel's action.
         bool load_schedule(serialization::input_archive& ar,
-            std::size_t num_thread, bool& deferred_schedule);
+            std::size_t num_thread, bool& deferred_schedule,
+            char const** action_name = nullptr);
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
         // generate unique parcel id
@@ -229,6 +301,15 @@ namespace hpx::parcelset {
     HPX_CXX_EXPORT HPX_EXPORT std::ostream& operator<<(
         std::ostream& os, parcel const& p);
     HPX_CXX_EXPORT HPX_EXPORT std::string dump_parcel(parcel const& p);
+
+    /// The exception that tells the one waiting for a parcel (the future of a
+    /// call, the LCO of a continuation) that sending it failed with \a ec. A
+    /// lost destination (\a lost) is reported as locality_was_disconnected,
+    /// naming the destination (see with_lost_locality()), any other error as
+    /// itself. \a function names the code that reports the error.
+    HPX_CXX_EXPORT HPX_EXPORT std::exception_ptr make_send_error(
+        std::error_code const& ec, parcel const& p, char const* function,
+        bool lost);
 }    // namespace hpx::parcelset
 
 #include <hpx/config/warnings_suffix.hpp>

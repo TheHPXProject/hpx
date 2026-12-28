@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Lelbach
-//  Copyright (c) 2012-2024 Hartmut Kaiser
+//  Copyright (c) 2012-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -23,8 +23,8 @@
 namespace hpx::agas::detail {
 
     bootstrap_locality_namespace::bootstrap_locality_namespace(
-        server::primary_namespace* primary)
-      : server_(primary)
+        server::primary_namespace* primary, server::symbol_namespace* symbol)
+      : server_(primary, symbol)
     {
     }
 
@@ -53,6 +53,18 @@ namespace hpx::agas::detail {
     bool bootstrap_locality_namespace::free(naming::gid_type const& locality)
     {
         return server_.free(locality);
+    }
+
+    void bootstrap_locality_namespace::release_name(
+        naming::gid_type const& locality)
+    {
+        server_.release_name(locality);
+    }
+
+    std::string bootstrap_locality_namespace::get_name(
+        naming::gid_type const& locality)
+    {
+        return server_.get_name(locality);
     }
 
     std::vector<std::uint32_t> bootstrap_locality_namespace::localities()

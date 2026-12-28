@@ -11,6 +11,7 @@ set(threading_base_headers
     hpx/threading_base/callback_notifier.hpp
     hpx/threading_base/create_thread.hpp
     hpx/threading_base/create_work.hpp
+    hpx/threading_base/detail/atomic_thread_description.hpp
     hpx/threading_base/detail/reset_backtrace.hpp
     hpx/threading_base/detail/reset_lco_description.hpp
     hpx/threading_base/detail/get_default_pool.hpp
@@ -18,10 +19,12 @@ set(threading_base_headers
     hpx/threading_base/detail/get_default_io_service.hpp
     hpx/threading_base/detail/get_default_timer_service.hpp
     hpx/threading_base/detail/idle_callback.hpp
+    hpx/threading_base/detail/single_writer_counter.hpp
     hpx/threading_base/detail/switch_status.hpp
     hpx/threading_base/detail/task_sampling.hpp
     hpx/threading_base/execution_agent.hpp
     hpx/threading_base/external_timer.hpp
+    hpx/threading_base/idle_rate_tracker.hpp
     hpx/threading_base/network_background_callback.hpp
     hpx/threading_base/print.hpp
     hpx/threading_base/register_thread.hpp
@@ -163,6 +166,7 @@ add_hpx_module(
     hpx_lock_registration
     hpx_logging
     hpx_memory
+    hpx_serialization
     hpx_thread_support
     hpx_timing
     hpx_topology

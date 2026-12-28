@@ -134,7 +134,7 @@ namespace hpx::serialization {
             array = 0x80
         };
 
-        constexpr fundamental_types operator|(
+        HPX_CXX_CORE_EXPORT constexpr fundamental_types operator|(
             fundamental_types const lhs, fundamental_types const rhs) noexcept
         {
             return static_cast<fundamental_types>(
@@ -142,7 +142,7 @@ namespace hpx::serialization {
                 static_cast<std::uint8_t>(rhs));
         }
 
-        template <typename T>
+        HPX_CXX_CORE_EXPORT template <typename T>
         inline constexpr auto fundamental_type_v = fundamental_types::unknown;
 
         template <typename T>
@@ -223,7 +223,7 @@ namespace hpx::serialization {
             fundamental_types::char32;
 #endif
 
-        template <typename T>
+        HPX_CXX_CORE_EXPORT template <typename T>
         inline constexpr fundamental_types array_of_fundamental_type_v =
             fundamental_type_v<T> | fundamental_types::array;
     }    // namespace detail
@@ -479,6 +479,13 @@ namespace hpx::serialization {
     std::size_t current_pos(Archive const& ar) noexcept
     {
         return ar.current_pos();
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename Archive>
+    void check_bytes_left(Archive const& ar, std::size_t const count,
+        std::size_t const element_size)
+    {
+        ar.check_bytes_left(count, element_size);
     }
 }    // namespace hpx::serialization
 

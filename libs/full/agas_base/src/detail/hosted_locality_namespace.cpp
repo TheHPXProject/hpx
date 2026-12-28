@@ -22,6 +22,7 @@
 #include <hpx/agas_base/server/locality_namespace.hpp>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace hpx::agas::detail {
@@ -52,6 +53,33 @@ namespace hpx::agas::detail {
 #else
         HPX_ASSERT(false);
         return false;
+#endif
+    }
+
+    void hosted_locality_namespace::release_name(
+        [[maybe_unused]] naming::gid_type const& locality)
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        constexpr server::locality_namespace::release_name_action action;
+        hpx::wait_or_handle_timeout(hpx::async(action, gid_, locality),
+            "hosted_locality_namespace::release_name",
+            hpx::agas::get_rpc_timeout());
+#else
+        HPX_ASSERT(false);
+#endif
+    }
+
+    std::string hosted_locality_namespace::get_name(
+        [[maybe_unused]] naming::gid_type const& locality)
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        constexpr server::locality_namespace::get_name_action action;
+        return hpx::wait_or_handle_timeout(hpx::async(action, gid_, locality),
+            "hosted_locality_namespace::get_name",
+            hpx::agas::get_rpc_timeout());
+#else
+        HPX_ASSERT(false);
+        return std::string();
 #endif
     }
 

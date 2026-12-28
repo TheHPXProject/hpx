@@ -232,10 +232,13 @@ ids in their data, so they refer to each other as the saved ones did. It
 returns a ``restored_ids``: ``find(saved)`` gives the new id of the component
 saved under the given id, and iterating over it gives all of them. Anything
 else the components refer to has to be given its id in this run, except the
-console: ``bind_restored`` takes a ``restored_ids`` as well, filled with
-``add(saved, now)``. Locality ids are numbered the same way in every run, so
-a saved reference to locality 1 can be given the id of locality 1 of this
-run::
+console and the localities that have an explicit name: a saved reference to a
+locality started with ``hpx.locality_name`` (e.g.
+``--hpx:ini=hpx.locality_name=model``) stands for the locality with that name
+in this run, and the console for the console of this run. ``bind_restored``
+takes a ``restored_ids`` as well, filled with ``add(saved, now)``, which wins
+over a name. Without a name, a saved reference to locality 1 can be given, for
+example, the id of locality 1 of this run::
 
     hpx::components::server::restored_ids translations;
     translations.add(hpx::naming::get_id_from_locality_id(1),

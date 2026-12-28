@@ -43,6 +43,15 @@ namespace hpx::parallel::traits {
         }
     }
 
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
+    HPX_HOST_DEVICE HPX_FORCEINLINE void vector_pack_mask_store_bools(
+        std::simd::basic_mask<Bytes, Abi> const& msk, bool* flags) noexcept
+    {
+        detail::store_bits_as_bools<static_cast<std::size_t>(
+            std::simd::basic_mask<Bytes, Abi>::size())>(
+            vector_pack_mask_to_bits(msk), flags);
+    }
+
     HPX_CXX_CORE_EXPORT template <typename Mask>
         requires(detail::is_std_simd_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Mask vector_pack_mask_from_bits(

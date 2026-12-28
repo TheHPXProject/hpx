@@ -272,24 +272,14 @@ namespace hpx::parallel::detail {
     // Whether an operation on integers gives the same value modulo 2^n
     // whether its operands and its result are wrapped to n bits or not.
     constexpr bool datapar_wraps_modulo(
-        hpx::traits::binary_operation const operation) noexcept
+        hpx::traits::operation const op) noexcept
     {
-        using hpx::traits::binary_operation;
-        return operation == binary_operation::plus ||
-            operation == binary_operation::minus ||
-            operation == binary_operation::multiplies ||
-            operation == binary_operation::bit_and ||
-            operation == binary_operation::bit_or ||
-            operation == binary_operation::bit_xor;
-    }
-
-    constexpr bool datapar_wraps_modulo(
-        hpx::traits::unary_operation const operation) noexcept
-    {
-        using hpx::traits::unary_operation;
-        return operation == unary_operation::negate ||
-            operation == unary_operation::bit_not ||
-            operation == unary_operation::square;
+        using hpx::traits::operation;
+        return op == operation::plus || op == operation::minus ||
+            op == operation::multiplies || op == operation::bit_and ||
+            op == operation::bit_or || op == operation::bit_xor ||
+            op == operation::negate || op == operation::bit_not ||
+            op == operation::square;
     }
 
     // Whether Convert may give a wider integer than T for elements and still

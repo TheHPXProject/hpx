@@ -5,6 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests
+    lost_store_answer
     migrate_component_to_storage
     migrate_from_storage_any
     migrate_storage
@@ -33,9 +34,11 @@ set(save_storage_FLAGS DEPENDENCIES component_storage_component)
 set(storage_client_FLAGS DEPENDENCIES component_storage_component)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
 set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
+set(lost_store_answer_FLAGS DEPENDENCIES component_storage_component)
 
 # The storage and the objects' activation locality are on the second locality
 set(stored_policy_PARAMETERS LOCALITIES 2)
+set(lost_store_answer_PARAMETERS LOCALITIES 2)
 
 # The components it saves are on both localities
 set(save_storage_PARAMETERS LOCALITIES 2)
@@ -78,6 +81,21 @@ if(HPX_WITH_SUPERVISION
       DEPENDENCIES component_storage_component process_component
   )
   set(migrate_from_storage_lost_target_PARAMETERS
+      THREADS_PER_LOCALITY 2 TIMEOUT 300
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+endif()
+
+# A reference to a named locality is restored by its name in a second run of
+# this test, which connects its own workers (see the test)
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  set(tests ${tests} restore_storage_named_locality)
+
+  set(restore_storage_named_locality_FLAGS
+      DEPENDENCIES component_storage_component process_component
+  )
+  set(restore_storage_named_locality_PARAMETERS
       THREADS_PER_LOCALITY 2 TIMEOUT 300
       # Force use of the TCP parcelport
       --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp

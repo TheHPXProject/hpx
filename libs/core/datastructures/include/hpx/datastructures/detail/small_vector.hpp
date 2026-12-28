@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -373,38 +374,6 @@ namespace hpx::detail {
             }
         }
 
-        template <direction D, typename... Args>
-        auto emplace_back_realloc(
-            std::size_t s, std::size_t new_capacity, Args&&... args) -> T&
-        {
-            auto* new_storage = detail::storage<T>::alloc(new_capacity);
-            T* elem = nullptr;
-            try
-            {
-                elem =
-                    hpx::construct_at(static_cast<T*>(new_storage->data() + s),
-                        HPX_FORWARD(Args, args)...);
-            }
-            catch (...)
-            {
-                detail::storage<T>::dealloc(new_storage);
-                throw;
-            }
-
-            if (s != 0)
-            {
-                uninitialized_move_and_destroy(
-                    data<D>(), new_storage->data(), s);
-            }
-            if constexpr (D == direction::indirect)
-            {
-                detail::storage<T>::dealloc(indirect());
-            }
-            new_storage->size(s + 1);
-            set_indirect(new_storage);
-            return *elem;
-        }
-
         [[nodiscard]] static constexpr auto calculate_new_capacity(
             std::size_t size_to_fit, std::size_t starting_capacity) noexcept
             -> std::size_t
@@ -613,80 +582,327 @@ namespace hpx::detail {
             other.set_direct_and_size(0);
         }
 
-        // \brief Shifts data [source_begin, source_end) to the right, starting
-        // on target_begin.
-        //
-        // Preconditions:
-        // * contiguous memory
-        // * source_begin <= target_begin
-        // * source_end onwards is uninitialized memory
-        //
-        // Destroys then empty elements in [source_begin, source_end)
-        auto shift_right(
-            T* source_begin, T* source_end, T* target_begin) noexcept
+        template <direction D, typename ConstructFn>
+        [[nodiscard]] auto realloc_and_insert(std::size_t s, std::size_t idx,
+            std::size_t count, ConstructFn&& construct_fn) -> T*
         {
-            // 1. uninitialized moves
-            auto const num_moves = std::distance(source_begin, source_end);
-            auto const target_end = target_begin + num_moves;
-            auto const num_uninitialized_move =
-                (std::min) (num_moves, std::distance(source_end, target_end));
-            std::uninitialized_move(source_end - num_uninitialized_move,
-                source_end, target_end - num_uninitialized_move);
-            std::move_backward(source_begin,
-                source_end - num_uninitialized_move,
-                target_end - num_uninitialized_move);
-            std::destroy(source_begin, (std::min) (source_end, target_begin));
-        }
+            if (count > max_size() - s)
+            {
+                throw std::length_error(
+                    "small_vector: insertion exceeds max_size");
+            }
+            auto const new_capacity =
+                calculate_new_capacity(s + count, capacity<D>());
+            auto* new_storage = detail::storage<T>::alloc(new_capacity);
+            auto* const new_data = new_storage->data();
+            auto* const target_pos = new_data + idx;
+            try
+            {
+                HPX_FORWARD(ConstructFn, construct_fn)(target_pos);
+            }
+            catch (...)
+            {
+                detail::storage<T>::dealloc(new_storage);
+                throw;
+            }
 
-        // makes space for uninitialized data of cout elements. Also updates
-        // size.
-        template <direction D>
-        [[nodiscard]] auto make_uninitialized_space_new(
-            std::size_t s, T* p, std::size_t count) -> T*
-        {
-            auto target = small_vector();
-
-            // we know target is indirect because we're increasing capacity
-            target.reserve(s + count);
-
-            // move everything [begin, pos[
-            auto* target_pos = std::uninitialized_move(
-                data<D>(), p, target.template data<direction::indirect>());
-
-            // move everything [pos, end]
-            std::uninitialized_move(p, data<D>() + s, target_pos + count);
-
-            target.template set_size<direction::indirect>(s + count);
-            *this = HPX_MOVE(target);
+            auto* const old_data = data<D>();
+            if constexpr (std::is_trivially_copyable_v<T>)
+            {
+                if (idx != 0)
+                {
+                    std::memcpy(new_data, old_data, sizeof(T) * idx);
+                }
+                if (idx != s)
+                {
+                    std::memcpy(target_pos + count, old_data + idx,
+                        sizeof(T) * (s - idx));
+                }
+            }
+            else
+            {
+                bool relocated_prefix = false;
+                try
+                {
+                    if constexpr (!std::is_nothrow_move_constructible_v<T> &&
+                        std::is_copy_constructible_v<T>)
+                    {
+                        if (idx != 0)
+                        {
+                            std::uninitialized_copy(
+                                old_data, old_data + idx, new_data);
+                            relocated_prefix = true;
+                        }
+                        if (idx != s)
+                        {
+                            std::uninitialized_copy(old_data + idx,
+                                old_data + s, target_pos + count);
+                        }
+                    }
+                    else
+                    {
+                        if (idx != 0)
+                        {
+                            std::uninitialized_move(
+                                old_data, old_data + idx, new_data);
+                            relocated_prefix = true;
+                        }
+                        if (idx != s)
+                        {
+                            std::uninitialized_move(old_data + idx,
+                                old_data + s, target_pos + count);
+                        }
+                    }
+                }
+                catch (...)
+                {
+                    if (relocated_prefix)
+                    {
+                        std::destroy_n(new_data, idx);
+                    }
+                    std::destroy_n(target_pos, count);
+                    detail::storage<T>::dealloc(new_storage);
+                    throw;
+                }
+                std::destroy_n(old_data, s);
+            }
+            if constexpr (D == direction::indirect)
+            {
+                detail::storage<T>::dealloc(indirect());
+            }
+            new_storage->size(s + count);
+            set_indirect(new_storage);
             return target_pos;
         }
 
-        template <direction D>
-        [[nodiscard]] auto make_uninitialized_space(
-            T const* pos, std::size_t count) -> T*
+        template <direction D, typename... Args>
+        auto emplace_impl(T const* pos, Args&&... args) -> T*
         {
-            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-            auto* const p = const_cast<T*>(pos);
-            auto s = size<D>();
-            if (s + count > capacity<D>())
+            auto* const d = data<D>();
+            auto const s = size<D>();
+            auto const idx = static_cast<std::size_t>(pos - d);
+
+            if (s == capacity<D>())
             {
-                return make_uninitialized_space_new<D>(s, p, count);
+                return realloc_and_insert<D>(s, idx, 1, [&](T* target_pos) {
+                    hpx::construct_at(static_cast<T*>(target_pos),
+                        HPX_FORWARD(Args, args)...);
+                });
             }
 
-            shift_right(p, data<D>() + s, p + count);
-            set_size<D>(s + count);
-            return p;
+            if constexpr (D == direction::indirect || N > 0)
+            {
+                if (idx == s)
+                {
+                    auto* elem = hpx::construct_at(
+                        static_cast<T*>(d + s), HPX_FORWARD(Args, args)...);
+                    set_size<D>(s + 1);
+                    return elem;
+                }
+
+                // Construct into a temporary before shifting existing elements
+                // so arguments aliasing into *this remain valid and throwing
+                // constructors leave *this unchanged.
+                T tmp(HPX_FORWARD(Args, args)...);
+                auto* const p = d + idx;
+                hpx::construct_at(static_cast<T*>(d + s), HPX_MOVE(d[s - 1]));
+                set_size<D>(s + 1);
+                std::move_backward(p, d + s - 1, d + s);
+                *p = HPX_MOVE(tmp);
+                return p;
+            }
+            else
+            {
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+                return const_cast<T*>(pos);
+            }
         }
 
-        // makes space for uninitialized data of cout elements. Also updates size.
-        [[nodiscard]] auto make_uninitialized_space(
-            T const* pos, std::size_t count) -> T*
+        static void assign_fill(T* first, std::size_t n, T const& value)
         {
-            if (is_direct())
+            if constexpr (std::is_copy_assignable_v<T>)
             {
-                return make_uninitialized_space<direction::direct>(pos, count);
+                std::fill_n(first, n, value);
             }
-            return make_uninitialized_space<direction::indirect>(pos, count);
+            else
+            {
+                for (std::size_t i = 0; i != n; ++i)
+                {
+                    first[i] = T(value);
+                }
+            }
+        }
+
+        template <typename It>
+        static void assign_range(It first, It last, T* dest)
+        {
+            if constexpr (std::is_assignable_v<T&, decltype(*first)>)
+            {
+                std::copy(first, last, dest);
+            }
+            else
+            {
+                for (; first != last; ++first, ++dest)
+                {
+                    *dest = T(*first);
+                }
+            }
+        }
+
+        template <direction D>
+        auto insert_fill(T const* pos, std::size_t count, T const& value) -> T*
+        {
+            if (count == 0)
+            {
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+                return const_cast<T*>(pos);
+            }
+
+            auto* const d = data<D>();
+            auto const s = size<D>();
+            auto const idx = static_cast<std::size_t>(pos - d);
+
+            if (count > capacity<D>() - s)
+            {
+                return realloc_and_insert<D>(s, idx, count, [&](T* target_pos) {
+                    std::uninitialized_fill_n(target_pos, count, value);
+                });
+            }
+
+            if constexpr (D == direction::indirect || N > 0)
+            {
+                auto* const p = d + idx;
+                auto* const old_end = d + s;
+                auto const elems_after = s - idx;
+
+                if (elems_after == 0)
+                {
+                    std::uninitialized_fill_n(old_end, count, value);
+                    set_size<D>(s + count);
+                    return p;
+                }
+
+                // Copy value before shifting existing elements in case value
+                // aliases an element in *this.
+                T const value_copy(value);
+                if (elems_after > count)
+                {
+                    std::uninitialized_move(old_end - count, old_end, old_end);
+                    set_size<D>(s + count);
+                    std::move_backward(p, old_end - count, old_end);
+                    assign_fill(p, count, value_copy);
+                }
+                else
+                {
+                    auto const extra = count - elems_after;
+                    std::uninitialized_fill_n(old_end, extra, value_copy);
+                    try
+                    {
+                        std::uninitialized_move(p, old_end, p + count);
+                    }
+                    catch (...)
+                    {
+                        std::destroy_n(old_end, extra);
+                        throw;
+                    }
+                    set_size<D>(s + count);
+                    assign_fill(p, elems_after, value_copy);
+                }
+                return p;
+            }
+            else
+            {
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+                return const_cast<T*>(pos);
+            }
+        }
+
+        template <direction D, typename It>
+        auto insert_range(T const* pos, It first, It last) -> T*
+        {
+            auto const count =
+                static_cast<std::size_t>(std::distance(first, last));
+            if (count == 0)
+            {
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+                return const_cast<T*>(pos);
+            }
+
+            auto* const d = data<D>();
+            auto const s = size<D>();
+            auto const idx = static_cast<std::size_t>(pos - d);
+
+            if (count > capacity<D>() - s)
+            {
+                return realloc_and_insert<D>(s, idx, count, [&](T* target_pos) {
+                    std::uninitialized_copy(first, last, target_pos);
+                });
+            }
+
+            if constexpr (D == direction::indirect || N > 0)
+            {
+                auto* const p = d + idx;
+                auto* const old_end = d + s;
+                auto const elems_after = s - idx;
+
+                if (elems_after == 0)
+                {
+                    std::uninitialized_copy(first, last, old_end);
+                    set_size<D>(s + count);
+                    return p;
+                }
+
+                // If [first, last) aliases elements inside *this, materialize
+                // a copy before shifting so source elements are not
+                // overwritten before being read.
+                if constexpr (std::is_pointer_v<It> &&
+                    std::is_same_v<std::remove_cv_t<std::remove_pointer_t<It>>,
+                        T>)
+                {
+                    std::less<T const*> const ptr_less{};
+                    if (!ptr_less(first, d) && ptr_less(first, old_end))
+                    {
+                        small_vector tmp(first, last);
+                        return insert_range<D>(pos,
+                            std::make_move_iterator(tmp.begin()),
+                            std::make_move_iterator(tmp.end()));
+                    }
+                }
+
+                if (elems_after > count)
+                {
+                    std::uninitialized_move(old_end - count, old_end, old_end);
+                    set_size<D>(s + count);
+                    std::move_backward(p, old_end - count, old_end);
+                    assign_range(first, last, p);
+                }
+                else
+                {
+                    auto const extra = count - elems_after;
+                    using diff_t =
+                        typename std::iterator_traits<It>::difference_type;
+                    auto mid = first;
+                    std::advance(mid, static_cast<diff_t>(elems_after));
+                    std::uninitialized_copy(mid, last, old_end);
+                    try
+                    {
+                        std::uninitialized_move(p, old_end, p + count);
+                    }
+                    catch (...)
+                    {
+                        std::destroy_n(old_end, extra);
+                        throw;
+                    }
+                    set_size<D>(s + count);
+                    assign_range(first, mid, p);
+                }
+                return p;
+            }
+            else
+            {
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+                return const_cast<T*>(pos);
+            }
         }
 
         void destroy() noexcept
@@ -953,9 +1169,11 @@ namespace hpx::detail {
                     }
                 }
 
-                return emplace_back_realloc<direction::direct>(s,
-                    calculate_new_capacity(N + 1, N),
-                    HPX_FORWARD(Args, args)...);
+                return *realloc_and_insert<direction::direct>(
+                    s, s, 1, [&](T* target_pos) {
+                        hpx::construct_at(static_cast<T*>(target_pos),
+                            HPX_FORWARD(Args, args)...);
+                    });
             }
 
             auto const s = size<direction::indirect>();
@@ -968,8 +1186,11 @@ namespace hpx::detail {
                 return *elem;
             }
 
-            return emplace_back_realloc<direction::indirect>(s,
-                calculate_new_capacity(s + 1, s), HPX_FORWARD(Args, args)...);
+            return *realloc_and_insert<direction::indirect>(
+                s, s, 1, [&](T* target_pos) {
+                    hpx::construct_at(static_cast<T*>(target_pos),
+                        HPX_FORWARD(Args, args)...);
+                });
         }
 
         void push_back(T const& value)
@@ -1185,9 +1406,13 @@ namespace hpx::detail {
         template <typename... Args>
         auto emplace(const_iterator pos, Args&&... args) -> iterator
         {
-            auto* p = make_uninitialized_space(pos, 1);
-            return hpx::construct_at(
-                static_cast<T*>(p), HPX_FORWARD(Args, args)...);
+            if (is_direct())
+            {
+                return emplace_impl<direction::direct>(
+                    pos, HPX_FORWARD(Args, args)...);
+            }
+            return emplace_impl<direction::indirect>(
+                pos, HPX_FORWARD(Args, args)...);
         }
 
         auto insert(const_iterator pos, T const& value) -> iterator
@@ -1203,9 +1428,11 @@ namespace hpx::detail {
         auto insert(const_iterator pos, std::size_t count, T const& value)
             -> iterator
         {
-            auto* p = make_uninitialized_space(pos, count);
-            std::uninitialized_fill_n(p, count, value);
-            return p;
+            if (is_direct())
+            {
+                return insert_fill<direction::direct>(pos, count, value);
+            }
+            return insert_fill<direction::indirect>(pos, count, value);
         }
 
         template <typename It>
@@ -1240,9 +1467,11 @@ namespace hpx::detail {
         auto insert(const_iterator pos, It first, It last,
             std::forward_iterator_tag /*unused*/)
         {
-            auto* p = make_uninitialized_space(pos, std::distance(first, last));
-            std::uninitialized_copy(first, last, p);
-            return p;
+            if (is_direct())
+            {
+                return insert_range<direction::direct>(pos, first, last);
+            }
+            return insert_range<direction::indirect>(pos, first, last);
         }
 
         template <typename InputIt,

@@ -53,7 +53,7 @@ namespace hpx {
     /// Determines if the range [first, last) is partitioned.
     /// Executed according to the policy.
     ///
-    /// \note   Complexity: at most (N) predicate evaluations where
+    /// \note   Complexity: O(N) predicate evaluations where
     ///         \a N = distance(first, last).
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
@@ -298,10 +298,14 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the predicate called with an
-                // element
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter_, Proj>>(
-                        pred, first);
+                // element, or that of the loop the parts run (see
+                // parts_iteration_factor)
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
+                    iteration_factors::is_partitioned,
+                    parts_iteration_factor<
+                        is_partitioned_part_t<std::decay_t<ExPolicy>>, Iter_,
+                        std::decay_t<Pred>, std::decay_t<Proj>>,
+                    task_size_argument_t<Iter_, Proj>>(pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected(
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
                 util::cancellation_token<> tok;

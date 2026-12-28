@@ -14,6 +14,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #endif
@@ -50,8 +52,11 @@ namespace hpx::agas::server {
         using iterate_names_return_type =
             std::map<std::string, naming::gid_type>;
 
-        using gid_table_type =
-            std::map<std::string, std::shared_ptr<naming::gid_type>>;
+    private:
+        struct binding;
+
+    public:
+        using gid_table_type = std::map<std::string, std::shared_ptr<binding>>;
 
         using on_event_data_map_type = std::multimap<std::string, hpx::id_type>;
 
@@ -135,6 +140,11 @@ namespace hpx::agas::server {
         bool bind(std::string const& key, naming::gid_type const& gid);
 
         naming::gid_type resolve(std::string const& key);
+
+        // Detach a matching binding immediately. An invalid future means
+        // no match. Its last reader delivers the final credits.
+        hpx::future<hpx::id_type> try_unbind_async(
+            std::string const& key, naming::gid_type const* expected = nullptr);
 
         naming::gid_type unbind(std::string const& key);
 

@@ -24,6 +24,7 @@ set(tests
     includes_empty_ranges
     is_sorted_until_chunk_boundary
     make_heap_pow2
+    merge_auto_chunk_size_8878
     minimal_findend
     mismatch_differently_sized_ranges
     named_chunk_functions_8886

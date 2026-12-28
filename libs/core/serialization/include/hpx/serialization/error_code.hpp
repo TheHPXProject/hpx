@@ -10,11 +10,13 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/serialize.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <system_error>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -129,3 +131,12 @@ namespace hpx::serialization {
         }
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the category's kind, the value, the message and the throw mode
+    template <>
+    struct needs_preprocessing<hpx::error_code> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

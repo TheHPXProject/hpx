@@ -741,7 +741,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 first, last, dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 
@@ -762,7 +765,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(Rng, rng), dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 
@@ -787,7 +793,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 
@@ -810,7 +819,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(Rng, rng), dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 

@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -639,15 +640,71 @@ namespace hpx::parallel::util {
         };
 
         ///////////////////////////////////////////////////////////////////////
+        // f wrapped for const_loop_find_n: the loop finds the first element
+        // for which f gives false. For results the backends' reductions take
+        // (masks of the pack and bool, see datapar_mask_result) it asks
+        // whether all lanes are true and looks up the first false lane, which
+        // costs less than negating each mask (SVE); other results are
+        // negated.
+        HPX_CXX_CORE_EXPORT template <typename F>
+        struct datapar_find_false
+        {
+            F f;
+        };
+
+        // (a deduction guide declares no name, so it isn't exported)
+        template <typename F>
+        datapar_find_false(F) -> datapar_find_false<F>;
+
+        template <typename F>
+        inline constexpr bool is_datapar_find_false_v = false;
+
+        template <typename F>
+        inline constexpr bool is_datapar_find_false_v<datapar_find_false<F>> =
+            true;
+
+        // The same, but the first false lane of a pack is looked up in the
+        // mask f gives for it, without calling f again with its elements: for
+        // an algorithm that goes on behind the element found and may not call
+        // f more often than there are elements. (Looking it up costs more
+        // than testing the first few elements, so the other searches don't.)
+        HPX_CXX_CORE_EXPORT template <typename F>
+        struct datapar_find_false_lane
+        {
+            F f;
+        };
+
+        template <typename F>
+        datapar_find_false_lane(F) -> datapar_find_false_lane<F>;
+
+        template <typename F>
+        inline constexpr bool
+            is_datapar_find_false_v<datapar_find_false_lane<F>> = true;
+
+        template <typename F>
+        inline constexpr bool is_datapar_find_false_lane_v = false;
+
+        template <typename F>
+        inline constexpr bool
+            is_datapar_find_false_lane_v<datapar_find_false_lane<F>> = true;
+
+        ///////////////////////////////////////////////////////////////////////
         // Calls f with the elements of [it, it + count) in order, as packs
         // where it can (single elements up to the alignment of a pack and
         // after the last full pack), until f finds an element: f returns the
-        // mask of the lanes it finds. Returns the position of the first
+        // mask of the lanes it finds (a datapar_find_false finds the lanes
+        // its function leaves false). Returns the position of the first
         // element found relative to it, count if f found none. The elements
-        // are only read. The loop asks only whether f found a lane; the lane
-        // is looked up once, after the loop. f is called from one place for
-        // the packs: the loads are aligned where the range reached the
-        // alignment, and an unaligned load of aligned data costs the same.
+        // are only read. The loop asks only whether f found a lane in a
+        // pack; the lane is looked up once. f is called from one place for
+        // the packs: the loads are unaligned, an unaligned load of aligned
+        // data costs the same. For contiguous ranges the packs are loaded at
+        // an index up to a bound computed once, so the loop keeps one index
+        // and the address folds into the load (recomputing count - pos for
+        // each pack takes nearly twice the instructions per pack, measurable
+        // on data in cache); zipped ranges advance their iterator, building
+        // it at an index costs more. A find is unlikely for each pack: laid
+        // out as the fall-through, each pack would take two jumps.
         HPX_CXX_CORE_EXPORT template <typename Iterator, typename Packs>
         struct datapar_const_loop_find_n
         {
@@ -656,6 +713,72 @@ namespace hpx::parallel::util {
 
             using V1 = traits::datapar_pack_t<Packs, value_type, 1>;
             using V = traits::datapar_pack_t<Packs, value_type>;
+
+            // Whether f finds a lane of the pack p (the loops find which:
+            // they take the single elements of a pack with a find).
+            template <typename F, typename Pack>
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr bool found(
+                F& f, Pack const& p)
+            {
+                if constexpr (is_datapar_find_false_v<std::remove_cvref_t<F>>)
+                {
+                    auto const r = HPX_INVOKE(f.f, p);
+                    using result_type = std::remove_cvref_t<decltype(r)>;
+                    if constexpr (std::is_same_v<result_type, bool> ||
+                        std::is_same_v<result_type,
+                            traits::vector_pack_mask_type_t<Pack>>)
+                    {
+                        return !traits::all_of(r);
+                    }
+                    else
+                    {
+                        // a result the reductions don't take: negating it
+                        // converts it to a mask
+                        return traits::any_of(!r);
+                    }
+                }
+                else
+                {
+                    return traits::any_of(HPX_INVOKE(f, p));
+                }
+            }
+
+            // Whether found_in_pack tells which lane of a pack f finds (a
+            // bool for the whole pack doesn't).
+            template <typename F>
+            static constexpr bool finds_lane() noexcept
+            {
+                if constexpr (is_datapar_find_false_lane_v<
+                                  std::remove_cvref_t<F>>)
+                {
+                    return std::is_same_v<
+                        std::remove_cvref_t<decltype(HPX_INVOKE(
+                            std::declval<F&>().f, std::declval<V const&>()))>,
+                        traits::vector_pack_mask_type_t<V>>;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            // Whether f finds a lane of the full pack p. Keeps the mask of
+            // the pack in lanes if finds_lane: looking the lane up where the
+            // loop ends makes it take two jumps for each pack.
+            template <typename F, typename Lanes>
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr bool found_in_pack(
+                F& f, V const& p, [[maybe_unused]] Lanes& lanes)
+            {
+                if constexpr (finds_lane<F>())
+                {
+                    lanes = HPX_INVOKE(f.f, p);
+                    return !traits::all_of(lanes);
+                }
+                else
+                {
+                    return found(f, p);
+                }
+            }
 
             template <typename Iter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr std::size_t call(
@@ -666,9 +789,24 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<Iter,
                         typename Packs::backend>;
 
+                // packs of one element go to the loop of single elements,
+                // which calls f once for each of them: the pack loop's find
+                // has the single elements look at its pack again (V is a
+                // pack only where the elements are loadable)
+                constexpr bool use_packs = [] {
+                    if constexpr (is_loadable && datapar_compatible &&
+                        Packs::lanes != 1)
+                    {
+                        return traits::vector_pack_size_v<V> != 1;
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }();
+
                 std::size_t pos = 0;
-                if constexpr (is_loadable && datapar_compatible &&
-                    Packs::lanes != 1)
+                if constexpr (use_packs)
                 {
                     constexpr std::size_t size = traits::vector_pack_size_v<V>;
 
@@ -677,47 +815,107 @@ namespace hpx::parallel::util {
                     // never reach it
                     for (std::size_t i = 1; i < size && pos != count &&
                         !detail::is_pack_aligned<V>(it);
-                        ++i)
+                        ++i, ++pos, ++it)
                     {
                         V1 const tmp(
                             traits::vector_pack_load<V1, value_type>::unaligned(
                                 it));
-                        if (traits::any_of(HPX_INVOKE(f, tmp)))
+                        if (found(f, tmp)) [[unlikely]]
                         {
                             return pos;
                         }
-                        ++it;
-                        ++pos;
                     }
 
-                    for (/* */; count - pos >= size; pos += size)
+                    [[maybe_unused]] traits::vector_pack_mask_type_t<V> lanes{};
+                    if constexpr (std::contiguous_iterator<Iter>)
                     {
-                        V const tmp(
-                            traits::vector_pack_load<V, value_type>::unaligned(
-                                it));
-                        auto const found = HPX_INVOKE(f, tmp);
-                        if (traits::any_of(found))
+                        // a pointer, and a pack with a find only leaves the
+                        // loop: its single elements below find the lane (a
+                        // return from inside the loop makes it take two
+                        // branches for each pack)
+                        auto const* const data = std::to_address(it);
+                        auto const* p = data;
+                        auto const* const end =
+                            data + (count - pos) / size * size;
+                        for (/* */; p != end; p += size)
+                        {
+                            V const tmp(traits::vector_pack_load<V,
+                                value_type>::unaligned(p));
+                            if (found_in_pack(f, tmp, lanes))
+                            {
+                                break;
+                            }
+                        }
+                        auto const done = static_cast<std::size_t>(p - data);
+                        pos += done;
+                        std::advance(it, done);
+                    }
+                    else
+                    {
+                        // (zipped ranges: building the iterator at it + pos
+                        // for each pack costs more than advancing it)
+                        for (/* */; count - pos >= size;
+                            pos += size, std::advance(it, size))
+                        {
+                            V const tmp(traits::vector_pack_load<V,
+                                value_type>::unaligned(it));
+                            if (found_in_pack(f, tmp, lanes))
+                            {
+                                break;
+                            }
+                        }
+                    }
+
+                    // the loops stopped at a pack with a find: if none of
+                    // its first size - 1 elements has it, the last one does
+                    // (so f isn't called more often than there are elements)
+                    if (count - pos >= size)
+                    {
+                        if constexpr (finds_lane<std::remove_reference_t<F>>())
                         {
                             return pos +
                                 static_cast<std::size_t>(
-                                    traits::find_first_of(found));
+                                    traits::find_first_not_of(lanes));
                         }
-                        std::advance(it, size);
-                    }
-                }
 
-                for (/* */; pos != count; ++pos)
-                {
-                    V1 const tmp(
-                        traits::vector_pack_load<V1, value_type>::unaligned(
-                            it));
-                    if (traits::any_of(HPX_INVOKE(f, tmp)))
-                    {
+                        for (std::size_t i = 1; i != size; ++i, ++pos, ++it)
+                        {
+                            V1 const tmp(traits::vector_pack_load<V1,
+                                value_type>::unaligned(it));
+                            if (found(f, tmp))
+                            {
+                                return pos;
+                            }
+                        }
                         return pos;
                     }
-                    ++it;
+
+                    for (/* */; pos != count; ++pos, ++it)
+                    {
+                        V1 const tmp(
+                            traits::vector_pack_load<V1, value_type>::unaligned(
+                                it));
+                        if (found(f, tmp)) [[unlikely]]
+                        {
+                            return pos;
+                        }
+                    }
+                    return count;
                 }
-                return count;
+                else
+                {
+                    for (/* */; pos != count; ++pos, ++it)
+                    {
+                        V1 const tmp(
+                            traits::vector_pack_load<V1, value_type>::unaligned(
+                                it));
+                        if (found(f, tmp))
+                        {
+                            return pos;
+                        }
+                    }
+                    return count;
+                }
             }
         };
     }    // namespace detail

@@ -1854,6 +1854,13 @@ hpx_option(
 )
 
 hpx_option(
+  HPX_WITH_FUZZING BOOL
+  "Build the libFuzzer fuzz targets, Clang only (default: OFF)" OFF
+  CATEGORY "Debugging"
+  ADVANCED
+)
+
+hpx_option(
   HPX_WITH_VERIFY_LOCKS BOOL
   "Enable lock verification code (default: OFF, enabled in debug builds)" OFF
   CATEGORY "Debugging"
@@ -2541,6 +2548,7 @@ else()
   if(NOT APPLE
      AND NOT WIN32
      AND NOT HPX_WITH_SANITIZERS
+     AND NOT HPX_WITH_FUZZING
   )
     hpx_add_link_flag_if_available(
       -Wl,-z,defs TARGETS SHARED_LIBRARY EXECUTABLE
@@ -2640,6 +2648,51 @@ else()
   endif()
 endif()
 hpx_info("Cacheline size detected: ${__cache_line_size}")
+
+# ##############################################################################
+# Intel's JCC erratum: with the microcode update for it, processors derived from
+# Skylake (Skylake to Cascade Lake, Comet Lake) don't keep a 32-byte block of
+# code in the decoded instruction cache if a jump crosses its end or ends on it.
+# A loop with such a jump then runs from the legacy decoders, which can make it
+# much slower. Most of HPX's code is compiled as part of the applications, so
+# the flag that pads the jumps off these boundaries is passed on to them.
+hpx_option(
+  HPX_WITH_JCC_ERRATUM_MITIGATION
+  BOOL
+  "Pad jumps off 32-byte boundaries to work around the Intel JCC erratum (processors derived from Skylake), for HPX and the applications built with it (default OFF)"
+  OFF
+  ADVANCED
+)
+if(HPX_WITH_JCC_ERRATUM_MITIGATION)
+  # the target architectures can be a list (CMAKE_OSX_ARCHITECTURES): the flag
+  # is added only if all of them are x86
+  set(__jcc_other_archs ${__target_arch})
+  if(__jcc_other_archs)
+    list(REMOVE_ITEM __jcc_other_archs x86_64 x86 i386 ix86)
+  endif()
+  if(__target_arch AND NOT __jcc_other_archs)
+    if(MSVC)
+      set(__jcc_flag -QIntel-jcc-erratum)
+    elseif(CMAKE_COMPILER_IS_GNUCXX)
+      # (passed to the assembler, needs binutils 2.34 or later)
+      set(__jcc_flag -Wa,-mbranches-within-32B-boundaries)
+    else()
+      set(__jcc_flag -mbranches-within-32B-boundaries)
+    endif()
+    hpx_add_target_compile_option_if_available(
+      ${__jcc_flag} PUBLIC NAME JCC_ERRATUM_MITIGATION
+    )
+    if(NOT HPX_WITH_CXX_FLAG_JCC_ERRATUM_MITIGATION)
+      hpx_warn(
+        "HPX_WITH_JCC_ERRATUM_MITIGATION=ON, but the compiler doesn't take ${__jcc_flag}: building without the JCC erratum mitigation"
+      )
+    endif()
+  else()
+    hpx_warn(
+      "HPX_WITH_JCC_ERRATUM_MITIGATION=ON has no effect for the target architectures ${__target_arch} (only if all of them are x86)"
+    )
+  endif()
+endif()
 if(__destructive_interference_size)
   hpx_info(
     "Destructive interference size set to: ${__destructive_interference_size}"
@@ -2803,6 +2856,17 @@ include(HPX_SetupStdexec)
 
 if(HPX_WITH_SANITIZERS)
   hpx_add_config_define(HPX_HAVE_SANITIZERS)
+endif()
+
+if(HPX_WITH_FUZZING)
+  if(NOT "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
+    hpx_error("HPX_WITH_FUZZING=ON requires Clang, which provides libFuzzer")
+  endif()
+  # coverage feedback for the fuzzers from the HPX code they call
+  hpx_add_compile_flag(-fsanitize=fuzzer-no-link)
+  # the runtime for that coverage, needed by all other executables, also by
+  # those that only use HPX
+  hpx_add_link_flag(-fsanitize=fuzzer-no-link PUBLIC)
 endif()
 
 if(HPX_WITH_VIM_YCM)

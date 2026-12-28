@@ -214,7 +214,8 @@ namespace hpx::util {
                     ~util::commandline_error_mode::report_missing_config_file;
                 std::vector<std::string> options =
                     hpx::local::detail::read_config_file_options(
-                        hpx::filesystem::to_string(filename), mode);
+                        hpx::filesystem::to_string(filename), desc_cfgfile,
+                        mode);
 
                 if (handle_config_file_options(
                         options, desc_cfgfile, vm, ini, node, mode))
@@ -254,7 +255,7 @@ namespace hpx::util {
                     // parse a single config file and store the results
                     std::vector<std::string> options =
                         hpx::local::detail::read_config_file_options(
-                            cfg_file, error_mode);
+                            cfg_file, desc_cfgfile, error_mode);
 
                     handle_config_file_options(
                         options, desc_cfgfile, vm, ini, node, error_mode);

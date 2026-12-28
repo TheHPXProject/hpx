@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -31,8 +31,10 @@ namespace hpx {
     /// is called.
     ///
     /// \returns  This function returns the name for the locality on which the
-    ///           function is called. The name is retrieved from the underlying
-    ///           networking layer and may be different for different parcelports.
+    ///           function is called: the explicit name it was given
+    ///           (hpx.locality_name), if any. Otherwise the name is retrieved
+    ///           from the underlying networking layer and may be different for
+    ///           different parcelports, followed by '#' and the locality's id.
     ///
     /// \see      \a future<std::string> get_locality_name(hpx::id_type const& id)
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string get_locality_name();

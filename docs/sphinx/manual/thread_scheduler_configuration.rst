@@ -197,10 +197,12 @@ looks divided by the number of staged tasks are needed, finding none starts
 over), and the thief that completes the count steals a single task, ignoring
 the minimum. A worker that was just woken up because new work arrived (see
 :ref:`thread_scheduler_idle_backoff`) ignores the minimum for its first steal.
-``hpx.thread_queue.min_tasks_to_steal_staged`` (0) always applies. The local
-and shared priority schedulers steal staged tasks right away; the
-work-requesting schedulers do not steal staged tasks (see
-:ref:`thread_scheduler_matrix`).
+``hpx.thread_queue.min_tasks_to_steal_staged`` (0) always applies. With the
+local scheduler and stealing enabled, idle workers can steal staged tasks
+once their idle loop count exceeds half of ``hpx.max_idle_loop_count``.
+Fast idle mode allows them to try right away. The shared priority scheduler
+steals staged tasks right away, and the work-requesting schedulers do not
+steal staged tasks (see :ref:`thread_scheduler_matrix`).
 
 ``hpx.thread_queue.min_tasks_to_steal_staged`` only applies to stealing; a
 worker always converts its own staged tasks.
@@ -477,8 +479,7 @@ these modes has no effect there.
        suspending and resuming worker threads of a pool.
    * * ``enable_stealing`` (``0x20``)
      * on
-     * Idle workers steal work from other workers (the local scheduler always
-       steals).
+     * Idle workers steal work from other workers.
    * * ``enable_stealing_numa`` (``0x40``)
      * on
      * Idle workers also steal across NUMA domains; cleared if
@@ -531,7 +532,8 @@ Which scheduler uses which setting
      * no
    * * ``idle_loop_count_steal_staged``, ``min_tasks_to_steal_staged_early``
      * yes
-     * no (steals staged tasks right away)
+     * no (uses half of ``hpx.max_idle_loop_count`` as the threshold, or
+       tries immediately in fast idle mode)
      * no (does not steal staged tasks)
      * no
      * no

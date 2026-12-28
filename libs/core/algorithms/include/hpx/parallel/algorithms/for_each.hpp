@@ -251,6 +251,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/foreach_partitioner.hpp>
@@ -443,8 +444,13 @@ namespace hpx::parallel {
                 auto f1 = for_each_iteration<ExPolicy, F, std::decay_t<Proj>>(
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
 
+                // an iteration has the size of f called with an element
+                auto const size = task_size_of_call<ExPolicy,
+                    task_size_argument_t<FwdIter, Proj>>(f1.f_);
+
                 return util::foreach_partitioner<ExPolicy>::call(
-                    HPX_FORWARD(ExPolicy, policy), first, count, HPX_MOVE(f1),
+                    HPX_FORWARD(ExPolicy, policy), first, count,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     hpx::identity_v);
             }
         };
@@ -527,9 +533,14 @@ namespace hpx::parallel {
                 auto f1 = for_each_iteration<ExPolicy, F, std::decay_t<Proj>>(
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
 
+                // an iteration has the size of f called with an element
+                auto const size = task_size_of_call<ExPolicy,
+                    task_size_argument_t<FwdIterB, Proj>>(f1.f_);
+
                 return result_t::get(util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
-                    detail::distance(first, last), HPX_MOVE(f1),
+                    detail::distance(first, last),
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     hpx::identity_v));
             }
         };
@@ -674,77 +685,16 @@ struct hpx::traits::get_task_size<
     }
 };
 
+// So does all that is known about its run time.
 template <typename ExPolicy, typename F, typename Proj>
-struct hpx::traits::get_task_time<
+struct hpx::traits::get_task_timing<
     hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
 {
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+    [[nodiscard]] static constexpr threads::task_size_and_time call(
         hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
             f) noexcept
     {
-        return get_task_time<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-// So do the bytes of the library's operations (see fill).
-
-template <typename ExPolicy, typename F, typename Proj>
-struct hpx::traits::get_task_bytes<
-    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
-            f) noexcept
-    {
-        return get_task_bytes<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename Proj>
-struct hpx::traits::get_task_bytes_factor<
-    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
-{
-    [[nodiscard]] static constexpr float call(
-        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
-            f) noexcept
-    {
-        return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename Proj>
-struct hpx::traits::get_task_footprint<
-    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
-            f) noexcept
-    {
-        return get_task_footprint<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename Proj>
-struct hpx::traits::get_task_operations_time<
-    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
-{
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
-            f) noexcept
-    {
-        return get_task_operations_time<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename Proj>
-struct hpx::traits::get_task_core_cost<
-    hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj>>
-{
-    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
-        hpx::parallel::detail::for_each_iteration<ExPolicy, F, Proj> const&
-            f) noexcept
-    {
-        return get_task_core_cost<std::decay_t<F>>::call(f.f_);
+        return get_task_timing<std::decay_t<F>>::call(f.f_);
     }
 };
 

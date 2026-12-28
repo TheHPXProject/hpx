@@ -8,9 +8,11 @@
 
 #include <hpx/config.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -60,3 +62,18 @@ namespace hpx::serialization {
         ar << tp.time_since_epoch();
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename Rep, typename Period>
+    struct needs_preprocessing<std::chrono::duration<Rep, Period>>
+      : std::bool_constant<needs_preprocessing_v<Rep>>
+    {
+    };
+
+    template <typename Clock, typename Duration>
+    struct needs_preprocessing<std::chrono::time_point<Clock, Duration>>
+      : std::bool_constant<needs_preprocessing_v<Duration>>
+    {
+    };
+}    // namespace hpx::traits

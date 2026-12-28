@@ -11,6 +11,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
+#endif
 
 namespace hpx::detail {
 
@@ -32,3 +35,12 @@ namespace hpx::detail {
         ar >> bs.bits_;
     }
 }    // namespace hpx::detail
+
+namespace hpx::traits {
+
+    template <typename Block, typename Allocator>
+    struct needs_preprocessing<hpx::detail::dynamic_bitset<Block, Allocator>>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits

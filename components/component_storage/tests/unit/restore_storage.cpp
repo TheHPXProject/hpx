@@ -7,14 +7,15 @@
 // Verify that a component storage can be restored from a checkpoint: the
 // restored components get new ids, and refer to each other as the saved ones
 // did, also across storages. Nothing refers to the saved components anymore,
-// those go on as they were.
+// those go on as they were. Localities with an explicit name are found again
+// by their name.
 
 #include <hpx/config.hpp>
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx.hpp>
-#include <hpx/hpx_main.hpp>
 #include <hpx/include/component_storage.hpp>
+#include <hpx/init.hpp>
 #include <hpx/modules/checkpoint.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -227,18 +228,8 @@ void test_restore(hpx::id_type const& here, hpx::id_type const& there)
     hpx::util::checkpoint const saved =
         hpx::util::save_checkpoint(hpx::launch::sync, storage);
 
-    // A reference to a locality other than the console has to be translated
-    if (here != there)
-    {
-        component_storage const restored = restore(saved);
-        HPX_TEST(fails_with(hpx::error::bad_parameter,
-            [&]() { restored.bind_restored().get(); }));
-
-        // The restored components are gone, nothing can be bound anymore
-        HPX_TEST(fails_with(hpx::error::invalid_status,
-            [&]() { restored.bind_restored().get(); }));
-    }
-
+    // (the localities have names here, they are translated without being
+    // given, see test_named_localities)
     component_storage const restored = restore(saved);
     restored_ids translations;
     if (here != there)
@@ -628,6 +619,50 @@ void test_file(hpx::id_type const& here, hpx::id_type const& there)
 
 // The saved ids are found without their credits: a managed and an unmanaged
 // id of the same component are the same key
+// A reference to a locality with an explicit name is translated to the
+// locality with that name, unless bind_restored is given a translation
+void test_named_localities(hpx::id_type const& here, hpx::id_type const& there)
+{
+    std::string const name =
+        hpx::agas::get_locality_name(hpx::launch::sync, there);
+    HPX_TEST(!name.empty());
+    if (here == there || name.empty())
+    {
+        return;
+    }
+
+    component_storage const storage = hpx::new_<component_storage>(there);
+    hpx::id_type const a = make_node(there, "a");
+    refer(a, {there, here});
+    store(a, storage);
+
+    hpx::util::checkpoint const saved =
+        hpx::util::save_checkpoint(hpx::launch::sync, storage);
+
+    // Without any translation: test_restore needs one for this locality
+    {
+        component_storage const restored = restore(saved);
+        restored_ids const ids = restored.bind_restored().get();
+        hpx::id_type const ra = restored_of(ids, a);
+        recreate(ra);
+        check_refs(ra, {hpx::find_locality(name), here});
+        HPX_TEST(stripped(refs_action()(ra).at(0)) == stripped(there));
+    }
+
+    // A translation that is given wins over the name
+    {
+        component_storage const restored = restore(saved);
+        restored_ids translations;
+        translations.add(there, here);
+        restored_ids const ids = restored.bind_restored(translations).get();
+        hpx::id_type const ra = restored_of(ids, a);
+        recreate(ra);
+        check_refs(ra, {here, here});
+    }
+
+    recreate(a);
+}
+
 void test_restored_ids(hpx::id_type const& here)
 {
     hpx::id_type const a = make_node(here, "a");
@@ -660,7 +695,7 @@ void test_restored_ids(hpx::id_type const& here)
     HPX_TEST(ids.empty());
 }
 
-int main()
+int hpx_main()
 {
     hpx::id_type const here = hpx::find_here();
     for (hpx::id_type const& there : hpx::find_all_localities())
@@ -671,9 +706,23 @@ int main()
         test_discarded_copy(here, there);
         test_remote(here, there);
         test_file(here, there);
+        test_named_localities(here, there);
     }
     test_refused(here);
     test_restored_ids(here);
+    return hpx::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    // Each locality is named after the number it is started with: localities
+    // that are started together with the same command line (by mpirun, for
+    // instance) can't be told apart otherwise. hpx.locality holds that number,
+    // from --hpx:node (see hpxrun.py) or from the parcelport's rank (GASNet,
+    // LCI, LCW, MPI), and is expanded when the name is read.
+    hpx::init_params params;
+    params.cfg = {"hpx.locality_name!=node$[hpx.locality]"};
+    HPX_TEST_EQ(hpx::init(argc, argv, params), 0);
     return hpx::util::report_errors();
 }
 #endif

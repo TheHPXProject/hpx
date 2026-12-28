@@ -298,6 +298,10 @@ namespace hpx::parallel {
                                 return last_iter;
                             }
 
+                            // the loop narrows down last_iter, return the
+                            // end of the input range
+                            RandomIt return_last = last_iter;
+
                             // a range of one element is already in place,
                             // and pivot9 needs at least two
                             while (last_iter - begin > 1)
@@ -340,7 +344,7 @@ namespace hpx::parallel {
                                 }
                             }
 
-                            return last_iter;
+                            return return_last;
                         });
                 }
                 else

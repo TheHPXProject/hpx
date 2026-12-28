@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c)      2011 Thomas Heller
 //
@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <utility>
 #endif
 
@@ -61,6 +62,9 @@ namespace hpx::actions {
         explicit transfer_action(hpx::launch policy, Ts&&... vs);
 
         bool has_continuation() const override;
+
+        // an action without a continuation has nobody to pass an error to
+        bool trigger_continuation_error(std::exception_ptr const& e) override;
 
         /// The \a get_thread_function constructs a proper thread function for
         /// a \a thread, encapsulating the functionality and the arguments
@@ -129,6 +133,13 @@ namespace hpx::actions {
 
     template <typename Action>
     bool transfer_action<Action>::has_continuation() const
+    {
+        return false;
+    }
+
+    template <typename Action>
+    bool transfer_action<Action>::trigger_continuation_error(
+        std::exception_ptr const&)
     {
         return false;
     }

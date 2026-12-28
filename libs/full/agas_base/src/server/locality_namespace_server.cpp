@@ -14,12 +14,14 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
 
 #include <hpx/agas_base/server/locality_namespace.hpp>
 #include <hpx/agas_base/server/primary_namespace.hpp>
+#include <hpx/agas_base/server/symbol_namespace.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -211,12 +213,20 @@ namespace hpx::agas::server {
             counter_data_.free_.time_, counter_data_.free_.enabled_);
         counter_data_.increment_free_count();
 
+        // A locality that disconnects (or is disconnected) gives back its
+        // name, a replacement may take it
+        release_name(locality);
+
         using hpx::get;
 
         // parameters
         std::uint32_t const prefix = naming::get_locality_id_from_gid(locality);
 
         std::unique_lock<mutex_type> l(mutex_);
+
+        // The id isn't given out again, so its entry isn't needed anymore
+        // (see release_name above)
+        released_.erase(prefix);
 
         auto const pit = partitions_.find(prefix), pend = partitions_.end();
         if (pit != pend)
@@ -227,15 +237,24 @@ namespace hpx::agas::server {
             // the id isn't given out again (see allocate)
             freed_.insert(prefix);
 
-            if (primary_)
-            {
-                l.unlock();
+            auto* const primary = primary_;
+            l.unlock();
 
+            // It also gives back its cores, other localities may use them.
+            // Only now, as the registration of a locality checks whether it is
+            // still in the table after it was assigned its cores.
+            if (hpx::runtime* const rt = hpx::get_runtime_ptr())
+            {
+                rt->release_cores(prefix);
+            }
+
+            if (primary)
+            {
                 // remove primary namespace
                 {
                     constexpr naming::gid_type service(
                         agas::primary_ns_msb, agas::primary_ns_lsb);
-                    primary_->unbind_gid(
+                    primary->unbind_gid(
                         1, naming::replace_locality_id(service, prefix));
                 }
 
@@ -243,17 +262,115 @@ namespace hpx::agas::server {
                 {
                     constexpr naming::gid_type service(
                         agas::symbol_ns_msb, agas::symbol_ns_lsb);
-                    primary_->unbind_gid(
+                    primary->unbind_gid(
                         1, naming::replace_locality_id(service, prefix));
                 }
 
                 // remove locality itself
-                primary_->unbind_gid(0, locality);
+                primary->unbind_gid(0, locality);
             }
             return true;
         }
         return false;
     }    // }}}
+
+    bool locality_namespace::assign_name(
+        naming::gid_type const& locality, std::string const& name)
+    {
+        HPX_ASSERT(symbol_ != nullptr);
+
+        // The symbol namespace decides who gets the name: it binds a name
+        // only if it isn't bound to another id yet. The id is bound without
+        // credits, as the console's (see addressing_service::launch_bootstrap):
+        // the name doesn't keep the locality alive.
+        std::uint32_t const locality_id =
+            naming::get_locality_id_from_gid(locality);
+        naming::gid_type const id =
+            naming::get_gid_from_locality_id(locality_id);
+
+        // The name is recorded before it is bound: a locality that is
+        // released meanwhile (freed, or found lost) takes the entry out, which
+        // is checked below. The lock can't be held while binding, the symbol
+        // namespace may suspend.
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+
+            // released before this (e.g. fenced while it registers), or
+            // freed already
+            if (released_.contains(locality_id) ||
+                !partitions_.contains(locality_id))
+            {
+                return false;
+            }
+            names_.insert_or_assign(locality_id, name);
+        }
+
+        std::string const key = locality_name_key(name);
+        bool const bound = symbol_->bind(key, id);
+
+        bool released = false;
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+            auto const it = names_.find(locality_id);
+            released = it == names_.end() || !partitions_.contains(locality_id);
+
+            // the entry stays only if the locality keeps its name
+            if ((!bound || released) && it != names_.end())
+            {
+                names_.erase(it);
+            }
+        }
+
+        if (bound && released)
+        {
+            // The locality was released before its name was bound: the
+            // release found nothing to unbind yet, so it is done here
+            symbol_->unbind_if_equals(key, id);
+            return false;
+        }
+        return bound;
+    }
+
+    void locality_namespace::release_name(naming::gid_type const& locality)
+    {
+        std::string name;
+        {
+            std::lock_guard<mutex_type> l(mutex_);
+            std::uint32_t const locality_id =
+                naming::get_locality_id_from_gid(locality);
+            auto const it = names_.find(locality_id);
+            if (it == names_.end())
+            {
+                // A registered locality whose name isn't recorded yet must
+                // not get it afterwards (see assign_name)
+                if (partitions_.contains(locality_id))
+                {
+                    released_.insert(locality_id);
+                }
+                return;
+            }
+            name = HPX_MOVE(it->second);
+            names_.erase(it);
+        }
+
+        // Only if the name is still bound to this locality: never remove the
+        // binding of another locality that took the name since. (No other
+        // locality gets this id, see allocate, so a release that arrives late
+        // can't remove the name of a later locality.)
+        if (symbol_ != nullptr)
+        {
+            symbol_->unbind_if_equals(locality_name_key(name),
+                naming::get_gid_from_locality_id(
+                    naming::get_locality_id_from_gid(locality)));
+        }
+    }
+
+    std::string locality_namespace::get_name(naming::gid_type const& locality)
+    {
+        std::lock_guard<mutex_type> l(mutex_);
+        auto const it = names_.find(naming::get_locality_id_from_gid(locality));
+        return it != names_.end() ? it->second : std::string();
+    }
 
     std::vector<std::uint32_t> locality_namespace::localities()
     {    // {{{ localities implementation

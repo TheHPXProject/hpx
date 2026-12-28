@@ -204,22 +204,21 @@ namespace hpx::parallel::detail {
         sizeof(std::iter_value_t<InIter>) < sizeof(int) &&
         !std::is_same_v<std::iter_value_t<InIter>, std::iter_value_t<OutIter>>;
 
-    // Whether the destination of adjacent_difference overlaps the source
-    // [first, last), which adjacent_difference allows for dest == first. The
-    // kernel would then read elements it has already overwritten, the
-    // element-wise loop keeps the element it reads instead.
+    // Whether the destination overlaps [first, last) or overlap cannot be
+    // determined. The SIMD kernel could read an element it already overwrote
+    // when dest == first; the scalar loop saves it before writing.
     template <typename InIter, typename OutIter>
     bool datapar_adjacent_difference_overlaps(
         InIter first, InIter last, OutIter dest)
     {
+        if (first == last)
+        {
+            return false;
+        }
+
         if constexpr (hpx::traits::is_contiguous_iterator_v<InIter> &&
             hpx::traits::is_contiguous_iterator_v<OutIter>)
         {
-            if (first == last)
-            {
-                return false;
-            }
-
             auto const count = static_cast<std::size_t>(last - first);
             auto const* src_begin =
                 reinterpret_cast<unsigned char const volatile*>(
@@ -237,7 +236,8 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return false;
+            // Noncontiguous zipped ranges run element by element anyway.
+            return true;
         }
     }
 

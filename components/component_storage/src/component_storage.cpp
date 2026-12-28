@@ -190,13 +190,13 @@ namespace hpx { namespace components {
             }
             hpx::wait_all(checks);
             std::size_t missing = 0;
-            naming::gid_type first;
+            server::external_reference first;
             for (auto& f : checks)
             {
-                auto const untranslated = f.get();
+                auto untranslated = f.get();
                 if (!untranslated.empty() && missing == 0)
                 {
-                    first = untranslated.front().id;
+                    first = HPX_MOVE(untranslated.front());
                 }
                 missing += untranslated.size();
             }
@@ -205,9 +205,9 @@ namespace hpx { namespace components {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "hpx::components::bind_restored",
                     "{} id(s) the restored components refer to can't be "
-                    "translated, e.g. {} (see "
+                    "translated, e.g. {} ({}) (see "
                     "server::component_storage::untranslated)",
-                    missing, first);
+                    missing, first.id, server::describe(first));
             }
 
             std::vector<hpx::future<void>> bound;

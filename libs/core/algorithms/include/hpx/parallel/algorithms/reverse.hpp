@@ -190,11 +190,13 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/reverse.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
+#include <hpx/parallel/util/foreach_partitioner.hpp>
 #include <hpx/parallel/util/ranges_facilities.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
@@ -227,11 +229,11 @@ namespace hpx::parallel {
                 auto last2 = detail::advance_to_sentinel(first, last);
                 if constexpr (std::random_access_iterator<BidirIter>)
                 {
-                    auto tail = last2;
-                    for (auto n = (tail - first) / 2; n > 0; --n)
-                    {
-                        std::ranges::iter_swap(first++, --tail);
-                    }
+                    // the first half swaps with the second, through the
+                    // dispatch point of the loop, which the datapar kernel
+                    // overloads
+                    sequential_reverse_n<ExPolicy>(first, last2,
+                        static_cast<std::size_t>((last2 - first) / 2));
                 }
                 else
                 {
@@ -256,21 +258,22 @@ namespace hpx::parallel {
                 // Use standard concepts for iterator checking
                 if constexpr (std::random_access_iterator<BidirIter>)
                 {
-                    return util::detail::convert_to_result(
-                        for_each_n<hpx::util::counting_iterator<std::size_t>>()
-                            .call(HPX_FORWARD(ExPolicy, policy),
-                                hpx::util::counting_iterator<std::size_t>(0),
-                                size / 2,
-                                hpx::threads::detail::with_task_size(
-                                    [first, last2](std::size_t i) -> void {
-                                        std::ranges::iter_swap(
-                                            first + i, last2 - 1 - i);
-                                    },
-                                    // two elements, each read and written
-                                    util::detail::element_access_size<2,
-                                        BidirIter, BidirIter>()),
-                                hpx::identity_v),
-                        [last2](auto) -> BidirIter { return last2; });
+                    // the parts cover the first half, each swaps its elements
+                    // with the mirrored ones through the dispatch point of
+                    // the loop, which the datapar kernel overloads
+                    // (partitioned as for_each, which gives each part its
+                    // index)
+                    auto f =
+                        reverse_iteration<std::decay_t<ExPolicy>, BidirIter>{
+                            last2};
+                    return util::foreach_partitioner<ExPolicy>::call(
+                        HPX_FORWARD(ExPolicy, policy), first,
+                        static_cast<std::size_t>(size / 2),
+                        hpx::threads::detail::with_task_size(HPX_MOVE(f),
+                            // two elements, each read and written
+                            util::detail::element_access_size<2, BidirIter,
+                                BidirIter>()),
+                        [last2](auto&&) -> BidirIter { return last2; });
                 }
                 else
                 {

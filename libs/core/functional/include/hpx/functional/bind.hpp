@@ -18,6 +18,7 @@
 #include <hpx/functional/traits/is_bind_expression.hpp>
 #include <hpx/functional/traits/is_placeholder.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -276,7 +277,7 @@ namespace hpx {
             [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
                 const noexcept
             {
-                return traits::get_task_time<F>::call(_f);
+                return traits::get_task_timing<F>::call(_f).time;
             }
 
             // A bound argument that is a bind expression itself is called
@@ -402,13 +403,16 @@ namespace hpx::traits {
         }
     };
 
+    // the size and the run time, nothing about the bytes of the function
     template <typename F, typename... Ts>
-    struct get_task_time<hpx::detail::bound<F, Ts...>>
+    struct get_task_timing<hpx::detail::bound<F, Ts...>>
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
             hpx::detail::bound<F, Ts...> const& f) noexcept
         {
-            return f.get_task_time();
+            return threads::task_size_and_time{
+                get_task_size<hpx::detail::bound<F, Ts...>>::call(f),
+                f.get_task_time()};
         }
     };
 
@@ -449,3 +453,20 @@ namespace hpx::serialization {
     {
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the callable and the bound arguments
+    template <typename F, std::size_t... Is, typename... Ts>
+    struct needs_preprocessing<
+        hpx::detail::bound<F, hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<F, Ts...>>
+    {
+    };
+
+    // placeholders save nothing
+    template <std::size_t I>
+    struct needs_preprocessing<hpx::detail::placeholder<I>> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

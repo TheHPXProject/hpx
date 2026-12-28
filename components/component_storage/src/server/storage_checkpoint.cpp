@@ -10,6 +10,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
@@ -156,10 +157,17 @@ namespace hpx::components::server {
             {
                 if (naming::is_locality(gid))
                 {
+                    // A locality is found again by its explicit name, which
+                    // AGAS knows also if the locality is gone (an error while
+                    // asking fails the checkpoint)
+                    std::string name = agas::get_locality_name(launch::sync,
+                        hpx::id_type(
+                            gid, hpx::id_type::management_type::unmanaged));
                     result_.external.push_back(
                         {.id = naming::detail::get_stripped_gid(gid),
                             .is_locality = true,
-                            .is_console = gid == console_});
+                            .is_console = gid == console_,
+                            .locality_name = HPX_MOVE(name)});
                     return;
                 }
 
@@ -385,5 +393,20 @@ namespace hpx::components::server {
                 std::exchange(info.id_positions, {}));
         }
         return collector.collect();
+    }
+    ///////////////////////////////////////////////////////////////////////////
+    std::string describe(external_reference const& e)
+    {
+        if (!e.locality_name.empty())
+        {
+            return hpx::util::format(
+                "the locality named '{}', no locality has that name now",
+                e.locality_name);
+        }
+        if (e.is_locality)
+        {
+            return "a locality";
+        }
+        return e.type_name.empty() ? "unknown" : e.type_name;
     }
 }    // namespace hpx::components::server

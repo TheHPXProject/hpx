@@ -193,6 +193,81 @@ void nth_element_sender_small_range_test()
         hpx::launch::async, par_unseq(task), IteratorTag());
 }
 
+////////////////////////////////////////////////////////////////////////////
+// hpx::ranges::nth_element returns the end of the input range, also if the
+// partitioning narrows the range down from its end (nth close to first).
+template <typename LnPolicy, typename ExPolicy, typename IteratorTag>
+void test_nth_element_sender_result(LnPolicy ln_policy, ExPolicy&& ex_policy,
+    IteratorTag, std::size_t const size, std::size_t const nth_index)
+{
+    static_assert(hpx::is_async_execution_policy_v<ExPolicy>,
+        "hpx::is_async_execution_policy_v<ExPolicy>");
+
+    using base_iterator = std::vector<int>::iterator;
+    using iterator = test::test_iterator<base_iterator, IteratorTag>;
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+    using scheduler_t = ex::thread_pool_policy_scheduler<LnPolicy>;
+
+    // all values are different, the nth smallest one is nth_index
+    std::vector<int> c(size);
+    std::iota(c.begin(), c.end(), 0);
+    std::shuffle(c.begin(), c.end(), gen);
+
+    auto const nth = c.begin() + static_cast<std::ptrdiff_t>(nth_index);
+
+    auto exec = ex::explicit_scheduler_executor(scheduler_t(ln_policy));
+
+    auto result = tt::sync_wait(
+        ex::just(iterator(c.begin()), iterator(nth), iterator(c.end())) |
+        hpx::ranges::nth_element(ex_policy.on(exec)));
+
+    HPX_TEST(result.has_value());
+    if (result)
+    {
+        // compare the distance from the start, that shows how far off it is
+        HPX_TEST_EQ(hpx::get<0>(*result).base() - c.begin(),
+            static_cast<std::ptrdiff_t>(size));
+    }
+
+    if (nth_index != size)
+    {
+        HPX_TEST_EQ(*nth, static_cast<int>(nth_index));
+    }
+}
+
+template <typename LnPolicy, typename ExPolicy, typename IteratorTag>
+void test_nth_element_sender_results(
+    LnPolicy ln_policy, ExPolicy&& ex_policy, IteratorTag)
+{
+    for (std::size_t const size : {0, 1, 2, 3, 100, 10007})
+    {
+        // the last one is nth == last, where nothing is partitioned
+        for (std::size_t const nth_index :
+            {std::size_t(0), size / 4, size / 2, size - size / 4, size})
+        {
+            test_nth_element_sender_result(
+                ln_policy, ex_policy, IteratorTag(), size, nth_index);
+        }
+    }
+}
+
+template <typename IteratorTag>
+void nth_element_sender_result_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_sender_results(
+        hpx::launch::sync, seq(task), IteratorTag());
+    test_nth_element_sender_results(
+        hpx::launch::sync, unseq(task), IteratorTag());
+
+    test_nth_element_sender_results(
+        hpx::launch::async, par(task), IteratorTag());
+    test_nth_element_sender_results(
+        hpx::launch::async, par_unseq(task), IteratorTag());
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -205,6 +280,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     nth_element_sender_test<std::random_access_iterator_tag>();
     nth_element_sender_small_range_test<std::random_access_iterator_tag>();
+    nth_element_sender_result_test<std::random_access_iterator_tag>();
 
     return hpx::local::finalize();
 }

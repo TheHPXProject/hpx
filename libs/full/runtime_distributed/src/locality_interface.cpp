@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -37,7 +38,7 @@ namespace hpx::parcelset {
 
         parcelset::parcel create_parcel()
         {
-            return parcelset::parcel(new detail::parcel());
+            return parcelset::parcel(std::make_shared<detail::parcel>());
         }
 
         locality create_locality(std::string const& name)
@@ -114,7 +115,7 @@ namespace hpx::parcelset {
         }
 
         ///////////////////////////////////////////////////////////////////////
-        void put_parcel(parcelset::parcel&& p, write_handler_type&& f)
+        void put_parcel(parcelset::parcel&& p, write_handler_type&& f) noexcept
         {
             parcelset::parcelhandler& ph =
                 hpx::get_runtime_distributed().get_parcel_handler();
@@ -139,8 +140,9 @@ namespace hpx::parcelset {
                 return;
             }
 
-            // invoke the original handler
-            rt->get_parcel_handler().invoke_write_handler(ec, p);
+            // as for a parcel sent without a write handler of its own: the
+            // installed handler runs, those who wait for p get an error
+            rt->get_parcel_handler().make_write_handler({})(ec, p);
 
             // inform termination detection of a sent message
             if (!p.does_termination_detection())
@@ -156,6 +158,7 @@ namespace hpx::parcelset {
         locality_interface_functions()
         {
             detail::create_parcel = &detail::impl::create_parcel;
+            detail::load_schedule_parcel = &detail::parcel::load_schedule_into;
             detail::create_locality = &detail::impl::create_locality;
             detail::locality_was_disconnected =
                 &detail::impl::locality_was_disconnected;

@@ -12,10 +12,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -315,8 +318,48 @@ void test_unique_copy()
     test_unique_copy_projection();
 }
 
+void test_unique_copy_projected_keys()
+{
+    int const values[] = {1, 1, 2, 2, 1};
+    int const expected[] = {1, 2, 1};
+    int output[5] = {};
+    std::size_t calls = 0;
+    auto project = [&calls](int value) {
+        ++calls;
+        return std::to_string(value);
+    };
+    for (std::size_t n : {0u, 1u, 5u})
+    {
+        calls = 0;
+        auto result = hpx::ranges::unique_copy(
+            values, values + n, output, std::equal_to<>{}, project);
+        HPX_TEST(result.in == values + n);
+        HPX_TEST(result.out == output + (n < 2 ? n : 3));
+        HPX_TEST_LTE(calls, n < 2 ? std::size_t(0) : n);
+    }
+    HPX_TEST(std::equal(output, output + 3, expected));
+
+    std::unique_ptr<int> keys[] = {
+        std::make_unique<int>(1), std::make_unique<int>(2)};
+    auto key = [&keys](int value) -> auto const& { return keys[value - 1]; };
+    auto check_keys = [&](auto first, auto last) {
+        std::vector<int> copied;
+        auto result = hpx::ranges::unique_copy(
+            first, last, std::back_inserter(copied), std::equal_to<>{}, key);
+        HPX_TEST(result.in == last);
+        HPX_TEST(
+            std::equal(copied.begin(), copied.end(), expected, expected + 3));
+    };
+    check_keys(values, values + 5);
+    std::istringstream stream("1 1 2 2 1");
+    using iterator = std::istream_iterator<int>;
+    check_keys(iterator(stream), iterator{});
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    test_unique_copy_projected_keys();
+
     unsigned int seed = (unsigned int) std::time(nullptr);
     if (vm.count("seed"))
         seed = vm["seed"].as<unsigned int>();

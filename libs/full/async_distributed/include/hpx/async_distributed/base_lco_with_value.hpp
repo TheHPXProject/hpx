@@ -12,6 +12,7 @@
 #include <hpx/async_distributed/base_lco.hpp>
 #include <hpx/async_distributed/lcos_fwd.hpp>
 #include <hpx/async_distributed/transfer_continuation_action.hpp>
+#include <hpx/async_distributed/trigger_lco_fwd.hpp>
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/components_base.hpp>
@@ -25,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -174,6 +176,39 @@ namespace hpx::lcos {
         /// instance exposes as its 'result' value.
         HPX_DEFINE_COMPONENT_DIRECT_ACTION(
             base_lco_with_value, get_value_nonvirt, get_value_action)
+
+#if defined(HPX_HAVE_NETWORKING)
+        /// Called if the parcel of an action on this LCO couldn't be sent (see
+        /// base_action::trigger_destination_error). A value that didn't get
+        /// here is waited for: the LCO gets the error instead. The other
+        /// actions don't complete it.
+        ///
+        /// Only LCOs that are managed components are told. The others (such as
+        /// hpx::distributed::channel) can't receive an error:
+        /// set_exception_action takes them for a managed component, too, and
+        /// would crash their locality (#9000).
+        template <typename Action>
+        static bool trigger_action_error(
+            naming::gid_type const& target, std::exception_ptr const& e)
+        {
+            if constexpr (std::is_same_v<Action, set_value_action> &&
+                std::is_same_v<ComponentTag,
+                    traits::detail::managed_component_tag>)
+            {
+                // The credits of the target stay with the value's parcel. The
+                // error doesn't take them: the parcel may have been written.
+                hpx::set_lco_error(
+                    hpx::id_type(naming::detail::get_stripped_gid(target),
+                        hpx::id_type::management_type::unmanaged),
+                    e, false);
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+#endif
         /// \endcond
     };
 

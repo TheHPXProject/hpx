@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -8,22 +8,27 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_NETWORKING)
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 
+#include <hpx/parcelset_base/detail/locality_interface_functions.hpp>
 #include <hpx/parcelset_base/locality.hpp>
 #include <hpx/parcelset_base/locality_interface.hpp>
+#include <hpx/parcelset_base/locality_lost_error.hpp>
 #include <hpx/parcelset_base/parcel_interface.hpp>
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
 
 namespace hpx::parcelset {
 
@@ -38,6 +43,11 @@ namespace hpx::parcelset {
 
     parcel::parcel(detail::parcel_base* p)
       : data_(p)
+    {
+    }
+
+    parcel::parcel(std::shared_ptr<detail::parcel_base> p) noexcept
+      : data_(HPX_MOVE(p))
     {
     }
 
@@ -159,6 +169,11 @@ namespace hpx::parcelset {
     {
         return data_ ? data_->get_message_handler(loc) : nullptr;
     }
+
+    bool parcel::needs_preprocessing() const
+    {
+        return data_ && data_->needs_preprocessing();
+    }
 #endif
 
     bool parcel::does_termination_detection() const
@@ -211,17 +226,38 @@ namespace hpx::parcelset {
         return data_->size();
     }
 
+    std::size_t parcel::buffer_size() const
+    {
+        return data_->buffer_size();
+    }
+
+    std::size_t& parcel::buffer_size()
+    {
+        return data_->buffer_size();
+    }
+
     bool parcel::schedule_action(std::size_t num_thread) const
     {
         return data_->schedule_action(num_thread);
     }
 
+    bool parcel::trigger_continuation_error(std::exception_ptr const& e)
+    {
+        return data_ && data_->trigger_continuation_error(e);
+    }
+
+    bool parcel::trigger_destination_error(std::exception_ptr const& e)
+    {
+        return data_ && data_->trigger_destination_error(e);
+    }
+
     // returns true if parcel was migrated, false if scheduled locally
     bool parcel::load_schedule(serialization::input_archive& ar,
-        std::size_t num_thread, bool& deferred_schedule)
+        std::size_t num_thread, bool& deferred_schedule,
+        char const** action_name)
     {
-        *this = parcelset::create_parcel();
-        return data_->load_schedule(ar, num_thread, deferred_schedule);
+        return detail::load_schedule_parcel(
+            *this, ar, num_thread, deferred_schedule, action_name);
     }
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
@@ -272,7 +308,36 @@ namespace hpx::parcelset {
 
     std::string dump_parcel(parcel const& p)
     {
+        // a write handler may get an empty parcel (see parcel's operator bool)
+        if (!p)
+        {
+            return "(empty parcel)";
+        }
         return hpx::util::to_string(p);
+    }
+
+    std::exception_ptr make_send_error(std::error_code const& ec,
+        parcel const& p, char const* function, bool const lost)
+    {
+        if (lost)
+        {
+            // The name of the destination isn't serialized: a caller on
+            // another locality can tell that the error means a lost locality,
+            // but not which one (see is_locality_lost_error). This error is
+            // made for every parcel to a lost locality: it is lightweight, it
+            // records neither the parcel nor a backtrace.
+            return with_lost_locality(
+                HPX_GET_EXCEPTION(
+                    hpx::error_code(hpx::error::locality_was_disconnected,
+                        hpx::throwmode::lightweight),
+                    function, ""),
+                p.destination_locality_id());
+        }
+
+        // The parcel goes into the auxinfo of the exception: HPX_GET_EXCEPTION
+        // would drop it, it ignores the message for an error code.
+        return hpx::detail::get_exception(
+            hpx::exception(ec), function, __FILE__, __LINE__, dump_parcel(p));
     }
 }    // namespace hpx::parcelset
 

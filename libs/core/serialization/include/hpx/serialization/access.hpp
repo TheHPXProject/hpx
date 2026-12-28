@@ -19,6 +19,7 @@
 #include <hpx/serialization/traits/is_serializable.hpp>
 #include <hpx/serialization/traits/polymorphic_traits.hpp>
 
+#include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
 #include <type_traits>
@@ -48,6 +49,20 @@ namespace hpx::serialization {
         HPX_CXX_CORE_EXPORT template <typename Archive, typename T>
         void refl_serialize(Archive& ar, T& t, unsigned /*version*/);
 #endif
+
+        // How access::serialize serializes an object of a type (see
+        // access::serialize_method_of).
+        enum class serialize_method : std::uint8_t
+        {
+            intrusive_polymorphic,    // its serialize member, virtual
+            intrusive,                // its serialize member
+            empty,                    // nothing to serialize
+            non_intrusive,            // a free serialize function (ADL)
+            bitwise,                  // its bytes, by the archive
+            members,    // member by member (brace-initializable structs, or
+                        // C++26 reflection: also the bases)
+            none        // not serializable
+        };
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -82,11 +97,61 @@ namespace hpx::serialization {
         static constexpr bool has_serialize_v = has_serialize<T>::value;
 
     public:
+        // The way serialize() takes for objects of type T. Also
+        // hpx::traits::needs_preprocessing decides from it, so that both
+        // follow the same branches.
+        template <typename T>
+        static constexpr detail::serialize_method serialize_method_of() noexcept
+        {
+            using dT = std::decay_t<T>;
+            if constexpr (hpx::traits::is_intrusive_polymorphic_v<dT>)
+            {
+                return detail::serialize_method::intrusive_polymorphic;
+            }
+            else if constexpr (has_serialize_v<dT>)
+            {
+                return detail::serialize_method::intrusive;
+            }
+            else if constexpr (std::is_empty_v<dT>)
+            {
+                return detail::serialize_method::empty;
+            }
+            else if constexpr (hpx::traits::has_serialize_adl_v<dT>)
+            {
+                return detail::serialize_method::non_intrusive;
+            }
+            else if constexpr (hpx::traits::is_bitwise_serializable_v<dT> ||
+                !hpx::traits::is_not_bitwise_serializable_v<dT>)
+            {
+                return detail::serialize_method::bitwise;
+            }
+#if !defined(HPX_HAVE_CXX26_REFLECTION)
+            else if constexpr (hpx::traits::has_struct_serialization_v<dT>)
+            {
+                return detail::serialize_method::members;
+            }
+#else
+            else if constexpr (    // TODO: I think this is too wide a filter
+                std::is_class_v<dT>)
+            {
+                return detail::serialize_method::members;
+            }
+#endif
+            else
+            {
+                return detail::serialize_method::none;
+            }
+        }
+
         template <typename Archive, typename T>
         static void serialize(Archive& ar, T& t, unsigned)
         {
             using dT = std::decay_t<T>;
-            if constexpr (hpx::traits::is_intrusive_polymorphic_v<dT>)
+            constexpr detail::serialize_method method =
+                serialize_method_of<dT>();
+
+            if constexpr (method ==
+                detail::serialize_method::intrusive_polymorphic)
             {
                 // intrusive_polymorphic: the following template function is
                 // viable to call the right overloaded function according to T
@@ -94,54 +159,46 @@ namespace hpx::serialization {
                 // serialize function
                 t.serialize(ar, 0);
             }
-            else if constexpr (has_serialize_v<dT>)
+            else if constexpr (method == detail::serialize_method::intrusive)
             {
                 // intrusive_usual: cast it to let it be run for templated
                 // member functions
                 const_cast<dT&>(t).serialize(ar, 0);
             }
-            else if constexpr (!std::is_empty_v<dT>)
+            else if constexpr (method == detail::serialize_method::empty)
             {
-                // non_intrusive
-                if constexpr (hpx::traits::has_serialize_adl_v<dT>)
-                {
-                    // this additional indirection level is needed to force ADL
-                    // on the second phase of template lookup. call of serialize
-                    // function directly from base_object finds only
-                    // serialize-member function and doesn't perform ADL
-                    detail::serialize_force_adl(ar, t, 0);
-                }
-                else if constexpr (hpx::traits::is_bitwise_serializable_v<dT> ||
-                    !hpx::traits::is_not_bitwise_serializable_v<dT>)
-                {
-                    // bitwise serializable types can be directly dispatched to
-                    // the archive functions
-                    ar.invoke(t);
-                }
-
+                // nothing to do
+            }
+            else if constexpr (method ==
+                detail::serialize_method::non_intrusive)
+            {
+                // this additional indirection level is needed to force ADL on
+                // the second phase of template lookup. call of serialize
+                // function directly from base_object finds only
+                // serialize-member function and doesn't perform ADL
+                detail::serialize_force_adl(ar, t, 0);
+            }
+            else if constexpr (method == detail::serialize_method::bitwise)
+            {
+                // bitwise serializable types can be directly dispatched to the
+                // archive functions
+                ar.invoke(t);
+            }
+            else if constexpr (method == detail::serialize_method::members)
+            {
 #if !defined(HPX_HAVE_CXX26_REFLECTION)
-                else if constexpr (hpx::traits::has_struct_serialization_v<dT>)
-                {
-                    // This is automatic serialization for types that are simple
-                    // (brace-initializable) structs, that means every struct's
-                    // field has to be serializable and public.
-                    serialize_struct(ar, t, 0);
-                }
+                // This is automatic serialization for types that are simple
+                // (brace-initializable) structs, that means every struct's
+                // field has to be serializable and public.
+                serialize_struct(ar, t, 0);
 #else
-                else if constexpr (    // TODO: I think this is too wide a filter
-                    std::is_class_v<dT>)
-                {
-                    detail::refl_serialize(ar, t, 0);
-                }
+                detail::refl_serialize(ar, t, 0);
 #endif
-                else
-                {
-                    static_assert(hpx::traits::has_serialize_adl_v<dT> ||
-                            hpx::traits::has_struct_serialization_v<dT> ||
-                            hpx::traits::is_bitwise_serializable_v<dT> ||
-                            !hpx::traits::is_not_bitwise_serializable_v<dT>,
-                        "No serialization method found");
-                }
+            }
+            else
+            {
+                static_assert(method != detail::serialize_method::none,
+                    "No serialization method found");
             }
         }
 
