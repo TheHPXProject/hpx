@@ -414,7 +414,7 @@ namespace hpx::parallel {
                     FwdIter2, task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<
                         sequential_transform_inclusive_scan_n_t<
-                            policy_kind_t<ExPolicy>>,
+                            policy_kind_no_unseq_t<ExPolicy>>,
                         FwdIter1, FwdIter2, std::decay_t<Op>,
                         std::decay_t<Conv>>,
                     conv, dest, first, count != 0);
@@ -516,7 +516,7 @@ namespace hpx::parallel {
                     FwdIter2, task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<
                         sequential_transform_inclusive_scan_n_t<
-                            policy_kind_t<ExPolicy>>,
+                            policy_kind_no_unseq_t<ExPolicy>>,
                         FwdIter1, FwdIter2, std::decay_t<Op>,
                         std::decay_t<Conv>>,
                     conv, initial_dest, initial_first, count != 0);

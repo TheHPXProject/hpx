@@ -387,7 +387,8 @@ namespace hpx::parallel {
                 auto const size1 = task_size_of_iteration_into<ExPolicy,
                     FwdIter2, T&, task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<
-                        sequential_exclusive_scan_n_t<policy_kind_t<ExPolicy>>,
+                        sequential_exclusive_scan_n_t<
+                            policy_kind_no_unseq_t<ExPolicy>>,
                         FwdIter1, FwdIter2, std::decay_t<Op>>,
                     op, dest, first, count != 0);
                 auto const size3 = task_size_of_iteration_updating<ExPolicy,

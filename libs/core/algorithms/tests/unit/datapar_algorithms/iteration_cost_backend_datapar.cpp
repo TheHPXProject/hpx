@@ -103,10 +103,11 @@ struct hpx::parallel::detail::parts_iteration_cost<
         .time = hpx::chrono::picoseconds(reduce_time)};
 };
 
-template <bool V, bool U, std::size_t N, typename Iter, typename OutIter,
-    typename Op>
+// (the first step of the scans runs no unsequenced loops, also for par_unseq)
+template <bool V, std::size_t N, typename Iter, typename OutIter, typename Op>
 struct hpx::parallel::detail::parts_iteration_cost<
-    hpx::parallel::detail::sequential_inclusive_scan_n_t<test_kind<V, U, N>>,
+    hpx::parallel::detail::sequential_inclusive_scan_n_t<
+        test_kind<V, false, N>>,
     Iter, OutIter, Op>
 {
     static constexpr factors::iteration_cost value{
@@ -274,6 +275,14 @@ void test_costs()
             HPX_TEST_EQ(d.back(), static_cast<int>(c.size()));
         },
         scan_time, scan_core_cost);
+
+    auto const scan = timing_of(
+        [](recorder r) { return ex::par_unseq.with(r, test_backend{}); },
+        [&](auto&& policy) {
+            hpx::inclusive_scan(policy, c.begin(), c.end(), d.begin());
+        });
+    HPX_TEST_EQ(scan.time.count(), scan_time);
+    HPX_TEST_EQ(scan.core_cost.count(), scan_core_cost);
 
     // a function that gives its own time
     test_time(

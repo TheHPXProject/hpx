@@ -245,9 +245,15 @@ namespace hpx::parallel::detail {
     // parts, for the kind of the policy (sequential_find_t<policy_kind_t<
     // ExPolicy>>, for instance), Args the types the choice of the loop depends
     // on: the iterators, the function (or the type of the value) and the
-    // projections, decayed. The primary template is for the loops that take
-    // the time of their bytes. Each other dispatch point has a specialization
-    // for all kinds and Args with the cost of its own loop.
+    // projections, decayed. The kind is the one the dispatch point is called
+    // with: policy_kind_no_unseq_t for those that run no unsequenced loops (the
+    // first step of the scans, unique). for_each and transform name one
+    // dispatch point for the loops with and without projections (loop_n_t,
+    // transform_loop_n_t, transform_binary_loop_n_t), Args tell the two apart.
+    //
+    // The primary template is for the loops that take the time of their bytes.
+    // Each other dispatch point has a specialization for all kinds and Args
+    // with the cost of its own loop.
     //
     // Another implementation of the dispatch point, taken for some of these
     // types, specializes this for them with its own cost, next to its overload
