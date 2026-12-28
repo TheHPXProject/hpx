@@ -14,6 +14,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
@@ -236,15 +237,24 @@ namespace hpx::agas::server {
             // the id isn't given out again (see allocate)
             freed_.insert(prefix);
 
-            if (primary_)
-            {
-                l.unlock();
+            auto* const primary = primary_;
+            l.unlock();
 
+            // It also gives back its cores, other localities may use them.
+            // Only now, as the registration of a locality checks whether it is
+            // still in the table after it was assigned its cores.
+            if (hpx::runtime* const rt = hpx::get_runtime_ptr())
+            {
+                rt->release_cores(prefix);
+            }
+
+            if (primary)
+            {
                 // remove primary namespace
                 {
                     constexpr naming::gid_type service(
                         agas::primary_ns_msb, agas::primary_ns_lsb);
-                    primary_->unbind_gid(
+                    primary->unbind_gid(
                         1, naming::replace_locality_id(service, prefix));
                 }
 
@@ -252,12 +262,12 @@ namespace hpx::agas::server {
                 {
                     constexpr naming::gid_type service(
                         agas::symbol_ns_msb, agas::symbol_ns_lsb);
-                    primary_->unbind_gid(
+                    primary->unbind_gid(
                         1, naming::replace_locality_id(service, prefix));
                 }
 
                 // remove locality itself
-                primary_->unbind_gid(0, locality);
+                primary->unbind_gid(0, locality);
             }
             return true;
         }

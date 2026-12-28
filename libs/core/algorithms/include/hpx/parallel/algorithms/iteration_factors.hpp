@@ -97,13 +97,19 @@ namespace hpx::experimental::iteration_factors {
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost count{
         .bytes_factor = {5, 2}};
 
-    // 9/2: find and find_last compare each element with the value and stop
-    // at the first match. The branch is not taken until the match, so it
-    // predicts well, but a comparison and a branch per element keep the loop
-    // from streaming its elements as copy does: it takes four and a half
-    // times as long as its bytes.
+    // 9/2: find compares each element with the value and stops at the first
+    // match. The branch is not taken until the match, so it predicts well, but
+    // a comparison and a branch per element keep the loop from streaming its
+    // elements as copy does: it takes four and a half times as long as its
+    // bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost find{
         .bytes_factor = {9, 2}};
+
+    // 7/2: find_last compares each element with the value as find does, from
+    // the last one on: its loop takes three and a half times as long as its
+    // bytes.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost find_last{
+        .bytes_factor = {7, 2}};
 
     // 11/2: adjacent_find compares each element with the next one and stops at
     // the first pair that matches. As for find, the branch is not taken until

@@ -21,6 +21,7 @@ set(tests
     optimistic_archive
     put_parcels
     receive_device
+    resend_queued_parcels
     set_parcel_write_handler
     temporary_ids
     zero_copy_parcel
@@ -54,6 +55,7 @@ set(fast_path_fallback_PARAMETERS LOCALITIES 2)
 set(locality_fenced_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(put_parcels_PARAMETERS LOCALITIES 2)
 set(receive_device_PARAMETERS LOCALITIES 2)
+set(resend_queued_parcels_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(set_parcel_write_handler_PARAMETERS LOCALITIES 2)
 set(zero_copy_parcel_PARAMETERS LOCALITIES 2)
 
@@ -77,6 +79,41 @@ foreach(test ${tests})
   )
 
 endforeach()
+
+# the same test with a parcelport that sends parcels right away
+add_hpx_executable(
+  resend_queued_parcels_immediate_test INTERNAL_FLAGS
+  SOURCES resend_queued_parcels.cpp
+  EXCLUDE_FROM_ALL
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  FOLDER "Tests/Unit/Modules/Full/Parcelset"
+)
+
+target_compile_definitions(
+  resend_queued_parcels_immediate_test PRIVATE HPX_RESEND_TEST_IMMEDIATE
+)
+
+add_hpx_unit_test(
+  "modules.parcelset" resend_queued_parcels_immediate
+  ${resend_queued_parcels_PARAMETERS} RUN_SERIAL
+)
+
+# The test defines HPX_PARCELPORT_IMPL_EXPORT for its own parcelport. This has
+# no effect on headers that were compiled before, as part of the HPX module or
+# as precompiled headers.
+set_target_properties(
+  resend_queued_parcels_test resend_queued_parcels_immediate_test
+  PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
+)
+
+if(HPX_WITH_CXX_MODULES)
+  target_compile_definitions(
+    resend_queued_parcels_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+  target_compile_definitions(
+    resend_queued_parcels_immediate_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+endif()
 
 if(HPX_WITH_PARCELPORT_COUNTERS)
   foreach(optimization array zero_copy zero_copy_receive)
