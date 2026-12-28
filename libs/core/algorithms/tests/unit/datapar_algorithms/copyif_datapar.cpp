@@ -779,6 +779,7 @@ void test_copy_if_automatic_dispatch()
             HPX_TEST(output == expected);
         };
 
+        pack_calls = 0;
         test_predicate(pred);
         HPX_TEST_EQ(pack_calls.load(), 0u);
 
