@@ -154,12 +154,16 @@ namespace hpx::parallel::detail {
                         {
                             if (traits::any_of(msk))
                             {
-                                // The predicate or projection may modify v.
-                                // Copy the original elements, as the lane loop
-                                // does.
-                                auto const values =
-                                    traits::vector_pack_load<vector_type,
-                                        value_type>::unaligned(first);
+                                auto const values = [&] {
+                                    if constexpr (std::is_same_v<
+                                                      std::decay_t<Proj>,
+                                                      hpx::identity>)
+                                        return v;
+                                    else
+                                        return traits::vector_pack_load<
+                                            vector_type,
+                                            value_type>::unaligned(first);
+                                }();
                                 auto* const out = std::to_address(dest);
                                 dest += traits::vector_pack_compress_store(
                                             values, msk, out) -

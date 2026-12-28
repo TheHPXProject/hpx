@@ -700,7 +700,7 @@ void test_copy_if_bounded_stores()
         }
 
         auto const pred = [](auto const& x) { return x > 0; };
-        auto const check = [&](auto const& policy) {
+        auto const test_policy = [&](auto const& policy) {
             std::vector<int> output(expected.size() + 2, -999);
             auto const first = output.begin() + 1;
             auto const end =
@@ -711,8 +711,8 @@ void test_copy_if_bounded_stores()
             HPX_TEST_EQ(output.back(), -999);
         };
 
-        check(simd);
-        check(par_simd);
+        test_policy(simd);
+        test_policy(par_simd);
     }
 }
 
