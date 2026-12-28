@@ -523,16 +523,13 @@ namespace hpx::parallel {
                 auto iteration =
                     transform_iteration<ExPolicy, F, std::decay_t<Proj>>(
                         HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
-                auto size = task_size_of_iteration_writing<ExPolicy, FwdIter2,
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1B, Proj>>(
                     parts_iteration_cost_v<
                         util::transform_loop_n_t<policy_kind_t<ExPolicy>>,
                         FwdIter1B, FwdIter2, F, Proj>,
-                    iteration.f_, first);
-                if (task_size_writes_input(dest, first, first != last))
-                {
-                    size = task_size_in_place<FwdIter2>(size);
-                }
+                    iteration.f_, detail::reads(first, first != last),
+                    detail::writes(dest));
                 auto f1 = hpx::threads::detail::with_task_size(
                     HPX_MOVE(iteration), size);
 
@@ -783,19 +780,15 @@ namespace hpx::parallel {
                 auto iteration = transform_binary_iteration<ExPolicy, F,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>(HPX_FORWARD(F, f),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                auto size = task_size_of_iteration_writing<ExPolicy, FwdIter3,
+                bool const has_elements = first1 != last1;
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
                     parts_iteration_cost_v<util::transform_binary_loop_n_t<
                                                policy_kind_t<ExPolicy>>,
                         FwdIter1B, FwdIter2, FwdIter3, F, Proj1, Proj2>,
-                    iteration.f_, first1, first2);
-                if (bool const has_elements = first1 != last1;
-                    task_size_writes_input(dest, first1, has_elements) ||
-                    task_size_writes_input(dest, first2, has_elements))
-                {
-                    size = task_size_in_place<FwdIter3>(size);
-                }
+                    iteration.f_, detail::reads(first1, has_elements),
+                    detail::reads(first2, has_elements), detail::writes(dest));
                 auto f1 = hpx::threads::detail::with_task_size(
                     HPX_MOVE(iteration), size);
 
@@ -880,20 +873,15 @@ namespace hpx::parallel {
                 auto iteration = transform_binary_iteration<ExPolicy, F,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>(HPX_FORWARD(F, f),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-                auto size = task_size_of_iteration_writing<ExPolicy, FwdIter3,
+                bool const has_elements = first1 != last1 && first2 != last2;
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1B, Proj1>,
                     task_size_argument_t<FwdIter2B, Proj2>>(
                     parts_iteration_cost_v<util::transform_binary_loop_n_t<
                                                policy_kind_t<ExPolicy>>,
                         FwdIter1B, FwdIter2B, FwdIter3, F, Proj1, Proj2>,
-                    iteration.f_, first1, first2);
-                if (bool const has_elements =
-                        first1 != last1 && first2 != last2;
-                    task_size_writes_input(dest, first1, has_elements) ||
-                    task_size_writes_input(dest, first2, has_elements))
-                {
-                    size = task_size_in_place<FwdIter3>(size);
-                }
+                    iteration.f_, detail::reads(first1, has_elements),
+                    detail::reads(first2, has_elements), detail::writes(dest));
                 auto f1 = hpx::threads::detail::with_task_size(
                     HPX_MOVE(iteration), size);
 

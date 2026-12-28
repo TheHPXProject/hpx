@@ -350,13 +350,13 @@ namespace hpx::parallel {
                 // element-wise loop and the datapar kernel a part may take run
                 // in the time of these bytes (measured on one core: 0.95 to
                 // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
-                auto const size = task_size_of_iteration_writing<ExPolicy,
-                    FwdIter2, task_size_argument_t<FwdIter1>,
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter1>,
                     task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<sequential_adjacent_difference_t<
                                                policy_kind_t<ExPolicy>>,
                         FwdIter1, FwdIter2, Op>,
-                    op, first);
+                    op, first, detail::writes(dest));
                 // (a part takes the datapar kernel where the sequential
                 // algorithm does, see datapar/adjacent_difference.hpp)
                 auto f1 = adjacent_difference_iteration<std::decay_t<ExPolicy>,

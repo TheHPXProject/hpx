@@ -1087,13 +1087,13 @@ namespace hpx::parallel {
             // an iteration (an output element) has the size of the
             // comparison of two elements
             hpx::threads::task_size_and_time step =
-                task_size_of_iteration_writing<ExPolicy, Iter3,
+                task_size_of_iteration<ExPolicy,
                     task_size_argument_t<Iter1, Proj1>,
                     task_size_argument_t<Iter2, Proj2>>(
                     parts_iteration_cost_v<
                         sequential_merge_t<policy_kind_t<ExPolicy>>, Iter1,
                         Iter2, Iter3, Comp, Proj1, Proj2>,
-                    comp, first1);
+                    comp, first1, detail::writes(dest));
 
             // The vector kernel handles a pack of output elements in such a
             // step: the run time of an element (from its time, or from its

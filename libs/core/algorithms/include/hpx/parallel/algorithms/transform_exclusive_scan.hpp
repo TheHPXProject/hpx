@@ -272,19 +272,20 @@ namespace hpx::parallel {
                 // of an element read and written, one of step 3 that of op
                 // called with the result so far and an element of dest, which
                 // it updates
-                auto const size1 = task_size_of_iteration_into<ExPolicy,
-                    FwdIter2, task_size_argument_t<FwdIter1>>(
+                auto const size1 = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<
                         sequential_transform_exclusive_scan_n_t<
                             policy_kind_no_unseq_t<ExPolicy>>,
                         FwdIter1, FwdIter2, Op, Conv>,
-                    conv, dest, first, count != 0);
-                auto const size3 = task_size_of_iteration_updating<ExPolicy,
-                    T const&, task_size_argument_t<FwdIter2>>(
+                    conv, detail::reads(first, count != 0),
+                    detail::writes(dest));
+                auto const size3 = task_size_of_iteration<ExPolicy, T const&,
+                    task_size_argument_t<FwdIter2>>(
                     parts_iteration_cost_v<
                         sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
                         FwdIter2, Op>,
-                    op, dest);
+                    op, detail::updates(dest));
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, conv](zip_iterator part_begin,
