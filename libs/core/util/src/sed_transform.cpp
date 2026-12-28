@@ -25,6 +25,10 @@ namespace hpx::util {
         if ('s' != input.at(0) || '/' != input.at(1))
             return false;
 
+        // the search part must not be empty
+        if ('/' == input.at(2))
+            return false;
+
         constexpr std::string::size_type search_begin = 2;
         std::string::size_type search_end = search_begin;
 
