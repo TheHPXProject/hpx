@@ -23,6 +23,7 @@ set(tests
     collectives_throwing_op
     cross_collective_hierarchical
     cross_collective_hierarchical_mixed
+    engine_mailbox
     engine_schedules
     fold
     global_spmd_block
@@ -99,7 +100,8 @@ if(HPX_WITH_NETWORKING)
   # dispatch has nothing left to choose between.
   set(pairwise_all_to_all_dispatch_PARAMETERS LOCALITIES 3)
 
-  # Pure schedule simulator test runs in a single process.
+  # These tests simulate all sites in a single process.
+  set(engine_mailbox_PARAMETERS LOCALITIES 1)
   set(engine_schedules_PARAMETERS LOCALITIES 1)
 endif()
 foreach(test ${tests})
