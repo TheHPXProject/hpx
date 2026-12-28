@@ -117,7 +117,14 @@ namespace hpx::parallel::detail {
 
                         auto msk = HPX_INVOKE(pred, HPX_INVOKE(proj, v));
 
-                        if constexpr (std::contiguous_iterator<InIter1> &&
+                        if (traits::all_of(msk))
+                        {
+                            for (std::size_t i = 0; i != num_lanes; ++i)
+                            {
+                                *dest++ = *std::next(first, i);
+                            }
+                        }
+                        else if constexpr (std::contiguous_iterator<InIter1> &&
                             std::contiguous_iterator<OutIter> &&
                             std::is_same_v<std::iter_reference_t<OutIter>,
                                 value_type&> &&
@@ -143,13 +150,6 @@ namespace hpx::parallel::detail {
                                 dest += traits::vector_pack_compress_store(
                                             values, msk, out) -
                                     out;
-                            }
-                        }
-                        else if (traits::all_of(msk))
-                        {
-                            for (std::size_t i = 0; i != num_lanes; ++i)
-                            {
-                                *dest++ = *std::next(first, i);
                             }
                         }
                         else if (traits::any_of(msk))
