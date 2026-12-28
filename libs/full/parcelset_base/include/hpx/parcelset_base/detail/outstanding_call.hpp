@@ -175,6 +175,22 @@ namespace hpx::parcelset::detail {
     HPX_CXX_EXPORT HPX_EXPORT void add_locality_lost_handler(
         void (*handler)(std::uint32_t locality_id));
 
+    // Tell that a parcelport has lost its connection to the given locality:
+    // its transport found it unresponsive (e.g. by a heartbeat of its own),
+    // or the locality left. Only a hint that the locality may have died:
+    // nothing is recorded, and no call is abandoned. It may still run and be
+    // reached through another parcelport. Invokes the handlers added by
+    // add_locality_suspected_handler on the calling thread, which may be one
+    // that progresses a transport.
+    HPX_CXX_EXPORT HPX_EXPORT void locality_suspected(
+        std::uint32_t locality_id);
+
+    // Add a function to be invoked by locality_suspected. Failure detection
+    // probes the locality at once (see supervision_dispatch). It must not
+    // block: it may be invoked on a thread that progresses a transport.
+    HPX_CXX_EXPORT HPX_EXPORT void add_locality_suspected_handler(
+        void (*handler)(std::uint32_t locality_id));
+
     // Returns whether locality_lost was called for the given locality, and
     // locality_rejoined wasn't called since. A migration to a lost locality is
     // not committed, for instance.

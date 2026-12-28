@@ -555,6 +555,46 @@ namespace hpx::parcelset::detail {
         return lost.ids.contains(locality_id);
     }
 
+    namespace {
+
+        // the functions to invoke for a suspected locality, see
+        // locality_suspected
+        struct suspicion_handlers
+        {
+            hpx::spinlock mtx;
+            std::vector<void (*)(std::uint32_t)> handlers;
+        };
+
+        suspicion_handlers& get_suspicion_handlers()
+        {
+            static suspicion_handlers suspicion;
+            return suspicion;
+        }
+    }    // namespace
+
+    void locality_suspected(std::uint32_t const locality_id)
+    {
+        std::vector<void (*)(std::uint32_t)> handlers;
+        {
+            auto& suspicion = get_suspicion_handlers();
+            std::lock_guard<hpx::spinlock> l(suspicion.mtx);
+            handlers = suspicion.handlers;
+        }
+
+        // invoked without holding the lock, as for locality_lost
+        for (auto const handler : handlers)
+        {
+            handler(locality_id);
+        }
+    }
+
+    void add_locality_suspected_handler(void (*handler)(std::uint32_t))
+    {
+        auto& suspicion = get_suspicion_handlers();
+        std::lock_guard<hpx::spinlock> l(suspicion.mtx);
+        suspicion.handlers.push_back(handler);
+    }
+
     void locality_rejoined(
         std::uint32_t const locality_id, std::uint64_t const epoch)
     {
