@@ -46,6 +46,16 @@
 // one core (the calling thread, the data warm in its caches where it fits)
 // next to the run time per iteration task_size_chunk_size measures for it,
 // to compare the run time of the elements' bytes with that of a nano task.
+//
+// With --factors, prints the factors of hpx/parallel/algorithms/
+// iteration_factors.hpp, measured the same way: the time a loop takes per byte
+// it reads and writes over that of copy with the same number of elements, next
+// to the factor HPX has for the loop. A loop named ..._scalar runs the
+// element-wise loop of the algorithm instead of its datapar kernel; HPX knows
+// nothing about its function, so its bytes are those of the loop it is named
+// after. Take 2 threads, elements that fit into the caches (the default for
+// --factors), and several runs on several machines, and combine the outputs
+// with tools/iteration_factors.py.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -70,6 +80,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -84,6 +95,10 @@ namespace {
         std::size_t cores = 0;
         std::size_t chunk_size = 0;
         std::int64_t iteration_ps = 0;
+        // what the algorithm says about its iteration: the bytes it reads and
+        // writes, and the factor of their time (0: none of its own)
+        std::size_t bytes = 0;
+        float factor = 0.f;
     };
 
     // task_size_chunk_size, recording what it decides in the given decision
@@ -100,6 +115,10 @@ namespace {
         {
             auto const time = tscs.measure_iteration(exec, f, count);
             record->iteration_ps = time.as_picoseconds().count();
+            auto const timing =
+                hpx::traits::get_task_timing<std::decay_t<F>>::call(f);
+            record->bytes = timing.bytes;
+            record->factor = timing.factor;
             return time;
         }
 
@@ -202,6 +221,16 @@ namespace {
         }
     }
 
+    // an element that isn't arithmetic, so that no datapar kernel applies:
+    // the element-wise loops of the algorithms without a predicate (the
+    // _scalar twins of reverse and swap_ranges)
+    struct boxed
+    {
+        double value = 0.0;
+
+        bool operator==(boxed const&) const = default;
+    };
+
     // the data of a loop: inputs a and b (and their values, to write them
     // back), the outputs c and rest, chars for equal on chars
     struct data
@@ -214,6 +243,8 @@ namespace {
           , chars_a(n, 'a')
           , chars_b(n, 'a')
           , coin(n)
+          , boxed_c(n)
+          , boxed_rest(n)
         {
             std::mt19937_64 gen(42);
             std::uniform_real_distribution<double> dist(0.0, 1.0);
@@ -237,13 +268,15 @@ namespace {
         std::vector<double> values_a, sorted_b;
         std::vector<char> chars_a, chars_b;
         std::vector<double> coin, values_coin;
+        std::vector<boxed> boxed_c, boxed_rest;
     };
 
     // the loops that change their input
     bool changes_input(std::string const& name)
     {
         return name == "replace_coin" || name == "remove_coin" ||
-            name == "unique_coin";
+            name == "unique_coin" || name == "partition_coin" ||
+            name == "stable_partition_coin" || name == "remove_coin_scalar";
     }
 
     // gives a loop that changes its input its values back
@@ -336,6 +369,19 @@ namespace {
                 hpx::find(policy, d.a.begin(), d.a.end(), -1.0) != d.a.end();
             (void) found;
         }
+        else if (name == "find_last")
+        {
+            bool const volatile found = hpx::find_last(policy, d.a.begin(),
+                                            d.a.end(), -1.0) != d.a.end();
+            (void) found;
+        }
+        else if (name == "find_last_scalar")
+        {
+            bool const volatile found =
+                hpx::find_last(policy, d.boxed_c.begin(), d.boxed_c.end(),
+                    boxed{-1.0}) != d.boxed_c.end();
+            (void) found;
+        }
         else if (name == "minmax_element")
         {
             auto const r = hpx::minmax_element(policy, d.a.begin(), d.a.end());
@@ -410,6 +456,212 @@ namespace {
             bool const volatile end = hpx::unique(policy, d.coin.begin(),
                                           d.coin.end()) == d.coin.end();
             (void) end;
+        }
+        else if (name == "all_of")
+        {
+            bool const volatile all = hpx::all_of(policy, d.a.begin(),
+                d.a.end(), hpx::bind_back(std::greater_equal<>(), 0.0));
+            (void) all;
+        }
+        else if (name == "any_of")
+        {
+            bool const volatile any = hpx::any_of(policy, d.a.begin(),
+                d.a.end(), hpx::bind_back(std::less<>(), 0.0));
+            (void) any;
+        }
+        else if (name == "none_of")
+        {
+            bool const volatile none = hpx::none_of(policy, d.a.begin(),
+                d.a.end(), hpx::bind_back(std::less<>(), 0.0));
+            (void) none;
+        }
+        else if (name == "copy_n")
+        {
+            hpx::copy_n(policy, d.a.begin(), d.a.size(), d.c.begin());
+        }
+        else if (name == "copy_if")
+        {
+            hpx::copy_if(policy, d.a.begin(), d.a.end(), d.c.begin(),
+                hpx::bind_back(std::greater_equal<>(), 0.0));
+        }
+        else if (name == "copy_if_coin")
+        {
+            hpx::copy_if(policy, d.coin.begin(), d.coin.end(), d.c.begin(),
+                hpx::bind_back(std::equal_to<>(), 1.0));
+        }
+        else if (name == "move")
+        {
+            hpx::move(policy, d.a.begin(), d.a.end(), d.c.begin());
+        }
+        else if (name == "transform")
+        {
+            hpx::transform(
+                policy, d.a.begin(), d.a.end(), d.c.begin(), std::negate<>());
+        }
+        else if (name == "swap_ranges")
+        {
+            hpx::swap_ranges(policy, d.c.begin(), d.c.end(), d.rest.begin());
+        }
+        else if (name == "swap_ranges_scalar")
+        {
+            hpx::swap_ranges(policy, d.boxed_c.begin(), d.boxed_c.end(),
+                d.boxed_rest.begin());
+        }
+        else if (name == "reverse")
+        {
+            hpx::reverse(policy, d.c.begin(), d.c.end());
+        }
+        else if (name == "reverse_scalar")
+        {
+            hpx::reverse(policy, d.boxed_c.begin(), d.boxed_c.end());
+        }
+        else if (name == "reverse_copy")
+        {
+            hpx::reverse_copy(policy, d.a.begin(), d.a.end(), d.c.begin());
+        }
+        else if (name == "rotate")
+        {
+            hpx::rotate(policy, d.c.begin(),
+                d.c.begin() + static_cast<std::ptrdiff_t>(d.c.size() / 3),
+                d.c.end());
+        }
+        else if (name == "rotate_copy")
+        {
+            hpx::rotate_copy(policy, d.a.begin(),
+                d.a.begin() + static_cast<std::ptrdiff_t>(d.a.size() / 3),
+                d.a.end(), d.c.begin());
+        }
+        else if (name == "shift_left")
+        {
+            hpx::shift_left(policy, d.c.begin(), d.c.end(),
+                static_cast<std::ptrdiff_t>(d.c.size() / 3));
+        }
+        else if (name == "is_partitioned")
+        {
+            // every element satisfies the predicate: runs to the end
+            bool const volatile partitioned =
+                hpx::is_partitioned(policy, d.a.begin(), d.a.end(),
+                    hpx::bind_back(std::greater_equal<>(), 0.0));
+            (void) partitioned;
+        }
+        else if (name == "is_partitioned_scalar")
+        {
+            // the same with a lambda, which keeps the element-wise loop
+            bool const volatile partitioned = hpx::is_partitioned(policy,
+                d.a.begin(), d.a.end(), [](double x) { return x >= 0.0; });
+            (void) partitioned;
+        }
+        else if (name == "partition_coin" || name == "stable_partition_coin")
+        {
+            // partition and stable_partition call async_execute, which
+            // fork_join_executor doesn't provide
+            using executor_type = std::decay_t<decltype(policy.executor())>;
+            if constexpr (std::is_same_v<executor_type, ex::fork_join_executor>)
+            {
+                throw std::invalid_argument(
+                    name + " doesn't run on fork_join_executor");
+            }
+            else if (name == "partition_coin")
+            {
+                bool const volatile end =
+                    hpx::partition(policy, d.coin.begin(), d.coin.end(),
+                        hpx::bind_back(std::equal_to<>(), 1.0)) == d.coin.end();
+                (void) end;
+            }
+            else
+            {
+                bool const volatile end =
+                    hpx::stable_partition(policy, d.coin.begin(), d.coin.end(),
+                        hpx::bind_back(std::equal_to<>(), 1.0)) == d.coin.end();
+                (void) end;
+            }
+        }
+        else if (name == "transform_inclusive_scan")
+        {
+            hpx::transform_inclusive_scan(policy, d.a.begin(), d.a.end(),
+                d.c.begin(), std::plus<>(), std::negate<>());
+        }
+        else if (name == "transform_exclusive_scan")
+        {
+            hpx::transform_exclusive_scan(policy, d.a.begin(), d.a.end(),
+                d.c.begin(), 0.0, std::plus<>(), std::negate<>());
+        }
+        else if (name == "count_scalar")
+        {
+            auto const volatile k = hpx::count_if(policy, d.a.begin(),
+                d.a.end(), [](double x) { return x == -1.0; });
+            (void) k;
+        }
+        else if (name == "count_coin_scalar")
+        {
+            auto const volatile k = hpx::count_if(policy, d.coin.begin(),
+                d.coin.end(), [](double x) { return x == 1.0; });
+            (void) k;
+        }
+        else if (name == "equal_two")
+        {
+            bool const volatile r =
+                hpx::equal(policy, d.a.begin(), d.a.end(), d.values_a.begin());
+            (void) r;
+        }
+        else if (name == "equal_two_scalar")
+        {
+            bool const volatile r = hpx::equal(policy, d.a.begin(), d.a.end(),
+                d.values_a.begin(), [](double x, double y) { return x == y; });
+            (void) r;
+        }
+        else if (name == "mismatch")
+        {
+            bool const volatile r = hpx::mismatch(policy, d.a.begin(),
+                                        d.a.end(), d.values_a.begin())
+                                        .first == d.a.end();
+            (void) r;
+        }
+        else if (name == "mismatch_scalar")
+        {
+            bool const volatile r =
+                hpx::mismatch(policy, d.a.begin(), d.a.end(),
+                    d.values_a.begin(),
+                    [](double x, double y) { return x == y; })
+                    .first == d.a.end();
+            (void) r;
+        }
+        else if (name == "lexicographical_compare")
+        {
+            bool const volatile r = hpx::lexicographical_compare(policy,
+                d.a.begin(), d.a.end(), d.values_a.begin(), d.values_a.end());
+            (void) r;
+        }
+        else if (name == "lexicographical_compare_scalar")
+        {
+            bool const volatile r = hpx::lexicographical_compare(policy,
+                d.a.begin(), d.a.end(), d.values_a.begin(), d.values_a.end(),
+                [](double x, double y) { return x < y; });
+            (void) r;
+        }
+        else if (name == "remove_scalar")
+        {
+            bool const volatile r =
+                hpx::remove_if(policy, d.a.begin(), d.a.end(),
+                    [](double x) { return x == -1.0; }) == d.a.end();
+            (void) r;
+        }
+        else if (name == "remove_coin_scalar")
+        {
+            bool const volatile r =
+                hpx::remove_if(policy, d.coin.begin(), d.coin.end(),
+                    [](double x) { return x == 1.0; }) == d.coin.end();
+            (void) r;
+        }
+        else if (name == "adjacent_difference")
+        {
+            hpx::adjacent_difference(
+                policy, d.a.begin(), d.a.end(), d.c.begin());
+        }
+        else if (name == "adjacent_difference_scalar")
+        {
+            hpx::adjacent_difference(policy, d.a.begin(), d.a.end(),
+                d.c.begin(), [](double x, double y) { return x - y; });
         }
         else
         {
@@ -645,6 +897,46 @@ namespace {
         }
     }
 
+    // what task_size_chunk_size decides for the loop, in an untimed run
+    template <typename Exec>
+    decision decide(Exec& exec, std::string const& name, data& d)
+    {
+        decision chosen;
+        recording_chunk_size const recording{{}, &chosen};
+        restore(name, d);
+        run_loop(name, hpx::execution::par.on(exec).with(recording), d);
+        return chosen;
+    }
+
+    // the median time per element of the loop on one core, in nanoseconds
+    template <typename Exec>
+    double time_per_element(config const& cfg, Exec& exec,
+        std::string const& name, std::size_t const elements, data& d)
+    {
+        auto const one_core =
+            hpx::execution::par.on(exec).with(fixed_shape{1, elements});
+        std::vector<double> times;
+        auto const start = std::chrono::steady_clock::now();
+        while (times.size() < cfg.min_reps ||
+            (times.size() < cfg.max_reps &&
+                std::chrono::steady_clock::now() - start < cfg.time_per_case))
+        {
+            restore(name, d);
+            // warm: the same loop on the same core first
+            run_loop(name, one_core, d);
+            restore(name, d);
+            if (cfg.pause.count() > 0)
+                hpx::this_thread::sleep_for(cfg.pause);
+            auto const t0 = std::chrono::steady_clock::now();
+            run_loop(name, one_core, d);
+            times.push_back(std::chrono::duration<double, std::nano>(
+                std::chrono::steady_clock::now() - t0)
+                    .count());
+        }
+        std::sort(times.begin(), times.end());
+        return times[times.size() / 2] / static_cast<double>(elements);
+    }
+
     // the time per element of each loop on one core, next to the run time
     // per iteration task_size_chunk_size measures for it
     template <typename Exec>
@@ -661,39 +953,65 @@ namespace {
             data d(elements);
             for (std::string const& name : loops)
             {
-                auto const base = hpx::execution::par.on(exec);
-
-                decision chosen;
-                recording_chunk_size const recording{{}, &chosen};
-                restore(name, d);
-                run_loop(name, base.with(recording), d);
-
-                auto const one_core = base.with(fixed_shape{1, elements});
-                std::vector<double> times;
-                auto const start = std::chrono::steady_clock::now();
-                while (times.size() < cfg.min_reps ||
-                    (times.size() < cfg.max_reps &&
-                        std::chrono::steady_clock::now() - start <
-                            cfg.time_per_case))
-                {
-                    restore(name, d);
-                    // warm: the same loop on the same core first
-                    run_loop(name, one_core, d);
-                    restore(name, d);
-                    if (cfg.pause.count() > 0)
-                        hpx::this_thread::sleep_for(cfg.pause);
-                    auto const t0 = std::chrono::steady_clock::now();
-                    run_loop(name, one_core, d);
-                    times.push_back(std::chrono::duration<double, std::nano>(
-                        std::chrono::steady_clock::now() - t0)
-                            .count());
-                }
-                std::sort(times.begin(), times.end());
+                decision const chosen = decide(exec, name, d);
                 std::cout << name << ',' << elements << ','
-                          << times[times.size() / 2] /
-                        static_cast<double>(elements)
+                          << time_per_element(cfg, exec, name, elements, d)
                           << ','
                           << static_cast<double>(chosen.iteration_ps) / 1000.0
+                          << std::endl;
+            }
+        }
+    }
+
+    // the factor of each loop: its time per byte on one core over that of
+    // copy, next to the one HPX has for it (0 where one isn't known: for a
+    // loop whose bytes HPX doesn't know, or one it knows nothing about)
+    template <typename Exec>
+    void run_factors(config const& cfg, Exec& exec,
+        std::vector<std::string> const& loops,
+        std::vector<std::size_t> const& sizes)
+    {
+        constexpr std::string_view scalar = "_scalar";
+
+        if (!sizes.empty())
+            warm_up(cfg, exec, loops, sizes.back());
+        std::cout << "loop,elements,ns_per_element,bytes,factor,measured_factor"
+                  << std::endl;
+        for (std::size_t const elements : sizes)
+        {
+            data d(elements);
+            std::size_t const copy_bytes = decide(exec, "copy", d).bytes;
+            // (the first runs on new data take longer)
+            (void) time_per_element(cfg, exec, "copy", elements, d);
+
+            for (std::string const& name : loops)
+            {
+                decision const chosen = decide(exec, name, d);
+                std::size_t bytes = chosen.bytes;
+                if (bytes == 0 && name.ends_with(scalar))
+                {
+                    bytes = decide(
+                        exec, name.substr(0, name.size() - scalar.size()), d)
+                                .bytes;
+                }
+
+                // copy right before each loop, so that both run at the same
+                // clock speed
+                double const copy_ns =
+                    time_per_element(cfg, exec, "copy", elements, d);
+                double const ns =
+                    time_per_element(cfg, exec, name, elements, d);
+                // (without a factor of its own the time of the bytes counts
+                // once)
+                float const factor = chosen.bytes == 0 ? 0.f :
+                    chosen.factor == 0.f               ? 1.f :
+                                                         chosen.factor;
+                double const measured = bytes == 0 ?
+                    0.0 :
+                    (ns / static_cast<double>(bytes)) /
+                        (copy_ns / static_cast<double>(copy_bytes));
+                std::cout << name << ',' << elements << ',' << ns << ','
+                          << bytes << ',' << factor << ',' << measured
                           << std::endl;
             }
         }
@@ -745,7 +1063,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     std::vector<std::string> const loops = split(vm["loops"].as<std::string>());
     std::vector<std::size_t> sizes;
-    for (std::string const& s : split(vm["elements"].as<std::string>()))
+    bool const factors = vm.count("factors") != 0;
+    // (the factors matter where the work is small: in the caches)
+    std::string const elements_list = factors && vm["elements"].defaulted() ?
+        "4096,16384,65536" :
+        vm["elements"].as<std::string>();
+    for (std::string const& s : split(elements_list))
     {
         // min_element and its kind dereference their result
         auto const elements = static_cast<std::size_t>(std::stoull(s));
@@ -770,7 +1093,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::string const executor = vm["executor"].as<std::string>();
     bool const per_element = vm.count("per_element") != 0;
     auto const run = [&](auto& exec) {
-        if (per_element)
+        if (factors)
+            run_factors(cfg, exec, loops, sizes);
+        else if (per_element)
             run_per_element(cfg, exec, loops, sizes);
         else
             run_all(cfg, exec, loops, sizes, placements);
@@ -790,6 +1115,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
             spin_us < 0 ?
                 ex::suspending_fork_join_executor::default_spin_duration :
                 std::chrono::nanoseconds(std::chrono::microseconds(spin_us)));
+        run(exec);
+    }
+    else if (executor == "shared_suspending_fork_join")
+    {
+        // the executor par uses (dynamic schedule)
+        ex::shared_suspending_fork_join_executor exec;
         run(exec);
     }
     else if (executor == "fork_join")
@@ -828,7 +1159,8 @@ int main(int argc, char* argv[])
         ("placements", value<std::string>()->default_value("warm,foreign,cold"),
             "the placements of the data, separated by commas")
         ("executor", value<std::string>()->default_value("fork_join"),
-            "fork_join, suspending_fork_join or parallel (default: fork_join)")
+            "fork_join, suspending_fork_join, shared_suspending_fork_join or "
+            "parallel (default: fork_join)")
         ("time_per_case_ms", value<int>()->default_value(100),
             "time to repeat each loop and shape for, in milliseconds "
             "(default: 100)")
@@ -846,6 +1178,9 @@ int main(int argc, char* argv[])
             "milliseconds (default: 500)")
         ("per_element",
             "print the time per element of each loop on one core instead")
+        ("factors",
+            "print the time of each loop's bytes over that of copy's instead, "
+            "next to the factor HPX has for the loop")
         ("evict_mb", value<std::size_t>()->default_value(256),
             "the buffer written to evict the caches for the cold placement, "
             "in megabytes (default: 256)")

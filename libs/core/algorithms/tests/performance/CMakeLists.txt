@@ -187,3 +187,19 @@ foreach(benchmark ${benchmarks})
     )
   endif()
 endforeach()
+
+# The factors of the loops (see tools/iteration_factors.py): as a test each loop
+# runs a few times only, without checking what it measures
+add_hpx_performance_test(
+  "modules.algorithms" task_size_single_loop_factors
+  EXECUTABLE task_size_single_loop
+  PSEUDO_DEPS_NAME task_size_single_loop
+  THREADS_PER_LOCALITY 2
+  ARGS --factors
+       --executor=shared_suspending_fork_join
+       --elements=4096
+       --time_per_case_ms=0
+       --min_reps=1
+       --max_reps=1
+       --warmup_ms=0
+)
