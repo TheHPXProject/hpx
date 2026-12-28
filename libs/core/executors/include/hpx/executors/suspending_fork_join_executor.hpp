@@ -1027,7 +1027,13 @@ namespace hpx::execution::experimental {
               , finish(graph.jobs())
             {
                 body.set_body(body_);
-                layout.lay_out(shares);
+
+                // A search looks at the first entry of a worker that may have
+                // jobs before it looks at the ready mask. With at most two
+                // entries per worker the mask could save it a look at one
+                // entry only, which doesn't pay for setting up the mask.
+                constexpr std::uint32_t min_mask_entries = 3;
+                layout.lay_out(shares, min_mask_entries);
             }
 
             void run_share(std::uint32_t const self) noexcept
