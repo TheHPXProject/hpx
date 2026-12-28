@@ -434,8 +434,7 @@ namespace hpx::parallel::detail {
     {
         return task_size_of_iteration<ExPolicy,
             task_size_argument_t<InIter, Proj>, T const&>(
-            parts_iteration_cost_v<Tag, InIter, std::decay_t<T>,
-                std::decay_t<Proj>>,
+            parts_iteration_cost_v<Tag, InIter, T, Proj>,
             hpx::parallel::detail::equal_to{}, first);
     }
 

@@ -1103,8 +1103,8 @@ namespace hpx::parallel {
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<Iter, Proj>, T const&>(
                     parts_iteration_cost_v<
-                        sequential_find_t<policy_kind_t<policy_type>>, Iter,
-                        std::decay_t<T>, std::decay_t<Proj>>,
+                        sequential_find_t<policy_kind_t<policy_type>>, Iter, T,
+                        Proj>,
                     hpx::parallel::detail::equal_to{}, first);
                 // a value that is an array stays with a lambda, which copies
                 // it (a member can't be initialized from an array)
@@ -1230,8 +1230,8 @@ namespace hpx::parallel {
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<Iter, Proj>>(
                     parts_iteration_cost_v<
-                        sequential_find_if_t<policy_kind_t<ExPolicy>>, Iter,
-                        std::decay_t<F>, std::decay_t<Proj>>,
+                        sequential_find_if_t<policy_kind_t<ExPolicy>>, Iter, F,
+                        Proj>,
                     f, first);
                 auto f1 = find_if_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj>>{
@@ -1341,7 +1341,7 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_find_if_not_t<policy_kind_t<ExPolicy>>, Iter,
-                        std::decay_t<F>, std::decay_t<Proj>>,
+                        F, Proj>,
                     f, first);
                 auto f1 = find_if_not_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj>>{
@@ -1485,8 +1485,7 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter2, Proj2>>(
                     parts_iteration_cost_v<
                         sequential_find_end_t<policy_kind_t<ExPolicy>>, Iter1,
-                        Iter2, std::decay_t<Pred>, std::decay_t<Proj1>,
-                        std::decay_t<Proj2>>,
+                        Iter2, Pred, Proj1, Proj2>,
                     op, first1, first2);
                 auto f1 = find_end_iteration<policy_type, Iter2,
                     difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
@@ -1634,8 +1633,7 @@ namespace hpx::parallel {
                         task_size_argument_t<FwdIter2, Proj2>>(
                         parts_iteration_cost_v<
                             sequential_find_first_of_t<policy_kind_t<ExPolicy>>,
-                            FwdIter, FwdIter2, std::decay_t<Pred>,
-                            std::decay_t<Proj1>, std::decay_t<Proj2>>,
+                            FwdIter, FwdIter2, Pred, Proj1, Proj2>,
                         op, first, s_first)
                         .size;
                 auto const size =
@@ -2082,8 +2080,8 @@ namespace hpx::parallel::detail {
             auto const size = task_size_of_iteration<ExPolicy,
                 task_size_argument_t<Iter, Proj>, T const&>(
                 parts_iteration_cost_v<
-                    sequential_find_last_t<policy_kind_t<ExPolicy>>, Iter,
-                    std::decay_t<T>, std::decay_t<Proj>>,
+                    sequential_find_last_t<policy_kind_t<ExPolicy>>, Iter, T,
+                    Proj>,
                 hpx::parallel::detail::equal_to{}, first);
             // a value that is an array stays with a lambda, which copies it
             // (a member can't be initialized from an array)
@@ -2214,8 +2212,8 @@ namespace hpx::parallel::detail {
             auto const size = task_size_of_iteration<ExPolicy,
                 task_size_argument_t<Iter, Proj>>(
                 parts_iteration_cost_v<
-                    sequential_find_last_if_t<policy_kind_t<ExPolicy>>, Iter,
-                    std::decay_t<F>, std::decay_t<Proj>>,
+                    sequential_find_last_if_t<policy_kind_t<ExPolicy>>, Iter, F,
+                    Proj>,
                 f, first);
             auto f1 = find_last_if_iteration<policy_type, difference_type,
                 std::decay_t<F>, std::decay_t<Proj>>{
@@ -2332,7 +2330,7 @@ namespace hpx::parallel::detail {
                 task_size_argument_t<Iter, Proj>>(
                 parts_iteration_cost_v<
                     sequential_find_last_if_not_t<policy_kind_t<ExPolicy>>,
-                    Iter, std::decay_t<F>, std::decay_t<Proj>>,
+                    Iter, F, Proj>,
                 f, first);
             auto f1 = find_last_if_not_iteration<policy_type, difference_type,
                 std::decay_t<F>, std::decay_t<Proj>>{

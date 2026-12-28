@@ -1269,7 +1269,7 @@ namespace hpx::parallel {
                 auto const size = task_size_of_call<ExPolicy, argument_type>(
                     parts_iteration_cost_v<
                         util::const_loop_n_t<policy_kind_t<ExPolicy>>, IterOrR,
-                        std::decay_t<F>>,
+                        F>,
                     iterations.f_);
                 return hpx::threads::detail::with_task_size(
                     HPX_MOVE(iterations), size);

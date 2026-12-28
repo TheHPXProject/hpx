@@ -355,7 +355,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<sequential_adjacent_difference_t<
                                                policy_kind_t<ExPolicy>>,
-                        FwdIter1, FwdIter2, std::decay_t<Op>>,
+                        FwdIter1, FwdIter2, Op>,
                     op, first);
                 // (a part takes the datapar kernel where the sequential
                 // algorithm does, see datapar/adjacent_difference.hpp)

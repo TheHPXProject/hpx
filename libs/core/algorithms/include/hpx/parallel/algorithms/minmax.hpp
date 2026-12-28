@@ -529,7 +529,7 @@ namespace hpx::parallel {
                         min_max_element_type<FwdIter, Proj>&, Proj>>(
                     parts_iteration_cost_v<
                         sequential_min_element_t<policy_kind_t<ExPolicy>>,
-                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
+                        FwdIter, F, Proj>,
                     f, first);
                 auto f1 = min_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
@@ -695,7 +695,7 @@ namespace hpx::parallel {
                         min_max_element_type<FwdIter, Proj>&, Proj>>(
                     parts_iteration_cost_v<
                         sequential_max_element_t<policy_kind_t<ExPolicy>>,
-                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
+                        FwdIter, F, Proj>,
                     f, first);
                 auto f1 = max_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
@@ -886,7 +886,7 @@ namespace hpx::parallel {
                         min_max_element_type<FwdIter, Proj>&, Proj>>(
                     parts_iteration_cost_v<
                         sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
-                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
+                        FwdIter, F, Proj>,
                     f, first);
                 auto f1 = minmax_element_iteration<std::decay_t<ExPolicy>,
                     FwdIter, std::decay_t<F>, std::decay_t<Proj>>{f, proj};

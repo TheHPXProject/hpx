@@ -427,7 +427,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_find_if_t<policy_kind_t<ExPolicy>>, FwdIter,
-                        std::decay_t<F>, std::decay_t<Proj>>,
+                        F, Proj>,
                     op, first);
                 auto f1 = none_of_iteration<policy_type, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{
@@ -526,7 +526,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_find_if_t<policy_kind_t<ExPolicy>>, FwdIter,
-                        std::decay_t<F>, std::decay_t<Proj>>,
+                        F, Proj>,
                     op, first);
                 auto f1 = any_of_iteration<policy_type, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{
@@ -625,7 +625,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_find_if_not_t<policy_kind_t<ExPolicy>>,
-                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
+                        FwdIter, F, Proj>,
                     op, first);
                 auto f1 = all_of_iteration<policy_type, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{

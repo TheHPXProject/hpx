@@ -448,7 +448,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
-                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                        FwdIter, Pred, Proj>,
                     pred, first);
                 auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
@@ -561,7 +561,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
-                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                        FwdIter, Pred, Proj>,
                     pred, first);
                 auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
@@ -1015,7 +1015,7 @@ namespace hpx::parallel {
                     parts_iteration_cost_v<
                         sequential_unique_copy_t<
                             policy_kind_no_unseq_t<ExPolicy>>,
-                        FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
+                        FwdIter1, Pred, Proj>,
                     pred, first);
                 // Known equality predicates compare twice, any other
                 // predicate is called once per element: step 1 stores

@@ -1092,8 +1092,7 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter2, Proj2>>(
                     parts_iteration_cost_v<
                         sequential_merge_t<policy_kind_t<ExPolicy>>, Iter1,
-                        Iter2, Iter3, std::decay_t<Comp>, std::decay_t<Proj1>,
-                        std::decay_t<Proj2>>,
+                        Iter2, Iter3, Comp, Proj1, Proj2>,
                     comp, first1);
 
             // The vector kernel handles a pack of output elements in such a

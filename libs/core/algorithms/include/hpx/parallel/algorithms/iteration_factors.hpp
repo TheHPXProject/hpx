@@ -270,7 +270,9 @@ namespace hpx::parallel::detail {
             iteration_factors::memory_bound;
     };
 
+    // The algorithms ask with this. It decays the Args, they can be given as
+    // they were deduced.
     HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
     inline constexpr iteration_factors::iteration_cost parts_iteration_cost_v =
-        parts_iteration_cost<Tag, Args...>::value;
+        parts_iteration_cost<Tag, std::decay_t<Args>...>::value;
 }    // namespace hpx::parallel::detail

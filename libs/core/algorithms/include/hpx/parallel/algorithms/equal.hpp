@@ -609,8 +609,7 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter2, Proj2>>(
                     parts_iteration_cost_v<
                         sequential_equal_binary_t<policy_kind_t<ExPolicy>>,
-                        Iter1, Iter2, std::decay_t<F>, std::decay_t<Proj1>,
-                        std::decay_t<Proj2>>,
+                        Iter1, Iter2, F, Proj1, Proj2>,
                     f, first1, first2);
                 auto f1 = equal_binary_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>{tok,
@@ -728,7 +727,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter2>>(
                     parts_iteration_cost_v<
                         sequential_equal_t<policy_kind_t<ExPolicy>>, FwdIter1,
-                        FwdIter2, std::decay_t<F>>,
+                        FwdIter2, F>,
                     f, first1, first2);
                 auto f1 = equal_iteration<policy_type, std::decay_t<F>>{f, tok};
 

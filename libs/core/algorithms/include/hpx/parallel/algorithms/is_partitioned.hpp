@@ -312,7 +312,7 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter_, Proj>>(
                     parts_iteration_cost_v<
                         is_partitioned_part_t<policy_kind_t<ExPolicy>>, Iter_,
-                        std::decay_t<Pred>, std::decay_t<Proj>>,
+                        Pred, Proj>,
                     pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected(
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));

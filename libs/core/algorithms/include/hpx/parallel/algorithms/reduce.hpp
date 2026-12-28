@@ -554,7 +554,7 @@ namespace hpx::parallel {
                                 std::iter_reference_t<FwdIterB>> const&>(
                             parts_iteration_cost_v<
                                 sequential_reduce_t<policy_kind_t<ExPolicy>>,
-                                FwdIterB, T, std::decay_t<Reduce>>,
+                                FwdIterB, T, Reduce>,
                             r, first));
 
                     return util::partitioner<ExPolicy, T, part_result>::call(

@@ -339,8 +339,7 @@ namespace hpx::parallel {
                             task_size_argument_t<IterB, Proj>>(
                             parts_iteration_cost_v<
                                 sequential_count_t<policy_kind_t<ExPolicy>>,
-                                IterB, detail::compare_to<T>,
-                                std::decay_t<Proj>>,
+                                IterB, detail::compare_to<T>, Proj>,
                             f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),
@@ -409,7 +408,7 @@ namespace hpx::parallel {
                             task_size_argument_t<IterB, Proj>>(
                             parts_iteration_cost_v<
                                 sequential_count_t<policy_kind_t<ExPolicy>>,
-                                IterB, std::decay_t<Pred>, std::decay_t<Proj>>,
+                                IterB, Pred, Proj>,
                             f1.op_, first)),
                     hpx::unwrapping([](auto&& results, auto&&...) {
                         return util::accumulate_n(hpx::util::begin(results),

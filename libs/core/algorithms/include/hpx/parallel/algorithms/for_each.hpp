@@ -449,8 +449,8 @@ namespace hpx::parallel {
                 auto const size = task_size_of_call<ExPolicy,
                     task_size_argument_t<FwdIter, Proj>>(
                     parts_iteration_cost_v<
-                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIter,
-                        std::decay_t<F>, std::decay_t<Proj>>,
+                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIter, F,
+                        Proj>,
                     f1.f_);
 
                 return util::foreach_partitioner<ExPolicy>::call(
@@ -542,8 +542,8 @@ namespace hpx::parallel {
                 auto const size = task_size_of_call<ExPolicy,
                     task_size_argument_t<FwdIterB, Proj>>(
                     parts_iteration_cost_v<
-                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIterB,
-                        std::decay_t<F>, std::decay_t<Proj>>,
+                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIterB, F,
+                        Proj>,
                     f1.f_);
 
                 return result_t::get(util::foreach_partitioner<ExPolicy>::call(

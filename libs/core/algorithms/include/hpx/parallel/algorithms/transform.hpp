@@ -527,8 +527,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1B, Proj>>(
                     parts_iteration_cost_v<
                         util::transform_loop_n_t<policy_kind_t<ExPolicy>>,
-                        FwdIter1B, FwdIter2, std::decay_t<F>,
-                        std::decay_t<Proj>>,
+                        FwdIter1B, FwdIter2, F, Proj>,
                     iteration.f_, first);
                 if (task_size_writes_input(dest, first, first != last))
                 {
@@ -789,8 +788,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter2, Proj2>>(
                     parts_iteration_cost_v<util::transform_binary_loop_n_t<
                                                policy_kind_t<ExPolicy>>,
-                        FwdIter1B, FwdIter2, FwdIter3, std::decay_t<F>,
-                        std::decay_t<Proj1>, std::decay_t<Proj2>>,
+                        FwdIter1B, FwdIter2, FwdIter3, F, Proj1, Proj2>,
                     iteration.f_, first1, first2);
                 if (bool const has_elements = first1 != last1;
                     task_size_writes_input(dest, first1, has_elements) ||
@@ -887,8 +885,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter2B, Proj2>>(
                     parts_iteration_cost_v<util::transform_binary_loop_n_t<
                                                policy_kind_t<ExPolicy>>,
-                        FwdIter1B, FwdIter2B, FwdIter3, std::decay_t<F>,
-                        std::decay_t<Proj1>, std::decay_t<Proj2>>,
+                        FwdIter1B, FwdIter2B, FwdIter3, F, Proj1, Proj2>,
                     iteration.f_, first1, first2);
                 if (bool const has_elements =
                         first1 != last1 && first2 != last2;
