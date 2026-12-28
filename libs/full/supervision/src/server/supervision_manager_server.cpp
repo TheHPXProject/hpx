@@ -1133,6 +1133,10 @@ namespace hpx::supervision::server {
             // otherwise).
             std::optional<hpx::promise<void>> delivered;
             std::uint64_t id = 0;
+
+            // What outstanding_delivery::background was before this event was
+            // recorded, to undo that.
+            hpx::shared_future<void> replaced;
         };
 
         std::vector<observer_delivery> deliveries;
@@ -1150,6 +1154,37 @@ namespace hpx::supervision::server {
             // to be removed again by a delivery.
             deliveries.reserve(observers_it->second.size());
             result.reserve(observers_it->second.size());
+
+            // If recording the event for one of the observers throws, it isn't
+            // sent to any of them. Undo what was recorded for the ones before,
+            // the last one first: nothing would remove those entries, and all
+            // later heartbeats would skip the observers.
+            auto const undo = hpx::experimental::scope_fail([&]() noexcept {
+                for (observer_delivery& delivery :
+                    std::views::reverse(deliveries))
+                {
+                    auto const it = outstanding_deliveries_.find(
+                        std::make_pair(target, delivery.agent));
+                    HPX_ASSERT(it != outstanding_deliveries_.end());
+
+                    outstanding_delivery& outstanding = it->second;
+                    if (delivery.id != 0)
+                    {
+                        outstanding.heartbeat = pending_delivery{};
+                    }
+                    else
+                    {
+                        outstanding.background = HPX_MOVE(delivery.replaced);
+                        --outstanding.events;
+                    }
+
+                    if (outstanding.events == 0 &&
+                        outstanding.heartbeat.id == 0)
+                    {
+                        outstanding_deliveries_.erase(it);
+                    }
+                }
+            });
 
             for (observer_entry const& entry : observers_it->second)
             {
@@ -1185,6 +1220,15 @@ namespace hpx::supervision::server {
                     }
                 }
 
+                // Created before the entry below, which must not stay behind
+                // empty if this throws.
+                hpx::shared_future<void> done;
+                if (mode != delivery_mode::wait)
+                {
+                    delivery.delivered.emplace();
+                    done = delivery.delivered->get_future().share();
+                }
+
                 // An entry that exists already has a delivery that isn't
                 // done yet, see finish_delivery().
                 auto const [outstanding_it, is_idle] =
@@ -1199,10 +1243,9 @@ namespace hpx::supervision::server {
                         continue;
                     }
 
-                    delivery.delivered.emplace();
                     delivery.id = ++next_delivery_id_;
-                    outstanding.heartbeat = pending_delivery{.id = delivery.id,
-                        .delivered = delivery.delivered->get_future().share()};
+                    outstanding.heartbeat = pending_delivery{
+                        .id = delivery.id, .delivered = HPX_MOVE(done)};
                 }
                 else
                 {
@@ -1217,19 +1260,18 @@ namespace hpx::supervision::server {
                     // An event published in the background waits for the one
                     // published in the background before it, too: nobody
                     // waits for it, so a callback may publish the next one.
+                    delivery.replaced = outstanding.background;
                     if (mode != delivery_mode::wait)
                     {
-                        delivery.delivered.emplace();
-                        hpx::shared_future<void> done =
-                            delivery.delivered->get_future().share();
                         if (mode == delivery_mode::background)
                         {
                             delivery.previous = outstanding.background;
                         }
                         else if (in_progress(outstanding.background))
                         {
-                            // the next one waits for this one and for those it
-                            // has overtaken
+                            // The next one waits for this one and for those it
+                            // has overtaken. If this throws, the entry isn't a
+                            // new one, and nothing was changed in it yet.
                             done = hpx::when_all(outstanding.background, done)
                                        .then(hpx::launch::sync, [](auto&&) {})
                                        .share();
