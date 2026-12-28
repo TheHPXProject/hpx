@@ -148,8 +148,14 @@ namespace hpx::collectives::detail::engine {
             return {key.comm, key.dest_site};
         }
 
-        using entry_map = std::unordered_map<registry_key,
-            std::shared_ptr<registry_entry>, registry_key::hash>;
+        struct entry_slot
+        {
+            op_kind kind;
+            std::shared_ptr<registry_entry> entry;
+        };
+
+        // The entries of one site, by generation.
+        using entry_map = std::unordered_map<std::uint64_t, entry_slot>;
 
         /// Everything the registry knows about one site of a communicator.
         struct site_state
@@ -272,7 +278,7 @@ namespace hpx::collectives::detail::engine {
                         *site.lost_locality};
                 }
 
-                auto const it = site.entries.find(key);
+                auto const it = site.entries.find(key.gen);
                 if (it == site.entries.end())
                 {
                     if (site.finished.contains(key.gen))
@@ -280,30 +286,28 @@ namespace hpx::collectives::detail::engine {
                         return {nullptr, acquire_status::finished};
                     }
                     auto entry = factory(key);
-                    site.entries.emplace(key, entry);
+                    site.entries.emplace(key.gen, entry_slot{key.kind, entry});
                     return {HPX_MOVE(entry), acquire_status::ok};
                 }
 
-                std::type_info const* const type = it->second->payload_type();
+                entry_slot& slot = it->second;
+                std::type_info const* const type = slot.entry->payload_type();
                 if (type == nullptr)
                 {
                     // Only errors have arrived so far.
                     auto entry = factory(key);
-                    auto& errors = static_cast<pending_errors&>(*it->second);
+                    auto& errors = static_cast<pending_errors&>(*slot.entry);
                     check_kind(
                         key.kind, errors.first->header, errors.first->message);
                     entry->seed_error(
                         errors.first->header, HPX_MOVE(errors.first->message));
-                    auto node = site.entries.extract(it);
-                    node.key() = key;    // the error may be of another kind
-                    node.mapped() = entry;
-                    site.entries.insert(HPX_MOVE(node));
+                    slot = {key.kind, entry};    // may be of another kind
                     return {HPX_MOVE(entry), acquire_status::ok};
                 }
 
                 bool const same =
-                    it->first.kind == key.kind && *type == payload_type;
-                return {it->second,
+                    slot.kind == key.kind && *type == payload_type;
+                return {slot.entry,
                     same ? acquire_status::ok : acquire_status::mismatch};
             }
 
@@ -327,14 +331,15 @@ namespace hpx::collectives::detail::engine {
                         return;    // the communicator is gone
                     }
                     site_state& site = sh.sites[site_of(key)];
-                    auto const it = site.entries.find(key);
+                    auto const it = site.entries.find(key.gen);
                     if (it != site.entries.end())
                     {
-                        if (expected != nullptr && it->second.get() != expected)
+                        if (expected != nullptr &&
+                            it->second.entry.get() != expected)
                         {
                             return;
                         }
-                        removed = HPX_MOVE(it->second);
+                        removed = HPX_MOVE(it->second.entry);
                         site.entries.erase(it);
                     }
                     site.finished.insert(key.gen);
@@ -362,7 +367,7 @@ namespace hpx::collectives::detail::engine {
                         return;
                     }
                     site_state& site = sh.sites[site_of(key)];
-                    auto const it = site.entries.find(key);
+                    auto const it = site.entries.find(key.gen);
                     if (it == site.entries.end())
                     {
                         if (site.lost_locality ||
@@ -372,15 +377,16 @@ namespace hpx::collectives::detail::engine {
                         }
                         auto errors = std::make_shared<pending_errors>();
                         errors->seed_error(header, HPX_MOVE(error_msg));
-                        site.entries.emplace(key, HPX_MOVE(errors));
+                        site.entries.emplace(
+                            key.gen, entry_slot{key.kind, HPX_MOVE(errors)});
                         return;
                     }
-                    if (it->second->payload_type() == nullptr)
+                    if (it->second.entry->payload_type() == nullptr)
                     {
                         return;    // an earlier error decides already
                     }
-                    target = it->second;
-                    check_kind(it->first.kind, header, error_msg);
+                    target = it->second.entry;
+                    check_kind(it->second.kind, header, error_msg);
                 }
                 catch (...)
                 {
@@ -439,6 +445,7 @@ namespace hpx::collectives::detail::engine {
                         // Mark the site first, then fail its operations: one
                         // that starts now either sees the mark or is among the
                         // ones failed below.
+                        site_key site;
                         entry_map running;
                         {
                             std::lock_guard lock(sh.mtx);
@@ -451,13 +458,15 @@ namespace hpx::collectives::detail::engine {
                             {
                                 break;
                             }
+                            site = it->first;
                             it->second.lost_locality = id;
                             running.swap(it->second.entries);
                         }
 
-                        for (auto& kv : running)
+                        for (auto& [gen, slot] : running)
                         {
-                            fail_entry(kv.first, HPX_MOVE(kv.second), id);
+                            fail_entry({site.comm, site.site, gen, slot.kind},
+                                HPX_MOVE(slot.entry), id);
                         }
                     }
                 }

@@ -27,8 +27,10 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <exception>
+#include <forward_list>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <numeric>
 #include <optional>
 #include <string>
@@ -166,7 +168,11 @@ namespace hpx::collectives::detail::engine {
                         "sliced collective input size must match num_sites");
                 }
 
-                move_optional(acc_, HPX_MOVE(cfg.value));
+                expected_.assign(prog_->num_sites, 0);
+                if (cfg.value.has_value())
+                {
+                    acc_.emplace(HPX_MOVE(*cfg.value));
+                }
                 slice_source_ = HPX_MOVE(cfg.slice_source);
 
                 if (gather_parts_)
@@ -211,8 +217,7 @@ namespace hpx::collectives::detail::engine {
 
         [[nodiscard]] bool abandon() noexcept override
         {
-            // destroyed without the lock
-            std::vector<std::unique_ptr<arrival>> unused;
+            arrivals unused;    // destroyed without the lock
             std::lock_guard lock(mtx_);
             if (started_)
             {
@@ -229,40 +234,32 @@ namespace hpx::collectives::detail::engine {
         {
             try
             {
-                auto a = std::make_unique<arrival>();
-                a->round = round;
-                a->sender = sender;
-                a->payload = HPX_MOVE(payload);
-                enqueue_and_dispatch(HPX_MOVE(a));
+                arrivals added;
+                arrival& a = added.emplace_front();
+                a.round = round;
+                a.sender = sender;
+                a.payload = HPX_MOVE(payload);
+                enqueue(HPX_MOVE(added));
             }
             catch (...)
             {
                 // The sender has not failed, it has to be told as well.
-                deliver_error(round, unknown_sender, msg_flags::error,
-                    extract_error_message(std::current_exception()));
+                enqueue(make_error(round, unknown_sender, msg_flags::error,
+                    extract_error_message(std::current_exception())));
             }
         }
 
         void seed_error(
             msg_header const& header, std::string error_msg) noexcept override
         {
-            try
-            {
-                inbox_.push_back(make_error(header.round, header.sender,
-                    header.flags, HPX_MOVE(error_msg)));
-            }
-            catch (...)
-            {
-                record_inbox_failure_locked(
-                    std::current_exception(), "error delivery failed");
-            }
+            deliver_error(header, HPX_MOVE(error_msg));
         }
 
         void deliver_error(
             msg_header const& header, std::string error_msg) noexcept override
         {
-            deliver_error(
-                header.round, header.sender, header.flags, HPX_MOVE(error_msg));
+            enqueue(make_error(header.round, header.sender, header.flags,
+                HPX_MOVE(error_msg)));
         }
 
         [[nodiscard]] bool has_value() const noexcept
@@ -306,37 +303,33 @@ namespace hpx::collectives::detail::engine {
         {
             std::uint32_t round = 0;
             std::uint32_t sender = 0;
-            bool is_error = false;
+            msg_flags flags = msg_flags::none;
             std::string error_msg;
-            msg_flags error_flags = msg_flags::error;
             message_payload<T> payload;
         };
 
-        static std::unique_ptr<arrival> make_error(std::uint32_t round,
-            std::uint32_t sender, msg_flags flags, std::string error_msg)
-        {
-            auto a = std::make_unique<arrival>();
-            a->round = round;
-            a->sender = sender;
-            a->is_error = true;
-            a->error_msg = HPX_MOVE(error_msg);
-            a->error_flags = flags;
-            return a;
-        }
+        // Moving an arrival from one list to another neither allocates nor
+        // touches its payload.
+        using arrivals = std::forward_list<arrival>;
 
-        void deliver_error(std::uint32_t round, std::uint32_t sender,
+        // Returns an empty list if there is no memory.
+        static arrivals make_error(std::uint32_t round, std::uint32_t sender,
             msg_flags flags, std::string error_msg) noexcept
         {
+            arrivals result;
             try
             {
-                enqueue_and_dispatch(
-                    make_error(round, sender, flags, HPX_MOVE(error_msg)));
+                arrival& a = result.emplace_front();
+                a.round = round;
+                a.sender = sender;
+                a.flags = flags;
+                a.error_msg = HPX_MOVE(error_msg);
             }
             catch (...)
             {
-                mark_inbox_failure_and_dispatch(
-                    std::current_exception(), "error delivery failed");
+                result.clear();
             }
+            return result;
         }
 
         void invoke_completion_safely(
@@ -357,28 +350,9 @@ namespace hpx::collectives::detail::engine {
             }
         }
 
-        void record_inbox_failure_locked(
-            std::exception_ptr const& ep, char const* fallback) noexcept
+        // An empty list stands for a message that was lost for lack of memory.
+        void enqueue(arrivals added) noexcept
         {
-            if (!inbox_failed_)
-            {
-                inbox_failed_ = true;
-                inbox_error_fallback_ = fallback;
-                try
-                {
-                    inbox_error_msg_ = extract_error_message(ep);
-                }
-                catch (...)
-                {
-                    inbox_error_msg_.clear();
-                }
-            }
-        }
-
-        void mark_inbox_failure_and_dispatch(
-            std::exception_ptr const& ep, char const* fallback) noexcept
-        {
-            bool should_run = false;
             bool dispatch_async = false;
             {
                 std::lock_guard lock(mtx_);
@@ -386,73 +360,28 @@ namespace hpx::collectives::detail::engine {
                 {
                     return;
                 }
-                record_inbox_failure_locked(ep, fallback);
+                if (added.empty())
+                {
+                    message_lost_ = true;
+                }
+                inbox_.splice_after(inbox_.before_begin(), added);
                 if (!started_ || running_)
                 {
                     return;
                 }
                 running_ = true;
-                should_run = true;
                 dispatch_async = has_reducer_ ||
                     (hpx::threads::get_self_ptr() == nullptr) ||
                     !hpx::this_thread::has_sufficient_stack_space();
             }
 
-            if (should_run)
+            if (dispatch_async)
             {
-                if (dispatch_async)
-                {
-                    schedule_run();
-                }
-                else
-                {
-                    run_locked_owner();
-                }
+                schedule_run();
             }
-        }
-
-        // The caller allocates the arrival: adding it to the inbox does not
-        // touch the payload.
-        void enqueue_and_dispatch(std::unique_ptr<arrival> a) noexcept
-        {
-            bool should_run = false;
-            bool dispatch_async = false;
+            else
             {
-                std::lock_guard lock(mtx_);
-                if (finished_)
-                {
-                    return;
-                }
-                try
-                {
-                    inbox_.push_back(HPX_MOVE(a));
-                }
-                catch (...)
-                {
-                    record_inbox_failure_locked(
-                        std::current_exception(), "mailbox delivery failed");
-                }
-                if (!started_ || running_)
-                {
-                    return;
-                }
-                running_ = true;
-                should_run = true;
-                dispatch_async = has_reducer_ ||
-                    (hpx::threads::get_self_ptr() == nullptr) ||
-                    !hpx::this_thread::has_sufficient_stack_space();
-            }
-
-            if (should_run)
-            {
-                if (dispatch_async)
-                {
-                    schedule_run();
-                }
-                else
-                {
-                    run_locked_owner();
-                }
+                run_locked_owner();
             }
         }
 
@@ -470,111 +399,55 @@ namespace hpx::collectives::detail::engine {
             {
                 auto ep = std::current_exception();
                 fail(ep, extract_error_message(ep));
-                // destroyed without the lock
-                std::vector<std::unique_ptr<arrival>> unused;
-                std::lock_guard lock(mtx_);
-                unused.swap(inbox_);
-                finished_ = true;
-                running_ = false;
+                run_locked_owner();
             }
         }
 
         void run_locked_owner() noexcept
         {
             auto self = shared_from_this();
-            std::vector<std::unique_ptr<arrival>> batch;
-            for (;;)
+            while (true)
             {
-                bool failed_inbox = false;
-                std::string failed_msg;
+                arrivals batch;    // destroyed without the lock
+                bool lost = false;
                 {
                     std::lock_guard lock(mtx_);
+                    batch.swap(inbox_);
+                    lost = message_lost_;
                     if (done_)
                     {
-                        batch.swap(inbox_);    // destroyed without the lock
                         finished_ = true;
                         running_ = false;
                         return;
                     }
-                    if (inbox_failed_)
-                    {
-                        failed_inbox = true;
-                        try
-                        {
-                            if (!inbox_error_msg_.empty())
-                            {
-                                failed_msg = HPX_MOVE(inbox_error_msg_);
-                            }
-                            else if (inbox_error_fallback_ != nullptr)
-                            {
-                                failed_msg = inbox_error_fallback_;
-                            }
-                        }
-                        catch (...)
-                        {
-                            failed_msg.clear();
-                        }
-                    }
-                    else if (!inbox_.empty())
-                    {
-                        batch.swap(inbox_);
-                    }
                 }
 
-                if (failed_inbox)
+                try
                 {
-                    auto ep = make_remote_error_exception(failed_msg);
-                    fail(HPX_MOVE(ep), failed_msg);
-                }
-
-                if (!batch.empty())
-                {
-                    try
+                    if (lost)
                     {
-                        for (auto& a : batch)
-                        {
-                            if (done_)
-                            {
-                                break;
-                            }
-                            accept(HPX_MOVE(*a));
-                        }
+                        throw std::bad_alloc();
                     }
-                    catch (...)
+                    while (!done_ && !batch.empty())
                     {
-                        auto ep = std::current_exception();
-                        fail(ep, extract_error_message(ep));
+                        accept(batch);
                     }
-                    batch.clear();
-                }
-
-                if (!done_)
-                {
-                    try
+                    if (!done_)
                     {
                         advance();
                     }
-                    catch (...)
-                    {
-                        auto ep = std::current_exception();
-                        fail(ep, extract_error_message(ep));
-                    }
+                }
+                catch (...)
+                {
+                    auto ep = std::current_exception();
+                    fail(ep, extract_error_message(ep));
                 }
 
+                std::lock_guard lock(mtx_);
+                if (!done_ && inbox_.empty() && !message_lost_)
                 {
-                    std::lock_guard lock(mtx_);
-                    if (done_)
-                    {
-                        batch.swap(inbox_);    // destroyed without the lock
-                        finished_ = true;
-                        running_ = false;
-                        return;
-                    }
-                    if (inbox_.empty() && !inbox_failed_)
-                    {
-                        running_ = false;
-                        return;
-                    }
+                    running_ = false;
+                    return;
                 }
             }
         }
@@ -588,11 +461,8 @@ namespace hpx::collectives::detail::engine {
                 {
                     send_round(static_cast<std::uint32_t>(pc_), s);
                     sent_ = true;
-                    setup_round_receives(s);
-                    if (missing_ != 0 && !held_.empty())
-                    {
-                        absorb_held(static_cast<std::uint32_t>(pc_), s);
-                    }
+                    expect_receives(s);
+                    receive_held(s);
                 }
                 if (done_)
                 {
@@ -608,209 +478,101 @@ namespace hpx::collectives::detail::engine {
             finish_success();
         }
 
-        void accept(arrival&& a)
+        // Handle the first arrival of the batch.
+        void accept(arrivals& batch)
         {
-            if (a.is_error)
+            arrival& a = batch.front();
+            if (a.flags != msg_flags::none)
             {
-                auto ep =
-                    make_remote_error_exception(a.error_msg, a.error_flags);
-                fail(HPX_MOVE(ep), a.error_msg, a.sender, a.error_flags);
+                fail(make_remote_error_exception(a.error_msg, a.flags),
+                    a.error_msg, a.sender, a.flags);
                 return;
             }
 
-            if (pc_ < prog_->rounds.size() && sent_ &&
-                a.round == static_cast<std::uint32_t>(pc_))
+            if (sent_ && a.round == pc_)
             {
-                step const& s = prog_->rounds[pc_];
-                mark_received(s, a.sender);
-                absorb(s, HPX_MOVE(a));
-                --missing_;
-                if (missing_ == 0 && !round_reduce_buf_.empty())
-                {
-                    flush_round_reduce();
-                }
+                receive(prog_->rounds[pc_], a);
+                batch.pop_front();
                 return;
             }
 
-            hold_arrival(HPX_MOVE(a));
+            if (a.round < pc_ || a.round >= prog_->rounds.size())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "op_state::accept", "received a message for a wrong round");
+            }
+            held_.splice_after(
+                held_.before_begin(), batch, batch.before_begin());
         }
 
-        void setup_round_receives(step const& s)
+        void expect_receives(step const& s)
         {
-            round_reduce_buf_.clear();
+            for (std::uint32_t const sender : s.recv_from)
+            {
+                if (sender >= expected_.size() || expected_[sender] != 0)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "op_state::expect_receives",
+                        "invalid or duplicate sender in the schedule");
+                }
+                expected_[sender] = 1;
+            }
             missing_ = s.recv_from.size();
-            if (missing_ == 0)
-            {
-                use_bitmap_ = false;
-                round_received_.clear();
-                return;
-            }
-            if (missing_ <= 8)
-            {
-                use_bitmap_ = false;
-                round_received_.assign(missing_, 0);
-            }
-            else
-            {
-                use_bitmap_ = true;
-                expected_bitmap_.assign(prog_->num_sites, 0);
-                for (std::uint32_t const expected : s.recv_from)
-                {
-                    if (expected >= prog_->num_sites)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::setup_round_receives",
-                            "schedule recv_from sender out of range");
-                    }
-                    if (expected_bitmap_[expected] != 0)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::setup_round_receives",
-                            "duplicate sender in schedule recv_from");
-                    }
-                    expected_bitmap_[expected] = 1;
-                }
-            }
         }
 
-        void mark_received(step const& s, std::uint32_t sender)
+        void receive_held(step const& s)
         {
-            if (sender >= prog_->num_sites)
+            auto prev = held_.before_begin();
+            for (auto it = held_.begin(); it != held_.end();)
             {
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "op_state::mark_received",
-                    "received message from out-of-range sender");
-            }
-            if (use_bitmap_)
-            {
-                std::uint8_t& slot = expected_bitmap_[sender];
-                if (slot == 0)
+                if (it->round == pc_)
                 {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::mark_received",
-                        "received message from unexpected sender");
-                }
-                if (slot == 2)
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::mark_received",
-                        "received duplicate message from sender in same round");
-                }
-                slot = 2;
-                return;
-            }
-
-            for (std::size_t i = 0; i != s.recv_from.size(); ++i)
-            {
-                if (s.recv_from[i] == sender)
-                {
-                    if (round_received_[i] != 0)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::mark_received",
-                            "received duplicate message from sender in same "
-                            "round");
-                    }
-                    round_received_[i] = 1;
-                    return;
-                }
-            }
-
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "op_state::mark_received",
-                "received message from unexpected sender");
-        }
-
-        void hold_arrival(arrival&& a)
-        {
-            if (a.round >= prog_->rounds.size())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "op_state::hold_arrival",
-                    "received message for out-of-range round");
-            }
-            if (a.round < static_cast<std::uint32_t>(pc_))
-            {
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "op_state::hold_arrival",
-                    "received stale message for already-completed round");
-            }
-            if (a.sender >= prog_->num_sites)
-            {
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "op_state::hold_arrival",
-                    "received early message from out-of-range sender");
-            }
-            auto const& expected = prog_->rounds[a.round].recv_from;
-            if (expected.size() <= 8)
-            {
-                if (std::find(expected.begin(), expected.end(), a.sender) ==
-                    expected.end())
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::hold_arrival",
-                        "received early message from unexpected sender");
-                }
-                for (auto const& existing : held_)
-                {
-                    if (existing.round == a.round &&
-                        existing.sender == a.sender)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::hold_arrival",
-                            "received duplicate early message for same round "
-                            "and sender");
-                    }
-                }
-            }
-            held_.push_back(HPX_MOVE(a));
-        }
-
-        void absorb_held(std::uint32_t round, step const& s)
-        {
-            std::size_t keep = 0;
-            for (std::size_t i = 0; i != held_.size(); ++i)
-            {
-                if (held_[i].round == round)
-                {
-                    arrival a = HPX_MOVE(held_[i]);
-                    mark_received(s, a.sender);
-                    absorb(s, HPX_MOVE(a));
-                    --missing_;
+                    receive(s, *it);
+                    it = held_.erase_after(prev);
                 }
                 else
                 {
-                    if (keep != i)
-                    {
-                        held_[keep] = HPX_MOVE(held_[i]);
-                    }
-                    ++keep;
+                    prev = it++;
                 }
             }
-            held_.resize(keep);
-            if (missing_ == 0 && !round_reduce_buf_.empty())
+        }
+
+        // Handle a message of the current round.
+        void receive(step const& s, arrival& a)
+        {
+            if (a.sender >= expected_.size() || expected_[a.sender] == 0)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "op_state::receive",
+                    "received a message from an unexpected sender, or a second "
+                    "one from the same sender");
+            }
+            expected_[a.sender] = 0;
+            absorb(s, a);
+            if (--missing_ == 0 && !round_reduce_buf_.empty())
             {
                 flush_round_reduce();
             }
         }
 
-        static void move_optional(std::optional<T>& dst, std::optional<T>&& src)
+        // Combine an incoming value with acc.
+        void fold(std::optional<T>& acc, message_payload<T>&& incoming,
+            bool incoming_on_left)
         {
-            if constexpr (std::is_move_assignable_v<T>)
+            if (!acc.has_value())
             {
-                dst = HPX_MOVE(src);
+                acc.emplace(incoming.take());
+                return;
             }
-            else
+            if (!reducer_)
             {
-                dst.reset();
-                if (src.has_value())
-                {
-                    dst.emplace(HPX_MOVE(*src));
-                    src.reset();
-                }
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "op_state::fold", "missing reducer for reduction step");
             }
+            reducer_(acc, HPX_MOVE(incoming), incoming_on_left);
         }
 
+        // Fold the values of a round and the own one in the order of the sites.
         void flush_round_reduce()
         {
             std::sort(round_reduce_buf_.begin(), round_reduce_buf_.end(),
@@ -818,156 +580,60 @@ namespace hpx::collectives::detail::engine {
                     return lhs.first < rhs.first;
                 });
 
-            std::optional<T> folded;
-            bool self_folded = !acc_.has_value();
-
-            auto fold_payload = [&](message_payload<T>&& payload) {
-                if (!folded.has_value())
-                {
-                    folded.emplace(payload.take());
-                }
-                else
-                {
-                    if (!reducer_)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::flush_round_reduce",
-                            "missing reducer for reduction step");
-                    }
-                    reducer_(folded, HPX_MOVE(payload), false);
-                }
-            };
-
-            auto fold_self = [&]() {
-                if (self_folded)
-                {
-                    return;
-                }
-                self_folded = true;
-                if (!folded.has_value())
-                {
-                    move_optional(folded, HPX_MOVE(acc_));
-                    acc_.reset();
-                }
-                else
-                {
-                    if (!reducer_)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::flush_round_reduce",
-                            "missing reducer for reduction step");
-                    }
-                    T self_val = HPX_MOVE(*acc_);
-                    acc_.reset();
-                    reducer_(folded,
-                        message_payload<T>::from_owned(HPX_MOVE(self_val)),
-                        false);
-                }
-            };
-
-            for (auto& entry : round_reduce_buf_)
+            message_payload<T> own;
+            if (acc_.has_value())
             {
-                if (!self_folded && prog_->this_site < entry.first)
-                {
-                    fold_self();
-                }
-                fold_payload(HPX_MOVE(entry.second));
+                own = message_payload<T>::from_owned(HPX_MOVE(*acc_));
+                acc_.reset();
             }
-            fold_self();
-
+            for (auto& [sender, value] : round_reduce_buf_)
+            {
+                if (own.has_value() && prog_->this_site < sender)
+                {
+                    fold(acc_, HPX_MOVE(own), false);
+                    own = {};
+                }
+                fold(acc_, HPX_MOVE(value), false);
+            }
+            if (own.has_value())
+            {
+                fold(acc_, HPX_MOVE(own), false);
+            }
             round_reduce_buf_.clear();
-            move_optional(acc_, HPX_MOVE(folded));
         }
 
-        void absorb(step const& s, arrival&& a)
+        void absorb(step const& s, arrival& a)
         {
+            if (s.combine != combine_kind::none && !a.payload.has_value())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "op_state::absorb", "received a message without a value");
+            }
+
             switch (s.combine)
             {
             case combine_kind::none:
                 break;
 
             case combine_kind::reduce:
-                if (!a.payload.has_value())
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::absorb",
-                        "missing payload for reduction step");
-                }
                 if (s.recv_from.size() > 1)
                 {
                     round_reduce_buf_.emplace_back(
                         a.sender, HPX_MOVE(a.payload));
                     break;
                 }
-                if (acc_.has_value())
-                {
-                    if (!reducer_)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::absorb",
-                            "missing reducer for reduction step");
-                    }
-                    reducer_(
-                        acc_, HPX_MOVE(a.payload), a.sender < prog_->this_site);
-                }
-                else
-                {
-                    acc_.emplace(a.payload.take());
-                }
+                fold(acc_, HPX_MOVE(a.payload), a.sender < prog_->this_site);
                 break;
 
             case combine_kind::ordered_left:
-                if (!a.payload.has_value())
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::absorb",
-                        "missing payload for reduction step");
-                }
-                if (acc_.has_value())
-                {
-                    if (!reducer_)
-                    {
-                        HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                            "op_state::absorb",
-                            "missing reducer for reduction step");
-                    }
-                    reducer_(acc_, HPX_MOVE(a.payload), true);
-                }
-                else
-                {
-                    acc_.emplace(a.payload.take());
-                }
+                fold(acc_, HPX_MOVE(a.payload), true);
                 break;
 
             case combine_kind::take:
-                if (!a.payload.has_value())
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::absorb", "missing payload for take step");
-                }
-                if (acc_.has_value())
-                {
-                    if constexpr (std::is_move_assignable_v<T>)
-                    {
-                        *acc_ = a.payload.take();
-                    }
-                    else
-                    {
-                        acc_.emplace(a.payload.take());
-                    }
-                }
-                else
-                {
-                    acc_.emplace(a.payload.take());
-                }
+                acc_.emplace(a.payload.take());
                 break;
 
             case combine_kind::place:
-                if (!a.payload.has_value())
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::absorb", "missing payload for place step");
-                }
                 if (a.sender >= parts_.size())
                 {
                     HPX_THROW_EXCEPTION(hpx::error::invalid_status,
@@ -1086,15 +752,23 @@ namespace hpx::collectives::detail::engine {
             std::uint32_t round, std::uint32_t peer, message_payload<T> payload)
         {
             peer_route const target = route_(peer);
+            msg_header const header =
+                make_header(round, target.dest_site, msg_flags::none);
+            send_fn_(target.locality, header, HPX_MOVE(payload));
+        }
+
+        [[nodiscard]] msg_header make_header(std::uint32_t round,
+            std::uint32_t dest_site, msg_flags flags) const noexcept
+        {
             msg_header header{};
             header.comm = key_.comm;
             header.generation = key_.gen;
             header.round = round;
             header.sender = prog_->this_site;
-            header.dest_site = target.dest_site;
+            header.dest_site = dest_site;
             header.kind = key_.kind;
-            header.flags = msg_flags::none;
-            send_fn_(target.locality, header, HPX_MOVE(payload));
+            header.flags = flags;
+            return header;
         }
 
         // Tell the sites that wait for messages from this one. The site that
@@ -1136,14 +810,9 @@ namespace hpx::collectives::detail::engine {
                     try
                     {
                         peer_route const target = route_(peer);
-                        msg_header header{};
-                        header.comm = key_.comm;
-                        header.generation = key_.gen;
-                        header.round = static_cast<std::uint32_t>(pc_);
-                        header.sender = prog_->this_site;
-                        header.dest_site = target.dest_site;
-                        header.kind = key_.kind;
-                        header.flags = flags;
+                        msg_header const header =
+                            make_header(static_cast<std::uint32_t>(pc_),
+                                target.dest_site, flags);
                         send_error_fn_(target.locality, header, error_msg);
                     }
                     catch (...)
@@ -1231,8 +900,7 @@ namespace hpx::collectives::detail::engine {
             slice_source_.clear();
             parts_.clear();
             acc_.reset();
-            round_received_.clear();
-            expected_bitmap_.clear();
+            expected_.clear();
             prog_.reset();
             keep_alive_.reset();
         }
@@ -1241,14 +909,12 @@ namespace hpx::collectives::detail::engine {
 
         // Protected by mtx_
         hpx::spinlock mtx_;
-        std::vector<std::unique_ptr<arrival>> inbox_;
+        arrivals inbox_;
         bool started_ = false;
         bool running_ = false;
         bool finished_ = false;
         bool has_reducer_ = false;
-        bool inbox_failed_ = false;
-        char const* inbox_error_fallback_ = nullptr;
-        std::string inbox_error_msg_;
+        bool message_lost_ = false;
 
         // Owned exclusively by the active runner while running_ == true
         std::shared_ptr<void const> keep_alive_;
@@ -1263,10 +929,10 @@ namespace hpx::collectives::detail::engine {
         bool gather_parts_ = false;
         bool consume_acc_on_send_ = false;
         bool expect_slice_source_ = false;
-        bool use_bitmap_ = false;
-        std::vector<std::uint8_t> round_received_;
-        std::vector<std::uint8_t> expected_bitmap_;
-        std::vector<arrival> held_;
+        // By site: 1 if the current round still waits for its message.
+        std::vector<std::uint8_t> expected_;
+        // The messages of later rounds.
+        arrivals held_;
         std::vector<std::pair<std::uint32_t, message_payload<T>>>
             round_reduce_buf_;
         std::optional<T> acc_;

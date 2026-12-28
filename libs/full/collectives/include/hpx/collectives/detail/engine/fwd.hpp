@@ -53,12 +53,6 @@ namespace hpx::collectives::detail::engine {
                 return seed;
             }
         };
-
-        template <typename Archive>
-        void serialize(Archive& ar, unsigned)
-        {
-            ar & msb & lsb;
-        }
     };
 
     HPX_CXX_EXPORT enum class op_kind : std::uint8_t {
@@ -96,22 +90,5 @@ namespace hpx::collectives::detail::engine {
         std::uint32_t dest_site;
         std::uint64_t gen;
         op_kind kind;
-
-        bool operator==(registry_key const& rhs) const noexcept
-        {
-            return comm == rhs.comm && dest_site == rhs.dest_site &&
-                gen == rhs.gen;
-        }
-
-        struct hash
-        {
-            std::size_t operator()(registry_key const& key) const noexcept
-            {
-                std::size_t seed = comm_key::hash{}(key.comm);
-                combine_hash(seed, key.dest_site);
-                combine_hash(seed, key.gen);
-                return seed;
-            }
-        };
     };
 }    // namespace hpx::collectives::detail::engine

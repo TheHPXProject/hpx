@@ -46,23 +46,6 @@ namespace hpx::collectives::detail::engine {
     inline constexpr bool is_truly_copy_constructible_v =
         is_truly_copy_constructible<T>::value;
 
-    template <typename T>
-    struct is_truly_copy_constructible<T const> : is_truly_copy_constructible<T>
-    {
-    };
-
-    template <typename T>
-    struct is_truly_copy_constructible<T volatile>
-      : is_truly_copy_constructible<T>
-    {
-    };
-
-    template <typename T>
-    struct is_truly_copy_constructible<T const volatile>
-      : is_truly_copy_constructible<T>
-    {
-    };
-
     template <typename E, typename Alloc>
     struct is_truly_copy_constructible<std::vector<E, Alloc>>
       : std::bool_constant<is_truly_copy_constructible_v<E>>
@@ -146,52 +129,17 @@ namespace hpx::collectives::detail::engine {
         message_payload() = default;
         message_payload(message_payload&&) = default;
 
+        // T may not be assignable
         message_payload& operator=(message_payload&& other)
         {
             if (this != &other)
             {
                 shared_ = HPX_MOVE(other.shared_);
-                if constexpr (std::is_move_assignable_v<T>)
+                owned_.reset();
+                if (other.owned_.has_value())
                 {
-                    owned_ = HPX_MOVE(other.owned_);
-                }
-                else
-                {
-                    owned_.reset();
-                    if (other.owned_.has_value())
-                    {
-                        owned_.emplace(HPX_MOVE(*other.owned_));
-                        other.owned_.reset();
-                    }
-                }
-            }
-            return *this;
-        }
-
-        message_payload(message_payload const& other)
-            requires(is_truly_copy_constructible_v<T>)
-          : owned_(other.owned_)
-          , shared_(other.shared_)
-        {
-        }
-
-        message_payload& operator=(message_payload const& other)
-            requires(is_truly_copy_constructible_v<T>)
-        {
-            if (this != &other)
-            {
-                shared_ = other.shared_;
-                if constexpr (std::is_copy_assignable_v<T>)
-                {
-                    owned_ = other.owned_;
-                }
-                else
-                {
-                    owned_.reset();
-                    if (other.owned_.has_value())
-                    {
-                        owned_.emplace(*other.owned_);
-                    }
+                    owned_.emplace(HPX_MOVE(*other.owned_));
+                    other.owned_.reset();
                 }
             }
             return *this;
@@ -346,47 +294,30 @@ namespace hpx::collectives::detail::engine {
     HPX_CXX_EXPORT [[nodiscard]] inline std::string extract_error_message(
         std::exception_ptr const& ep) noexcept
     {
-        if (!ep)
-        {
-            try
-            {
-                return std::string("unknown collective error");
-            }
-            catch (...)
-            {
-                return {};
-            }
-        }
         try
         {
-            std::rethrow_exception(ep);
-        }
-        catch (std::exception const& e)
-        {
+            if (!ep)
+            {
+                return "unknown collective error";
+            }
             try
             {
-                char const* msg = e.what();
-                if (msg != nullptr && msg[0] != '\0')
-                {
-                    return std::string(msg);
-                }
-                return std::string("collective operation failed");
+                std::rethrow_exception(ep);
+            }
+            catch (std::exception const& e)
+            {
+                std::string message = e.what();
+                return message.empty() ? "collective operation failed" :
+                                         message;
             }
             catch (...)
             {
-                return {};
+                return "unknown collective exception";
             }
         }
         catch (...)
         {
-            try
-            {
-                return std::string("unknown collective exception");
-            }
-            catch (...)
-            {
-                return {};
-            }
+            return {};    // out of memory
         }
     }
 
