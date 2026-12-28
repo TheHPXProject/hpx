@@ -26,6 +26,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <system_error>
 #include <utility>
 #endif
 
@@ -630,7 +631,11 @@ namespace hpx::lcos::local {
             }
             catch (hpx::exception const& e)
             {
-                return e.get_error() == hpx::error::future_cancelled;
+                // both ways to close a channel use one of these categories
+                std::error_category const& category = e.code().category();
+                return e.get_error() == hpx::error::future_cancelled &&
+                    (category == hpx::get_hpx_category() ||
+                        category == hpx::get_lightweight_hpx_category());
             }
             catch (...)
             {
