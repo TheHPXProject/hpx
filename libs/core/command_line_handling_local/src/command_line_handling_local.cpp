@@ -395,13 +395,17 @@ namespace hpx::local::detail {
         std::size_t num_default_cores)
     {
         auto cores_str = cfgmap.get_value<std::string>("hpx.cores", "");
+        std::size_t num_cores = num_threads;
         if ("all" == cores_str)
         {
             cfgmap.config_["hpx.cores"] = std::to_string(num_default_cores);
+            num_cores = num_default_cores;
+        }
+        else if (!cores_str.empty())
+        {
+            num_cores = parse_unsigned_option("hpx.cores", cores_str);
         }
 
-        auto num_cores =
-            cfgmap.get_value<std::size_t>("hpx.cores", num_threads);
         if (vm.count("hpx:cores"))
         {
             cores_str = vm["hpx:cores"].as<std::string>();

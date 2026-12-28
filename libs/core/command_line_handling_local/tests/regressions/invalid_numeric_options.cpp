@@ -37,7 +37,7 @@ namespace {
         {
             int const result = hpx::local::init(
                 hpx_main, static_cast<int>(args.size() - 1), args.data());
-            HPX_TEST_NEQ_MSG(result, 0, option);
+            HPX_TEST_EQ_MSG(result, -1, option);
         }
         catch (...)
         {
@@ -54,6 +54,8 @@ int main()
     test_rejected("--hpx:cores=-1");
     test_rejected("--hpx:ini=hpx.os_threads=abc");
     test_rejected("--hpx:ini=hpx.os_threads=-1");
+    test_rejected("--hpx:ini=hpx.cores=abc");
+    test_rejected("--hpx:ini=hpx.cores=-1");
 
     return hpx::util::report_errors();
 }
