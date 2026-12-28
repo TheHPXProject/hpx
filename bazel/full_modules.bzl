@@ -124,6 +124,7 @@ FULL_ADD_TO_GLOBAL_HEADER = {
         "hpx/async_distributed/detail/sync_implementations.hpp",
     ],
     "collectives": [
+        "hpx/collectives/detail/engine/schedule.hpp",
         "hpx/collectives/detail/flattened_data.hpp",
         "hpx/collectives/detail/hierarchical_all_to_all_helpers.hpp",
         "hpx/collectives/detail/hierarchical_helpers.hpp",
@@ -151,6 +152,7 @@ FULL_ADD_TO_GLOBAL_HEADER = {
         "hpx/parcelset_base/detail/per_action_data_counter.hpp",
     ],
     "runtime_distributed": [
+        "hpx/runtime_distributed/detail/assigned_cores.hpp",
         "hpx/runtime_distributed/detail/dijkstra_termination_token.hpp",
     ],
     "segmented_algorithms": [

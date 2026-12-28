@@ -445,10 +445,13 @@ def _generate_full_modules_bzl(root: Path) -> str:
     return "\n".join(sections)
 
 
-# Host/compiler feature-probe macro prefixes discovered by CMake at configure
-# time (HPX_PerformCxxFeatureTests.cmake, HPX_AddConfigTest.cmake) that are
+# Host/compiler/dependency feature-probe macro prefixes discovered by CMake at
+# configure time (HPX_PerformCxxFeatureTests.cmake, HPX_AddConfigTest.cmake,
+# HPX_SetupAsio.cmake, HPX_SetupBoost.cmake, HPX_SetupDatapar.cmake) that are
 # not expected to match 1:1 with Bazel's static Linux baseline.
 _PROBE_MACRO_PREFIXES = (
+    "ASIO_",
+    "BOOST_",
     "HPX_HAVE_C11_",
     "HPX_HAVE_CXX11_",
     "HPX_HAVE_CXX14_",
@@ -458,6 +461,7 @@ _PROBE_MACRO_PREFIXES = (
     "HPX_HAVE_CXX26_",
     "HPX_HAVE_CXX_",
     "HPX_HAVE_BUILTIN_",
+    "HPX_HAVE_DATAPAR",
     "HPX_HAVE_STD_",
     "HPX_HAVE_COMPRESSION_",
     "HPX_HAVE_PTHREAD_",
@@ -472,20 +476,29 @@ _ALLOWED_CMAKE_ONLY_ROOT_DEFINES = {
     "HPX_HAVE_MALLOC",  # Allocator selection
     "HPX_HAVE_DEBUG_POSTFIX",  # CMake build-type postfix
     "HPX_HAVE_ELF_HIDDEN_VISIBILITY",  # Compiler flag probe
+    "HPX_HAVE_IO_COUNTERS",  # Performance counters/components not in Bazel build
     "HPX_HAVE_MM_PREFETCH",  # CPU probe
     "HPX_HAVE_RDTSC",  # CPU probe
     "HPX_HAVE_RDTSCP",  # CPU probe
     "HPX_HAVE_STABLE_INPLACE_MERGE",  # Stdlib probe
+    "HPX_HAVE_STACKTRACES_STATIC_SYMBOLS",  # Emitted as OFF by default in CMake
     "HPX_HAVE_MSVC_NO_UNIQUE_ADDRESS_ATTRIBUTE",  # Compiler probe
     "HPX_HAVE_PARCEL_COALESCING",  # components/ not part of Bazel build
     "HPX_HAVE_FIBER_BASED_COROUTINES",  # Platform coroutine backend probe
     "HPX_HAVE_GENERIC_CONTEXT_COROUTINES",  # Platform coroutine backend probe
     "HPX_HAVE_STACKOVERFLOW_DETECTION",  # Debug-only in CMake
     "HPX_COROUTINE_NO_SEPARATE_CALL_SITES",  # Boost version probe
+    "HPX_WITH_PTHREAD_SETNAME_NP",  # Pthread host probe
 }
 
 _ALLOWED_BAZEL_ONLY_ROOT_DEFINES = {
     "HPX_HAVE_STATIC_LINKING",  # Bazel links statically by default
+}
+
+# Root defines present in both CMake and Bazel whose values legitimately vary
+# by host/distro (e.g. CMAKE_INSTALL_LIBDIR = lib64 vs lib).
+_ALLOWED_VALUE_DIFF_ROOT_DEFINES = {
+    "HPX_DEFAULT_COMPONENT_PATH_SUFFIXES",
 }
 
 
@@ -553,7 +566,9 @@ def _check_cmake_defines(root: Path, cmake_build_dir: Path) -> int:
     value_mismatches_root = sorted(
         d
         for d in cmake_root.keys() & bazel_root.keys()
-        if not _is_probe_macro(d) and cmake_root[d] != bazel_root[d]
+        if not _is_probe_macro(d)
+        and d not in _ALLOWED_VALUE_DIFF_ROOT_DEFINES
+        and cmake_root[d] != bazel_root[d]
     )
 
     errors: list[str] = []

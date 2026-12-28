@@ -216,7 +216,9 @@ ADD_TO_GLOBAL_HEADER = {
         "hpx/serialization/detail/post_receive_actions.hpp",
         "hpx/serialization/detail/preprocess_container.hpp",
         "hpx/serialization/detail/preprocess_keep_alive.hpp",
+        "hpx/serialization/detail/preprocess_zero_copy_chunks.hpp",
         "hpx/serialization/detail/receive_device.hpp",
+        "hpx/serialization/detail/serialize_as_block.hpp",
     ],
     "tag_invoke": [
         "hpx/functional/detail/tag_fallback_invoke.hpp",
