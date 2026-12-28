@@ -37,6 +37,7 @@ namespace hpx::parallel::detail {
         Compare comp;
         std::size_t nelem;
         value_type* ptr;
+        bool construct = false;
 
         parallel_stable_sort_helper(Iter first, Sent last, Compare cmp);
 
@@ -49,6 +50,12 @@ namespace hpx::parallel::detail {
         ///        temporary buffer used in the sorting process
         ~parallel_stable_sort_helper()
         {
+            if (construct)
+            {
+                parallel::util::destroy_range(
+                    util::range<value_type*>(ptr, ptr + ((nelem + 1) >> 1)));
+            }
+
             if (ptr != nullptr)
             {
                 std::free(ptr);
@@ -118,7 +125,11 @@ namespace hpx::parallel::detail {
             sample_sort(exec, range_initial.begin() + nptr, range_initial.end(),
                 comp, nthreads, range_buffer, chunk_size);
 
-            range_buffer = parallel::util::init_move(range_buffer, range_first);
+            // sample_sort leaves the buffer without any live elements
+            range_buffer =
+                parallel::util::uninit_move(range_buffer, range_first);
+            construct = true;
+
             range_initial = parallel::util::half_merge(
                 range_initial, range_buffer, range_second, comp);
 
