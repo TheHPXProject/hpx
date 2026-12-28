@@ -610,6 +610,19 @@ namespace hpx::lcos::local {
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename T>
         class channel_base;
+
+        ///////////////////////////////////////////////////////////////////////
+        // Wait for the next element of a channel. Returns whether the channel
+        // was closed instead, which cancels the futures that still wait. Any
+        // other error stays in the future.
+        template <typename T>
+        bool closed_while_waiting(hpx::future<T> const& f)
+        {
+            f.wait();
+            return f.has_exception() &&
+                hpx::get_error(f.get_exception_ptr()) ==
+                hpx::error::future_cancelled;
+        }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -648,7 +661,8 @@ namespace hpx::lcos::local {
         std::pair<T, bool> get_checked() const
         {
             hpx::future<T> f;
-            if (channel_->try_get(std::size_t(-1), &f))
+            if (channel_->try_get(std::size_t(-1), &f) &&
+                !detail::closed_while_waiting(f))
             {
                 return std::make_pair(f.get(), true);
             }
@@ -1016,7 +1030,8 @@ namespace hpx::lcos::local {
         bool get_checked()
         {
             hpx::future<util::unused_type> f;
-            if (channel_->try_get(std::size_t(-1), &f))
+            if (channel_->try_get(std::size_t(-1), &f) &&
+                !detail::closed_while_waiting(f))
             {
                 f.get();
                 return true;
