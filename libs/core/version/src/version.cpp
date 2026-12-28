@@ -56,11 +56,6 @@
 #include <lcw.hpp>
 #endif
 
-#if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_GASNET)) ||   \
-    defined(HPX_HAVE_MODULE_GASNET_BASE)
-#include <gasnet.h>
-#endif
-
 #include <hwloc.h>
 
 #include <algorithm>
@@ -153,19 +148,6 @@ namespace hpx {
         std::ostringstream strm;
         strm << LCW_VERSION_MAJOR << "." << LCW_VERSION_MINOR << "."
              << LCW_VERSION_PATCH;
-        return strm.str();
-    }
-#endif
-
-#if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_GASNET)) ||   \
-    defined(HPX_HAVE_MODULE_GASNET_BASE)
-    std::string gasnet_version()
-    {
-        std::ostringstream strm;
-        strm << "GASNET_VERSION:" << GASNET_RELEASE_VERSION_MAJOR << ':'
-             << GASNET_RELEASE_VERSION_MINOR << ':'
-             << GASNET_RELEASE_VERSION_PATCH << '-'
-             << "GASNET_CONDUIT:" << GASNET_CONDUIT_NAME_STR;
         return strm.str();
     }
 #endif
@@ -336,10 +318,6 @@ namespace hpx {
     defined(HPX_HAVE_MODULE_LCW_BASE)
                                                 "  LCW: {}\n"
 #endif
-#if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_GASNET)) ||   \
-    defined(HPX_HAVE_MODULE_GASNET_BASE)
-                                                "  GASNET: {}\n"
-#endif
 #if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_MPI)) ||      \
     defined(HPX_HAVE_MODULE_MPI_BASE)
                                                 "  MPI: {}\n"
@@ -359,10 +337,6 @@ namespace hpx {
 #if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_LCW)) ||      \
     defined(HPX_HAVE_MODULE_LCW_BASE)
             lcw_version(),
-#endif
-#if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_GASNET)) ||   \
-    defined(HPX_HAVE_MODULE_GASNET_BASE)
-            gasnet_version(),
 #endif
 #if (defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_MPI)) ||      \
     defined(HPX_HAVE_MODULE_MPI_BASE)

@@ -83,7 +83,7 @@ def generate_matrix(ctest_output, num_buckets, exclude_files,
         # is not in the target
         bucket_targets = []
         for t in bucket_tests:
-            target = re.sub(r'\.distributed\.(tcp|mpi|lci|lcw|gasnet)\.', '.', t)
+            target = re.sub(r'\.distributed\.(tcp|mpi|lci|lcw)\.', '.', t)
             bucket_targets.append(target)
 
         unique_targets = sorted(list(set(bucket_targets)))

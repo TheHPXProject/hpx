@@ -83,11 +83,6 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_LCW)
   endif()
 endif()
 
-if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_GASNET)
-  include(HPX_SetupGasnet)
-  hpx_setup_gasnet()
-endif()
-
 # Eve can be installed by HPX or externally installed. In the first case we use
 # exported targets, in the second we find Eve again using find_package.
 if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")

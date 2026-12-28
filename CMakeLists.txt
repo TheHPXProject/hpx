@@ -1462,24 +1462,9 @@ if(HPX_WITH_NETWORKING)
     hpx_add_config_define(HPX_HAVE_PARCELPORT_LCW_PCOUNTER)
   endif()
 
-  hpx_option(
-    HPX_WITH_PARCELPORT_GASNET BOOL "Enable the GASNET based parcelport." OFF
-    CATEGORY "Parcelport"
-  )
-  hpx_option(
-    HPX_WITH_FETCH_GASNET
-    BOOL
-    "Use FetchContent to fetch GASNET. By default an installed GASNET will be used. (default: OFF)."
-    OFF
-    CATEGORY "Build Targets"
-    ADVANCED
-  )
   if(HPX_WITH_PARCELPORT_GASNET)
-    hpx_add_config_define(HPX_HAVE_PARCELPORT_GASNET)
-    hpx_option(
-      HPX_WITH_PARCELPORT_GASNET_CONDUIT STRING
-      "Define which conduit to use for the gasnet parcelport" "udp"
-      STRINGS "smp;udp;mpi;ofi;ucx"
+    hpx_error(
+      "The GASNet parcelport was removed from HPX V2.0.1, please use another parcelport or HPX V2.1.0 or newer."
     )
   endif()
 
@@ -1520,10 +1505,7 @@ else(HPX_WITH_NETWORKING)
   )
 endif(HPX_WITH_NETWORKING)
 
-if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
-   OR HPX_WITH_ASYNC_MPI
-   OR ("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
-)
+if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI) OR HPX_WITH_ASYNC_MPI)
   # mpi parcelport settings
   hpx_option(
     HPX_WITH_PARCELPORT_MPI_ENV
@@ -2589,10 +2571,7 @@ add_hpx_library_headers_noglob(hpx_external)
 # Setup plugins (set here cause if we include it inside plugins, it will not be
 # defined in src/CMakeLists.txt where we call add_static_parcelports)
 include(HPX_SetupMPI) # must come before APEX
-if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
-   OR HPX_WITH_ASYNC_MPI
-   OR ("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
-)
+if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI) OR HPX_WITH_ASYNC_MPI)
   hpx_setup_mpi()
 endif()
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_LCI)
@@ -2602,10 +2581,6 @@ endif()
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_LCW)
   include(HPX_SetupLCW)
   hpx_setup_lcw()
-endif()
-if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_GASNET)
-  include(HPX_SetupGasnet)
-  hpx_setup_gasnet()
 endif()
 
 # Setup packages and subprojects

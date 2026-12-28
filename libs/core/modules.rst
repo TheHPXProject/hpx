@@ -46,7 +46,6 @@ Core modules
    /libs/core/format/docs/index.rst
    /libs/core/functional/docs/index.rst
    /libs/core/futures/docs/index.rst
-   /libs/core/gasnet_base/docs/index.rst
    /libs/core/hardware/docs/index.rst
    /libs/core/hashing/docs/index.rst
    /libs/core/include_local/docs/index.rst
