@@ -270,8 +270,8 @@ namespace hpx::util {
             }
             else
             {
-                threads = cfgmap.get_value<std::size_t>("hpx.os_threads",
-                    hpx::util::from_string<std::size_t>(threads_str));
+                threads = hpx::local::detail::parse_unsigned_option(
+                    "hpx.os_threads", threads_str);
             }
 
             if (vm.count("hpx:threads"))
@@ -295,7 +295,8 @@ namespace hpx::util {
                 }
                 else
                 {
-                    threads = hpx::util::from_string<std::size_t>(threads_str);
+                    threads = hpx::local::detail::parse_unsigned_option(
+                        "--hpx:threads", threads_str);
                 }
 
                 if (threads == 0)

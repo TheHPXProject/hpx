@@ -108,6 +108,12 @@ namespace hpx::local::detail {
         hpx::program_options::variables_map const& vm, std::size_t num_threads,
         std::size_t num_default_cores);
 
+    /// Parses the value of a numeric command line option or configuration
+    /// setting. Throws \a hpx::detail::command_line_error if \p value is not a
+    /// non-negative integer.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t parse_unsigned_option(
+        std::string const& name, std::string const& value);
+
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t
     get_number_of_default_threads(bool use_process_mask);
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_number_of_default_cores(

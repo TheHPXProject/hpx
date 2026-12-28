@@ -273,6 +273,34 @@ namespace hpx::local::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////
+    std::size_t parse_unsigned_option(
+        std::string const& name, std::string const& value)
+    {
+        // from_string accepts a leading minus sign for unsigned types and
+        // wraps the value around, so reject it here
+        std::size_t result = 0;
+        bool valid = value.find('-') == std::string::npos;
+        if (valid)
+        {
+            try
+            {
+                result = hpx::util::from_string<std::size_t>(value);
+            }
+            catch (hpx::util::bad_lexical_cast const&)
+            {
+                valid = false;
+            }
+        }
+
+        if (!valid)
+        {
+            throw hpx::detail::command_line_error("Invalid value '" + value +
+                "' for " + name + ", expected a non-negative integer");
+        }
+        return result;
+    }
+
+    ///////////////////////////////////////////////////////////////////////
     std::size_t handle_num_threads(util::manage_config const& cfgmap,
         hpx::util::runtime_configuration const& rtcfg,
         hpx::program_options::variables_map const& vm, bool use_process_mask)
@@ -298,8 +326,7 @@ namespace hpx::local::detail {
         }
         else
         {
-            threads = cfgmap.get_value<std::size_t>("hpx.os_threads",
-                hpx::util::from_string<std::size_t>(threads_str));
+            threads = parse_unsigned_option("hpx.os_threads", threads_str);
         }
 
         if (vm.count("hpx:threads"))
@@ -315,7 +342,7 @@ namespace hpx::local::detail {
             }
             else
             {
-                threads = hpx::util::from_string<std::size_t>(threads_str);
+                threads = parse_unsigned_option("--hpx:threads", threads_str);
             }
 
             if (threads == 0)
@@ -384,7 +411,7 @@ namespace hpx::local::detail {
             }
             else
             {
-                num_cores = hpx::util::from_string<std::size_t>(cores_str);
+                num_cores = parse_unsigned_option("--hpx:cores", cores_str);
             }
         }
 
