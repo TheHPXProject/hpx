@@ -4,9 +4,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The tags the MPI parcelport uses have to stay valid if the counter they are
-// derived from wraps around, and must be distinguishable from the tags of the
-// acknowledgement messages.
+// The tags the MPI parcelport uses have to stay valid and must not repeat early
+// if the counter they are derived from wraps around. They must also be
+// distinguishable from the tags of the acknowledgement messages.
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -16,6 +16,7 @@
 #include <hpx/parcelport_mpi/tag_provider.hpp>
 
 #include <limits>
+#include <set>
 
 void test_tags(unsigned int start)
 {
@@ -23,6 +24,7 @@ void test_tags(unsigned int start)
 
     hpx::parcelset::policies::mpi::tag_provider tags;
     tags.next_tag = start;
+    std::set<int> used;
     for (int i = 0; i != 100; ++i)
     {
         int const tag = tags.get_next_tag();
@@ -31,6 +33,9 @@ void test_tags(unsigned int start)
         HPX_TEST_LT(0, tag);
         HPX_TEST_LTE(tag, mpi_environment::MPI_MAX_TAG);
         HPX_TEST_EQ(tag & mpi_environment::MPI_ACK_TAG, 0);
+
+        // messages that are sent shortly after each other need different tags
+        HPX_TEST(used.insert(tag).second);
     }
 }
 

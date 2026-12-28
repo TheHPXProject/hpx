@@ -27,14 +27,17 @@ namespace hpx::parcelset::policies::mpi {
 
         [[nodiscard]] int get_next_tag() noexcept
         {
-            // Tag 0 is reserved for header message. The counter is unsigned as
-            // it wraps around in long runs, tags must not become negative.
-            auto const max_tag =
+            // MPI_MAX_TAG has all lower bits set. That way the tags are always
+            // positive, and they still don't repeat early if the counter wraps
+            // around.
+            auto const mask =
                 static_cast<unsigned int>(util::mpi_environment::MPI_MAX_TAG);
-            return static_cast<int>(
-                next_tag.fetch_add(1, std::memory_order_relaxed) %
-                    (max_tag - 1) +
-                1);
+            unsigned int tag;
+            do
+            {
+                tag = next_tag.fetch_add(1, std::memory_order_relaxed) & mask;
+            } while (tag == 0);    // reserved for header messages
+            return static_cast<int>(tag);
         }
 
         std::atomic<unsigned int> next_tag;
