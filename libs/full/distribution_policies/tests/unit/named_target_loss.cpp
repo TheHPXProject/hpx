@@ -33,6 +33,14 @@ struct test_server
     using base_type = hpx::components::migration_support<
         hpx::components::component_base<test_server>>;
 
+    // A serializable component must be default constructible: it is
+    // re-created from its serialized state (for a migration or when loading
+    // a checkpoint), see components::server::load_component.
+    test_server()
+    {
+        ++instances;
+    }
+
     explicit test_server(
         hpx::id_type const& started, bool suspend = true, bool fail = false)
     {
