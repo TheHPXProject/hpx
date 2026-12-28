@@ -8,6 +8,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <utility>
 
 using cache_type = hpx::util::cache::lru_cache<int, int>;
@@ -157,7 +158,7 @@ void test_copy_and_move()
         cache_type assigned(1);
         HPX_TEST(assigned.insert(99, 990));
 
-        cache_type* copy_ptr = nullptr;
+        std::unique_ptr<cache_type> copy_ptr;
         {
             cache_type orig(3);
             HPX_TEST(orig.insert(1, 10));
@@ -169,7 +170,7 @@ void test_copy_and_move()
             HPX_TEST(orig.get_entry(1, v));
             HPX_TEST_EQ(v, 10);
 
-            copy_ptr = new cache_type(orig);
+            copy_ptr = std::make_unique<cache_type>(orig);
             assigned = orig;
 
             // touching and evicting in the copy must not splice or evict nodes
@@ -189,7 +190,7 @@ void test_copy_and_move()
         HPX_TEST_EQ(val, 10);
         HPX_TEST(copy_ptr->get_entry(2, val));
         HPX_TEST_EQ(val, 20);
-        delete copy_ptr;
+        copy_ptr.reset();
 
         // assigned preserved orig's LRU order (key 2 was LRU)
         assigned.reserve(2);
@@ -208,11 +209,12 @@ void test_copy_and_move()
         HPX_TEST(src.insert(2, 20));
 
         cache_type moved(std::move(src));
-        // NOLINTNEXTLINE(bugprone-use-after-move)
+        // NOLINTBEGIN(bugprone-use-after-move)
         HPX_TEST_EQ(src.size(), static_cast<std::size_t>(0));
         src.reserve(1);
         HPX_TEST(src.insert(7, 70));
         HPX_TEST_EQ(src.size(), static_cast<std::size_t>(1));
+        // NOLINTEND(bugprone-use-after-move)
 
         int val = -1;
         HPX_TEST_EQ(moved.size(), static_cast<std::size_t>(2));
@@ -224,9 +226,10 @@ void test_copy_and_move()
         cache_type move_assigned(1);
         HPX_TEST(move_assigned.insert(5, 50));
         move_assigned = std::move(moved);
-        // NOLINTNEXTLINE(bugprone-use-after-move)
+        // NOLINTBEGIN(bugprone-use-after-move)
         HPX_TEST_EQ(moved.size(), static_cast<std::size_t>(0));
         moved.reserve(1);
+        // NOLINTEND(bugprone-use-after-move)
 
         HPX_TEST_EQ(move_assigned.size(), static_cast<std::size_t>(2));
         HPX_TEST(move_assigned.get_entry(1, val));
