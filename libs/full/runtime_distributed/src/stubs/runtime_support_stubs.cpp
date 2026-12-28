@@ -115,9 +115,13 @@ namespace hpx::components::stubs {
                 if (!parcelset::locality_was_disconnected(
                         naming::get_locality_id_from_gid(targetgid)))
                 {
+                    // as in parcelset::make_send_error: the parcel dump
+                    // goes into the auxinfo, not into the message that
+                    // the future's owner receives as what()
                     std::exception_ptr const exception =
-                        HPX_GET_EXCEPTION(ec, "runtime_support::shutdown_async",
-                            parcelset::dump_parcel(p));
+                        hpx::detail::get_exception(hpx::exception(ec),
+                            "runtime_support::shutdown_async", __FILE__,
+                            __LINE__, parcelset::dump_parcel(p));
                     shared_state->set_exception(exception);
                 }
             }
