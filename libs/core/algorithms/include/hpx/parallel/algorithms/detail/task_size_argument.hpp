@@ -116,6 +116,22 @@ namespace hpx::parallel::detail {
         return iteration;
     }
 
+    // The size of an iteration in a loop with the cost cost, for loops whose
+    // size follows from what they do with their elements (see
+    // transfer_task_size.hpp): the time the cost gives if there is one, size
+    // otherwise. The other factors of the cost have no effect on such loops.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::threads::task_size_and_time
+    task_size_with_cost(iteration_factors::iteration_cost const& cost,
+        hpx::threads::task_size_and_time size) noexcept
+    {
+        if (cost.time.count() > 0)
+        {
+            return task_size_of_cost(cost, size.core_cost);
+        }
+        size.core_cost += cost.core_cost;
+        return size;
+    }
+
     // The size of an iteration that does nothing but call f with arguments of
     // the types Args, in a loop with the cost cost: that of the call, whose
     // bytes and operations are f's own, unless the cost gives the time.
@@ -124,14 +140,8 @@ namespace hpx::parallel::detail {
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_call(
         iteration_factors::iteration_cost const& cost, F const& f) noexcept
     {
-        hpx::threads::task_size_and_time call =
-            task_size_of_call<ExPolicy, Args...>(f);
-        if (cost.time.count() > 0)
-        {
-            return task_size_of_cost(cost, call.core_cost);
-        }
-        call.core_cost += cost.core_cost;
-        return call;
+        return task_size_with_cost(
+            cost, task_size_of_call<ExPolicy, Args...>(f));
     }
 
     // The size of an iteration that dereferences the iterators its, calls f

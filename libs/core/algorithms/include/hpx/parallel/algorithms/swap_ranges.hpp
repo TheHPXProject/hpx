@@ -115,8 +115,10 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/swap_ranges.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
@@ -154,12 +156,15 @@ namespace hpx::parallel {
                 using result_type = swap_ranges_result<FwdIter1, FwdIter2>;
                 auto f = swap_ranges_iteration<std::decay_t<ExPolicy>, FwdIter1,
                     FwdIter2>{first2};
+                auto const size = task_size_with_cost(
+                    parts_iteration_cost_v<
+                        sequential_swap_ranges_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2>,
+                    util::detail::element_access_size<2, FwdIter1, FwdIter2>());
                 return util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first1,
                     static_cast<std::size_t>(n),
-                    hpx::threads::detail::with_task_size(HPX_MOVE(f),
-                        util::detail::element_access_size<2, FwdIter1,
-                            FwdIter2>()),
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f), size),
                     [first2, n](FwdIter1 last1) {
                         return result_type{last1, std::next(first2, n)};
                     });

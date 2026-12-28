@@ -66,6 +66,13 @@ constexpr std::int64_t find_if_time = 3000;
 constexpr std::int64_t reduce_time = 4000;
 constexpr std::int64_t scan_time = 5000;
 constexpr std::int64_t scan_core_cost = 90;
+constexpr std::int64_t copy_time = 6000;
+constexpr std::int64_t fill_time = 7000;
+constexpr std::int64_t iota_time = 8000;
+constexpr std::int64_t reverse_time = 9000;
+constexpr std::int64_t swap_ranges_time = 10000;
+constexpr std::int64_t replace_if_time = 11000;
+constexpr std::int64_t replace_copy_if_time = 12000;
 
 template <bool V, bool U, std::size_t N, typename Iter, typename F,
     typename Proj>
@@ -105,6 +112,76 @@ struct hpx::parallel::detail::parts_iteration_cost<
     static constexpr factors::iteration_cost value{
         .core_cost = std::chrono::nanoseconds(scan_core_cost),
         .time = hpx::chrono::picoseconds(scan_time)};
+};
+
+template <bool V, bool U, std::size_t N, typename InIter, typename OutIter>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::util::copy_n_t<test_kind<V, U, N>>, InIter, OutIter>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(copy_time)};
+};
+
+template <bool V, bool U, std::size_t N, typename Iter, typename T>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_fill_n_t<test_kind<V, U, N>>, Iter, T>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(fill_time)};
+};
+
+template <bool V, bool U, std::size_t N, typename Iter, typename T>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_iota_n_t<test_kind<V, U, N>>, Iter, T>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(iota_time)};
+};
+
+template <bool V, bool U, std::size_t N, typename Iter>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_reverse_n_t<test_kind<V, U, N>>, Iter>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(reverse_time)};
+};
+
+template <bool V, bool U, std::size_t N, typename Iter1, typename Iter2>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_swap_ranges_n_t<test_kind<V, U, N>>,
+    Iter1, Iter2>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(swap_ranges_time)};
+};
+
+// The same for replace_if and replace_copy_if with a predicate of our own and
+// any backend: par_simd runs their datapar kernels.
+struct equals_two
+{
+    template <typename T>
+    constexpr auto operator()(T const& t) const
+    {
+        return t == T(2);
+    }
+};
+
+template <typename Kind, typename Iter, typename Proj>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_replace_if_t<Kind>, Iter, equals_two,
+    Proj>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(replace_if_time)};
+};
+
+template <typename Kind, typename Iter, typename Proj>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_replace_copy_if_t<Kind>, Iter, equals_two,
+    Proj>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(replace_copy_if_time)};
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -208,9 +285,73 @@ void test_costs()
         for_each_time, 0);
 }
 
+// loops whose size follows from what they do with their elements otherwise
+void test_element_loops()
+{
+    std::vector<int> c(10007, 1);
+    std::vector<int> d(c.size());
+
+    test_time(
+        [&](auto&& policy) {
+            hpx::copy(policy, c.begin(), c.end(), d.begin());
+            HPX_TEST(c == d);
+        },
+        copy_time, 0);
+    test_time(
+        [&](auto&& policy) {
+            hpx::fill(policy, d.begin(), d.end(), 3);
+            HPX_TEST_EQ(d.back(), 3);
+        },
+        fill_time, 0);
+    test_time(
+        [&](auto&& policy) {
+            hpx::iota(policy, c.begin(), c.end(), 0);
+            HPX_TEST_EQ(c.back(), 10006);
+        },
+        iota_time, 0);
+    test_time(
+        [&](auto&& policy) {
+            hpx::iota(c.begin(), c.end(), 0);
+            hpx::reverse(policy, c.begin(), c.end());
+            HPX_TEST_EQ(c.front(), 10006);
+        },
+        reverse_time, 0);
+    test_time(
+        [&](auto&& policy) {
+            hpx::fill(c.begin(), c.end(), 4);
+            hpx::fill(d.begin(), d.end(), 5);
+            hpx::swap_ranges(policy, c.begin(), c.end(), d.begin());
+            HPX_TEST_EQ(c.back(), 5);
+            HPX_TEST_EQ(d.back(), 4);
+        },
+        swap_ranges_time, 0);
+}
+
+template <typename Policy>
+void test_replace(Policy const& policy)
+{
+    std::vector<int> c(10007, 2);
+    std::vector<int> d(c.size());
+
+    auto const copy_if = timing_of(policy, [&](auto&& p) {
+        hpx::replace_copy_if(p, c.begin(), c.end(), d.begin(), equals_two{}, 3);
+    });
+    HPX_TEST_EQ(copy_if.time.count(), replace_copy_if_time);
+    HPX_TEST_EQ(d.back(), 3);
+
+    auto const in_place = timing_of(policy, [&](auto&& p) {
+        hpx::replace_if(p, c.begin(), c.end(), equals_two{}, 3);
+    });
+    HPX_TEST_EQ(in_place.time.count(), replace_if_time);
+    HPX_TEST_EQ(c.back(), 3);
+}
+
 int hpx_main()
 {
     test_costs();
+    test_element_loops();
+    test_replace(host);
+    test_replace([](recorder r) { return ex::par_simd.with(r); });
     return hpx::local::finalize();
 }
 

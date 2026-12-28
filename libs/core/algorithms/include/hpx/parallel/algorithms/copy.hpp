@@ -368,16 +368,20 @@ namespace hpx::parallel {
         };
 
         // The loop body of copy and copy_n with the size of copying an
-        // element from InIter to OutIter (see get_transfer_task_size).
+        // element from InIter to OutIter (see get_transfer_task_size), unless
+        // the cost of the loop gives its time (see parts_iteration_cost).
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
             typename OutIter>
         auto sized_copy_iteration()
         {
             return hpx::threads::detail::with_task_size(
                 copy_iteration<ExPolicy>(),
-                util::detail::get_transfer_task_size<
-                    util::detail::pointer_category_t<InIter, OutIter>, InIter,
-                    OutIter>());
+                task_size_with_cost(parts_iteration_cost_v<
+                                        util::copy_n_t<policy_kind_t<ExPolicy>>,
+                                        InIter, OutIter>,
+                    util::detail::get_transfer_task_size<
+                        util::detail::pointer_category_t<InIter, OutIter>,
+                        InIter, OutIter>()));
         }
 
         HPX_CXX_CORE_EXPORT template <typename IterPair>

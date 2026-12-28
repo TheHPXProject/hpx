@@ -554,7 +554,7 @@ namespace hpx { namespace parallel { namespace detail {
             Proj>();
 
     // The size of an element in the parts that run the datapar kernels (see
-    // datapar_replace_task_size).
+    // datapar_replace_task_size), unless the cost of the loop gives its time.
     template <typename ExPolicy, typename Iter, typename Iteration>
     struct replace_if_task_size<ExPolicy, Iter, Iteration,
         std::enable_if_t<
@@ -564,9 +564,11 @@ namespace hpx { namespace parallel { namespace detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return datapar_replace_task_size<ExPolicy, Iteration::in_place,
-                InIter, typename Iteration::predicate_type,
-                typename Iteration::projection_type>(f.f_, first);
+            return task_size_with_cost(
+                replace_if_cost_v<ExPolicy, InIter, Iteration>,
+                datapar_replace_task_size<ExPolicy, Iteration::in_place, InIter,
+                    typename Iteration::predicate_type,
+                    typename Iteration::projection_type>(f.f_, first));
         }
     };
 }}}    // namespace hpx::parallel::detail
