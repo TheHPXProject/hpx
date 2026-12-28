@@ -312,6 +312,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/output_position.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -1003,10 +1004,11 @@ namespace hpx::parallel {
                 std::size_t const scan_count =
                     count > 0 ? static_cast<std::size_t>(count - 1) : 0;
 
-                std::size_t init = 0;
+                using position = output_position<FwdIter2>;
+                position init = position::start(dest);
 
                 using scan_partitioner_type = util::scan_partitioner<ExPolicy,
-                    unique_copy_result<FwdIter1, FwdIter2>, std::size_t>;
+                    unique_copy_result<FwdIter1, FwdIter2>, position>;
                 using policy_type = std::decay_t<ExPolicy>;
 
                 // an iteration of step 1 has the size of the comparison of a
@@ -1038,7 +1040,7 @@ namespace hpx::parallel {
 
                 auto f1 = [first, dest, flags, pred, proj](FwdIter1 part_begin,
                               std::size_t part_size,
-                              auto const&... start) mutable -> std::size_t {
+                              auto const&... start) mutable -> position {
                     // with a start value (a loop of a single chunk, see
                     // scan_partitioner) the part is copied to its place in
                     // step 1, which makes step 3 unnecessary
@@ -1046,42 +1048,44 @@ namespace hpx::parallel {
                     {
                         HPX_UNUSED(first);
                         HPX_UNUSED(flags);
-                        std::size_t const val(start...);
-                        auto part_dest = dest;
-                        std::advance(part_dest, val);
-                        return val +
-                            static_cast<std::size_t>(std::distance(part_dest,
-                                sequential_unique_copy<policy_type>(part_begin,
-                                    part_size, part_dest, pred, proj)));
+                        position const val(start...);
+                        return position::end_of(dest,
+                            sequential_unique_copy<policy_type>(part_begin,
+                                part_size, val.get(dest), pred, proj));
                     }
                     else if constexpr (compares_twice)
                     {
                         HPX_UNUSED(first);
                         HPX_UNUSED(dest);
                         HPX_UNUSED(flags);
-                        return sequential_unique_copy<policy_type>(
-                            part_begin, part_size, pred, proj);
+                        return position::elements(
+                            sequential_unique_copy<policy_type>(
+                                part_begin, part_size, pred, proj));
                     }
                     else if (part_begin == first)
                     {
-                        return static_cast<std::size_t>(std::distance(dest,
+                        return position::end_of(dest,
                             sequential_unique_copy<policy_type>(
-                                part_begin, part_size, dest, pred, proj)));
+                                part_begin, part_size, dest, pred, proj));
                     }
                     else
                     {
-                        return flags.store(part_begin, part_size,
-                            static_cast<std::size_t>(
-                                std::distance(first, part_begin)),
-                            pred, proj);
+                        return position::elements(
+                            flags.store(part_begin, part_size,
+                                static_cast<std::size_t>(
+                                    std::distance(first, part_begin)),
+                                pred, proj));
                     }
+                };
+                auto f2 = [](position const& prev,
+                              position const& chunk) -> position {
+                    return position::next(prev, chunk);
                 };
                 auto f3 = [first, dest, flags, pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(Proj, proj)](
                               FwdIter1 part_begin, std::size_t part_size,
-                              std::size_t val) mutable -> void {
-                    auto part_dest = dest;
-                    std::advance(part_dest, val);
+                              position const& val) mutable -> void {
+                    auto part_dest = val.get(dest);
                     if constexpr (compares_twice)
                     {
                         HPX_UNUSED(first);
@@ -1103,10 +1107,10 @@ namespace hpx::parallel {
                     }
                 };
 
-                auto f4 = [last_iter, dest](std::vector<std::size_t>&& items,
+                auto f4 = [last_iter, dest](std::vector<position>&& items,
                               std::vector<hpx::future<void>>&& data) mutable
                     -> unique_copy_result<FwdIter1, FwdIter2> {
-                    std::advance(dest, items.back());
+                    dest = items.back().get(dest);
 
                     // make sure iterators embedded in function object that is
                     // attached to futures are invalidated
@@ -1122,17 +1126,16 @@ namespace hpx::parallel {
                     return algorithm_result::get(
                         scan_partitioner_type::call_with_initializer(
                             HPX_FORWARD(ExPolicy, policy), first, scan_count,
-                            [first, output_first, count]() mutable {
+                            [first, output_first, count, init]() mutable {
                                 if (count != 0)
                                 {
                                     *output_first = *first;
                                 }
-                                return std::optional<std::size_t>(0);
+                                return std::optional<position>(init);
                             },
                             hpx::threads::detail::with_task_size(
                                 HPX_MOVE(f1), size1),
-                            std::plus<std::size_t>(), HPX_MOVE(f3),
-                            HPX_MOVE(f4)));
+                            HPX_MOVE(f2), HPX_MOVE(f3), HPX_MOVE(f4)));
                 }
                 else
                 {
@@ -1143,7 +1146,7 @@ namespace hpx::parallel {
                             HPX_MOVE(f1), size1),
                         // step 2 propagates the partition results from left
                         // to right
-                        std::plus<std::size_t>(),
+                        HPX_MOVE(f2),
                         // step 3 runs final accumulation on each partition
                         HPX_MOVE(f3),
                         // step 4 use this return value

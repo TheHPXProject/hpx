@@ -42,6 +42,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/lexicographical_compare.hpp
     hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
+    hpx/parallel/algorithms/detail/output_position.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
     hpx/parallel/algorithms/detail/partition_copy.hpp
     hpx/parallel/algorithms/detail/pdq_block_sort.hpp

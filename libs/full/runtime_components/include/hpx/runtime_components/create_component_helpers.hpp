@@ -39,6 +39,11 @@ namespace hpx::components {
 
         template <typename Component, typename... Ts>
         struct create_named_component_at_home_action;
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        template <typename Component>
+        struct confirm_named_component_action;
+#endif
     }    // namespace server
 
     ///////////////////////////////////////////////////////////////////////////
@@ -79,6 +84,10 @@ namespace hpx::components {
     ///     there (create_named_component_action),
     ///  3. bind the id here to the address the target returned.
     ///
+    /// With HPX_WITH_FORCE_DISCONNECT and networking, the target deletes the
+    /// object if it takes this locality for lost before the id is bound, so
+    /// the binding is confirmed to the target afterwards.
+    ///
     /// Only migratable components can be created this way: they are always
     /// plain (non-managed) components, whose id is assigned on creation
     /// (component_base::get_base_gid_dynamic). Managed components take their
@@ -117,12 +126,20 @@ namespace hpx::components {
         using action_type = server::create_named_component_action<Component,
             std::decay_t<Ts>...>;
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Confirming the binding to the target waits for its reply: don't
+        // block the thread delivering the result.
+        auto const policy = hpx::launch::async;
+#else
         // The id is bound in this locality's primary namespace, a local call,
         // so the continuation can run on the thread delivering the result.
+        auto const policy = hpx::launch::sync;
+#endif
         return hpx::async<action_type>(
             target, target_id, HPX_FORWARD(Ts, vs)...)
-            .then(hpx::launch::sync,
-                [id](future<naming::address>&& f) mutable -> hpx::id_type {
+            .then(policy,
+                [id, target, target_id](
+                    future<naming::address>&& f) mutable -> hpx::id_type {
                     // If the creation failed, the id was never bound anywhere
                     // and nothing has to be undone: the exception propagates
                     // and the id is simply not used again.
@@ -134,7 +151,27 @@ namespace hpx::components {
                     // is not reported, the failure to bind is.
                     auto const discard = [&]() noexcept {
                         hpx::detail::try_catch_exception_ptr(
-                            [&]() { agas::destroy_component(id, addr); },
+                            [&]() {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                                // The target may have deleted the object
+                                // already: it deletes it only if it is still
+                                // pending. If the answer to the confirmation
+                                // was lost, the object stays alive. That is
+                                // better than deleting it twice.
+                                if (naming::get_locality_id_from_gid(
+                                        addr.locality_) !=
+                                    agas::get_locality_id())
+                                {
+                                    hpx::async<
+                                        server::confirm_named_component_action<
+                                            Component>>(
+                                        target, target_id, false)
+                                        .get();
+                                    return;
+                                }
+#endif
+                                agas::destroy_component(id, addr);
+                            },
                             [](std::exception_ptr const&) {});
                     };
 
@@ -166,6 +203,56 @@ namespace hpx::components {
                             "failed to bind id: {} to locality: {}", id,
                             agas::get_locality_id());
                     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                    // The target keeps the object pending until it knows the
+                    // id is bound (it deletes the object if it takes this
+                    // locality for lost before). If the target deleted it
+                    // already, the binding has to go again. If the
+                    // confirmation fails, the object may still be pending:
+                    // delete it.
+                    if (naming::get_locality_id_from_gid(addr.locality_) !=
+                        agas::get_locality_id())
+                    {
+                        using confirm_action =
+                            server::confirm_named_component_action<Component>;
+
+                        auto const unbind = [&]() noexcept {
+                            hpx::detail::try_catch_exception_ptr(
+                                [&]() {
+                                    agas::unbind(launch::sync,
+                                        naming::detail::get_stripped_gid(id));
+                                },
+                                [](std::exception_ptr const&) {});
+                        };
+
+                        bool confirmed = false;
+                        hpx::detail::try_catch_exception_ptr(
+                            [&]() {
+                                confirmed = hpx::async<confirm_action>(
+                                    target, target_id, true)
+                                                .get();
+                            },
+                            [&](std::exception_ptr const& e) {
+                                discard();
+                                unbind();
+                                std::rethrow_exception(e);
+                            });
+
+                        if (!confirmed)
+                        {
+                            unbind();
+                            HPX_THROW_EXCEPTION(
+                                hpx::error::locality_was_disconnected,
+                                "components::create_named_async",
+                                "the target deleted the object, it took this "
+                                "locality for lost before the id was bound");
+                        }
+                    }
+#else
+                    HPX_UNUSED(target);
+                    HPX_UNUSED(target_id);
+#endif
 
                     // Like get_base_gid_dynamic: the credits handed out have
                     // to be treated as split off, so that returning them goes
@@ -235,7 +322,9 @@ namespace hpx::components {
             server::create_named_component_at_home_action<Component,
                 std::decay_t<Ts>...>;
 
-        return hpx::async<action_type>(home, target, HPX_FORWARD(Ts, vs)...);
+        return hpx::async<action_type>(home, target,
+            naming::get_id_from_locality_id(agas::get_locality_id()),
+            HPX_FORWARD(Ts, vs)...);
     }
 
     HPX_CXX_EXPORT template <bool WithCount, typename Component, typename... Ts>

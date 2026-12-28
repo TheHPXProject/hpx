@@ -4,7 +4,17 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(benchmarks fork_join_executors_benchmark)
+set(benchmarks fork_join_executors_benchmark dependent_jobs_benchmark)
+
+set(dependent_jobs_benchmark_PARAMETERS
+    THREADS_PER_LOCALITY
+    2
+    ARGS
+    --count=64
+    --mode=blocked
+    --warmup=1
+    --iterations=3
+)
 
 # as a test, run only a few short loops
 set(fork_join_executors_benchmark_PARAMETERS
