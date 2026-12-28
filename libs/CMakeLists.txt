@@ -542,7 +542,9 @@ if(HPX_WITH_CXX_MODULES)
   # redefinitions after import HPX.Core;.
   set(cxx_extra_standard_headers "")
   foreach(std_header ${_all_std_headers})
-    if(NOT std_header IN_LIST HPX_STANDARD_HEADERS)
+    if(NOT std_header IN_LIST HPX_STANDARD_HEADERS AND NOT std_header STREQUAL
+                                                       "<strstream>"
+    )
       _hpx_append_std_header(cxx_extra_standard_headers "${std_header}")
     endif()
   endforeach()
