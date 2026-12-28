@@ -31,7 +31,6 @@ as '-', it isn't known. Don't mix executors in one call.
 import argparse
 import csv
 import math
-import pathlib
 import statistics
 import sys
 
@@ -45,9 +44,7 @@ def geomean(values):
 
 def machine_and_file(argument):
     machine, separator, file = argument.partition("=")
-    if not separator:
-        return pathlib.Path(argument).stem, argument
-    if not machine or not file:
+    if not separator or not machine or not file:
         raise argparse.ArgumentTypeError(f"not a machine=file: {argument}")
     return machine, file
 

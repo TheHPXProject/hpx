@@ -141,8 +141,12 @@ namespace single_loop {
                                                          chosen.factor;
                 // (HPX's bytes are those of an iteration, ns the time of an
                 // element)
-                double const bytes_per_element = static_cast<double>(bytes) /
-                    static_cast<double>(l.properties.elements_per_iteration);
+                std::size_t const per_iteration =
+                    l.properties.elements_per_iteration;
+                double const bytes_per_element = per_iteration == 0 ?
+                    0.0 :
+                    static_cast<double>(bytes) /
+                        static_cast<double>(per_iteration);
                 double const measured = bytes_per_element == 0.0 ?
                     0.0 :
                     (ns / bytes_per_element) /

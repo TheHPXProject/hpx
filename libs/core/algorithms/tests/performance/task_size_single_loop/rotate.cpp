@@ -15,7 +15,7 @@ namespace single_loop {
 
     std::vector<loop> rotate_loops()
     {
-        return {make_loop("rotate", {},
+        return {make_loop("rotate", {.elements_per_iteration = 0},
                     [](auto const& policy, data& d) {
                         hpx::rotate(policy, d.c.begin(),
                             d.c.begin() +
@@ -29,9 +29,10 @@ namespace single_loop {
                             static_cast<std::ptrdiff_t>(d.a.size() / 3),
                         d.a.end(), d.c.begin());
                 }),
-            make_loop("shift_left", {}, [](auto const& policy, data& d) {
-                hpx::shift_left(policy, d.c.begin(), d.c.end(),
-                    static_cast<std::ptrdiff_t>(d.c.size() / 3));
-            })};
+            make_loop("shift_left", {.elements_per_iteration = 0},
+                [](auto const& policy, data& d) {
+                    hpx::shift_left(policy, d.c.begin(), d.c.end(),
+                        static_cast<std::ptrdiff_t>(d.c.size() / 3));
+                })};
     }
 }    // namespace single_loop

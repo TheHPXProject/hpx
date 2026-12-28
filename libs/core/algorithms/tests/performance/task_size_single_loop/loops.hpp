@@ -187,6 +187,8 @@ namespace single_loop {
         // changes coin, which gets its values back before the next loop that
         // reads it (see restore)
         bool changes_input = false;
+        // 0: the algorithm runs several loops, HPX's bytes are those of the
+        // last one only, and no factor is measured
         std::size_t elements_per_iteration = 1;
     };
 
