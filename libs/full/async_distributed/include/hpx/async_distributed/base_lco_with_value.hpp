@@ -184,9 +184,8 @@ namespace hpx::lcos {
         /// actions don't complete it.
         ///
         /// Only LCOs that are managed components are told. The others (such as
-        /// hpx::distributed::channel) can't receive an error:
-        /// set_exception_action takes them for a managed component, too, and
-        /// would crash their locality (#9000).
+        /// hpx::distributed::channel) may receive more than one value: an
+        /// error closes a channel, one lost value would affect all others.
         template <typename Action>
         static bool trigger_action_error(
             naming::gid_type const& target, std::exception_ptr const& e)
