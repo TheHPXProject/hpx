@@ -36,6 +36,7 @@
 #include <hpx/coroutines/config/defines.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/coroutines/detail/get_stack_pointer.hpp>
+#include <hpx/coroutines/detail/stack_counters.hpp>
 #include <hpx/coroutines/detail/swap_context.hpp>
 
 #include <cstddef>
@@ -45,13 +46,6 @@
 #include <system_error>
 #endif
 
-#if defined(HPX_HAVE_COROUTINE_COUNTERS)
-#include <hpx/modules/util.hpp>
-
-#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <atomic>
-#endif
-#endif
 #if defined(HPX_HAVE_ADDRESS_SANITIZER)
 #include <processthreadsapi.h>
 #include <sanitizer/asan_interface.h>
@@ -318,25 +312,16 @@ namespace hpx::threads::coroutines {
             }
 
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
-            using counter_type = std::atomic<std::int64_t>;
-
         private:
-            static counter_type& get_stack_recycle_counter() noexcept
-            {
-                static counter_type counter(0);
-                return counter;
-            }
-
             static std::uint64_t increment_stack_recycle_count() noexcept
             {
-                return ++get_stack_recycle_counter();
+                return increment_stack_recycle_counter();
             }
 
         public:
             static std::uint64_t get_stack_recycle_count(bool reset) noexcept
             {
-                return util::get_and_reset_value(
-                    get_stack_recycle_counter(), reset);
+                return read_stack_recycle_counter(reset);
             }
 #endif
         private:

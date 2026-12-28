@@ -117,12 +117,17 @@ namespace hpx::util {
             parent_name_ = rhs.get_parent_name();
             name_ = rhs.get_name();
 
-            entry_map const& e = rhs.get_entries();
+            // copied first: rhs may be one of the sections removed below
+            entry_map const e = rhs.get_entries();
+            section_map s = rhs.get_sections();
+
+            entries_.clear();
+            sections_.clear();
+
             auto const end = e.end();
             for (auto i = e.begin(); i != end; ++i)
                 add_entry(l, i->first, i->first, i->second);
 
-            section_map s = rhs.get_sections();
             auto const send = s.end();
             for (auto si = s.begin(); si != send; ++si)
                 add_section(l, si->first, si->second, get_root());
