@@ -22,8 +22,7 @@ namespace hpx::traits {
     /// function object and call it with their arguments unchanged, as the
     /// wrappers other libraries put around the functions users give them do.
     /// What HPX knows about the wrapped function (its task size and stack
-    /// size, the operation it performs, see is_typed_builtin_operation and
-    /// comparator_order) then holds for the wrapper too.
+    /// size, the operation it performs, see known_operation) then holds for the wrapper too.
     ///
     /// A wrapper type declares this with the members
     ///

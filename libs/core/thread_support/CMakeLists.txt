@@ -65,6 +65,7 @@ endif()
 
 set(thread_support_headers
     hpx/thread_support/atomic_count.hpp
+    hpx/thread_support/known_operation.hpp
     hpx/thread_support/set_thread_name.hpp
     hpx/thread_support/spinlock.hpp
     hpx/thread_support/stack_size.hpp

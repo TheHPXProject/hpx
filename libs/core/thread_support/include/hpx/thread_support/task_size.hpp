@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/thread_support/known_operation.hpp>
 #include <hpx/thread_support/wrapped_function_traits.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -509,23 +510,24 @@ namespace hpx::traits {
     // nanosecond on builtin types.
     //
     // Their size depends on the types they are called with, they are sized
-    // only for a call with arguments (get_task_size_for). A transparent
-    // function object, which doesn't name the type of its operands (for
-    // instance std::less<>), specializes is_transparent_builtin_operation.
-    // A typed one (for instance std::less<int>) specializes
-    // is_typed_builtin_operation if the type it names is builtin, it then
-    // converts builtin arguments only, which is as fast as the operation.
+    // only for a call with arguments (get_task_size_for). HPX knows them from
+    // known_operation. A transparent function object, which doesn't name the
+    // type of its operands (for instance std::less<>), takes all builtin
+    // types. A typed one (for instance std::less<int>) counts if the type it
+    // names is builtin, it then converts builtin arguments only, which is as
+    // fast as the operation.
+    //
+    // is_transparent_builtin_operation can be specialized as well, for a
+    // function object that is as fast as a builtin operation, but applies
+    // none known_operation has.
     //
     // The work that produces the arguments is not part of the call: an
     // algorithm adds the size of dereferencing its iterators (see
     // hpx::traits::iterator_dereference_task_size).
     HPX_CXX_CORE_EXPORT template <typename F>
-    struct is_transparent_builtin_operation : std::false_type
-    {
-    };
-
-    HPX_CXX_CORE_EXPORT template <typename F>
-    struct is_typed_builtin_operation : std::false_type
+    struct is_transparent_builtin_operation
+      : std::bool_constant<known_operation<F>::value != operation::none &&
+            std::is_void_v<typename known_operation<F>::operand_type>>
     {
     };
 
@@ -536,6 +538,33 @@ namespace hpx::traits {
         concept builtin_operand = std::is_arithmetic_v<std::decay_t<T>> ||
             std::is_enum_v<std::decay_t<T>> ||
             std::is_pointer_v<std::decay_t<T>>;
+
+        // A known operation on operands of a builtin type it names.
+        HPX_CXX_CORE_EXPORT template <typename F>
+        inline constexpr bool is_typed_builtin_operation_v =
+            known_operation<F>::value != operation::none &&
+            builtin_operand<typename known_operation<F>::operand_type>;
+
+        // The operations that cost about what moving their operands between
+        // memory and the core costs: not division, which takes longer than
+        // its operands take to load, and not the logical operations, which
+        // work on bool, whatever the elements are.
+        HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr bool
+        is_memory_bound_operation(operation const op) noexcept
+        {
+            switch (op)
+            {
+            case operation::none:
+            case operation::divides:
+            case operation::modulus:
+            case operation::logical_and:
+            case operation::logical_or:
+            case operation::logical_not:
+                return false;
+            default:
+                return true;
+            }
+        }
     }    // namespace detail
 
     // A builtin operation called with builtin types is a nano task. Without
@@ -544,7 +573,7 @@ namespace hpx::traits {
     template <typename F, typename... Args>
         requires(!wrapping_function<F> &&
             (is_transparent_builtin_operation<F>::value ||
-                is_typed_builtin_operation<F>::value) &&
+                detail::is_typed_builtin_operation_v<F>) &&
             sizeof...(Args) != 0)
     struct get_task_size_for<F, Args...>
     {
@@ -560,105 +589,22 @@ namespace hpx::traits {
         }
     };
 
-    // The function objects of the standard library: std::op<> is the
-    // transparent one, std::op<T> a typed one (std::op<> is std::op<void>,
-    // which is not builtin).
     // Function objects of a builtin operation that costs about what moving
     // its operands between memory and the core costs on builtin operands:
-    // arithmetic (but division, which takes longer than its operands take to
-    // load), bitwise operations and comparisons. An algorithm gives them the
-    // run time of the bytes it reads and writes for an element (see
-    // hpx::parallel::detail::task_size_of_iteration), so that the size of an
-    // iteration follows the type of its elements. Logical operations are not
-    // among them: they work on bool, whatever the elements are.
+    // arithmetic (but division), bitwise operations and comparisons. An
+    // algorithm gives them the run time of the bytes it reads and writes for
+    // an element (see hpx::parallel::detail::task_size_of_iteration), so that
+    // the size of an iteration follows the type of its elements. It follows
+    // from known_operation; function objects that call such an operation with
+    // values of their own (for instance hpx::bind_back) specialize it.
     HPX_CXX_CORE_EXPORT template <typename F>
-    struct is_memory_bound_builtin_operation : std::false_type
+    struct is_memory_bound_builtin_operation
+      : std::bool_constant<detail::is_memory_bound_operation(
+                               known_operation<F>::value) &&
+            (std::is_void_v<typename known_operation<F>::operand_type> ||
+                detail::is_typed_builtin_operation_v<F>)>
     {
     };
-
-#define HPX_TASK_SIZE_BUILTIN_OPERATION(op)                                    \
-    template <>                                                                \
-    struct is_transparent_builtin_operation<std::op<>> : std::true_type        \
-    {                                                                          \
-    };                                                                         \
-                                                                               \
-    template <typename T>                                                      \
-    struct is_typed_builtin_operation<std::op<T>>                              \
-      : std::bool_constant<detail::builtin_operand<T>>                         \
-    {                                                                          \
-    } /**/
-
-    HPX_TASK_SIZE_BUILTIN_OPERATION(plus);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(minus);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(multiplies);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(divides);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(modulus);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(negate);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(equal_to);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(not_equal_to);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(less);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(greater);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(less_equal);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(greater_equal);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(logical_and);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(logical_or);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(logical_not);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(bit_and);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(bit_or);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(bit_xor);
-    HPX_TASK_SIZE_BUILTIN_OPERATION(bit_not);
-
-#undef HPX_TASK_SIZE_BUILTIN_OPERATION
-
-#define HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(op)                               \
-    template <>                                                                \
-    struct is_memory_bound_builtin_operation<std::op<>> : std::true_type       \
-    {                                                                          \
-    };                                                                         \
-                                                                               \
-    template <typename T>                                                      \
-    struct is_memory_bound_builtin_operation<std::op<T>>                       \
-      : std::bool_constant<detail::builtin_operand<T>>                         \
-    {                                                                          \
-    } /**/
-
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(plus);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(minus);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(multiplies);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(negate);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_and);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_or);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_xor);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(bit_not);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(equal_to);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(not_equal_to);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(less_equal);
-    HPX_TASK_SIZE_MEMORY_BOUND_OPERATION(greater_equal);
-
-#undef HPX_TASK_SIZE_MEMORY_BOUND_OPERATION
-
-    // std::ranges has transparent comparisons only.
-#define HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(op)                             \
-    template <>                                                                \
-    struct is_transparent_builtin_operation<std::ranges::op> : std::true_type  \
-    {                                                                          \
-    };                                                                         \
-                                                                               \
-    template <>                                                                \
-    struct is_memory_bound_builtin_operation<std::ranges::op> : std::true_type \
-    {                                                                          \
-    } /**/
-
-    HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(equal_to);
-    HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(not_equal_to);
-    HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(less);
-    HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(greater);
-    HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(less_equal);
-    HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION(greater_equal);
-
-#undef HPX_TASK_SIZE_BUILTIN_RANGES_OPERATION
 
     ///////////////////////////////////////////////////////////////////////////
     // A wrapper of a function (see wrapped_function_traits) has the size and
@@ -736,13 +682,6 @@ namespace hpx::traits {
         requires(wrapping_function<F>)
     struct is_transparent_builtin_operation<F>
       : is_transparent_builtin_operation<wrapped_function_t<F>>
-    {
-    };
-
-    template <typename F>
-        requires(wrapping_function<F>)
-    struct is_typed_builtin_operation<F>
-      : is_typed_builtin_operation<wrapped_function_t<F>>
     {
     };
 

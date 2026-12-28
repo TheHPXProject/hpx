@@ -206,8 +206,9 @@ static_assert(std::is_same_v<
     std::plus<int>>);
 static_assert(hpx::traits::get_task_size_for<wrapper<std::plus<int> const>, int,
                   int>::value == task_size::nano);
-static_assert(hpx::traits::is_typed_builtin_operation<
-    wrapper<std::less<int> const&>>::value);
+static_assert(
+    hpx::traits::known_operation<wrapper<std::less<int> const&>>::value ==
+    hpx::traits::operation::less);
 
 // wrappers declared with members
 static_assert(hpx::traits::wrapping_function<member_wrapper<std::less<>>>);
@@ -233,16 +234,20 @@ static_assert(
 // builtin operations
 static_assert(
     hpx::traits::is_transparent_builtin_operation<wrapper<std::less<>>>::value);
-static_assert(
-    hpx::traits::is_typed_builtin_operation<wrapper<std::plus<int>>>::value);
-static_assert(!hpx::traits::is_typed_builtin_operation<
-    wrapper<std::plus<std::string>>>::value);
+static_assert(!hpx::traits::is_transparent_builtin_operation<
+    wrapper<std::less<int>>>::value);
+static_assert(hpx::traits::known_operation<wrapper<std::plus<int>>>::value ==
+    hpx::traits::operation::plus);
+static_assert(hpx::traits::get_task_size_for<wrapper<std::plus<std::string>>,
+                  int, int>::value == task_size::unknown);
 static_assert(hpx::traits::is_memory_bound_builtin_operation<
     wrapper<std::less<int>>>::value);
 static_assert(!hpx::traits::is_memory_bound_builtin_operation<
     wrapper<std::divides<int>>>::value);
-static_assert(hpx::traits::is_typed_builtin_operation<
-    wrapper<wrapper<std::less<int>>>>::value);
+static_assert(
+    std::is_same_v<hpx::traits::known_operation<
+                       wrapper<wrapper<std::less<int>>>>::operand_type,
+        int>);
 
 // the size of a call
 static_assert(hpx::traits::get_task_size_for<wrapper<std::less<int>>,

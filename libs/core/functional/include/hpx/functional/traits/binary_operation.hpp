@@ -19,22 +19,9 @@
 
 namespace hpx::traits {
 
-    /// The operations binary_operation_of knows.
-    HPX_CXX_CORE_EXPORT enum class binary_operation {
-        none,           ///< not known
-        plus,           ///< a + b
-        minus,          ///< a - b
-        multiplies,     ///< a * b
-        divides,        ///< a / b
-        modulus,        ///< a % b
-        bit_and,        ///< a & b
-        bit_or,         ///< a | b
-        bit_xor,        ///< a ^ b
-        logical_and,    ///< a && b
-        logical_or,     ///< a || b
-        minimum,        ///< the smaller of a and b
-        maximum,        ///< the larger of a and b
-    };
+    /// The operations binary_operation_of gives: those of operation that take
+    /// two values and aren't comparisons, or none.
+    HPX_CXX_CORE_EXPORT using binary_operation = operation;
 
     /// The operation the function object \a Op applies to two values of type
     /// \a T. The algorithms then apply the operation themselves, for instance
@@ -42,7 +29,8 @@ namespace hpx::traits {
     /// corresponding operation to another library, instead of calling \a Op
     /// for each pair of elements.
     ///
-    /// Specialize it for a function object type deriving from
+    /// It follows from known_operation. Specialize it for a function object
+    /// that applies the operation to values of some types only, deriving from
     /// std::integral_constant<binary_operation, binary_operation::...>. A
     /// function object that converts its arguments to another type first (as
     /// std::plus<U> does) may change the result, it counts only for its own
@@ -58,7 +46,11 @@ namespace hpx::traits {
     HPX_CXX_CORE_EXPORT template <typename Op, typename T,
         typename Enable = void>
     struct binary_operation_of
-      : std::integral_constant<binary_operation, binary_operation::none>
+      : std::integral_constant<binary_operation,
+            detail::known_operation_for_v<Op, T> >= operation::plus &&
+                    detail::known_operation_for_v<Op, T> <= operation::maximum ?
+                detail::known_operation_for_v<Op, T> :
+                operation::none>
     {
     };
 
@@ -67,34 +59,6 @@ namespace hpx::traits {
     HPX_CXX_CORE_EXPORT template <typename Op, typename T>
     inline constexpr binary_operation binary_operation_of_v =
         binary_operation_of<std::remove_cvref_t<Op>, T>::value;
-
-    ///////////////////////////////////////////////////////////////////////////
-    // the operations of the standard library
-#define HPX_TRAITS_BINARY_OPERATION(op)                                        \
-    template <typename T>                                                      \
-    struct binary_operation_of<std::op<T>, T>                                  \
-      : std::integral_constant<binary_operation, binary_operation::op>         \
-    {                                                                          \
-    };                                                                         \
-                                                                               \
-    template <typename T>                                                      \
-    struct binary_operation_of<std::op<>, T>                                   \
-      : std::integral_constant<binary_operation, binary_operation::op>         \
-    {                                                                          \
-    } /**/
-
-    HPX_TRAITS_BINARY_OPERATION(plus);
-    HPX_TRAITS_BINARY_OPERATION(minus);
-    HPX_TRAITS_BINARY_OPERATION(multiplies);
-    HPX_TRAITS_BINARY_OPERATION(divides);
-    HPX_TRAITS_BINARY_OPERATION(modulus);
-    HPX_TRAITS_BINARY_OPERATION(bit_and);
-    HPX_TRAITS_BINARY_OPERATION(bit_or);
-    HPX_TRAITS_BINARY_OPERATION(bit_xor);
-    HPX_TRAITS_BINARY_OPERATION(logical_and);
-    HPX_TRAITS_BINARY_OPERATION(logical_or);
-
-#undef HPX_TRAITS_BINARY_OPERATION
 
     ///////////////////////////////////////////////////////////////////////////
     // wrappers apply the operation of the function object they wrap
