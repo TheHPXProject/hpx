@@ -1283,10 +1283,6 @@ namespace hpx::collectives::detail::engine {
         return std::make_shared<op_state<T>>(key);
     }
 
-    HPX_CXX_EXPORT inline constexpr char const* mismatch_message =
-        "the sites use different operations or payload types for the same "
-        "generation";
-
     /// Hand a message that has arrived to its operation. A message for an
     /// operation that has finished, or whose communicator has lost a locality,
     /// is dropped.
@@ -1357,6 +1353,8 @@ namespace hpx::collectives::detail::engine {
                 break;
 
             case acquire_status::locality_lost:
+                // Other sites may not know about the loss.
+                tell = msg_flags::locality_lost;
                 error = make_lost_locality_exception(res.lost_locality);
                 break;
 
@@ -1368,6 +1366,7 @@ namespace hpx::collectives::detail::engine {
         }
         catch (...)
         {
+            registry_cancel_entry(key);
             error = std::current_exception();
             tell = msg_flags::error;
         }

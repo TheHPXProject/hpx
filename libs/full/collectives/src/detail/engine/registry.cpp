@@ -181,6 +181,19 @@ namespace hpx::collectives::detail::engine {
                 id);
         }
 
+        /// An error of another kind of operation shows that the sites use
+        /// different ones: this site has to tell all others.
+        void check_kind(
+            op_kind kind, msg_header& header, std::string& error_msg)
+        {
+            if (header.kind != kind && header.flags == msg_flags::error)
+            {
+                header.sender = unknown_sender;
+                header.flags = msg_flags::mismatch;
+                error_msg = mismatch_message;
+            }
+        }
+
         /// Fail an operation on a thread of its own: its continuations may
         /// wait for another operation that is about to fail as well.
         void fail_entry(registry_key const& key,
@@ -277,6 +290,8 @@ namespace hpx::collectives::detail::engine {
                     // Only errors have arrived so far.
                     auto entry = factory(key);
                     auto& errors = static_cast<pending_errors&>(*it->second);
+                    check_kind(
+                        key.kind, errors.first->header, errors.first->message);
                     entry->seed_error(
                         errors.first->header, HPX_MOVE(errors.first->message));
                     auto node = site.entries.extract(it);
@@ -333,7 +348,7 @@ namespace hpx::collectives::detail::engine {
             }
 
             void deliver_error(
-                msg_header const& header, std::string error_msg) noexcept
+                msg_header header, std::string error_msg) noexcept
             {
                 registry_key const key = header.key();
                 shard& sh = shard_for(site_of(key));
@@ -365,6 +380,7 @@ namespace hpx::collectives::detail::engine {
                         return;    // an earlier error decides already
                     }
                     target = it->second;
+                    check_kind(it->first.kind, header, error_msg);
                 }
                 catch (...)
                 {

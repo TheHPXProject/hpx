@@ -339,6 +339,10 @@ namespace hpx::collectives::detail::engine {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    HPX_CXX_EXPORT inline constexpr char const* mismatch_message =
+        "the sites use different operations or payload types for the same "
+        "generation";
+
     /// Extract a human-readable error message without throwing.
     HPX_CXX_EXPORT [[nodiscard]] inline std::string extract_error_message(
         std::exception_ptr const& ep) noexcept

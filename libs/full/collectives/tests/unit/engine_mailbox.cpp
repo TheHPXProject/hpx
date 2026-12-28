@@ -729,6 +729,25 @@ namespace {
             expect_error_soon(bad, std::move(f0));
             expect_error_soon(bad, std::move(root));
         }
+
+        // An error that another kind of operation has sent shows the mismatch
+        // as well, before and after the start.
+        for (std::uint64_t const g : {1, 2})
+        {
+            comm = new_communicator();
+            auto header = header_for({comm, 0, g, engine::op_kind::barrier});
+            header.flags = engine::msg_flags::error;
+            if (g == 1)
+            {
+                engine::registry_deliver_error(header, "another error");
+            }
+            f0 = start_waiting({comm, 0, g, kind});
+            if (g == 2)
+            {
+                engine::registry_deliver_error(header, "another error");
+            }
+            expect_error_soon(bad, std::move(f0));
+        }
     }
 
     // The second start of an operation fails, the first one is not affected.
@@ -836,7 +855,14 @@ namespace {
                 hpx::error::locality_was_disconnected, [&] { f.get(); });
         }
 
-        // later operations fail right away, late messages are dropped
+        // Later operations fail right away, and tell a site that has not seen
+        // the loss.
+        auto told = start_waiting({comm, 1, 4, kind});
+        (void) start_error<int>({comm, 0, 4, kind});
+        expect_error_soon(
+            hpx::error::locality_was_disconnected, std::move(told));
+
+        // late messages are dropped
         expect_start_error<int>(
             hpx::error::locality_was_disconnected, {comm, 0, 5, kind});
         engine::deliver<int>(header_for({comm, 0, 5, kind}),
