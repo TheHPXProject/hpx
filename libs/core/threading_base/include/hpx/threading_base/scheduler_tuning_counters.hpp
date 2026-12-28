@@ -223,23 +223,39 @@ namespace hpx::threads::policies {
     namespace detail {
 
         /// The word of the polling role of polling_workers::load (see
-        /// scheduler_base::set_polling_workers): the holders in its low 32
-        /// bits, the takes (the generation, modulo 2^32) in its high 32 bits.
+        /// scheduler_base::set_polling_workers): the holders in its low 16
+        /// bits, the takes (the generation, modulo 2^32) in the next 32
+        /// bits, and the vacancies (modulo 2^16) in its high 16 bits: the
+        /// takes that found no holder, each of which ended a time in which
+        /// no worker polled. The carry of the takes adds one vacancy every
+        /// 2^32 takes, too few to matter to a tuner.
         HPX_CXX_CORE_EXPORT struct polling_role_word
         {
+            /// The most holders the word counts.
+            static constexpr std::uint32_t max_holders = 0xffffu;
+
             static constexpr std::uint64_t one_holder = 1;
-            static constexpr std::uint64_t one_take = std::uint64_t(1) << 32;
+            static constexpr std::uint64_t one_take =
+                static_cast<std::uint64_t>(1) << 16;
+            static constexpr std::uint64_t one_vacancy =
+                static_cast<std::uint64_t>(1) << 48;
 
             [[nodiscard]] static constexpr std::uint32_t holders(
                 std::uint64_t const word) noexcept
             {
-                return static_cast<std::uint32_t>(word & 0xffff'ffffu);
+                return static_cast<std::uint32_t>(word & max_holders);
             }
 
             [[nodiscard]] static constexpr std::uint32_t takes(
                 std::uint64_t const word) noexcept
             {
-                return static_cast<std::uint32_t>(word >> 32);
+                return static_cast<std::uint32_t>(word >> 16);
+            }
+
+            [[nodiscard]] static constexpr std::uint16_t vacancies(
+                std::uint64_t const word) noexcept
+            {
+                return static_cast<std::uint16_t>(word >> 48);
             }
         };
     }    // namespace detail
@@ -401,6 +417,17 @@ namespace hpx::threads::policies {
             return polling_role_ == nullptr ?
                 0 :
                 detail::polling_role_word::takes(
+                    polling_role_->load(std::memory_order_relaxed));
+        }
+
+        /// How often a worker took the polling role when no worker held it,
+        /// modulo 2^16 (the difference of two readings, as a std::uint16_t,
+        /// is the vacancies between them), 0 without a role.
+        [[nodiscard]] std::uint16_t polling_role_vacancies() const noexcept
+        {
+            return polling_role_ == nullptr ?
+                0 :
+                detail::polling_role_word::vacancies(
                     polling_role_->load(std::memory_order_relaxed));
         }
 

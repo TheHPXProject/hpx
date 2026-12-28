@@ -101,23 +101,26 @@ namespace hpx::threads::policies {
         /// The choice of the workers of a scheduler that may poll the network
         /// (see scheduler_base::may_poll_network), and the polling role of
         /// polling_workers::load: up to k workers hold it at once. One word
-        /// counts the holders (its low 32 bits) and the takes (its high 32
-        /// bits, the generation: the takes between two readings are the hand
-        /// overs); a holder knows from its own polling_worker_state that it
-        /// holds the role.
+        /// counts the holders, the takes (the generation: the takes between
+        /// two readings are the hand overs) and the vacancies (the takes that
+        /// found no holder), see polling_role_word; a holder knows from its
+        /// own polling_worker_state that it holds the role.
         HPX_CXX_CORE_EXPORT class polling_role
         {
         public:
             /// Choose which workers may poll (see polling_workers): all, the
             /// first count of them, or up to count at a time by load (0
-            /// means 1). The holders keep the role; more of them than a new
-            /// count allows hand it on as they release it.
+            /// means 1, at most polling_role_word::max_holders). The holders
+            /// keep the role; more of them than a new count allows hand it on
+            /// as they release it.
             void set(
                 polling_workers const choice, std::size_t count = 0) noexcept
             {
                 if (choice == polling_workers::load)
                 {
-                    count = (std::max) (count, std::size_t(1));
+                    count = std::clamp(count, static_cast<std::size_t>(1),
+                        static_cast<std::size_t>(
+                            polling_role_word::max_holders));
                 }
                 count_.store(count, std::memory_order_relaxed);
                 choice_.store(choice, std::memory_order_relaxed);
@@ -164,10 +167,15 @@ namespace hpx::threads::policies {
                     }
                     while (holders_in(current) < k)
                     {
-                        if (word_.compare_exchange_weak(current,
-                                current + polling_role_word::one_holder +
-                                    polling_role_word::one_take,
-                                std::memory_order_relaxed))
+                        // a take that finds no holder ends a vacancy
+                        std::uint64_t const taken = current +
+                            polling_role_word::one_holder +
+                            polling_role_word::one_take +
+                            (holders_in(current) == 0 ?
+                                    polling_role_word::one_vacancy :
+                                    0);
+                        if (word_.compare_exchange_weak(
+                                current, taken, std::memory_order_relaxed))
                         {
                             state.holds.store(true, std::memory_order_relaxed);
                             return true;
@@ -226,8 +234,7 @@ namespace hpx::threads::policies {
             // polling_workers::fixed: the number of workers that poll;
             // polling_workers::load: the number of holders at most
             std::atomic<std::size_t> count_{0};
-            // the holders (low 32 bits) and the takes (high 32 bits), see
-            // polling_role_word
+            // the holders, the takes and the vacancies, see polling_role_word
             std::atomic<std::uint64_t> word_{0};
         };
     }    // namespace detail

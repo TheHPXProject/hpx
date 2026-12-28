@@ -332,41 +332,45 @@ namespace hpx::threads::policies {
         }
 
         // The "polling-rule" part, configured with
-        // hpx.scheduler_tuner.<key>:
-        //   polling_period  ms between updates (10)
-        //   polling_window  updates per decision (4)
-        //   polling_low     takes per holder per update below which the
-        //                   holders are rarely pulled away (10)
-        //   polling_high    takes per holder per update above which they
-        //                   keep being pulled away (40, more than
-        //                   polling_low)
-        //   polling_max     the largest k (0: the pool size)
+        // hpx.scheduler_tuner.polling-rule.<key>:
+        //   period  ms between updates (10)
+        //   window  updates per decision (4)
+        //   low     takes per holder per update below which the holders
+        //           are rarely pulled away (10)
+        //   high    takes per holder per update one holder can take (40,
+        //           more than low)
+        //   vacant  vacancies of the role per update above which it raises
+        //           k (10)
+        //   max     the largest k (0: the pool size)
         std::unique_ptr<scheduler_tuner_part> make_polling_rule_part(
             scheduler_tuner_context const& context)
         {
             polling_rule_margins const m{
                 static_cast<double>(
-                    read_non_negative(context.get_entry("polling_low", ""),
-                        "polling_low", 10.0f)),
-                static_cast<double>(
-                    read_non_negative(context.get_entry("polling_high", ""),
-                        "polling_high", 40.0f))};
+                    read_non_negative(context.get_entry("polling-rule.low", ""),
+                        "polling-rule.low", 10.0f)),
+                static_cast<double>(read_non_negative(
+                    context.get_entry("polling-rule.high", ""),
+                    "polling-rule.high", 40.0f)),
+                static_cast<double>(read_non_negative(
+                    context.get_entry("polling-rule.vacant", ""),
+                    "polling-rule.vacant", 10.0f))};
             if (!(m.low < m.high))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "create_scheduler_tuner",
-                    "hpx.scheduler_tuner.polling_low ({}) has to be less "
-                    "than hpx.scheduler_tuner.polling_high ({})",
+                    "hpx.scheduler_tuner.polling-rule.low ({}) has to be "
+                    "less than hpx.scheduler_tuner.polling-rule.high ({})",
                     m.low, m.high);
             }
             return std::make_unique<polling_rule_tuner>(
-                read_period(context.get_entry("polling_period", "10"),
-                    "polling_period"),
-                read_count(context.get_entry("polling_window", "4"),
-                    "polling_window", 1),
+                read_period(context.get_entry("polling-rule.period", "10"),
+                    "polling-rule.period"),
+                read_count(context.get_entry("polling-rule.window", "4"),
+                    "polling-rule.window", 1),
                 m,
-                read_count(
-                    context.get_entry("polling_max", "0"), "polling_max", 0));
+                read_count(context.get_entry("polling-rule.max", "0"),
+                    "polling-rule.max", 0));
         }
 
         // The "null" part: an update every period that changes nothing
