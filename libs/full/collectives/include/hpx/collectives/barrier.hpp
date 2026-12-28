@@ -396,6 +396,7 @@ namespace hpx::distributed {
 
         void create_communicator(bool force_flat);
 
+        [[nodiscard]] bool is_released() const noexcept;
         [[nodiscard]] communicator_type get_communicator() const;
         communicator_type exchange_communicator(
             communicator_type comm) noexcept;

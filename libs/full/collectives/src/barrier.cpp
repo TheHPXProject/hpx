@@ -181,6 +181,14 @@ namespace hpx::distributed {
         release();
     }
 
+    // Doesn't copy the communicator: the copy may throw, and this is called
+    // from the destructor.
+    bool barrier::is_released() const noexcept
+    {
+        std::lock_guard<hpx::spinlock> l(comm_mtx_);
+        return !is_valid(comm_);
+    }
+
     barrier::communicator_type barrier::get_communicator() const
     {
         std::lock_guard<hpx::spinlock> l(comm_mtx_);
@@ -226,7 +234,7 @@ namespace hpx::distributed {
 
     void barrier::release()
     {
-        if (!is_valid(get_communicator()))
+        if (is_released())
         {
             return;
         }
