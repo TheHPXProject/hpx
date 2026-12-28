@@ -63,6 +63,19 @@ namespace hpx::util {
         long decrement(
             std::memory_order mo = std::memory_order_release) noexcept
         {
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+            // The callers pair the release decrement with a standalone acquire
+            // fence before they destroy the object. ThreadSanitizer does not
+            // model such a fence, so it sees no happens-before edge from the
+            // writes of the other holders to the destructing thread and reports
+            // a race on them (see #8499). An acquire in the decrement itself
+            // expresses the same ordering, and it is never weaker than the
+            // release the caller asked for.
+            if (mo == std::memory_order_release)
+            {
+                mo = std::memory_order_acq_rel;
+            }
+#endif
             return value_.fetch_sub(1, mo) - 1;
         }
 

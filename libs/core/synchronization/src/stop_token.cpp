@@ -31,8 +31,14 @@ namespace hpx::detail {
 
     void intrusive_ptr_release(stop_state* p) noexcept
     {
-        std::uint64_t const old_state = p->state_.fetch_sub(
-            stop_state::token_ref_increment, std::memory_order_release);
+        std::memory_order order = std::memory_order_release;
+#if defined(HPX_HAVE_THREAD_SANITIZER)
+        // ThreadSanitizer does not model the acquire fence below, so the
+        // decrement itself has to acquire as well (see #8499).
+        order = std::memory_order_acq_rel;
+#endif
+        std::uint64_t const old_state =
+            p->state_.fetch_sub(stop_state::token_ref_increment, order);
 
         if ((old_state & stop_state::token_ref_mask) ==
             stop_state::token_ref_increment)
