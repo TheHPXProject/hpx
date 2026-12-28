@@ -15,13 +15,10 @@
 // peer evidently went through, so that the mirrored state ends terminal, as
 // the tombstone the removal of the peer leaves behind.
 //
-// Locality 0 drives the test and supervises locality 1. An observer on
-// locality 0 ("blocker") watches the state of locality 1 and is registered
-// before the registry of locality 0 joins locality 1, so it is notified
-// before the registry's observer, on the same locality. It doesn't return
-// from the running of the new epoch locality 1 opens before it is released,
-// which holds that running back from the registry, while the completed that
-// follows goes through.
+// Locality 0 drives the test and supervises locality 1. A testing hook holds
+// the running of the new epoch locality 1 opens in the observer of the registry
+// of locality 0, before it is mirrored, while the completed that follows goes
+// through.
 
 #include <hpx/config.hpp>
 
@@ -80,13 +77,10 @@ namespace {
         return true;
     }
 
-    // Used on locality 0 only. The blocker doesn't return from the running
-    // of blocked_epoch before it is released. The flags and the epoch
-    // publish no other data, relaxed accesses suffice (the epoch is written
-    // before the event of that epoch is published).
-    std::atomic<std::uint64_t> blocked_epoch{0};
-    std::atomic<bool> blocker_stuck{false};
-    std::atomic<bool> blocker_released{false};
+    // Used on locality 0 only. The first notification the registry's observer
+    // gets once the hook is installed is held before it is released.
+    std::atomic<bool> held{false};
+    std::atomic<bool> released{false};
 }    // namespace
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -164,25 +158,6 @@ void test_overtaken_terminal_is_mirrored(hpx::id_type const& peer)
     init_here_action()(peer);
     suspend_heartbeat_here_action()(peer);
     std::uint64_t const epoch = epoch_here_action()(peer) + 1;
-    blocked_epoch.store(epoch, std::memory_order_relaxed);
-
-    // The blocker watches the peer's own state, before the registry of this
-    // locality does.
-    hpx::id_type const blocker = hpx::supervision::register_observer(
-        hpx::launch::sync, peer, peer,
-        [](hpx::supervision::lifecycle_event_notification const& n) {
-            if (n.event == event::running &&
-                n.epoch == blocked_epoch.load(std::memory_order_relaxed))
-            {
-                blocker_stuck.store(true, std::memory_order_relaxed);
-                wait_until(
-                    [] {
-                        return blocker_released.load(std::memory_order_relaxed);
-                    },
-                    std::chrono::seconds(120));
-            }
-            return true;
-        });
 
     // This locality supervises the peer: its discovery pass joins it.
     hpx::supervision::registry const local_registry =
@@ -205,11 +180,18 @@ void test_overtaken_terminal_is_mirrored(hpx::id_type const& peer)
         return state.epoch == epoch && state.last_event == event::started;
     }));
 
-    // Its running, published in the background, gets stuck at the blocker,
-    // ahead of the registry.
+    // Its running, published in the background, is held before the registry
+    // mirrors it.
+    hpx::supervision::testing::set_lifecycle_observer_hook_for_testing([] {
+        if (!held.exchange(true, std::memory_order_acq_rel))
+        {
+            wait_until([] { return released.load(std::memory_order_acquire); },
+                std::chrono::seconds(120));
+        }
+    });
     run_async_here_action()(peer, epoch);
-    HPX_TEST(wait_until(
-        [] { return blocker_stuck.load(std::memory_order_relaxed); }));
+    HPX_TEST(wait_until([] { return held.load(std::memory_order_acquire); }));
+    HPX_TEST(mirrored_state(peer).last_event == event::started);
 
     // Its completed overtakes it. Once the peer's publication returned, the
     // registry mirrored it.
@@ -228,8 +210,8 @@ void test_overtaken_terminal_is_mirrored(hpx::id_type const& peer)
         HPX_TEST(state.last_event == event::completed);
     }
 
-    blocker_released.store(true, std::memory_order_relaxed);
-    hpx::supervision::unregister_observer(hpx::launch::sync, peer, blocker);
+    hpx::supervision::testing::set_lifecycle_observer_hook_for_testing({});
+    released.store(true, std::memory_order_release);
 
     // The peer runs again in a newer epoch to leave from there (finalize()
     // reports its leave in its current epoch).

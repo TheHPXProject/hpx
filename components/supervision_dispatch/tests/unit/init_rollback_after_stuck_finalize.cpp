@@ -9,17 +9,17 @@
 // before it, also when those are still being delivered in the background:
 //
 //   1. the locality leaves (finalize()): event::completed of epoch E is
-//      published in the background, and an observer is stuck with it, so
-//      the observers behind it on the same locality wait;
+//      published in the background, and an observer is stuck with it;
 //   2. init() opens epoch E + 1: its synchronous event::started is delivered
-//      behind event::completed of E, in the background as well;
+//      to that observer behind event::completed of E, in the background as
+//      well;
 //   3. init() fails (the init hook throws) and rolls back: event::failed of
 //      E + 1.
 //
-// An observer that isn't stuck has to get completed (E), started (E + 1) and
-// failed (E + 1), in this order. Published synchronously, failed overtook
-// both, and the observer dropped started (E + 1) as outdated, as it arrived
-// after the end of its epoch.
+// Every observer has to get completed (E), started (E + 1) and failed (E + 1),
+// in this order, the stuck one once it has returned. Published synchronously,
+// failed overtook started (E + 1), and the observer dropped that as outdated,
+// as it arrived after the end of its epoch.
 //
 // A single locality: the observers live on it, they observe its own state.
 
@@ -105,8 +105,7 @@ namespace {
     };
 
     // The callback of the stuck observer doesn't return for completed of
-    // stuck_epoch before it is released. The flags publish no other data,
-    // relaxed accesses suffice.
+    // stuck_epoch before it is released.
     std::atomic<std::uint64_t> stuck_epoch{0};
     std::atomic<bool> stuck{false};
     std::atomic<bool> released{false};
@@ -119,18 +118,19 @@ void test_rollback_after_stuck_finalize()
     hpx::supervision::registry local_registry =
         hpx::supervision::init(hpx::launch::sync, discovery_timeout);
     std::uint64_t const epoch = hpx::supervision::query_state(here).epoch;
-    stuck_epoch.store(epoch, std::memory_order_relaxed);
+    stuck_epoch.store(epoch, std::memory_order_release);
 
-    // The stuck observer is registered first, so on this locality it is
-    // notified before the recording one, which waits behind it.
+    // Both observers record what they get.
+    auto const stuck_recorder = std::make_shared<event_recorder>();
     hpx::id_type const stuck_handle = hpx::supervision::register_observer(
-        here, [](lifecycle_event_notification const& n) {
+        here, [stuck_recorder](lifecycle_event_notification const& n) {
+            stuck_recorder->record(n);
             if (n.event == event::completed &&
-                n.epoch == stuck_epoch.load(std::memory_order_relaxed))
+                n.epoch == stuck_epoch.load(std::memory_order_acquire))
             {
-                stuck.store(true, std::memory_order_relaxed);
+                stuck.store(true, std::memory_order_release);
                 wait_until(
-                    [] { return released.load(std::memory_order_relaxed); },
+                    [] { return released.load(std::memory_order_acquire); },
                     std::chrono::seconds(120));
             }
             return true;
@@ -146,7 +146,7 @@ void test_rollback_after_stuck_finalize()
     // holds completed (E)
     hpx::supervision::finalize();
     local_registry = hpx::supervision::registry();
-    HPX_TEST(wait_until([] { return stuck.load(std::memory_order_relaxed); }));
+    HPX_TEST(wait_until([] { return stuck.load(std::memory_order_acquire); }));
 
     // 2. and 3.: an init() that opens E + 1 and fails
     hpx::supervision::testing::set_init_hook_for_testing(
@@ -164,19 +164,24 @@ void test_rollback_after_stuck_finalize()
     hpx::supervision::testing::set_init_hook_for_testing({});
     HPX_TEST(init_failed);
 
-    released.store(true, std::memory_order_relaxed);
+    // An observer gets the end of E, then the start and the end of E + 1.
+    auto const check_order = [&](event_recorder const& r) {
+        HPX_TEST(wait_until([&] {
+            return r.got(event::completed, epoch) &&
+                r.got(event::started, epoch + 1) &&
+                r.got(event::failed, epoch + 1);
+        }));
+        HPX_TEST_LT(
+            r.find(event::completed, epoch), r.find(event::started, epoch + 1));
+        HPX_TEST_LT(r.find(event::started, epoch + 1),
+            r.find(event::failed, epoch + 1));
+    };
 
-    // The recording observer gets the end of E, then the start and the end
-    // of E + 1.
-    HPX_TEST(wait_until([&] {
-        return recorder->got(event::completed, epoch) &&
-            recorder->got(event::started, epoch + 1) &&
-            recorder->got(event::failed, epoch + 1);
-    }));
-    HPX_TEST_LT(recorder->find(event::completed, epoch),
-        recorder->find(event::started, epoch + 1));
-    HPX_TEST_LT(recorder->find(event::started, epoch + 1),
-        recorder->find(event::failed, epoch + 1));
+    // the recording one doesn't wait for the stuck one
+    check_order(*recorder);
+
+    released.store(true, std::memory_order_release);
+    check_order(*stuck_recorder);
 
     hpx::error_code ec(hpx::throwmode::lightweight);
     hpx::supervision::unregister_observer(stuck_handle, ec);

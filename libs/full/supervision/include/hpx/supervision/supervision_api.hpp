@@ -559,20 +559,22 @@ namespace hpx::supervision {
     ///                 \a locality) is therefore taken for a failed send, and
     ///                 the observer is unregistered although it is still
     ///                 reachable.
+    /// \note           The observers of \a target are notified independently
+    ///                 of each other: the callbacks of different observers may
+    ///                 run at the same time, also on the same locality.
+    ///                 Callbacks that share data have to protect it.
     /// \note           If \a target already has a lifecycle state, the
     ///                 callback is invoked with it (see \a query_state()).
     ///                 Registration does not wait for that: the callback may
-    ///                 be invoked after the returned future became ready.
-    ///                 It is invoked with the current state before it is
-    ///                 invoked for any event published later, except for a
-    ///                 terminal event that fences \a target (failure
-    ///                 detection took it for lost), or that is published while
-    ///                 earlier events of \a target are still being delivered
-    ///                 in the background: such an event may come first, the
-    ///                 state is dropped then. When invoked with the current
-    ///                 state, it must not publish an event
-    ///                 for \a target with \a publish_event(), which would
-    ///                 wait for this invocation to return (use
+    ///                 be invoked after the returned future became ready. It
+    ///                 is invoked with the current state before it is invoked
+    ///                 for any event published later, except for a terminal
+    ///                 event that fences \a target (failure detection took it
+    ///                 for lost): such an event may come first, the state is
+    ///                 dropped then. When invoked with the current state, it
+    ///                 must not publish an event for \a target with
+    ///                 \a publish_event(), which would wait for this
+    ///                 invocation to return (use
     ///                 \a publish_event_no_notify()).
     /// \note           A locality that is leaving (see
     ///                 \a hpx::supervision::finalize()) refuses new observers
@@ -649,6 +651,9 @@ namespace hpx::supervision {
     ///                 exception thrown from it does not unregister the
     ///                 observer, and doesn't change the state of \a target:
     ///                 it is logged.
+    /// \note           The callbacks of different observers may run at the
+    ///                 same time. Callbacks that share data have to protect
+    ///                 it.
     HPX_CXX_EXPORT HPX_EXPORT hpx::id_type register_observer(
         hpx::id_type const& target, lifecycle_callback const& callback,
         std::optional<std::uint64_t> epoch_filter = std::nullopt,

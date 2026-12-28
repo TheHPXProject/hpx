@@ -17,11 +17,9 @@
 //     only through that state).
 //
 // Locality 0 drives the test and supervises locality 1, which leaves. The
-// stuck observer lives on locality 1: the observers on one locality are
-// notified one after the other, so one on locality 0 would hold up the
-// registry's observer next to it (in the background, not finalize()). The
-// failure-detection timeout is short (see CMakeLists.txt), so that the
-// heartbeat interval, and with it the longest wait of finalize(), is short.
+// stuck observer lives on locality 1. The failure-detection timeout is short
+// (see CMakeLists.txt), so that the heartbeat interval, and with it the
+// longest wait of finalize(), is short.
 
 #include <hpx/config.hpp>
 
@@ -119,8 +117,7 @@ namespace {
     // Used on locality 1 only. The callback of the stuck observer returns
     // right away for every event but completed, for which it doesn't return
     // before it is released: to the leaving locality it looks like an
-    // observer that hangs. The flags publish no other data, relaxed accesses
-    // suffice.
+    // observer that hangs.
     std::atomic<bool> stuck_got_completed{false};
     std::atomic<bool> stuck_released{false};
 }    // namespace
@@ -162,8 +159,8 @@ hpx::id_type register_stuck_observer_here()
         here, [](hpx::supervision::lifecycle_event_notification const& n) {
             if (n.event == event::completed)
             {
-                stuck_got_completed.store(true, std::memory_order_relaxed);
-                while (!stuck_released.load(std::memory_order_relaxed))
+                stuck_got_completed.store(true, std::memory_order_release);
+                while (!stuck_released.load(std::memory_order_acquire))
                 {
                     hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
                 }
@@ -173,12 +170,12 @@ hpx::id_type register_stuck_observer_here()
 
     hpx::post([] {
         auto const deadline = std::chrono::steady_clock::now() + release_after;
-        while (!stuck_released.load(std::memory_order_relaxed) &&
+        while (!stuck_released.load(std::memory_order_acquire) &&
             std::chrono::steady_clock::now() < deadline)
         {
             hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        stuck_released.store(true, std::memory_order_relaxed);
+        stuck_released.store(true, std::memory_order_release);
     });
     return stuck;
 }
@@ -186,19 +183,19 @@ HPX_PLAIN_ACTION(register_stuck_observer_here, register_stuck_observer_action)
 
 bool stuck_got_completed_here()
 {
-    return stuck_got_completed.load(std::memory_order_relaxed);
+    return stuck_got_completed.load(std::memory_order_acquire);
 }
 HPX_PLAIN_ACTION(stuck_got_completed_here, stuck_got_completed_action)
 
 bool stuck_released_here()
 {
-    return stuck_released.load(std::memory_order_relaxed);
+    return stuck_released.load(std::memory_order_acquire);
 }
 HPX_PLAIN_ACTION(stuck_released_here, stuck_released_action)
 
 void release_stuck_here()
 {
-    stuck_released.store(true, std::memory_order_relaxed);
+    stuck_released.store(true, std::memory_order_release);
 }
 HPX_PLAIN_ACTION(release_stuck_here, release_stuck_action)
 

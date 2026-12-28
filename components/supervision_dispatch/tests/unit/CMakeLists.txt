@@ -32,6 +32,7 @@ if(HPX_WITH_NETWORKING)
     discovery_policy
     failure_detection_blocked_observer
     failure_detection_hidden_heartbeat
+    failure_detection_stuck_neighbor
     failure_detection_suspicion
     finalize_mirror_stuck_observer
     finalize_notifies_observers
@@ -254,6 +255,11 @@ set(finalize_mirror_stuck_observer_PARAMETERS
 )
 
 set(failure_detection_blocked_observer_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=2000
+)
+
+set(failure_detection_stuck_neighbor_PARAMETERS
     LOCALITIES 2 THREADS_PER_LOCALITY 4
     --hpx:ini=hpx.supervision.failure_detection_timeout=2000
 )

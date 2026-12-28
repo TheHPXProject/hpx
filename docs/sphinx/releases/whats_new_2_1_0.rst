@@ -314,16 +314,24 @@ Breaking changes
   on ``locality``, as documented, instead of once all observers were
   notified. A publication on the calling locality is recorded before the call
   returns. The observers are notified in the background, in the order the
-  events were recorded, separately for each locality of observers. Callers
-  that relied on the returned future to wait for the observers must use the
-  synchronous overload (``hpx::launch::sync``) or the local
-  ``publish_event(target, ev, epoch)`` instead, both of which still wait,
-  with one exception: a non-terminal event published while earlier events of
-  the target are still being delivered in the background is delivered after
-  them, in the background as well, and the call returns without waiting
-  for its observers. Code that needs an observer's reaction before it goes on
-  must have that observer acknowledge it rather than rely on the publication
-  returning (:hpx-pr:`8982`).
+  events were recorded, separately for each observer. Callers that relied on
+  the returned future to wait for the observers must use the synchronous
+  overload (``hpx::launch::sync``) or the local ``publish_event(target, ev,
+  epoch)`` instead, both of which still wait, with one exception: a
+  non-terminal event published while earlier events of the target are still
+  being delivered in the background is delivered after them, in the background
+  as well, and the call returns without waiting for its observers. Code that
+  needs an observer's reaction before it goes on must have that observer
+  acknowledge it rather than rely on the publication returning
+  (:hpx-pr:`8982`).
+- The observers of a target that live on the same locality are now notified
+  independently of each other instead of one after the other, so an observer
+  that never returns doesn't keep the others from getting the events of the
+  target. Each observer still gets the events in order, but the callbacks of
+  different observers registered with
+  ``hpx::supervision::register_observer()`` may now run at the same time, also
+  on one locality. Callbacks that share data have to protect it
+  (:hpx-issue:`9037`).
 - ``hpx::parcelset::parcelport::remove_from_connection_cache`` has a second
   parameter, ``forced``: true if the locality was disconnected with
   ``hpx::force_disconnect``, false if it left with ``hpx::disconnect``.

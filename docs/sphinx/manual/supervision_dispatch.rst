@@ -89,11 +89,10 @@ locality to get it at most one heartbeat interval (a fourth of the
 failure-detection timeout): an observer that doesn't answer (its
 locality may have died without its connection reporting an error) doesn't hold
 up the leave, the delivery goes on in the background until the runtime shuts
-down. The observers on one
-locality are notified one after the other, so such an observer still delays
-the others on its locality, in the background. The peers supervising the locality latch ``completed`` in
-its shadow, stop probing it, and pass it on to the observers of the shadow
-(see "Ongoing synchronization" below).
+down. Such an observer doesn't delay the others, also not those on its own
+locality. The peers supervising the locality latch ``completed`` in its
+shadow, stop probing it, and pass it on to the observers of the shadow (see
+"Ongoing synchronization" below).
 
 Applications should treat :hpx:func:`init() <hpx::supervision::init>`/:hpx:func:`finalize() <hpx::supervision::finalize>` as a matched pair around
 the portion of the program that performs supervised, fenced dispatch, and
