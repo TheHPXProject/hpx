@@ -337,7 +337,8 @@ namespace hpx::supervision::server {
         // is still running before any other member (in particular mtx_ and
         // waiters_) starts being destroyed.
         {
-            std::lock_guard<hpx::spinlock> timer_l(sweep_timer_mtx_);
+            std::unique_lock<hpx::spinlock> timer_l(sweep_timer_mtx_);
+            [[maybe_unused]] util::ignore_while_checking const ignore(&timer_l);
             if (sweep_timer_.is_valid())
             {
                 [[maybe_unused]] bool const result = sweep_timer_.stop();
@@ -583,7 +584,12 @@ namespace hpx::supervision::server {
         auto const disarm = hpx::experimental::scope_fail(
             [&]() { still_armed_for_deadline(true); });
 
-        std::lock_guard<hpx::spinlock> timer_l(sweep_timer_mtx_);
+        // This thread may have to wait for mtx_ and for the locks of
+        // sweep_timer_ while it holds sweep_timer_mtx_. That is fine: they are
+        // held only for a short time, and never while waiting for
+        // sweep_timer_mtx_.
+        std::unique_lock<hpx::spinlock> timer_l(sweep_timer_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&timer_l);
 
         // A concurrent call may have recorded an earlier deadline (or the
         // timer may have fired and cleared it) since mtx_ was released: the
