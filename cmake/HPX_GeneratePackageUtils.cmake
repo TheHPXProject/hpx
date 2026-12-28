@@ -80,9 +80,20 @@ function(
           -L$<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}>$<BUILD_INTERFACE:$<TARGET_FILE_DIR:${target}>>
       )
     else()
-      set(_libraries
-          $<INSTALL_INTERFACE:-L${CMAKE_INSTALL_LIBDIR};-l$<TARGET_FILE_BASE_NAME:$<TARGET_NAME:${target}>>>$<BUILD_INTERFACE:$<TARGET_FILE:${target}>>
+      get_property(
+        whole_archive
+        TARGET ${target}
+        PROPERTY HPX_WHOLE_ARCHIVE
       )
+      if(whole_archive)
+        # The whole-archive option supplies the archive itself. Preserve its
+        # installed library search path without a second library argument.
+        set(_libraries "$<INSTALL_INTERFACE:-L${CMAKE_INSTALL_LIBDIR}>")
+      else()
+        set(_libraries
+            $<INSTALL_INTERFACE:-L${CMAKE_INSTALL_LIBDIR};-l$<TARGET_FILE_BASE_NAME:$<TARGET_NAME:${target}>>>$<BUILD_INTERFACE:$<TARGET_FILE:${target}>>
+        )
+      endif()
     endif()
   else()
     set(_libraries "")
@@ -412,7 +423,7 @@ function(hpx_generate_pkgconfig_from_target target template is_build)
     endif()
   endforeach()
 
-  # Whole-archive module options are emitted before ordinary libraries by CMake.
+  # Whole-archive options are emitted before ordinary libraries by CMake.
   # Preserve that order in pkg-config, and use the installed archive path rather
   # than a build-tree target file for the installed .pc file.
   string(
@@ -435,7 +446,7 @@ function(hpx_generate_pkgconfig_from_target target template is_build)
                   "$<TARGET_FILE_NAME:$<TARGET_NAME:${module}>>>"
                   "$<BUILD_INTERFACE:$<TARGET_FILE:${module}>>"
     )
-    # Match the ordinary archive collected from the private link dependency.
+    # Remove ordinary occurrences collected from private link dependencies.
     # pkgconf can remove earlier occurrences of duplicate linker arguments.
     list(REMOVE_ITEM hpx_link_libraries "${module_archive}")
     list(APPEND whole_archive_libraries "${module_archive}")

@@ -4,16 +4,6 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-if(DEFINED INSTALL_BUILD_DIR)
-  execute_process(
-    COMMAND "${CMAKE_COMMAND}" --install "${INSTALL_BUILD_DIR}" --config
-            "${CONFIG}" RESULT_VARIABLE result
-  )
-  if(NOT result STREQUAL "0")
-    message(FATAL_ERROR "Installing test archives failed: ${result}")
-  endif()
-endif()
-
 string(TOLOWER "${CONFIG}" config_lc)
 execute_process(
   COMMAND
