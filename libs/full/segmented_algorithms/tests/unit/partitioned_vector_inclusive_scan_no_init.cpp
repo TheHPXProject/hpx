@@ -24,20 +24,6 @@
 #include <numeric>
 #include <vector>
 
-///////////////////////////////////////////////////////////////////////////////
-// input and output are partitioned the same
-inline constexpr scan_range equal_scan_ranges[] = {
-    {13, 0, 0, 4, 4},
-    {200, 0, 0, 3, 3},
-    // scan starts in the middle of a segment
-    {13, 2, 2, 4, 4},
-    // every segment holds a single element
-    {4, 0, 0, 4, 4},
-    // all elements are in the same segment
-    {5, 0, 0, 1, 1},
-    {1, 0, 0, 1, 1},
-};
-
 // non-zero values, their product doesn't overflow
 std::vector<int> make_factors(std::size_t size)
 {
@@ -73,24 +59,50 @@ void test_no_init(scan_range const& range, ExPolicy const&... policy)
         });
 }
 
-template <typename ExPolicy>
-void test_no_init_in_place(ExPolicy const& policy)
+template <typename Scan>
+void test_in_place(char const* name, std::vector<int> const& values,
+    std::vector<int> const& expected, Scan&& scan)
 {
-    auto const values = make_factors(13);
-    std::vector<int> expected(values.size());
-    std::inclusive_scan(
-        values.begin(), values.end(), expected.begin(), std::multiplies<int>{});
-
     hpx::partitioned_vector<int> v(
         values.size(), hpx::container_layout(4, hpx::find_all_localities()));
     for (std::size_t i = 0; i != values.size(); ++i)
         v.set_value(hpx::launch::sync, i, values[i]);
 
-    hpx::inclusive_scan(
-        policy, v.begin(), v.end(), v.begin(), std::multiplies<int>{});
+    auto result = scan(v.begin(), v.end(), v.begin());
+    if constexpr (hpx::traits::is_future_v<decltype(result)>)
+        HPX_TEST(result.get() == v.end());
+    else
+        HPX_TEST(result == v.end());
 
+    std::vector<int> actual(values.size());
     for (std::size_t i = 0; i != values.size(); ++i)
-        HPX_TEST_EQ(v.get_value(hpx::launch::sync, i), expected[i]);
+        actual[i] = v.get_value(hpx::launch::sync, i);
+
+    HPX_TEST_MSG(actual == expected, name);
+}
+
+template <typename ExPolicy>
+void test_no_init_in_place(ExPolicy const& policy)
+{
+    std::multiplies<int> const op;
+    std::negate<int> const conv;
+
+    auto const values = make_factors(13);
+    std::vector<int> expected(values.size());
+
+    std::inclusive_scan(values.begin(), values.end(), expected.begin(), op);
+    test_in_place("inclusive_scan in place", values, expected,
+        [&](auto first, auto last, auto dest) {
+            return hpx::inclusive_scan(policy, first, last, dest, op);
+        });
+
+    std::transform_inclusive_scan(
+        values.begin(), values.end(), expected.begin(), op, conv);
+    test_in_place("transform_inclusive_scan in place", values, expected,
+        [&](auto first, auto last, auto dest) {
+            return hpx::transform_inclusive_scan(
+                policy, first, last, dest, op, conv);
+        });
 }
 
 void test_no_init_policies(scan_range const& range)
@@ -114,8 +126,12 @@ int main()
     for (scan_range const& range : scan_ranges)
         test_no_init_policies(range);
 
-    test_no_init_in_place(hpx::execution::seq);
-    test_no_init_in_place(hpx::execution::par);
+    using namespace hpx::execution;
+
+    test_no_init_in_place(seq);
+    test_no_init_in_place(par);
+    test_no_init_in_place(seq(task));
+    test_no_init_in_place(par(task));
 
     return hpx::util::report_errors();
 }

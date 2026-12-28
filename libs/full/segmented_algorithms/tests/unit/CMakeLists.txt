@@ -55,6 +55,7 @@ set(tests
     partitioned_vector_inclusive_scan2
     partitioned_vector_inclusive_scan_mismatched
     partitioned_vector_inclusive_scan_no_init
+    partitioned_vector_transform_inclusive_scan_convert
     partitioned_vector_is_sorted
     partitioned_vector_is_partitioned
     partitioned_vector_exclusive_scan
@@ -85,6 +86,7 @@ if(HPX_WITH_PARCELPORT_LCI)
       partitioned_vector_inclusive_scan2
       partitioned_vector_inclusive_scan_mismatched
       partitioned_vector_inclusive_scan_no_init
+      partitioned_vector_transform_inclusive_scan_convert
       partitioned_vector_exclusive_scan
       partitioned_vector_exclusive_scan2
       partitioned_vector_exclusive_scan_mismatched

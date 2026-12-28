@@ -50,7 +50,9 @@ namespace hpx::segmented {
         if (first == last)
             return dest;
 
-        using value_type = typename std::iterator_traits<InIter>::value_type;
+        // the results have the type returned by conv, not the one of the input
+        using value_type = std::decay_t<
+            std::invoke_result_t<Conv&, hpx::traits::iter_value_t<InIter>&>>;
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             hpx::execution::seq, first, last, dest, value_type{},
@@ -78,7 +80,9 @@ namespace hpx::segmented {
                 FwdIter2>::get(HPX_MOVE(dest));
 
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
-        using value_type = typename std::iterator_traits<FwdIter1>::value_type;
+        // the results have the type returned by conv, not the one of the input
+        using value_type = std::decay_t<
+            std::invoke_result_t<Conv&, hpx::traits::iter_value_t<FwdIter1>&>>;
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, value_type{},
