@@ -389,7 +389,8 @@ namespace hpx::collectives::detail::engine {
 
     /// Reconstruct an exception_ptr from a propagated error message, with the
     /// original text: hpx::error::locality_was_disconnected if a locality was
-    /// lost, std::runtime_error otherwise.
+    /// lost, hpx::error::bad_parameter if the sites use different operations,
+    /// std::runtime_error otherwise.
     HPX_CXX_EXPORT [[nodiscard]] inline std::exception_ptr
     make_remote_error_exception(
         std::string const& message, msg_flags flags = msg_flags::error) noexcept
@@ -402,6 +403,11 @@ namespace hpx::collectives::detail::engine {
                     "collective_engine",
                     message.empty() ? std::string("a locality was lost") :
                                       message);
+            }
+            if (flags == msg_flags::mismatch)
+            {
+                return HPX_GET_EXCEPTION(
+                    hpx::error::bad_parameter, "collective_engine", message);
             }
             return std::make_exception_ptr(std::runtime_error(message.empty() ?
                     std::string("remote collective error") :

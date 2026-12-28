@@ -77,7 +77,8 @@ namespace hpx::collectives::detail::engine {
     HPX_CXX_EXPORT enum class msg_flags : std::uint8_t {
         none = 0,
         error = 1,
-        locality_lost = 2    ///< an error caused by a lost locality
+        locality_lost = 2,    ///< an error caused by a lost locality
+        mismatch = 3          ///< the sites use different operations
     };
 
     /// The sender of an error that no other site has reported.
@@ -87,7 +88,8 @@ namespace hpx::collectives::detail::engine {
     /// One operation at one site. Several sites may share a locality.
     ///
     /// A generation is used by one operation only. The kind is not part of the
-    /// identity, so that sites that disagree on it are found out.
+    /// identity: sites that disagree on it are found out, unless the message
+    /// that shows it arrives after its destination has finished.
     HPX_CXX_EXPORT struct registry_key
     {
         comm_key comm;

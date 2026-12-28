@@ -562,9 +562,6 @@ namespace hpx::collectives::detail::engine {
         std::uint32_t site, std::vector<std::uint32_t> locality_ids)
     {
         clear_on_runtime_exit();
-        site_key const key{comm, site};
-        auto handle = std::make_shared<locality_watch const>(key);
-        global_registry()->watch(key, handle.get(), locality_ids);
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // Handlers can't be removed, add this one only once per process.
@@ -573,7 +570,13 @@ namespace hpx::collectives::detail::engine {
                 &registry_locality_lost);
             return true;
         }();
+#endif
 
+        site_key const key{comm, site};
+        auto handle = std::make_shared<locality_watch const>(key);
+        global_registry()->watch(key, handle.get(), locality_ids);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
         // HPX records a loss before it calls the handlers: a loss that the
         // handler missed because the site was not watched yet is seen here.
         for (std::uint32_t const id : locality_ids)

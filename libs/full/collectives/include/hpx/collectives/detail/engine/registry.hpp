@@ -108,7 +108,8 @@ namespace hpx::collectives::detail::engine {
     ///
     /// The returned handle has to outlive all operations of the site. The
     /// registry forgets the site once the handle goes away.
-    /// \throws hpx::exception if the site is watched already.
+    /// \throws hpx::exception if the site is watched already, or if the
+    /// runtime has stopped.
     HPX_CXX_EXPORT [[nodiscard]] HPX_EXPORT std::shared_ptr<void const>
     registry_watch_localities(comm_key const& comm, std::uint32_t site,
         std::vector<std::uint32_t> locality_ids);

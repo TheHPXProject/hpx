@@ -29,6 +29,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -193,18 +194,17 @@ namespace hpx::collectives::detail::engine {
             run_locked_owner();
         }
 
-        /// Complete with \a ep instead of starting. Also tells the sites that
-        /// wait for messages from this one if \a tell is set.
+        /// Complete with \a ep instead of starting. Also tells other sites
+        /// unless \a flags is msg_flags::none.
         void fail_start(
-            start_config&& cfg, std::exception_ptr ep, bool tell) noexcept
+            start_config&& cfg, std::exception_ptr ep, msg_flags flags) noexcept
         {
-            if (tell)
+            if (flags != msg_flags::none)
             {
                 prog_ = HPX_MOVE(cfg.prog);
                 route_ = HPX_MOVE(cfg.route);
                 send_error_fn_ = cfg.send_error_fn;
-                tell_peers(extract_error_message(ep), msg_flags::error,
-                    unknown_sender);
+                tell_peers(extract_error_message(ep), flags, unknown_sender);
             }
             invoke_completion_safely(HPX_MOVE(cfg.completion), HPX_MOVE(ep));
         }
@@ -614,7 +614,7 @@ namespace hpx::collectives::detail::engine {
             {
                 auto ep =
                     make_remote_error_exception(a.error_msg, a.error_flags);
-                fail(HPX_MOVE(ep), a.error_msg, a.sender);
+                fail(HPX_MOVE(ep), a.error_msg, a.sender, a.error_flags);
                 return;
             }
 
@@ -1097,6 +1097,9 @@ namespace hpx::collectives::detail::engine {
             send_fn_(target.locality, header, HPX_MOVE(payload));
         }
 
+        // Tell the sites that wait for messages from this one. The site that
+        // finds a mismatch tells all: the others run another schedule and may
+        // wait for sites that this one doesn't send to.
         void tell_peers(std::string const& error_msg, msg_flags flags,
             std::uint32_t skip_peer) noexcept
         {
@@ -1107,6 +1110,12 @@ namespace hpx::collectives::detail::engine {
             try
             {
                 std::vector<std::uint32_t> peers;
+                if (flags == msg_flags::mismatch && skip_peer == unknown_sender)
+                {
+                    peers.resize(prog_->num_sites);
+                    std::iota(peers.begin(), peers.end(), std::uint32_t(0));
+                    std::erase(peers, prog_->this_site);
+                }
                 for (auto const& s : prog_->rounds)
                 {
                     for (std::uint32_t const peer : s.send_to)
@@ -1192,7 +1201,8 @@ namespace hpx::collectives::detail::engine {
         }
 
         void fail(std::exception_ptr ep, std::string const& error_msg,
-            std::uint32_t skip_peer = unknown_sender) noexcept
+            std::uint32_t skip_peer = unknown_sender,
+            msg_flags flags = msg_flags::error) noexcept
         {
             if (done_)
             {
@@ -1203,7 +1213,7 @@ namespace hpx::collectives::detail::engine {
             tell_peers(error_msg,
                 hpx::parcelset::is_locality_lost_error(ep) ?
                     msg_flags::locality_lost :
-                    msg_flags::error,
+                    flags,
                 skip_peer);
 
             completion_type cb = HPX_MOVE(completion_);
@@ -1298,6 +1308,7 @@ namespace hpx::collectives::detail::engine {
             }
             else if (res.status == acquire_status::mismatch)
             {
+                error.flags = msg_flags::mismatch;
                 res.entry->deliver_error(error, mismatch_message);
             }
         }
@@ -1315,7 +1326,7 @@ namespace hpx::collectives::detail::engine {
         typename op_state<T>::start_config&& cfg) noexcept
     {
         std::exception_ptr error;
-        bool tell = false;
+        msg_flags tell = msg_flags::none;
         try
         {
             auto const res =
@@ -1332,7 +1343,7 @@ namespace hpx::collectives::detail::engine {
                     // A message from another site has made this entry. Nobody
                     // will start it, so tell the others from here.
                     registry_cancel_entry(key);
-                    tell = true;
+                    tell = msg_flags::mismatch;
                     error = HPX_GET_EXCEPTION(hpx::error::bad_parameter,
                         "engine::start_operation", mismatch_message);
                     break;
@@ -1358,7 +1369,7 @@ namespace hpx::collectives::detail::engine {
         catch (...)
         {
             error = std::current_exception();
-            tell = true;
+            tell = msg_flags::error;
         }
 
         op_state<T>(key).fail_start(HPX_MOVE(cfg), HPX_MOVE(error), tell);

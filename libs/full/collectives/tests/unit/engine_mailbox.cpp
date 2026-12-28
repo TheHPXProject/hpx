@@ -21,6 +21,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -545,20 +546,6 @@ namespace {
         }
     }
 
-    // Deliver what was sent by hand.
-    void deliver_network()
-    {
-        std::vector<std::function<void()>> messages;
-        {
-            std::lock_guard lock(network_mtx);
-            messages.swap(network);
-        }
-        for (auto const& message : messages)
-        {
-            message();
-        }
-    }
-
     // A generation stays finished, however many finish after it and in whatever
     // order. Late messages leave nothing behind.
     void test_finished_generations()
@@ -672,38 +659,76 @@ namespace {
             std::string("early error"));
     }
 
+    void expect_error_soon(hpx::error expected, hpx::future<int> f)
+    {
+        HPX_TEST(
+            f.wait_for(std::chrono::seconds(30)) == hpx::future_status::ready);
+        if (f.is_ready())
+        {
+            expect_error(expected, [&] { f.get(); });
+        }
+    }
+
     // Two sites start different operations for the same generation. Both fail,
     // whichever of them is first.
     void test_mismatch()
     {
-        auto const comm = new_communicator();
         auto const kind = engine::op_kind::all_reduce;
+        auto const bad = hpx::error::bad_parameter;
 
         // the message arrives after this site has started
-        auto f = start_waiting({comm, 0, 1, kind});
+        auto comm = new_communicator();
+        auto f0 = start_waiting({comm, 0, 1, kind});
         engine::deliver<double>(header_for({comm, 0, 1, kind}),
             engine::message_payload<double>::from_owned(1.0));
-        f.wait();
-        HPX_TEST(f.has_exception());
+        expect_error_soon(bad, std::move(f0));
 
-        // the message arrives first, this site has to tell the other one
-        f = start_waiting({comm, 1, 2, kind});
-        engine::deliver<int>(header_for({comm, 0, 2, kind}),
+        // the message arrives first
+        comm = new_communicator();
+        f0 = start_waiting({comm, 1, 1, kind});
+        engine::deliver<int>(header_for({comm, 0, 1, kind}),
             engine::message_payload<int>::from_owned(1));
-        expect_start_error<double>(
-            hpx::error::bad_parameter, {comm, 0, 2, kind});
-        HPX_TEST(is_finished({comm, 0, 2, kind}));
-        deliver_network();
-        HPX_TEST(
-            f.wait_for(std::chrono::seconds(30)) == hpx::future_status::ready);
-        HPX_TEST(f.has_exception());
+        expect_start_error<double>(bad, {comm, 0, 1, kind});
+        HPX_TEST(is_finished({comm, 0, 1, kind}));
+        expect_error_soon(bad, std::move(f0));
 
-        // the same type, but another kind of operation
-        f = start_waiting({comm, 0, 3, kind});
-        engine::deliver<int>(header_for({comm, 0, 3, engine::op_kind::barrier}),
-            engine::message_payload<int>::from_owned(1));
-        f.wait();
-        HPX_TEST(f.has_exception());
+        // The root of a gather sends nothing, but has to tell the other site.
+        // The type is the same, only the kind differs.
+        for (bool const root_first : {true, false})
+        {
+            comm = new_communicator();
+            hpx::promise<int> p;
+            auto root = p.get_future();
+            auto const start_root = [&] {
+                input<int> in;
+                in.prog = engine::star_gather(2, 1, 1);
+                in.value = 1;
+                start<int>({comm, 1, 1, engine::op_kind::gather}, std::move(in),
+                    {}, true, [&p](outcome<int> r) {
+                        if (r.error)
+                        {
+                            p.set_exception(r.error);
+                        }
+                        else
+                        {
+                            p.set_value(0);
+                        }
+                    });
+            };
+            if (root_first)
+            {
+                start_root();
+            }
+            f0 = start_waiting({comm, 0, 1, kind});
+            if (!root_first)
+            {
+                // let the message arrive first
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
+                start_root();
+            }
+            expect_error_soon(bad, std::move(f0));
+            expect_error_soon(bad, std::move(root));
+        }
     }
 
     // The second start of an operation fails, the first one is not affected.
