@@ -619,9 +619,23 @@ namespace hpx::lcos::local {
         bool closed_while_waiting(hpx::future<T> const& f)
         {
             f.wait();
-            return f.has_exception() &&
-                hpx::get_error(f.get_exception_ptr()) ==
-                hpx::error::future_cancelled;
+            if (!f.has_exception())
+            {
+                return false;
+            }
+
+            try
+            {
+                std::rethrow_exception(f.get_exception_ptr());
+            }
+            catch (hpx::exception const& e)
+            {
+                return e.get_error() == hpx::error::future_cancelled;
+            }
+            catch (...)
+            {
+                return false;
+            }
         }
     }    // namespace detail
 
