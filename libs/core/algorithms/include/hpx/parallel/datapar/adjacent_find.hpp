@@ -10,6 +10,7 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/modules/concepts.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/parallel/algorithms/detail/adjacent_find.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
@@ -28,6 +29,23 @@
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // Whether pred holds for the elements (or packs) of two zipped ranges (a
+    // type of its own to be inlined always, see datapar_zip_differs).
+    HPX_CXX_CORE_EXPORT template <typename Pred>
+    struct datapar_zip_matches
+    {
+        Pred& pred;
+
+        template <typename Tuple>
+        HPX_FORCEINLINE constexpr auto operator()(Tuple const& t) const
+        {
+            return pred(hpx::get<0>(t), hpx::get<1>(t));
+        }
+    };
+
+    template <typename Pred>
+    datapar_zip_matches(Pred&) -> datapar_zip_matches<Pred>;
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_adjacent_find
     {
@@ -62,10 +80,7 @@ namespace hpx::parallel::detail {
 
             // stops at the first pair of equal elements
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
-                part_begin, part_count, [&pred_projected](auto const& t) {
-                    using hpx::get;
-                    return pred_projected(get<0>(t), get<1>(t));
-                });
+                part_begin, part_count, datapar_zip_matches{pred_projected});
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
         }

@@ -40,10 +40,9 @@ namespace hpx::parallel::detail {
                 return;
 
             // stops at the first mismatch
-            if (util::const_loop_find_n<ExPolicy>(
-                    it, part_count, [&f](auto const& t) {
-                        return !(HPX_INVOKE(f, hpx::get<0>(t), hpx::get<1>(t)));
-                    }) != part_count)
+            if (util::const_loop_find_n<ExPolicy>(it, part_count,
+                    datapar_zip_differs{f, hpx::identity_v, hpx::identity_v}) !=
+                part_count)
             {
                 tok.cancel();
             }
@@ -132,12 +131,8 @@ namespace hpx::parallel::detail {
                 return;
 
             // stops at the first mismatch
-            if (util::const_loop_find_n<ExPolicy>(
-                    it, part_count, [&f, &proj1, &proj2](auto const& t) {
-                        return !(
-                            hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
-                                hpx::invoke(proj2, hpx::get<1>(t))));
-                    }) != part_count)
+            if (util::const_loop_find_n<ExPolicy>(it, part_count,
+                    datapar_zip_differs{f, proj1, proj2}) != part_count)
             {
                 tok.cancel();
             }
