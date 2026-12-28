@@ -27,14 +27,17 @@ namespace hpx::parcelset::policies::mpi {
 
         [[nodiscard]] int get_next_tag() noexcept
         {
-            // Tag 0 is reserved for header message
-            int tag = next_tag.fetch_add(1, std::memory_order_relaxed) %
-                    (util::mpi_environment::MPI_MAX_TAG - 1) +
-                1;
-            return tag;
+            // Tag 0 is reserved for header message. The counter is unsigned as
+            // it wraps around in long runs, tags must not become negative.
+            auto const max_tag =
+                static_cast<unsigned int>(util::mpi_environment::MPI_MAX_TAG);
+            return static_cast<int>(
+                next_tag.fetch_add(1, std::memory_order_relaxed) %
+                    (max_tag - 1) +
+                1);
         }
 
-        std::atomic<int> next_tag;
+        std::atomic<unsigned int> next_tag;
     };
 }    // namespace hpx::parcelset::policies::mpi
 
