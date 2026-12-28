@@ -232,7 +232,7 @@ namespace hpx::threads::policies {
     /// readings (the later minus the earlier one, as a std::uint32_t), which
     /// is right as long as fewer than 2^32 events of a kind happen between
     /// them. A tuner that wants the totals since the start adds up these
-    /// differences itself (see recording_tuner).
+    /// differences itself (see record_tuner).
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuning_counters
     {
     public:

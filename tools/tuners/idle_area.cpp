@@ -809,9 +809,10 @@ namespace hpx_tune {
                     scale_id == policies::scheduler_tuning_parameters::npos ?
                     -1.0 :
                     static_cast<double>(parameters.get<float>(0, scale_id));
-                auto const* const adaptive =
-                    dynamic_cast<policies::adaptive_spin_tuner const*>(
-                        tuned->get_tuner());
+                auto const* const tuner = tuned->get_tuner();
+                auto const* const adaptive = tuner == nullptr ?
+                    nullptr :
+                    tuner->find<policies::adaptive_spin_tuner>();
                 double const wake = adaptive == nullptr ?
                     -1.0 :
                     static_cast<double>(adaptive->wake_cost(0));

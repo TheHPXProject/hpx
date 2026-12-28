@@ -21,6 +21,7 @@
 #include <array>
 #include <chrono>
 #include <span>
+#include <string_view>
 #include <vector>
 #endif
 
@@ -28,9 +29,9 @@
 
 namespace hpx::threads::policies {
 
-    /// A tuner that sets the spin time of each worker
-    /// (hpx.min_idle_backoff_time) from how long its idle periods were.
-    /// Registered as "adaptive-spin" (see hpx.scheduler_tuner.wake_cost and
+    /// A tuner part (see scheduler_tuner_part) that sets the spin time of
+    /// each worker (hpx.min_idle_backoff_time) from how long its idle periods
+    /// were. Registered as "adaptive-spin" (see hpx.scheduler_tuner.wake_cost and
     /// hpx.scheduler_tuner.spin_weight).
     ///
     /// An idle worker backs off in steps of 1, 2, 4, ... microseconds; it spins
@@ -114,7 +115,7 @@ namespace hpx::threads::policies {
     /// residencies of the idle states (see "CPU Idle Time Management" in the
     /// Linux kernel's admin guide).
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT adaptive_spin_tuner
-      : public scheduler_tuner
+      : public scheduler_tuner_part
     {
     public:
         /// The idle periods a worker needs to have been seen (after the
@@ -149,9 +150,21 @@ namespace hpx::threads::policies {
             std::chrono::milliseconds max_age = std::chrono::milliseconds(0),
             bool tune_rounds_scale = false);
 
+        [[nodiscard]] std::string_view name() const noexcept override
+        {
+            return "adaptive-spin";
+        }
+
+        /// hpx.min_idle_backoff_time, and hpx.idle_backoff_rounds_scale if
+        /// the part chooses the scale too (tune_rounds_scale).
+        [[nodiscard]] std::span<std::string_view const> settings()
+            const noexcept override;
+
         void attach(scheduler_tuning_parameters& parameters) override;
 
-        [[nodiscard]] std::chrono::milliseconds update_period() const override;
+        /// The given period, or none if the scheduler has no
+        /// hpx.min_idle_backoff_time to tune.
+        [[nodiscard]] std::chrono::milliseconds period() const override;
 
         void update(scheduler_tuning_counters const& counters,
             scheduler_tuning_parameters& parameters) override;

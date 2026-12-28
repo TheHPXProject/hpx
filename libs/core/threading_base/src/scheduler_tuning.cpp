@@ -9,7 +9,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/threading_base/scheduler_tuning.hpp>
 #include <hpx/threading_base/tuners/adaptive_spin_tuner.hpp>
-#include <hpx/threading_base/tuners/recording_tuner.hpp>
+#include <hpx/threading_base/tuners/record_tuner.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -24,7 +24,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -75,9 +77,82 @@ namespace hpx::threads::policies {
             npos;
     }
 
+    scheduler_tuner_part::~scheduler_tuner_part() = default;
+
+    scheduler_tuner::scheduler_tuner(
+        std::vector<std::unique_ptr<scheduler_tuner_part>> parts)
+      : parts_(HPX_MOVE(parts))
+    {
+        // every setting is written by one part at most
+        std::map<std::string_view, std::string_view> writer;
+        for (auto const& part : parts_)
+        {
+            HPX_ASSERT(part);
+            for (std::string_view const setting : part->settings())
+            {
+                if (auto const [it, added] =
+                        writer.emplace(setting, part->name());
+                    !added)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "scheduler_tuner",
+                        "the scheduler tuner parts {} and {} both write {}",
+                        it->second, part->name(), setting);
+                }
+            }
+        }
+    }
+
     scheduler_tuner::~scheduler_tuner() = default;
 
-    void static_tuner::attach(scheduler_tuning_parameters&) {}
+    void scheduler_tuner::attach(scheduler_tuning_parameters& parameters)
+    {
+        std::for_each(parts_.begin(), parts_.end(),
+            [&](auto const& part) { part->attach(parameters); });
+
+        // the shortest period of the parts (known only once they attached:
+        // a part without a setting to tune has none), and per part the
+        // nearest whole number of updates to its own
+        period_ = std::accumulate(parts_.begin(), parts_.end(),
+            std::chrono::milliseconds(0),
+            [](std::chrono::milliseconds const shortest, auto const& part) {
+                auto const period = part->period();
+                return period.count() > 0 &&
+                        (shortest.count() == 0 || period < shortest) ?
+                    period :
+                    shortest;
+            });
+
+        due_.clear();
+        for (auto const& part : parts_)
+        {
+            if (auto const period = part->period(); period.count() > 0)
+            {
+                // a count of updates (milliseconds / milliseconds)
+                std::int64_t const every = (period + period_ / 2) / period_;
+                due_.push_back({part.get(),
+                    static_cast<std::uint32_t>(
+                        (std::max) (every, std::int64_t(1))),
+                    0});
+            }
+        }
+    }
+
+    void scheduler_tuner::update(scheduler_tuning_counters const& counters,
+        scheduler_tuning_parameters& parameters)
+    {
+        for (due& d : due_)
+        {
+            if (++d.count >= d.every)
+            {
+                d.count = 0;
+                d.part->update(counters, parameters);
+            }
+        }
+        std::for_each(parts_.begin(), parts_.end(), [&](auto const& part) {
+            part->after_update(counters, parameters);
+        });
+    }
 
     namespace {
 
@@ -90,7 +165,7 @@ namespace hpx::threads::policies {
                 ms <= 0)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "recording_tuner",
+                    "scheduler_tuner",
                     "invalid hpx.scheduler_tuner.period: {} (expected a "
                     "number of milliseconds greater than 0)",
                     value);
@@ -105,46 +180,30 @@ namespace hpx::threads::policies {
             return context.get_entry("columns", "deltas") == "totals";
         }
 
-        // The "recording" tuner: a file_recording_tuner,
+        // The "record" part: a record_tuner writing to a file of its own,
         // configured with hpx.scheduler_tuner.<key>:
-        //   period   ms between rows (100)
-        //   file     the CSV file (scheduler-tuning-<pool>.csv, or
-        //            scheduler-tuning.csv if the pool isn't known)
+        //   record   the prefix of the CSV file, <record>-<pool>.csv, or
+        //            <record>.csv if the pool isn't known (empty:
+        //            scheduler-tuning)
+        //   period   ms between rows if no other part has a period (100)
         //   columns  deltas: the counts since the last row (default), or
         //            totals: the counts since the start
-        std::unique_ptr<scheduler_tuner> make_recording_tuner(
+        std::unique_ptr<scheduler_tuner_part> make_record_part(
             scheduler_tuner_context const& context)
         {
-            // the runtime configuration has the entry, empty by default
-            std::string file = context.get_entry("file", "");
-            if (file.empty())
+            std::string prefix = context.get_entry("record", "");
+            if (prefix.empty())
             {
-                file = context.pool_name.empty() ?
-                    std::string("scheduler-tuning.csv") :
-                    "scheduler-tuning-" + context.pool_name + ".csv";
+                prefix = "scheduler-tuning";
             }
-            return std::make_unique<file_recording_tuner>(file,
+            return std::make_unique<record_tuner>(context.pool_name.empty() ?
+                    prefix + ".csv" :
+                    prefix + "-" + context.pool_name + ".csv",
                 read_period(context.get_entry("period", "100")),
                 read_totals(context), context.pool_name);
         }
 
     }    // namespace
-
-    std::optional<tuner_recording_options> get_tuner_recording_options(
-        scheduler_tuner_context const& context)
-    {
-        // hpx.scheduler_tuner.record=<prefix>: <prefix>-<pool>.csv, or
-        // <prefix>.csv if the pool isn't known
-        std::string const prefix = context.get_entry("record", "");
-        if (prefix.empty())
-            return std::nullopt;
-
-        return tuner_recording_options{context.pool_name.empty() ?
-                prefix + ".csv" :
-                prefix + "-" + context.pool_name + ".csv",
-            read_period(context.get_entry("period", "100")),
-            read_totals(context)};
-    }
 
     namespace {
         // a number of at least 0, or default_value for an empty entry
@@ -226,7 +285,7 @@ namespace hpx::threads::policies {
             return std::chrono::milliseconds(ms);
         }
 
-        // The "adaptive-spin" tuner, configured with
+        // The "adaptive-spin" part, configured with
         // hpx.scheduler_tuner.<key>:
         //   period       ms between updates (100)
         //   wake_cost    us it takes to wake up a sleeping worker (empty: the
@@ -237,10 +296,10 @@ namespace hpx::threads::policies {
         //                its counts are halved (0: halved at every update)
         //   tune_rounds_scale  1 to choose hpx.idle_backoff_rounds_scale too
         //                (0: leave it as configured)
-        std::unique_ptr<scheduler_tuner> make_adaptive_spin_tuner(
+        std::unique_ptr<scheduler_tuner_part> make_adaptive_spin_part(
             scheduler_tuner_context const& context)
         {
-            return make_scheduler_tuner<adaptive_spin_tuner>(context,
+            return std::make_unique<adaptive_spin_tuner>(
                 read_period(context.get_entry("period", "100")),
                 read_non_negative(
                     context.get_entry("wake_cost", ""), "wake_cost", 0.0f),
@@ -251,19 +310,29 @@ namespace hpx::threads::policies {
                     "tune_rounds_scale"));
         }
 
-        // The "null" tuner: an update every period that changes nothing
+        // The "null" part: an update every period that changes nothing
         // and writes nothing (hpx.scheduler_tuner.period, 100 ms by
         // default), the cost of the updates alone.
-        class null_tuner : public static_tuner
+        class null_part final : public scheduler_tuner_part
         {
         public:
-            explicit null_tuner(std::chrono::milliseconds const period)
+            explicit null_part(std::chrono::milliseconds const period)
               : period_(period)
             {
             }
 
-            [[nodiscard]] std::chrono::milliseconds update_period()
-                const override
+            [[nodiscard]] std::string_view name() const noexcept override
+            {
+                return "null";
+            }
+
+            [[nodiscard]] std::span<std::string_view const> settings()
+                const noexcept override
+            {
+                return {};
+            }
+
+            [[nodiscard]] std::chrono::milliseconds period() const override
             {
                 return period_;
             }
@@ -276,21 +345,17 @@ namespace hpx::threads::policies {
         {
             tuner_registry()
             {
-                factories.emplace(
-                    "static", [](scheduler_tuner_context const& context) {
-                        return make_scheduler_tuner<static_tuner>(context);
-                    });
-                factories.emplace("recording", &make_recording_tuner);
+                factories.emplace("record", &make_record_part);
                 factories.emplace(
                     "null", [](scheduler_tuner_context const& context) {
-                        return make_scheduler_tuner<null_tuner>(context,
+                        return std::make_unique<null_part>(
                             read_period(context.get_entry("period", "100")));
                     });
-                factories.emplace("adaptive-spin", &make_adaptive_spin_tuner);
+                factories.emplace("adaptive-spin", &make_adaptive_spin_part);
             }
 
             std::mutex mtx;
-            std::map<std::string, scheduler_tuner_factory, std::less<>>
+            std::map<std::string, scheduler_tuner_part_factory, std::less<>>
                 factories;
         };
 
@@ -299,10 +364,26 @@ namespace hpx::threads::policies {
             static tuner_registry registry;
             return registry;
         }
+
+        scheduler_tuner_part_factory find_part_factory(std::string_view name)
+        {
+            auto& registry = get_tuner_registry();
+            std::lock_guard<std::mutex> l(registry.mtx);
+            auto const it = registry.factories.find(name);
+            if (it == registry.factories.end())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "create_scheduler_tuner",
+                    "unknown scheduler tuner part: {} (see "
+                    "hpx.scheduler_tuner)",
+                    name);
+            }
+            return it->second;
+        }
     }    // namespace
 
-    void register_scheduler_tuner(
-        std::string const& name, scheduler_tuner_factory factory)
+    void register_scheduler_tuner_part(
+        std::string const& name, scheduler_tuner_part_factory factory)
     {
         auto& registry = get_tuner_registry();
         std::lock_guard<std::mutex> l(registry.mtx);
@@ -310,34 +391,50 @@ namespace hpx::threads::policies {
     }
 
     std::unique_ptr<scheduler_tuner> create_scheduler_tuner(
-        std::string const& name, scheduler_tuner_context const& context)
+        std::string_view const names, scheduler_tuner_context const& context)
     {
-        auto& registry = get_tuner_registry();
-        scheduler_tuner_factory factory;
-        {
-            std::lock_guard<std::mutex> l(registry.mtx);
-            auto const it = registry.factories.find(name);
-            if (it == registry.factories.end())
+        std::vector<std::unique_ptr<scheduler_tuner_part>> parts;
+        std::vector<std::string_view> listed;
+        auto add = [&](std::string_view const name) {
+            if (std::find(listed.begin(), listed.end(), name) != listed.end())
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "create_scheduler_tuner",
-                    "unknown scheduler tuner: {} (see "
-                    "hpx.scheduler_tuner)",
-                    name);
+                    "hpx.scheduler_tuner lists {} twice", name);
             }
-            factory = it->second;
+            listed.push_back(name);
+            parts.push_back(find_part_factory(name)(context));
+        };
+
+        // the names, separated by commas, without the blanks around them
+        std::string_view rest = names;
+        while (!rest.empty())
+        {
+            std::size_t const comma = rest.find(',');
+            std::string_view name = rest.substr(0, comma);
+            rest = comma == std::string_view::npos ? std::string_view() :
+                                                     rest.substr(comma + 1);
+            auto const blank = [](char const c) {
+                return std::isspace(static_cast<unsigned char>(c)) != 0;
+            };
+            auto const first =
+                std::find_if_not(name.begin(), name.end(), blank);
+            auto const last =
+                std::find_if_not(name.rbegin(), name.rend(), blank).base();
+            name = first < last ? std::string_view(first, last) :
+                                  std::string_view();
+            if (!name.empty() && name != "static")
+            {
+                add(name);
+            }
         }
 
-        auto tuner = factory(context);
-        if (!tuner->records() && !context.get_entry("record", "").empty())
+        // hpx.scheduler_tuner.record asks for the part that records
+        if (!context.get_entry("record", "").empty() &&
+            std::find(listed.begin(), listed.end(), "record") == listed.end())
         {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "create_scheduler_tuner",
-                "the scheduler tuner {} doesn't record although "
-                "hpx.scheduler_tuner.record is set (its factory has to create "
-                "it with make_scheduler_tuner)",
-                name);
+            add("record");
         }
-        return tuner;
+        return std::make_unique<scheduler_tuner>(HPX_MOVE(parts));
     }
 }    // namespace hpx::threads::policies

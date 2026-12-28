@@ -525,8 +525,8 @@ void test_tune_rounds_scale()
     }
 }
 
-// hpx.scheduler_tuner.record makes the factory create a recording
-// adaptive-spin tuner
+// hpx.scheduler_tuner.record adds the part that records to the adaptive-spin
+// tuner
 void test_record()
 {
     std::string const prefix = "adaptive_spin_tuner_record";
@@ -541,15 +541,17 @@ void test_record()
         };
         auto const recorded =
             policies::create_scheduler_tuner("adaptive-spin", context);
-        HPX_TEST(recorded->records());
-        HPX_TEST(dynamic_cast<tuner const*>(recorded.get()) != nullptr);
+        HPX_TEST_EQ(recorded->parts().size(), std::size_t(2));
+        HPX_TEST(recorded->find<policies::record_tuner>() != nullptr);
+        HPX_TEST(recorded->find<tuner>() != nullptr);
         HPX_TEST(std::filesystem::exists(file));
     }
     std::error_code ec;
     std::filesystem::remove(file, ec);
 
     auto const plain = policies::create_scheduler_tuner("adaptive-spin");
-    HPX_TEST(!plain->records());
+    HPX_TEST_EQ(plain->parts().size(), std::size_t(1));
+    HPX_TEST(plain->find<policies::record_tuner>() == nullptr);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -571,7 +573,7 @@ std::atomic<std::uint64_t> counted_periods{0};
 struct watching_tuner final : tuner
 {
     watching_tuner()
-      : tuner(period)
+      : tuner(::period)
     {
     }
 
@@ -640,7 +642,7 @@ int test_long_idle_periods()
 
 void test_tuner_in_scheduler()
 {
-    policies::register_scheduler_tuner(
+    policies::register_scheduler_tuner_part(
         "watching", [](policies::scheduler_tuner_context const&) {
             return std::make_unique<watching_tuner>();
         });

@@ -23,7 +23,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace policies = hpx::threads::policies;
@@ -48,8 +50,20 @@ namespace {
 
     std::atomic<std::size_t> updates{0};
 
-    struct polling_tuner final : policies::scheduler_tuner
+    struct polling_tuner final : policies::scheduler_tuner_part
     {
+        [[nodiscard]] std::string_view name() const noexcept override
+        {
+            return "polling";
+        }
+
+        [[nodiscard]] std::span<std::string_view const> settings()
+            const noexcept override
+        {
+            static constexpr std::string_view names[] = {"hpx.polling_workers"};
+            return names;
+        }
+
         void attach(policies::scheduler_tuning_parameters& parameters) override
         {
             id = parameters.find("hpx.polling_workers");
@@ -61,9 +75,9 @@ namespace {
             }
         }
 
-        [[nodiscard]] std::chrono::milliseconds update_period() const override
+        [[nodiscard]] std::chrono::milliseconds period() const override
         {
-            return period;
+            return ::period;
         }
 
         void update(policies::scheduler_tuning_counters const&,
@@ -184,7 +198,7 @@ int main(int argc, char* argv[])
     argc_ = argc;
     argv_ = argv;
 
-    policies::register_scheduler_tuner(
+    policies::register_scheduler_tuner_part(
         "polling", [](policies::scheduler_tuner_context const&) {
             return std::make_unique<polling_tuner>();
         });

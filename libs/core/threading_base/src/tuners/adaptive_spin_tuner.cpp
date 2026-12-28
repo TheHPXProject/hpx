@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 // How adaptive-spin works
 // =======================
@@ -296,6 +297,15 @@ namespace hpx::threads::policies {
             spin_weight >= 0.0f && max_age.count() >= 0);
     }
 
+    std::span<std::string_view const> adaptive_spin_tuner::settings()
+        const noexcept
+    {
+        static constexpr std::string_view names[] = {
+            "hpx.min_idle_backoff_time", "hpx.idle_backoff_rounds_scale"};
+        return std::span<std::string_view const>(names).first(
+            tune_rounds_scale_ ? 2 : 1);
+    }
+
     void adaptive_spin_tuner::attach(scheduler_tuning_parameters& parameters)
     {
         // the setting exists only with HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF;
@@ -360,7 +370,7 @@ namespace hpx::threads::policies {
         age_.assign(num_workers, 0);
     }
 
-    std::chrono::milliseconds adaptive_spin_tuner::update_period() const
+    std::chrono::milliseconds adaptive_spin_tuner::period() const
     {
         return spin_time_ == scheduler_tuning_parameters::npos ?
             std::chrono::milliseconds(0) :

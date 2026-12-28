@@ -19,20 +19,38 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace policies = hpx::threads::policies;
 
 // Halves the idle spin time of a worker thread whose spins mostly run out
 // without finding work, and doubles it while its spins mostly find work.
-class spin_tuner final : public policies::scheduler_tuner
+class spin_tuner final : public policies::scheduler_tuner_part
 {
 public:
     explicit spin_tuner(policies::scheduler_tuner_context const& context)
       // the tuner's own entry: hpx.scheduler_tuner.spin_period
       : period_(std::stoi(context.get_entry("spin_period", "100")))
     {
+    }
+
+    // the name the part is registered under, for messages
+    [[nodiscard]] std::string_view name() const noexcept override
+    {
+        return "spin";
+    }
+
+    // the settings the part writes: no other part of the tuner may write
+    // them
+    [[nodiscard]] std::span<std::string_view const> settings()
+        const noexcept override
+    {
+        static constexpr std::string_view names[] = {
+            "hpx.min_idle_backoff_time"};
+        return names;
     }
 
     // called once, before the worker threads start
@@ -55,7 +73,7 @@ public:
     }
 
     // how often update is called
-    [[nodiscard]] std::chrono::milliseconds update_period() const override
+    [[nodiscard]] std::chrono::milliseconds period() const override
     {
         return period_;
     }
@@ -125,14 +143,15 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    // make the tuner available as "spin" before the runtime is started
-    policies::register_scheduler_tuner(
+    // make the tuner part available as "spin" before the runtime is started
+    policies::register_scheduler_tuner_part(
         "spin", [](policies::scheduler_tuner_context const& context) {
             return std::make_unique<spin_tuner>(context);
         });
 
-    // use the tuned scheduler with this tuner; the tuner's own entry needs
-    // a '!' as it has no default
+    // use the tuned scheduler with this tuner part (a comma separated list
+    // combines parts that write different settings, in any order); the
+    // part's own entry needs a '!' as it has no default
     hpx::local::init_params init_args;
     init_args.cfg = {"hpx.scheduler=local-priority-tuned-fifo",
         "hpx.scheduler_tuner=spin", "hpx.scheduler_tuner.spin_period!=50"};

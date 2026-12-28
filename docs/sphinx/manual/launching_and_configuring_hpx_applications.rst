@@ -425,18 +425,20 @@ The |hpx| configuration section
        ``HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF`` is set during configuration in
        |cmake|_. The default is ``1``.
    * * ``hpx.scheduler_tuner``
-     * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       scheduler, which decides the values of the settings in
-       :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
-       ``static``, keeps the configured values; ``recording`` keeps them as
-       well and writes what the scheduler counted to a file; ``null``
-       keeps them too and runs an update every
+     * This setting selects the parts of the tuner of the
+       ``local-priority-tuned-fifo`` scheduler, which decides the values of
+       the settings in :ref:`ini_hpx_scheduler_policy` while the scheduler
+       runs: a comma separated list of part names, in any order, each at most
+       once; two parts can't decide the same setting. The default,
+       ``static`` (no part), keeps the configured values; ``record`` keeps
+       them as well and writes what the scheduler counted, and the settings,
+       to a file; ``null`` runs an update every
        ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
        shows what the updates alone cost; ``adaptive-spin`` sets the idle
        spin time of each worker thread (``hpx.min_idle_backoff_time``) from
        how long its idle periods were, see :ref:`ini_hpx_scheduler_tuner`.
-       Other tuners can be registered with
-       ``hpx::threads::policies::register_scheduler_tuner``.
+       Other parts can be registered with
+       ``hpx::threads::policies::register_scheduler_tuner_part``.
    * * ``hpx.default_scheduler_mode``
      * This setting defines the scheduler mode of the default thread pool as a
        number (the bitwise or of the values of
@@ -790,10 +792,10 @@ performance counters
 The ``hpx.scheduler_tuner`` configuration section
 .................................................
 
-These settings are read by the ``recording`` and ``adaptive-spin`` tuners of
-the ``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``
-or ``hpx.scheduler_tuner=adaptive-spin``) when the scheduler of a thread pool
-is created. A tuner registered by an
+These settings are read by the ``record`` and ``adaptive-spin`` tuner parts
+of the ``local-priority-tuned-fifo`` scheduler (for instance
+``hpx.scheduler_tuner=adaptive-spin,record``) when the scheduler of a thread
+pool is created. A tuner part registered by an
 application reads its own entries from this section as well; as they have no
 defaults here, they are set with a ``!`` after the key, for instance
 ``--hpx:ini=hpx.scheduler_tuner.my_setting!=1``.
@@ -802,7 +804,6 @@ defaults here, they are set with a ``!`` after the key, for instance
 
    [hpx.scheduler_tuner]
    period = ${HPX_SCHEDULER_TUNER_PERIOD:100}
-   file = ${HPX_SCHEDULER_TUNER_FILE}
    columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
    record = ${HPX_SCHEDULER_TUNER_RECORD}
    wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
@@ -817,25 +818,24 @@ defaults here, they are set with a ``!`` after the key, for instance
    * * Property
      * Description
    * * ``hpx.scheduler_tuner.period``
-     * The time between two rows of the file (``recording``), or between two
-       updates of the spin times (``adaptive-spin``), in milliseconds (greater
-       than ``0``). The default is ``100``.
-   * * ``hpx.scheduler_tuner.file``
-     * The CSV file the tuner writes, created anew when the scheduler is
-       created. If empty (the default), ``scheduler-tuning-<pool>.csv`` in the
-       current directory, named after the thread pool.
+     * The time between two updates of the spin times (``adaptive-spin``),
+       or between two rows of the file (``record``, if no other part updates
+       more often), in milliseconds (greater than ``0``). The default is
+       ``100``.
    * * ``hpx.scheduler_tuner.columns``
      * ``deltas`` (the default) writes the counts since the previous row,
        ``totals`` the counts since the start.
    * * ``hpx.scheduler_tuner.record``
-     * If set, the rows the ``recording`` tuner writes are written for the
-       tuner selected with ``hpx.scheduler_tuner`` to ``<record>-<pool>.csv``:
-       after each of its updates (every ``hpx.scheduler_tuner.period``
-       milliseconds for a tuner without an update period), with the values
-       of the settings as the tuner decided them. Every tuner of |hpx|
-       supports it; a tuner registered by an application does if its factory
-       creates it with ``hpx::threads::policies::make_scheduler_tuner``,
-       otherwise creating it fails. Empty by default.
+     * The prefix of the CSV file the ``record`` part writes,
+       ``<record>-<pool>.csv`` in the current directory, named after the
+       thread pool, created anew when the scheduler is created. If set, the
+       ``record`` part is added to the tuner selected with
+       ``hpx.scheduler_tuner``: it writes its rows after each update of the
+       tuner (every ``hpx.scheduler_tuner.period`` milliseconds for a tuner
+       without other parts with a period), with the values of the settings as
+       the other parts decided them. If empty (the default), the ``record``
+       part writes ``scheduler-tuning-<pool>.csv`` when it is selected with
+       ``hpx.scheduler_tuner``.
    * * ``hpx.scheduler_tuner.wake_cost``
      * ``adaptive-spin``: what it costs to wake up a sleeping worker thread,
        in microseconds (at least ``0``). If empty (the default) or ``0``, the
