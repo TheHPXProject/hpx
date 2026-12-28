@@ -96,6 +96,11 @@ through a single long period. In fast idle mode, with
 ``hpx.scheduler_tuner.tune_rounds_scale``, it also chooses how many empty
 scheduling loop iterations each worker thread runs before a backoff step
 (``hpx.idle_backoff_rounds_scale``), from the idle periods that ended in them.
+The ``polling-rule`` part sets how many worker threads may hold the role of
+polling the network at once (``hpx.polling_workers``, see :ref:`ini_hpx`):
+it lowers the number while the holders are rarely pulled away into tasks and
+raises it while they keep being pulled away and other worker threads go idle
+too (see :ref:`ini_hpx_scheduler_tuner`).
 
 A tuner part derives from ``hpx::threads::policies::scheduler_tuner_part``
 and names the settings it writes (``settings``). In an update it reads the

@@ -165,7 +165,8 @@ namespace hpx::threads::policies {
                     while (holders_in(current) < k)
                     {
                         if (word_.compare_exchange_weak(current,
-                                current + one_holder + one_take,
+                                current + polling_role_word::one_holder +
+                                    polling_role_word::one_take,
                                 std::memory_order_relaxed))
                         {
                             state.holds.store(true, std::memory_order_relaxed);
@@ -187,7 +188,8 @@ namespace hpx::threads::policies {
                 if (state.holds.load(std::memory_order_relaxed))
                 {
                     state.holds.store(false, std::memory_order_relaxed);
-                    word_.fetch_sub(one_holder, std::memory_order_relaxed);
+                    word_.fetch_sub(polling_role_word::one_holder,
+                        std::memory_order_relaxed);
                 }
             }
 
@@ -201,25 +203,31 @@ namespace hpx::threads::policies {
             /// of two readings is the number of hand overs between them.
             [[nodiscard]] std::uint32_t generation() const noexcept
             {
-                return static_cast<std::uint32_t>(
-                    word_.load(std::memory_order_relaxed) >> 32);
+                return polling_role_word::takes(
+                    word_.load(std::memory_order_relaxed));
+            }
+
+            /// The word itself (see polling_role_word), for the tuner (see
+            /// scheduler_tuning_counters::watch_polling_role).
+            [[nodiscard]] std::atomic<std::uint64_t> const& word()
+                const noexcept
+            {
+                return word_;
             }
 
         private:
-            static constexpr std::uint64_t one_holder = 1;
-            static constexpr std::uint64_t one_take = std::uint64_t(1) << 32;
-
             [[nodiscard]] static std::size_t holders_in(
                 std::uint64_t const word) noexcept
             {
-                return static_cast<std::size_t>(word & 0xffff'ffffu);
+                return polling_role_word::holders(word);
             }
 
             std::atomic<polling_workers> choice_{polling_workers::all};
             // polling_workers::fixed: the number of workers that poll;
             // polling_workers::load: the number of holders at most
             std::atomic<std::size_t> count_{0};
-            // the holders (low 32 bits) and the takes (high 32 bits)
+            // the holders (low 32 bits) and the takes (high 32 bits), see
+            // polling_role_word
             std::atomic<std::uint64_t> word_{0};
         };
     }    // namespace detail
@@ -912,6 +920,13 @@ namespace hpx::threads::policies {
         [[nodiscard]] std::uint32_t get_polling_role_generation() const noexcept
         {
             return polling_role_.data_.generation();
+        }
+
+        /// The word of the polling role (see detail::polling_role_word).
+        [[nodiscard]] std::atomic<std::uint64_t> const& get_polling_role_word()
+            const noexcept
+        {
+            return polling_role_.data_.word();
         }
 
         // almost all schedulers support direct execution

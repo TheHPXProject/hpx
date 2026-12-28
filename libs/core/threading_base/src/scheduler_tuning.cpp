@@ -9,6 +9,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/threading_base/scheduler_tuning.hpp>
 #include <hpx/threading_base/tuners/adaptive_spin_tuner.hpp>
+#include <hpx/threading_base/tuners/polling_rule_tuner.hpp>
 #include <hpx/threading_base/tuners/record_tuner.hpp>
 
 #include <algorithm>
@@ -156,7 +157,8 @@ namespace hpx::threads::policies {
 
     namespace {
 
-        std::chrono::milliseconds read_period(std::string const& value)
+        std::chrono::milliseconds read_period(
+            std::string const& value, char const* entry = "period")
         {
             long long ms = 0;
             auto const [ptr, ec] =
@@ -165,10 +167,10 @@ namespace hpx::threads::policies {
                 ms <= 0)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "scheduler_tuner",
-                    "invalid hpx.scheduler_tuner.period: {} (expected a "
+                    "create_scheduler_tuner",
+                    "invalid hpx.scheduler_tuner.{}: {} (expected a "
                     "number of milliseconds greater than 0)",
-                    value);
+                    entry, value);
             }
             return std::chrono::milliseconds(ms);
         }
@@ -246,10 +248,29 @@ namespace hpx::threads::policies {
             if (!parsed || !(number >= 0.0f) || !std::isfinite(number))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "adaptive_spin_tuner",
+                    "create_scheduler_tuner",
                     "invalid hpx.scheduler_tuner.{}: {} (expected a number "
                     "of at least 0)",
                     entry, value);
+            }
+            return number;
+        }
+
+        // a whole number of at least min_value
+        std::uint32_t read_count(std::string const& value, char const* entry,
+            std::uint32_t const min_value)
+        {
+            std::uint32_t number = 0;
+            auto const [ptr, ec] = std::from_chars(
+                value.data(), value.data() + value.size(), number);
+            if (ec != std::errc() || ptr != value.data() + value.size() ||
+                number < min_value)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "create_scheduler_tuner",
+                    "invalid hpx.scheduler_tuner.{}: {} (expected a whole "
+                    "number of at least {})",
+                    entry, value, min_value);
             }
             return number;
         }
@@ -310,6 +331,44 @@ namespace hpx::threads::policies {
                     "tune_rounds_scale"));
         }
 
+        // The "polling-rule" part, configured with
+        // hpx.scheduler_tuner.<key>:
+        //   polling_period  ms between updates (10)
+        //   polling_window  updates per decision (4)
+        //   polling_low     takes per holder per update below which the
+        //                   holders are rarely pulled away (10)
+        //   polling_high    takes per holder per update above which they
+        //                   keep being pulled away (40, more than
+        //                   polling_low)
+        //   polling_max     the largest k (0: the pool size)
+        std::unique_ptr<scheduler_tuner_part> make_polling_rule_part(
+            scheduler_tuner_context const& context)
+        {
+            polling_rule_margins const m{
+                static_cast<double>(
+                    read_non_negative(context.get_entry("polling_low", ""),
+                        "polling_low", 10.0f)),
+                static_cast<double>(
+                    read_non_negative(context.get_entry("polling_high", ""),
+                        "polling_high", 40.0f))};
+            if (!(m.low < m.high))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "create_scheduler_tuner",
+                    "hpx.scheduler_tuner.polling_low ({}) has to be less "
+                    "than hpx.scheduler_tuner.polling_high ({})",
+                    m.low, m.high);
+            }
+            return std::make_unique<polling_rule_tuner>(
+                read_period(context.get_entry("polling_period", "10"),
+                    "polling_period"),
+                read_count(context.get_entry("polling_window", "4"),
+                    "polling_window", 1),
+                m,
+                read_count(
+                    context.get_entry("polling_max", "0"), "polling_max", 0));
+        }
+
         // The "null" part: an update every period that changes nothing
         // and writes nothing (hpx.scheduler_tuner.period, 100 ms by
         // default), the cost of the updates alone.
@@ -352,6 +411,7 @@ namespace hpx::threads::policies {
                             read_period(context.get_entry("period", "100")));
                     });
                 factories.emplace("adaptive-spin", &make_adaptive_spin_part);
+                factories.emplace("polling-rule", &make_polling_rule_part);
             }
 
             std::mutex mtx;
@@ -390,11 +450,39 @@ namespace hpx::threads::policies {
         registry.factories.insert_or_assign(name, HPX_MOVE(factory));
     }
 
+    std::vector<std::string_view> scheduler_tuner_part_names(
+        std::string_view names)
+    {
+        // the names, separated by commas, without the blanks around them
+        auto const blank = [](char const c) {
+            return std::isspace(static_cast<unsigned char>(c)) != 0;
+        };
+        std::vector<std::string_view> parts;
+        while (!names.empty())
+        {
+            std::size_t const comma = names.find(',');
+            std::string_view name = names.substr(0, comma);
+            names = comma == std::string_view::npos ? std::string_view() :
+                                                      names.substr(comma + 1);
+            auto const first =
+                std::find_if_not(name.begin(), name.end(), blank);
+            auto const last =
+                std::find_if_not(name.rbegin(), name.rend(), blank).base();
+            name = first < last ? std::string_view(first, last) :
+                                  std::string_view();
+            if (!name.empty() && name != "static")
+            {
+                parts.push_back(name);
+            }
+        }
+        return parts;
+    }
+
     std::unique_ptr<scheduler_tuner> create_scheduler_tuner(
         std::string_view const names, scheduler_tuner_context const& context)
     {
-        std::vector<std::unique_ptr<scheduler_tuner_part>> parts;
         std::vector<std::string_view> listed;
+        std::vector<std::unique_ptr<scheduler_tuner_part>> parts;
         auto add = [&](std::string_view const name) {
             if (std::find(listed.begin(), listed.end(), name) != listed.end())
             {
@@ -406,28 +494,8 @@ namespace hpx::threads::policies {
             parts.push_back(find_part_factory(name)(context));
         };
 
-        // the names, separated by commas, without the blanks around them
-        std::string_view rest = names;
-        while (!rest.empty())
-        {
-            std::size_t const comma = rest.find(',');
-            std::string_view name = rest.substr(0, comma);
-            rest = comma == std::string_view::npos ? std::string_view() :
-                                                     rest.substr(comma + 1);
-            auto const blank = [](char const c) {
-                return std::isspace(static_cast<unsigned char>(c)) != 0;
-            };
-            auto const first =
-                std::find_if_not(name.begin(), name.end(), blank);
-            auto const last =
-                std::find_if_not(name.rbegin(), name.rend(), blank).base();
-            name = first < last ? std::string_view(first, last) :
-                                  std::string_view();
-            if (!name.empty() && name != "static")
-            {
-                add(name);
-            }
-        }
+        auto const named = scheduler_tuner_part_names(names);
+        std::for_each(named.begin(), named.end(), add);
 
         // hpx.scheduler_tuner.record asks for the part that records
         if (!context.get_entry("record", "").empty() &&

@@ -213,9 +213,12 @@ namespace hpx::threads {
         }
 
         // The name of a pool's section of the idle tuning table,
-        // hpx.idle_tuning.<scheduler>.<tuner>, where the tuner is
-        // hpx.scheduler_tuner for the tuned scheduler and "none" for all
-        // others; empty for a scheduler that has no name there.
+        // hpx.idle_tuning.<scheduler>.<tuner>. For the tuned scheduler the
+        // tuner is the part of hpx.scheduler_tuner that decides idle
+        // settings: adaptive-spin if it is listed, otherwise static (the
+        // other parts don't change what the idle settings should be); "none"
+        // for all other schedulers. Empty for a scheduler that has no name
+        // there.
         std::string idle_tuning_table(util::runtime_configuration const& cfg,
             resource::scheduling_policy const policy)
         {
@@ -223,11 +226,18 @@ namespace hpx::threads {
             if (scheduler == nullptr)
                 return {};
 
-            std::string const tuner = policy ==
-                    resource::scheduling_policy::local_priority_tuned_fifo ?
-                hpx::util::get_entry_as<std::string>(
-                    cfg, "hpx.scheduler_tuner", "static") :
-                std::string("none");
+            std::string tuner("none");
+            if (policy ==
+                resource::scheduling_policy::local_priority_tuned_fifo)
+            {
+                std::string const names = hpx::util::get_entry_as<std::string>(
+                    cfg, "hpx.scheduler_tuner", "static");
+                auto const parts = policies::scheduler_tuner_part_names(names);
+                tuner = std::find(parts.begin(), parts.end(),
+                            "adaptive-spin") != parts.end() ?
+                    "adaptive-spin" :
+                    "static";
+            }
             return std::string("hpx.idle_tuning.") + scheduler + "." + tuner;
         }
 

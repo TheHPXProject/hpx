@@ -108,6 +108,9 @@ namespace hpx::threads::policies {
                 "hpx.polling_workers", std::uint32_t(0), max_holders,
                 /*per_worker*/ false, polling_workers_synced_);
 
+            // the tuner may decide the holders from how often they are taken
+            // (the polling-rule part)
+            this->rules_.watch_polling_role(this->get_polling_role_word());
             this->rules_.set_tuner(create_scheduler_tuner("static"));
             sync_wake_one_max_size();
             sync_polling_workers();

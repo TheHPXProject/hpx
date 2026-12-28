@@ -23,6 +23,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <memory>
@@ -850,6 +851,14 @@ namespace hpx::threads::policies {
         {
             policy_.register_idle_parameters(parameters_, init, policy_init);
             policy_.register_wake_parameters(parameters_, policy_init);
+        }
+
+        /// Let the tuner see the scheduler's polling role (see
+        /// scheduler_tuning_counters::watch_polling_role). Called before
+        /// set_tuner.
+        void watch_polling_role(std::atomic<std::uint64_t> const& word) noexcept
+        {
+            counters_.watch_polling_role(word);
         }
 
         /// Set once the scheduler is constructed, before its workers start:

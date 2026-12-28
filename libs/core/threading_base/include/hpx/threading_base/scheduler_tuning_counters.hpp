@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <numeric>
 #include <vector>
 #endif
 
@@ -219,6 +220,30 @@ namespace hpx::threads::policies {
         ran_out
     };
 
+    namespace detail {
+
+        /// The word of the polling role of polling_workers::load (see
+        /// scheduler_base::set_polling_workers): the holders in its low 32
+        /// bits, the takes (the generation, modulo 2^32) in its high 32 bits.
+        HPX_CXX_CORE_EXPORT struct polling_role_word
+        {
+            static constexpr std::uint64_t one_holder = 1;
+            static constexpr std::uint64_t one_take = std::uint64_t(1) << 32;
+
+            [[nodiscard]] static constexpr std::uint32_t holders(
+                std::uint64_t const word) noexcept
+            {
+                return static_cast<std::uint32_t>(word & 0xffff'ffffu);
+            }
+
+            [[nodiscard]] static constexpr std::uint32_t takes(
+                std::uint64_t const word) noexcept
+            {
+                return static_cast<std::uint32_t>(word >> 32);
+            }
+        };
+    }    // namespace detail
+
     /// Counters of the events of a scheduler, kept per worker. A worker's
     /// counters are written only by that worker, with relaxed loads and
     /// stores on lines of their own, so counting costs no atomic
@@ -325,6 +350,60 @@ namespace hpx::threads::policies {
                 0;
         }
 
+        /// The sum of the given step counter over all workers and steps; it
+        /// wraps around as the counters do.
+        [[nodiscard]] std::uint32_t get_step_total(
+            scheduler_step_counter const c) const noexcept
+        {
+            auto const i = static_cast<std::size_t>(c);
+            HPX_ASSERT(i < step_counters);
+            return std::accumulate(values_.begin(), values_.end(),
+                std::uint32_t(0), [i](std::uint32_t const sum, auto const& w) {
+                    auto const& by_step = w.data_.by_step[i];
+                    return std::accumulate(by_step.begin(), by_step.end(), sum,
+                        [](std::uint32_t const total,
+                            std::atomic<std::uint32_t> const& value) {
+                            return static_cast<std::uint32_t>(
+                                total + value.load(std::memory_order_relaxed));
+                        });
+                });
+        }
+
+        /// Let a tuner see the polling role's word (see
+        /// detail::polling_role_word), which the scheduler owns and which has
+        /// to outlive the counters. Called by a scheduler with a polling
+        /// role before its tuner is attached.
+        void watch_polling_role(std::atomic<std::uint64_t> const& word) noexcept
+        {
+            polling_role_ = &word;
+        }
+
+        /// Whether the scheduler lets a tuner see its polling role.
+        [[nodiscard]] bool has_polling_role() const noexcept
+        {
+            return polling_role_ != nullptr;
+        }
+
+        /// The workers that hold the polling role now, 0 without a role.
+        [[nodiscard]] std::uint32_t polling_role_holders() const noexcept
+        {
+            return polling_role_ == nullptr ?
+                0 :
+                detail::polling_role_word::holders(
+                    polling_role_->load(std::memory_order_relaxed));
+        }
+
+        /// How often a worker took the polling role, modulo 2^32 (the
+        /// difference of two readings is the takes between them), 0 without
+        /// a role.
+        [[nodiscard]] std::uint32_t polling_role_takes() const noexcept
+        {
+            return polling_role_ == nullptr ?
+                0 :
+                detail::polling_role_word::takes(
+                    polling_role_->load(std::memory_order_relaxed));
+        }
+
         /// The value of the given counter of the given worker, or of the
         /// shared counters (external); it wraps around (see above).
         [[nodiscard]] std::uint32_t get(
@@ -352,6 +431,9 @@ namespace hpx::threads::policies {
         };
         std::vector<util::aligned_line_data<worker_counters>> values_;
         util::aligned_line_data<counter_values> external_;
+
+        // the word of the scheduler's polling role, if it has one
+        std::atomic<std::uint64_t> const* polling_role_ = nullptr;
     };
 }    // namespace hpx::threads::policies
 

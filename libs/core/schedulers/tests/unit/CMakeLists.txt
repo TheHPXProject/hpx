@@ -13,6 +13,7 @@ set(tests
     min_tasks_to_steal_staged
     numa_hint_schedulers
     numa_stealing_domains
+    polling_rule_tuner
     polling_workers_tuning
     queue_length_all_threads
     run_now_placement
@@ -71,6 +72,7 @@ set(wake_by_task_size_PARAMETERS THREADS_PER_LOCALITY 4)
 set(scheduler_tuning_update_PARAMETERS THREADS_PER_LOCALITY 2)
 # the tests expect four workers
 set(polling_workers_tuning_PARAMETERS THREADS_PER_LOCALITY 4)
+set(polling_rule_tuner_PARAMETERS THREADS_PER_LOCALITY 4)
 
 # ##############################################################################
 foreach(test ${tests})

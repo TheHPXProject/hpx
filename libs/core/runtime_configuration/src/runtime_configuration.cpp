@@ -341,7 +341,12 @@ namespace hpx::util {
             // wake up a sleeping worker (empty: the configured spin time),
             // the weight of a us of spinning against one of waking up, and
             // the ms a worker collects new idle periods at most before its
-            // counts are halved (0: at every update); a part of its own adds
+            // counts are halved (0: at every update); for "polling-rule" (see
+            // hpx::threads::policies::polling_rule_tuner) the ms between its
+            // updates, the updates per decision, the takes per holder per
+            // update below which it lowers and above which it raises the
+            // holders, and the most holders it chooses (0: the pool size);
+            // a part of its own adds
             // entries here with a '!' after the key
             // (hpx.scheduler_tuner.<key>!=<value>)
             "[hpx.scheduler_tuner]",
@@ -352,6 +357,11 @@ namespace hpx::util {
             "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
             "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
+            "polling_period = ${HPX_SCHEDULER_TUNER_POLLING_PERIOD:10}",
+            "polling_window = ${HPX_SCHEDULER_TUNER_POLLING_WINDOW:4}",
+            "polling_low = ${HPX_SCHEDULER_TUNER_POLLING_LOW:10}",
+            "polling_high = ${HPX_SCHEDULER_TUNER_POLLING_HIGH:40}",
+            "polling_max = ${HPX_SCHEDULER_TUNER_POLLING_MAX:0}",
             "tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}",
 
             // the startup check of the fingerprint of tuned settings (see

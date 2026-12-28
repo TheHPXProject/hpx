@@ -451,6 +451,12 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void register_scheduler_tuner_part(
         std::string const& name, scheduler_tuner_part_factory factory);
 
+    /// The names of the parts in the given comma separated list (see
+    /// hpx.scheduler_tuner), without the blanks around them, in their order;
+    /// empty names and "static" are left out. The views refer to names.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string_view>
+    scheduler_tuner_part_names(std::string_view names);
+
     /// Create the tuner with the parts named in the given comma separated
     /// list, in any order, for the given context ("static" or an empty list:
     /// no part; "adaptive-spin", "record" and "null" are always available).
