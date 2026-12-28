@@ -5,9 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Two registries on one locality that have joined the same peer share the state
-// this locality keeps for it. One of them leaving the peer must not remove that
-// state, nor the observers registered for it, while the other one still uses it.
-// The last one that leaves removes it.
+// this locality keeps for it. One of them leaving the peer must not remove
+// that state, nor the observers registered for it, while the other one still
+// uses it. The last one that uses it removes it, also if its join has failed.
 //
 // The peer is this locality itself, so all of this happens on one locality.
 
@@ -26,7 +26,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
+#include <stdexcept>
 
 using hpx::supervision::event;
 
@@ -82,9 +84,49 @@ void test_leave_keeps_shared_state()
     HPX_TEST(local_state(here).last_event == event::unknown);
 }
 
+// The first registry leaves while the second one is joining the peer, so it
+// keeps the state for that join. The join fails then, and has to remove it.
+void test_failed_join_removes_shared_state()
+{
+    hpx::id_type const here = hpx::find_here();
+
+    hpx::supervision::registry const first(here);
+    hpx::supervision::registry const second(here);
+
+    hpx::supervision::joined_peer const first_join =
+        first.join(hpx::launch::sync, here);
+    hpx::supervision::publish_event(
+        here, event::running, local_state(here).epoch);
+
+    bool kept = false;
+    hpx::supervision::testing::set_join_hook_for_testing([&] {
+        first.leave(here, first_join).get();
+        kept = local_state(here).last_event == event::running;
+        throw std::runtime_error("the join fails for the test");
+    });
+
+    bool join_failed = false;
+    try
+    {
+        second.join(hpx::launch::sync, here);
+    }
+    catch (std::exception const&)
+    {
+        join_failed = true;
+    }
+    hpx::supervision::testing::set_join_hook_for_testing({});
+
+    HPX_TEST(join_failed);
+    HPX_TEST(kept);
+    HPX_TEST(first.snapshot_peers(hpx::launch::sync).empty());
+    HPX_TEST(second.snapshot_peers(hpx::launch::sync).empty());
+    HPX_TEST(local_state(here).last_event == event::unknown);
+}
+
 int hpx_main()
 {
     test_leave_keeps_shared_state();
+    test_failed_join_removes_shared_state();
     return hpx::finalize();
 }
 

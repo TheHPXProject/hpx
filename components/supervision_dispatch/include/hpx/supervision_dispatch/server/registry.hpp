@@ -391,7 +391,8 @@ namespace hpx::supervision::server {
         /// Counts a registry entry as a user of the state this locality keeps
         /// for a peer, from its creation until release() or its destruction.
         /// All registries on this locality share that state, so only the last
-        /// one that uses it may remove it.
+        /// one that uses it may remove it. One that would have removed it while
+        /// others still use it leaves that to the last one.
         class HPX_SUPERVISION_DISPATCH_EXPORT local_state_use
         {
         public:
@@ -404,11 +405,17 @@ namespace hpx::supervision::server {
             local_state_use& operator=(local_state_use&&) = delete;
 
             /// Ends the use early, does nothing if that happened already.
-            void release() noexcept;
+            ///
+            /// \return Whether this was the last use, and an earlier user has
+            ///         left the removal of the state to it.
+            bool release() noexcept;
 
-            /// Whether an entry of any registry on this locality uses the
-            /// state of \p peer_locality.
-            static bool in_use(hpx::id_type const& peer_locality);
+            /// Leaves the removal of the state of \p peer_locality to its last
+            /// user, if an entry of any registry on this locality uses it.
+            ///
+            /// \return Whether the state is still used. The caller has to
+            ///         remove it otherwise.
+            static bool defer_removal(hpx::id_type const& peer_locality);
 
         private:
             // The runtime instance (a process may run several of them, one
