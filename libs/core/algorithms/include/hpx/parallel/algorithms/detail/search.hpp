@@ -507,13 +507,14 @@ namespace hpx::parallel::detail {
             constexpr auto cost = parts_iteration_cost_v<
                 sequential_search_n_t<policy_kind_t<ExPolicy>>, FwdIter, Pred,
                 Proj>;
-            auto const size = task_size_with_cost(cost,
-                {hpx::threads::bulk_task_size(
-                    task_size_of_iteration<ExPolicy,
-                        task_size_argument_t<FwdIter, Proj>,
-                        projected_type const&>(cost, pred, first)
-                        .size,
-                    max_start == 0 ? 0 : static_cast<std::size_t>(count))});
+            auto const size = task_size_of_calls(cost,
+                task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter, Proj>, projected_type const&>(
+                    cost, pred, first)
+                    .size,
+                [&] {
+                    return max_start == 0 ? 0 : static_cast<std::size_t>(count);
+                });
             auto f1 = search_n_iteration<policy_type, has_scheduler_executor,
                 difference_type, Size, decltype(value_proj), std::decay_t<Pred>,
                 std::decay_t<Proj>>{max_start, count, value_proj,
