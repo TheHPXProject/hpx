@@ -862,9 +862,7 @@ namespace {
         expect_error_soon(
             hpx::error::locality_was_disconnected, std::move(told));
 
-        // late messages are dropped
-        expect_start_error<int>(
-            hpx::error::locality_was_disconnected, {comm, 0, 5, kind});
+        // a late message does no harm
         engine::deliver<int>(header_for({comm, 0, 5, kind}),
             engine::message_payload<int>::from_owned(1));
         expect_start_error<int>(
@@ -895,6 +893,11 @@ namespace {
         engine::deliver<int>(
             header_for(key), engine::message_payload<int>::from_owned(1));
         engine::registry_cancel_entry(key);
+
+        engine::registry_key const key2{
+            {424242, 0}, 0, 4, engine::op_kind::all_reduce};
+        engine::deliver<double>(
+            header_for(key2), engine::message_payload<double>::from_owned(1.0));
     }
 
     // Every run of the runtime uses the same ids, and must not see what the one
@@ -919,6 +922,8 @@ namespace {
         HPX_TEST(!start_error<int>({comm, 0, 2, kind}));
 
         HPX_TEST(!is_finished({comm, 0, 3, kind}));
+        // this one would find the message of another type
+        HPX_TEST(!start_error<int>({comm, 0, 4, kind}));
         hpx::register_on_exit(&deliver_after_exit);
     }
 

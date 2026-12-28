@@ -580,12 +580,15 @@ namespace hpx::collectives::detail::engine {
         clear_on_runtime_exit();
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        // Handlers can't be removed, add this one only once per process.
-        [[maybe_unused]] static bool const registered = [] {
+        // Handlers can't be removed. Adding this one twice does no harm, but
+        // no site may be watched before it was added.
+        static std::atomic<bool> handler_added{false};
+        if (!handler_added)
+        {
             hpx::parcelset::detail::add_locality_lost_handler(
                 &registry_locality_lost);
-            return true;
-        }();
+            handler_added = true;
+        }
 #endif
 
         site_key const key{comm, site};

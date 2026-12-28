@@ -17,7 +17,6 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <array>
-#include <concepts>
 #include <exception>
 #include <memory>
 #include <new>
