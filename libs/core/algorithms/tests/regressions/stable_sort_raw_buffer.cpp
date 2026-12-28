@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -127,12 +128,20 @@ struct throwing_move : tracked
 
 void test_throwing_move()
 {
+    // The sequential algorithm doesn't use this buffer.
+    if (hpx::get_num_worker_threads() < 2)
+    {
+        std::cout << "test_throwing_move skipped, it needs two threads\n";
+        return;
+    }
+
     // Both halves are sorted, so that the elements are moved to the buffer only
     // to merge the halves.
     int const half = 50000;
+    int const size = 2 * half;
     std::vector<throwing_move> values;
-    values.reserve(2 * half);
-    for (int i = 0; i != 2 * half; ++i)
+    values.reserve(size);
+    for (int i = 0; i != size; ++i)
     {
         values.emplace_back(i < half ? i + half : i - half);
     }
