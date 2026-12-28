@@ -618,7 +618,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1, Proj>>(
                     parts_iteration_cost_v<
                         sequential_copy_if_t<policy_kind_t<ExPolicy>>, FwdIter1,
-                        std::decay_t<Pred>, std::decay_t<Proj>>,
+                        Pred, Proj>,
                     pred, first);
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](

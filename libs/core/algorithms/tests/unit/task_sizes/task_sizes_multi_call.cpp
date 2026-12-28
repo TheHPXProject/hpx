@@ -191,6 +191,19 @@ struct hpx::parallel::detail::parts_iteration_cost<test_parts>
         .bytes_factor = {1, 2}};
 };
 
+// a dispatch point with a cost of its own for these types only
+struct test_parts_of
+{
+};
+
+template <>
+struct hpx::parallel::detail::parts_iteration_cost<test_parts_of, int*,
+    test_parts>
+{
+    static constexpr hpx::experimental::iteration_factors::iteration_cost value{
+        .bytes_factor = {1, 3}};
+};
+
 // An iteration takes the time of its bytes times the factor of the cost of the
 // loop its dispatch point runs, which is 1 for a dispatch point without a cost
 // of its own.
@@ -216,6 +229,14 @@ void test_parts_iteration_cost()
             detail::sequential_count_t<detail::policy_kind_t<par_policy>>, int*,
             detail::equal_to, hpx::identity>,
         hpx::experimental::iteration_factors::count));
+
+    // the types can be given as they were deduced, with const and references
+    static_assert(same_factor(
+        detail::parts_iteration_cost_v<test_parts_of, int* const&, test_parts&>,
+        detail::parts_iteration_cost<test_parts_of, int*, test_parts>::value));
+    static_assert(
+        !same_factor(detail::parts_iteration_cost_v<test_parts_of, int*, int>,
+            detail::parts_iteration_cost_v<test_parts_of, int*, test_parts>));
 }
 
 // The calls of an iteration (iteration_cost::calls) give the time of the

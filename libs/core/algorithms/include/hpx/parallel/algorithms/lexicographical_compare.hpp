@@ -288,8 +288,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter2, Proj2>>(
                     parts_iteration_cost_v<sequential_lexicographical_compare_t<
                                                policy_kind_t<ExPolicy>>,
-                        FwdIter1, FwdIter2, std::decay_t<Pred>,
-                        std::decay_t<Proj1>, std::decay_t<Proj2>>,
+                        FwdIter1, FwdIter2, Pred, Proj1, Proj2>,
                     pred, first1, first2);
                 auto f1 = lexicographical_compare_iteration<policy_type,
                     std::decay_t<Pred>, std::decay_t<Proj1>,

@@ -1519,7 +1519,7 @@ namespace hpx::parallel {
                     task_size_argument_t<FwdIter1, Proj>>(
                     parts_iteration_cost_v<
                         sequential_partition_copy_t<policy_kind_t<ExPolicy>>,
-                        FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
+                        FwdIter1, Pred, Proj>,
                     pred, first);
 
                 // Predicates that may be called twice for an element are

@@ -414,15 +414,14 @@ namespace hpx::parallel {
                     FwdIter2, task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<
                         sequential_transform_inclusive_scan_n_t<
-                            policy_kind_t<ExPolicy>>,
-                        FwdIter1, FwdIter2, std::decay_t<Op>,
-                        std::decay_t<Conv>>,
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op, Conv>,
                     conv, dest, first, count != 0);
                 auto const size3 = task_size_of_iteration_updating<ExPolicy,
                     T const&, task_size_argument_t<FwdIter2>>(
                     parts_iteration_cost_v<
                         sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
-                        FwdIter2, std::decay_t<Op>>,
+                        FwdIter2, Op>,
                     op, dest);
 
                 // step 1 performs first part of scan algorithm
@@ -516,15 +515,14 @@ namespace hpx::parallel {
                     FwdIter2, task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<
                         sequential_transform_inclusive_scan_n_t<
-                            policy_kind_t<ExPolicy>>,
-                        FwdIter1, FwdIter2, std::decay_t<Op>,
-                        std::decay_t<Conv>>,
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op, Conv>,
                     conv, initial_dest, initial_first, count != 0);
                 auto const size3 = task_size_of_iteration_updating<ExPolicy,
                     value_type const&, task_size_argument_t<FwdIter2>>(
                     parts_iteration_cost_v<
                         sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
-                        FwdIter2, std::decay_t<Op>>,
+                        FwdIter2, Op>,
                     op, initial_dest);
 
                 auto f1 = [op, conv](zip_iterator part_begin,

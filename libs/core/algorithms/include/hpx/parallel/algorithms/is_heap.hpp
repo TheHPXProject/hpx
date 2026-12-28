@@ -320,7 +320,7 @@ namespace hpx::parallel {
                         Proj>>(
                     parts_iteration_cost_v<
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
-                        Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
+                        Iter, Comp, Proj>,
                     comp, first);
 
                 auto f1 = is_heap_iteration<policy_type, Iter,
@@ -456,7 +456,7 @@ namespace hpx::parallel {
                         Proj>>(
                     parts_iteration_cost_v<
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
-                        Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
+                        Iter, Comp, Proj>,
                     comp, first);
                 auto f1 = is_heap_until_iteration<policy_type, Iter,
                     std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,

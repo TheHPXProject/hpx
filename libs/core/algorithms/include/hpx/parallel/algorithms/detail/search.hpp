@@ -303,8 +303,7 @@ namespace hpx::parallel::detail {
                 task_size_argument_t<FwdIter2, Proj2>>(
                 parts_iteration_cost_v<
                     sequential_search_t<policy_kind_t<ExPolicy>>, FwdIter,
-                    FwdIter2, std::decay_t<Pred>, std::decay_t<Proj1>,
-                    std::decay_t<Proj2>>,
+                    FwdIter2, Pred, Proj1, Proj2>,
                 op, first, s_first);
             auto f1 = search_iteration<policy_type, FwdIter2, difference_type,
                 s_difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
@@ -509,7 +508,7 @@ namespace hpx::parallel::detail {
                     task_size_argument_t<FwdIter, Proj>, projected_type const&>(
                     parts_iteration_cost_v<
                         sequential_search_n_t<policy_kind_t<ExPolicy>>, FwdIter,
-                        std::decay_t<Pred>, std::decay_t<Proj>>,
+                        Pred, Proj>,
                     pred, first)
                     .size,
                 max_start == 0 ? 0 : static_cast<std::size_t>(count));

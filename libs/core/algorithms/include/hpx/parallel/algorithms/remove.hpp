@@ -322,7 +322,7 @@ namespace hpx::parallel {
                     task_size_argument_t<Iter, Proj>>(
                     parts_iteration_cost_v<
                         sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter,
-                        std::decay_t<Pred>, std::decay_t<Proj>>,
+                        Pred, Proj>,
                     pred, first);
                 auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
