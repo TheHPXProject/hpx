@@ -574,7 +574,7 @@ namespace hpx_tune {
         char const* const spin_key = "min_idle_backoff_time";
         char const* const cap_key = "fast_idle_cap_time";
         char const* const rounds_scale_key = "idle_backoff_rounds_scale";
-        char const* const wake_cost_key = "wake_cost";
+        char const* const wake_cost_key = "adaptive-spin.wake_cost";
 
         // The plain settings the children of the check run with: values the
         // tool doesn't write (it writes a longest step of whole milliseconds,
@@ -996,7 +996,8 @@ namespace hpx_tune {
                 args.push_back("--hpx:ini=hpx.scheduler_tuner=" + tuner);
                 args.push_back("--hpx:ini=hpx.idle_backoff_rounds_scale=" +
                     value_text(plain_rounds_scale));
-                args.push_back("--hpx:ini=hpx.scheduler_tuner.wake_cost=" +
+                args.push_back(
+                    "--hpx:ini=hpx.scheduler_tuner.adaptive-spin.wake_cost=" +
                     value_text(plain_wake_cost));
                 args.push_back("--hpx:ini=hpx.scheduler_tuner.period=3600000");
             }

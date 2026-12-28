@@ -89,7 +89,7 @@ namespace hpx::tuning {
     /// tuning table's row of the scheduler and the tuner. For
     /// "adaptive-spin":
     ///
-    /// - hpx.scheduler_tuner.wake_cost: the cost of a wake up
+    /// - hpx.scheduler_tuner.adaptive-spin.wake_cost: the cost of a wake up
     ///   (wake_cost_us), in microseconds with one decimal; without it the
     ///   tuner takes each worker's configured spin time as the cost.
     ///   Written only where the wake up was measured (a cost above 0). The
@@ -98,17 +98,16 @@ namespace hpx::tuning {
     ///   this lies between min_break_even_us and max_break_even_us, with the
     ///   spin_weight below, or the tuner's default where that isn't
     ///   measured.
-    /// - hpx.scheduler_tuner.spin_weight: the price of a microsecond of
-    ///   spinning against one of a wake up. A spinning worker costs the busy
-    ///   ones the slowdown it causes them (spin_cost), with HPX's placement
-    ///   of one worker per core: the larger of one neighbouring core and all
-    ///   other cores spinning, counting each only where its rank test says
-    ///   the kernel is slower (p below significance; 0 otherwise), at least
-    ///   min_spin_weight (on a machine where spinning takes nothing from the
-    ///   busy cores the tuner would otherwise spin through every step),
+    /// - hpx.scheduler_tuner.adaptive-spin.spin_weight: the price of a
+    ///   microsecond of spinning against one of a wake up. A spinning worker
+    ///   costs the busy ones the slowdown it causes them (spin_cost), with
+    ///   HPX's placement of one worker per core: the larger of one neighbouring
+    ///   core and all other cores spinning, counting each only where its rank
+    ///   test says the kernel is slower (p below significance; 0 otherwise), at
+    ///   least min_spin_weight (on a machine where spinning takes nothing from
+    ///   the busy cores the tuner would otherwise spin through every step),
     ///   with two decimals, and never below 0.01, so that wake_cost /
-    ///   spin_weight is defined. Written only where the slowdown was
-    ///   measured.
+    ///   spin_weight is defined. Written only where the slowdown was measured.
     ///
     /// None for the other tuners.
     HPX_CXX_CORE_EXPORT struct tuner_rule_options

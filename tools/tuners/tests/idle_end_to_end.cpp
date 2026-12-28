@@ -221,8 +221,8 @@ int main()
     steps.add("7: adaptive-spin, the wake up times in the report",
         !std::isnan(asleep) && !std::isnan(spinning));
     steps.add("7: adaptive-spin, the wake cost in it where measured",
-        (adaptive_text.find("\nwake_cost = ") != std::string::npos) ==
-            (asleep > spinning));
+        (adaptive_text.find(".adaptive-spin.wake_cost = ") !=
+            std::string::npos) == (asleep > spinning));
     // the spin weight is written where the slowdown spinning neighbours
     // cause was measured (not on a host of one core, nor where the tool
     // can't bind the threads to their cores); the report has the slowdowns,
@@ -235,8 +235,8 @@ int main()
         !std::isnan(neighbour) && !std::isnan(all_others));
     bool const spin_measured = (std::max) (neighbour, all_others) >= 0.0;
     steps.add("7: adaptive-spin, the spin weight in it where measured",
-        (adaptive_text.find("\nspin_weight = ") != std::string::npos) ==
-            spin_measured);
+        (adaptive_text.find(".adaptive-spin.spin_weight = ") !=
+            std::string::npos) == spin_measured);
     steps.add("7: adaptive-spin, checked", run_check(adaptive) == 0);
 
     // 8: written by hand, the tuner's settings for any size and for one
@@ -245,26 +245,30 @@ int main()
     std::string const tuner_rows = directory + "/idle_e2e_tuner_rows.ini";
     write_file(tuner_rows,
         "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin]\n"
-        "wake_cost = 42.5\n"
         "idle_backoff_rounds_scale = 2\n"
         "\n"
-        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin.1]\n"
+        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin.adaptive-"
+        "spin]\n"
+        "wake_cost = 42.5\n"
+        "\n"
+        "[hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin.1.adaptive-"
+        "spin]\n"
         "wake_cost = 17.25\n");
     steps.add(
         "8: the tuner's settings by hand, checked", run_check(tuner_rows) == 0);
 
-    // 9: the children's tuner given another wake cost than the row says
-    // (the row wins over hpx.scheduler_tuner.wake_cost, so the child's
-    // entry has to be the row's): the check has to fail, on that value. The
-    // row of one worker is the one every host's check reads (its first pool
-    // has one worker; a second pool, for the row for any size, needs three
-    // cores or more)
+    // 9: the children's tuner given another wake cost than the row says (the
+    // row wins over hpx.scheduler_tuner.adaptive-spin.wake_cost, so the child's
+    // entry has to be the row's): the check has to fail, on that value. The row
+    // of one worker is the one every host's check reads (its first pool has one
+    // worker; a second pool, for the row for any size, needs three cores or
+    // more)
     std::string const tuner_report =
         directory + "/idle_e2e_tuner_must_fail.json";
     steps.add("9: another wake cost than the file says, the check fails",
         run_check(tuner_rows,
             " --check-ini=hpx.idle_tuning.local-priority-tuned-fifo."
-            "adaptive-spin.1.wake_cost=99 --report " +
+            "adaptive-spin.1.adaptive-spin.wake_cost=99 --report " +
                 in_quotes(tuner_report)) != 0);
     steps.add("9: the failure names the wake cost",
         read_file(tuner_report)

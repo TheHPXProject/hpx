@@ -280,7 +280,7 @@ then last about as long as the step itself (2\ :sup:`n` microseconds, at most
 ``hpx.max_idle_backoff_time``) times the scale, and at most as many as without
 it, so that an idle worker sleeps within about a millisecond. The
 ``adaptive-spin`` tuner changes the scale for each worker thread if
-``hpx.scheduler_tuner.tune_rounds_scale`` is ``1`` (see
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale`` is ``1`` (see
 :ref:`ini_hpx_scheduler_tuner`).
 The other schedulers use no scale. Each worker thread measures how many
 iterations it runs per microsecond over each run of them between two steps

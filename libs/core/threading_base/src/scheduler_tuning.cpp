@@ -299,16 +299,16 @@ namespace hpx::threads::policies {
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "adaptive_spin_tuner",
-                    "invalid hpx.scheduler_tuner.max_age: {} (expected a "
-                    "whole number of milliseconds of at least 0)",
+                    "invalid hpx.scheduler_tuner.adaptive-spin.max_age: {} "
+                    "(expected a whole number of milliseconds of at least 0)",
                     value);
             }
             return std::chrono::milliseconds(ms);
         }
 
-        // The "adaptive-spin" part, configured with
-        // hpx.scheduler_tuner.<key>:
-        //   period       ms between updates (100)
+        // The "adaptive-spin" part, configured with hpx.scheduler_tuner.period
+        // and hpx.scheduler_tuner.adaptive-spin.<key>:
+        //   period       ms between updates (100, hpx.scheduler_tuner.period)
         //   wake_cost    us it takes to wake up a sleeping worker (empty: the
         //                configured spin time of each worker)
         //   spin_weight  a us of spinning against one of waking up (empty:
@@ -323,12 +323,16 @@ namespace hpx::threads::policies {
             return std::make_unique<adaptive_spin_tuner>(
                 read_period(context.get_entry("period", "100")),
                 read_non_negative(
-                    context.get_entry("wake_cost", ""), "wake_cost", 0.0f),
-                read_non_negative(context.get_entry("spin_weight", ""),
-                    "spin_weight", adaptive_spin_tuner::default_spin_weight),
-                read_max_age(context.get_entry("max_age", "0")),
-                read_switch(context.get_entry("tune_rounds_scale", "0"),
-                    "tune_rounds_scale"));
+                    context.get_entry("adaptive-spin.wake_cost", ""),
+                    "adaptive-spin.wake_cost", 0.0f),
+                read_non_negative(
+                    context.get_entry("adaptive-spin.spin_weight", ""),
+                    "adaptive-spin.spin_weight",
+                    adaptive_spin_tuner::default_spin_weight),
+                read_max_age(context.get_entry("adaptive-spin.max_age", "0")),
+                read_switch(
+                    context.get_entry("adaptive-spin.tune_rounds_scale", "0"),
+                    "adaptive-spin.tune_rounds_scale"));
         }
 
         // The "polling-rule" part, configured with

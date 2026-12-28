@@ -89,11 +89,11 @@ any tuner. The ``adaptive-spin`` part learns the idle spin time of each worker t
 (``hpx.min_idle_backoff_time``) from how long its idle periods were: it spins
 through the backoff steps that the periods seen so far are expected to end in
 and sleeps through the others, weighing the time spent spinning against what
-it costs to wake up a sleeping worker thread (``hpx.scheduler_tuner.wake_cost``
-and ``hpx.scheduler_tuner.spin_weight``), once for each step slept through
+it costs to wake up a sleeping worker thread (``hpx.scheduler_tuner.adaptive-spin.wake_cost``
+and ``hpx.scheduler_tuner.adaptive-spin.spin_weight``), once for each step slept through
 after the spin, or once for a worker thread without a spin, which sleeps
 through a single long period. In fast idle mode, with
-``hpx.scheduler_tuner.tune_rounds_scale``, it also chooses how many empty
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``, it also chooses how many empty
 scheduling loop iterations each worker thread runs before a backoff step
 (``hpx.idle_backoff_rounds_scale``), from the idle periods that ended in them.
 The ``polling-rule`` part sets how many worker threads may hold the role of

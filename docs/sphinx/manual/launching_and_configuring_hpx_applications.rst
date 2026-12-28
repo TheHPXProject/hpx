@@ -417,7 +417,7 @@ The |hpx| configuration section
        ``hpx.fast_idle_cap_time``), so that it keeps looking for work for
        some milliseconds before it sleeps, depending on the machine and the
        size of the pool; a scale makes it sleep sooner. Values are limited
-       to ``0`` to ``8``. With ``hpx.scheduler_tuner.tune_rounds_scale=1``
+       to ``0`` to ``8``. With ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale=1``
        the ``adaptive-spin`` tuner starts at ``1`` where the value is ``0``
        and chooses among ``0.125`` to ``8`` for each worker thread; without
        it the tuner leaves the value as configured (its performance counter,
@@ -800,7 +800,8 @@ These settings are read by the ``record``, ``adaptive-spin`` and
 ``polling-rule`` tuner parts of the ``local-priority-tuned-fifo`` scheduler
 (for instance ``hpx.scheduler_tuner=adaptive-spin,polling-rule``) when the scheduler of a thread
 pool is created. A part with entries of its own reads them from a section
-named after it (``hpx.scheduler_tuner.polling-rule``, see below). A tuner
+named after it (``hpx.scheduler_tuner.adaptive-spin`` and
+``hpx.scheduler_tuner.polling-rule``, see below). A tuner
 part registered by an application does the same; as its entries have no
 defaults, they are set with a ``!`` after the key, for instance
 ``--hpx:ini=hpx.scheduler_tuner.my-part.my_setting!=1``.
@@ -811,10 +812,12 @@ defaults, they are set with a ``!`` after the key, for instance
    period = ${HPX_SCHEDULER_TUNER_PERIOD:100}
    columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
    record = ${HPX_SCHEDULER_TUNER_RECORD}
-   wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
-   spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:0.25}
-   max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}
-   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}
+
+   [hpx.scheduler_tuner.adaptive-spin]
+   wake_cost = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_WAKE_COST}
+   spin_weight = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_SPIN_WEIGHT:0.25}
+   max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}
+   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}
 
    [hpx.scheduler_tuner.polling-rule]
    period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}
@@ -849,13 +852,13 @@ defaults, they are set with a ``!`` after the key, for instance
        the other parts decided them. If empty (the default), the ``record``
        part writes ``scheduler-tuning-<pool>.csv`` when it is selected with
        ``hpx.scheduler_tuner``.
-   * * ``hpx.scheduler_tuner.wake_cost``
+   * * ``hpx.scheduler_tuner.adaptive-spin.wake_cost``
      * ``adaptive-spin``: what it costs to wake up a sleeping worker thread,
        in microseconds (at least ``0``). If empty (the default) or ``0``, the
        spin time each worker thread was configured with
        (``hpx.min_idle_backoff_time``), which is meant to be about as long as
        a sleep lasts at least.
-   * * ``hpx.scheduler_tuner.spin_weight``
+   * * ``hpx.scheduler_tuner.adaptive-spin.spin_weight``
      * ``adaptive-spin``: what a microsecond of spinning costs against one of
        waking up (at least ``0``). The default is ``0.25``: a busy core loses
        little to its neighbours spinning, so a microsecond spun costs less
@@ -863,7 +866,7 @@ defaults, they are set with a ``!`` after the key, for instance
        smaller ones more; at ``1`` a spin longer than the wake cost never
        pays, which can leave worker threads sleeping at once where each idle
        period is on the path of the program.
-   * * ``hpx.scheduler_tuner.max_age``
+   * * ``hpx.scheduler_tuner.adaptive-spin.max_age``
      * ``adaptive-spin``: if greater than ``0``, the tuner halves the counts
        of a worker thread only when it has seen 16 new idle periods of it,
        and decides its spin time then, instead of at every update; the
@@ -874,7 +877,7 @@ defaults, they are set with a ``!`` after the key, for instance
        later, for a worker thread that has 16 new idle periods within that
        time; a longer time lets more worker threads get there, but doesn't
        guarantee it. The default is ``0``: halved at every update.
-   * * ``hpx.scheduler_tuner.tune_rounds_scale``
+   * * ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``
      * ``adaptive-spin``: if ``1``, the tuner also chooses
        ``hpx.idle_backoff_rounds_scale`` for each worker thread in fast idle
        mode, starting at ``1`` where it is ``0``. On a mostly idle pool that
@@ -936,7 +939,7 @@ the larger one.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
-sleeps and, in fast idle mode with ``hpx.scheduler_tuner.tune_rounds_scale``,
+sleeps and, in fast idle mode with ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``,
 how many empty scheduling loop iterations it runs before each step
 (``hpx.idle_backoff_rounds_scale``). Every period it adds
 the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
@@ -948,7 +951,7 @@ the time it is awake in the steps it spins through costs ``spin_weight`` per
 microsecond, and every step it sleeps in costs ``wake_cost``, whether a
 notification or the end of the step ends the sleep. The iterations before a
 step are part of that time only with
-``hpx.scheduler_tuner.tune_rounds_scale=1`` in fast idle mode; then, of
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale=1`` in fast idle mode; then, of
 settings that cost the same, it picks the one with the fewest iterations, as
 these read the queues of every other worker thread. Otherwise they are left
 out, as in normal mode. It changes
@@ -1136,7 +1139,8 @@ of its format in ``hpx.tuning.file_version``.
      * The version of the format of a file of tuned settings, written by
        ``hpx_tune``. If it is newer than this version of |hpx| knows, the
        runtime prints a warning at startup (on locality 0) and ignores what it
-       doesn't know of the file. A file of tuned settings sets it; it has no
+       doesn't know of the file; if it is older, it prints a warning that
+       settings that moved since aren't read. A file of tuned settings sets it; it has no
        default.
    * * ``hpx.tuning.fingerprint.<entry>``
      * What the tuned settings were measured on, written by ``hpx_tune``, one

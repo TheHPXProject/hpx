@@ -146,11 +146,12 @@ namespace hpx::tuning {
 
     /// The warning the runtime prints at startup (on locality 0, once for
     /// the application) if its configuration has a file of tuned settings
-    /// of a newer version (hpx.tuning.file_version) than this HPX writes and
+    /// of another version (hpx.tuning.file_version) than this HPX writes and
     /// reads (file_version), or one whose version isn't a number: what this
-    /// HPX doesn't know of such a file is ignored. Empty if the
+    /// HPX doesn't know of a newer file is ignored, and settings that moved
+    /// since an older file was written aren't read. Empty if the
     /// configuration has no version (no file of tuned settings, or one
-    /// written before files had a version) or one this HPX knows.
+    /// written before files had a version) or this HPX's.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string file_version_warning(
         util::section const& config);
 }    // namespace hpx::tuning

@@ -314,9 +314,9 @@ void test_invalid_entries()
                              spin_weight = std::move(spin_weight)](
                              std::string_view key,
                              std::string_view default_value) {
-            if (key == "wake_cost")
+            if (key == "adaptive-spin.wake_cost")
                 return wake_cost;
-            if (key == "spin_weight")
+            if (key == "adaptive-spin.spin_weight")
                 return spin_weight;
             return std::string(default_value);
         };
@@ -479,9 +479,9 @@ void test_longest_spin()
     HPX_TEST_EQ(capped, tuner::spin_time_of_steps(0));
 }
 
-// Without hpx.scheduler_tuner.tune_rounds_scale the tuner leaves the rounds
-// scale as configured; with it, a worker without a scale starts at 1. The
-// entry takes 0 or 1 only.
+// Without hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale the tuner leaves
+// the rounds scale as configured; with it, a worker without a scale starts at
+// 1. The entry takes 0 or 1 only.
 void test_tune_rounds_scale()
 {
     auto const scale_after_attach = [](std::string const& tune,
@@ -489,7 +489,7 @@ void test_tune_rounds_scale()
         policies::scheduler_tuner_context context;
         context.lookup = [tune](std::string_view key,
                              std::string_view default_value) {
-            if (key == "tune_rounds_scale")
+            if (key == "adaptive-spin.tune_rounds_scale")
                 return tune;
             return std::string(default_value);
         };

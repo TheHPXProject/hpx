@@ -335,26 +335,31 @@ namespace hpx::util {
             // counts since the last row (deltas) or since the start
             // (totals); record: the prefix of the file of "record",
             // <record>-<pool>.csv, which, if set, adds "record" to any tuner
-            // (see hpx::threads::policies::record_tuner); for
-            // "adaptive-spin" (see
-            // hpx::threads::policies::adaptive_spin_tuner) the us it takes to
-            // wake up a sleeping worker (empty: the configured spin time),
-            // the weight of a us of spinning against one of waking up, and
-            // the ms a worker collects new idle periods at most before its
-            // counts are halved (0: at every update); a part with entries
-            // of its own has a section of its own below, named after the
-            // part (as polling-rule); a part registered by an application
-            // adds its entries with a '!' after the key
+            // (see hpx::threads::policies::record_tuner); a part with
+            // entries of its own has a section of its own below, named after
+            // the part; a part registered by an application adds its entries
+            // with a '!' after the key
             // (hpx.scheduler_tuner.<part>.<key>!=<value>)
             "[hpx.scheduler_tuner]",
             "period = ${HPX_SCHEDULER_TUNER_PERIOD:100}",
             "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
             "record = ${HPX_SCHEDULER_TUNER_RECORD}",
-            "wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}",
-            "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
+
+            // the entries of "adaptive-spin" (see
+            // hpx::threads::policies::adaptive_spin_tuner): the us it takes
+            // to wake up a sleeping worker (empty: the configured spin time),
+            // the weight of a us of spinning against one of waking up, the ms
+            // a worker collects new idle periods at most before its counts
+            // are halved (0: at every update), and whether it chooses
+            // hpx.idle_backoff_rounds_scale too
+            "[hpx.scheduler_tuner.adaptive-spin]",
+            "wake_cost = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_WAKE_COST}",
+            "spin_weight = "
+            "${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
-            "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
-            "tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}",
+            "max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}",
+            "tune_rounds_scale = "
+            "${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}",
 
             // the entries of "polling-rule" (see
             // hpx::threads::policies::polling_rule_tuner): the ms between its
