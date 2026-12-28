@@ -66,6 +66,7 @@ set(tests
     partitioned_vector_none2
     partitioned_vector_transform_scan
     partitioned_vector_transform_scan2
+    partitioned_vector_scan_exceptions
     partitioned_vector_reduce
     partitioned_vector_replace
     partitioned_vector_replace_copy
@@ -81,6 +82,7 @@ set(partitioned_vector_target_PARAMETERS RUN_SERIAL)
 if(HPX_WITH_PARCELPORT_LCI)
   set(no_lci_tests
       partitioned_vector_find
+      partitioned_vector_scan_exceptions
       partitioned_vector_adjacent_find1
       partitioned_vector_adjacent_find2
       partitioned_vector_adjacent_find_boundaries

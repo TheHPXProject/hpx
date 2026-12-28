@@ -26,7 +26,9 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
+#include <list>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -324,6 +326,23 @@ namespace hpx::parallel::detail {
             }
         }
         return true;
+    }
+
+    // Throws if any of the given tasks of a parallel scan has failed. The scans
+    // of the segments are checked first as all other tasks depend on them.
+    template <typename ExPolicy, typename Result, typename T>
+    void handle_scan_exceptions(
+        std::vector<hpx::shared_future<Result>> const& scans,
+        std::vector<hpx::shared_future<T>> const& carries,
+        std::vector<hpx::future<void>> const& writes)
+    {
+        using handle_exceptions =
+            util::detail::handle_remote_exceptions<ExPolicy>;
+
+        std::list<std::exception_ptr> errors;
+        handle_exceptions::call(scans, errors);
+        handle_exceptions::call(carries, errors);
+        handle_exceptions::call(writes, errors);
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -754,9 +773,10 @@ namespace hpx::parallel::detail {
 
         // wait for all tasks to finish
         return result::get(hpx::dataflow(
-            [final_dest](std::vector<hpx::shared_future<T>>&&,
-                std::vector<hpx::shared_future<T>>&&,
-                std::vector<hpx::future<void>>&&) mutable -> OutIter {
+            [final_dest](std::vector<hpx::shared_future<T>>&& scans,
+                std::vector<hpx::shared_future<T>>&& carries,
+                std::vector<hpx::future<void>>&& writes) mutable -> OutIter {
+                handle_scan_exceptions<ExPolicy>(scans, carries, writes);
                 return final_dest;
             },
             HPX_MOVE(results), HPX_MOVE(workitems), HPX_MOVE(finalitems)));
@@ -914,9 +934,10 @@ namespace hpx::parallel::detail {
 
         // wait for all tasks to finish
         return result::get(hpx::dataflow(
-            [final_dest](std::vector<hpx::shared_future<vector_type>>&&,
-                std::vector<hpx::shared_future<T>>&&,
-                std::vector<hpx::future<void>>&&) mutable -> OutIter {
+            [final_dest](std::vector<hpx::shared_future<vector_type>>&& scans,
+                std::vector<hpx::shared_future<T>>&& carries,
+                std::vector<hpx::future<void>>&& writes) mutable -> OutIter {
+                handle_scan_exceptions<ExPolicy>(scans, carries, writes);
                 return final_dest;
             },
             HPX_MOVE(results), HPX_MOVE(workitems), HPX_MOVE(finalitems)));
