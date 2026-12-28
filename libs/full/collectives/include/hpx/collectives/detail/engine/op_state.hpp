@@ -479,11 +479,21 @@ namespace hpx::collectives::detail::engine {
             finish_success();
         }
 
-        [[nodiscard]] static bool is_sender(
-            step const& s, std::uint32_t site) noexcept
+        [[nodiscard]] bool is_expected(std::uint32_t sender) const noexcept
         {
-            return std::find(s.recv_from.begin(), s.recv_from.end(), site) !=
-                s.recv_from.end();
+            return sender < expected_.size() && expected_[sender] != 0;
+        }
+
+        [[nodiscard]] bool is_expected_later(
+            std::uint32_t round, std::uint32_t sender) const noexcept
+        {
+            if (round < pc_ || round >= prog_->rounds.size())
+            {
+                return false;
+            }
+            auto const& senders = prog_->rounds[round].recv_from;
+            return std::find(senders.begin(), senders.end(), sender) !=
+                senders.end();
         }
 
         // Handle the first arrival of the batch.
@@ -497,22 +507,23 @@ namespace hpx::collectives::detail::engine {
                 return;
             }
 
-            if (sent_ && a.round == pc_)
+            // A message that nobody waits for shows that the sites disagree,
+            // for instance on the root. Some may wait for one that never comes.
+            bool const current = sent_ && a.round == pc_;
+            if (current ? !is_expected(a.sender) :
+                          !is_expected_later(a.round, a.sender))
+            {
+                fail(make_remote_error_exception(
+                         mismatch_message, msg_flags::mismatch),
+                    mismatch_message, unknown_sender, msg_flags::mismatch);
+                return;
+            }
+
+            if (current)
             {
                 receive(prog_->rounds[pc_], a);
                 batch.pop_front();
                 return;
-            }
-
-            // A message that is never used shows that the sites disagree. Fail
-            // now, as this site may wait for one that never comes.
-            if (a.round < pc_ || a.round >= prog_->rounds.size() ||
-                !is_sender(prog_->rounds[a.round], a.sender))
-            {
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "op_state::accept",
-                    "received a message for a wrong round, or from an "
-                    "unexpected sender");
             }
             held_.splice_after(
                 held_.before_begin(), batch, batch.before_begin());
@@ -553,12 +564,11 @@ namespace hpx::collectives::detail::engine {
         // Handle a message of the current round.
         void receive(step const& s, arrival& a)
         {
-            if (a.sender >= expected_.size() || expected_[a.sender] == 0)
+            if (!is_expected(a.sender))
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                     "op_state::receive",
-                    "received a message from an unexpected sender, or a second "
-                    "one from the same sender");
+                    "received two messages from the same sender");
             }
             expected_[a.sender] = 0;
             absorb(s, a);

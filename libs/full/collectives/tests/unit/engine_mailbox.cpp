@@ -788,37 +788,57 @@ namespace {
         }
     }
 
-    // The sites use different roots. This one waits for a site that never sends
-    // to it, but another message shows that something is wrong.
-    void test_unexpected_message()
+    // The sites use different roots, so some wait for messages that nobody
+    // sends. The one that gets an unexpected message tells all others.
+    void test_different_roots(bool use_threads)
     {
-        auto const kind = engine::op_kind::broadcast;
-        for (auto const& [round, sender] :
-            {std::pair(1u, 1u), std::pair(0u, 1u), std::pair(7u, 2u)})
+        for (auto const& roots : {std::vector<std::uint32_t>{1, 2, 2},
+                 std::vector<std::uint32_t>{2, 1, 1}})
         {
-            auto const comm = new_communicator();
-            hpx::promise<int> p;
-            auto f = p.get_future();
-            input<int> in;
-            in.prog = engine::binomial_broadcast(3, 0, 2);
-            start<int>({comm, 0, 1, kind}, std::move(in), {}, true,
-                [&p](outcome<int> r) {
-                    if (r.error)
-                    {
-                        p.set_exception(r.error);
-                    }
-                    else
-                    {
-                        p.set_value(*r.value);
-                    }
-                });
-            auto header = header_for({comm, 0, 1, kind});
-            header.round = round;
-            header.sender = sender;
-            engine::deliver<int>(
-                header, engine::message_payload<int>::from_owned(1));
-            expect_error_soon(hpx::error::invalid_status, std::move(f));
+            std::vector<input<int>> inputs(3);
+            for (std::uint32_t site = 0; site != 3; ++site)
+            {
+                inputs[site].prog =
+                    engine::binomial_broadcast(3, site, roots[site]);
+                if (site == roots[site])
+                {
+                    inputs[site].value = 1;
+                }
+            }
+            auto const results = run_all<int>(
+                std::move(inputs), engine::op_kind::broadcast, {}, use_threads);
+
+            // a site may have finished before it is told
+            int failed = 0;
+            for (auto const& r : results)
+            {
+                if (r.error)
+                {
+                    ++failed;
+                    expect_error(hpx::error::bad_parameter,
+                        [&] { std::rethrow_exception(r.error); });
+                }
+            }
+            HPX_TEST(failed != 0);
         }
+    }
+
+    // Errors that arrive before the start: the first one decides.
+    void test_first_error_decides()
+    {
+        engine::registry_key const key{
+            new_communicator(), 0, 1, engine::op_kind::all_reduce};
+        engine::deliver<int>(
+            header_for(key), engine::message_payload<int>::from_owned(1));
+        auto header = header_for(key);
+        header.flags = engine::msg_flags::error;
+        engine::registry_deliver_error(header, "first");
+        engine::registry_deliver_error(header, "second");
+
+        auto f = start_waiting(key);
+        f.wait();
+        HPX_TEST_EQ(engine::extract_error_message(f.get_exception_ptr()),
+            std::string("first"));
     }
 
     // The second start of an operation fails, the first one is not affected.
@@ -961,10 +981,11 @@ namespace {
     {
         constexpr std::uint32_t n = 4;
         constexpr std::uint64_t generations = 4;
+        constexpr std::uint32_t rounds = 34;    // twice at each point
         std::atomic<int> succeeded(0);
         std::atomic<int> failed(0);
 
-        for (std::uint32_t round = 0; round != 200; ++round)
+        for (std::uint32_t round = 0; round != rounds; ++round)
         {
             std::uint32_t const lost = 2000 + round;
             auto const comm = new_communicator();
@@ -1022,7 +1043,7 @@ namespace {
         std::cout << "loss race: " << succeeded << " succeeded, " << failed
                   << " failed" << std::endl;
         HPX_TEST_EQ(
-            succeeded + failed, static_cast<int>(200 * n * generations));
+            succeeded + failed, static_cast<int>(rounds * n * generations));
         HPX_TEST(failed != 0);
     }
 
@@ -1118,7 +1139,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_throwing_reducer(7, true);
     test_early_error();
     test_mismatch();
-    test_unexpected_message();
+    test_different_roots(false);
+    test_different_roots(true);
+    test_first_error_decides();
     test_duplicate_start();
     test_lost_locality();
     test_lost_locality_race();
