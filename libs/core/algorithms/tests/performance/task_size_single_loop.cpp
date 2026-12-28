@@ -43,9 +43,12 @@
 // other.
 //
 // With --per_element, prints instead the time per element of each loop on
-// one core (the calling thread, the data warm in its caches where it fits)
-// next to the run time per iteration task_size_chunk_size measures for it,
-// to compare the run time of the elements' bytes with that of a nano task.
+// one core (the calling thread, through the path of a loop that runs on one
+// core, the data warm in its caches where it fits) next to the run time per
+// iteration task_size_chunk_size measures for it, to compare the run time of
+// the elements' bytes with that of a nano task. Up to 64 K elements the timed
+// runs take turns over sets of different values, so that the branch predictor
+// doesn't learn the outcomes of their comparisons.
 //
 // With --factors, prints the factors of hpx/parallel/algorithms/
 // iteration_factors.hpp, measured the same way: the time a loop takes per byte
@@ -76,6 +79,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <map>
+#include <numeric>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -172,6 +176,15 @@ namespace {
             return chunk_size;
         }
 
+        // one core and one chunk: the loop takes the path of a small loop, on
+        // the calling thread
+        template <typename Executor>
+        bool runs_on_one_core(Executor&&, hpx::chrono::steady_duration const&,
+            std::size_t const count) const noexcept
+        {
+            return cores == 1 && chunk_size >= count;
+        }
+
         std::size_t cores;
         std::size_t chunk_size;
     };
@@ -235,7 +248,7 @@ namespace {
     // back), the outputs c and rest, chars for equal on chars
     struct data
     {
-        explicit data(std::size_t const n)
+        explicit data(std::size_t const n, std::uint64_t const seed = 42)
           : a(n)
           , b(n)
           , c(n)
@@ -246,7 +259,7 @@ namespace {
           , boxed_c(n)
           , boxed_rest(n)
         {
-            std::mt19937_64 gen(42);
+            std::mt19937_64 gen(seed);
             std::uniform_real_distribution<double> dist(0.0, 1.0);
             for (auto& x : a)
                 x = dist(gen);
@@ -285,6 +298,28 @@ namespace {
         if (changes_input(name))
             std::copy(
                 d.values_coin.begin(), d.values_coin.end(), d.coin.begin());
+    }
+
+    // reads the arrays of the loops, those of the given loop last, so that they
+    // are in the caches where they fit without running the loop on them
+    void touch(std::string const& name, data const& d)
+    {
+        bool const reads_coin = name.find("_coin") != std::string::npos;
+        std::vector<double> const& input = reads_coin ? d.coin :
+            name == "merge"                           ? d.b :
+                                                        d.a;
+
+        double sum = std::accumulate(d.chars_a.begin(), d.chars_a.end(), 0.0);
+        sum = std::accumulate(d.chars_b.begin(), d.chars_b.end(), sum);
+        for (auto const* boxes : {&d.boxed_rest, &d.boxed_c})
+        {
+            sum = std::accumulate(boxes->begin(), boxes->end(), sum,
+                [](double const x, boxed const& y) { return x + y.value; });
+        }
+        for (auto const* values : {&d.rest, &d.values_a, &d.b, &d.c, &input})
+            sum = std::accumulate(values->begin(), values->end(), sum);
+        double const volatile sink = sum;
+        (void) sink;
     }
 
     // writes the given ranges with all workers, worker i the block that
@@ -908,10 +943,27 @@ namespace {
         return chosen;
     }
 
+    // The data of the loops on one core. Up to 64 K elements the timed runs
+    // take turns over sets of different values: the branch predictor would
+    // learn the outcomes of a set that runs again and again.
+    std::vector<data> make_sets(std::size_t const elements)
+    {
+        std::vector<data> sets;
+        sets.reserve(4);
+        sets.emplace_back(elements);
+        if (elements <= 65536)
+        {
+            for (std::uint64_t const seed : {43, 44, 45})
+                sets.emplace_back(elements, seed);
+        }
+        return sets;
+    }
+
     // the median time per element of the loop on one core, in nanoseconds
     template <typename Exec>
     double time_per_element(config const& cfg, Exec& exec,
-        std::string const& name, std::size_t const elements, data& d)
+        std::string const& name, std::size_t const elements,
+        std::vector<data>& sets)
     {
         auto const one_core =
             hpx::execution::par.on(exec).with(fixed_shape{1, elements});
@@ -921,10 +973,18 @@ namespace {
             (times.size() < cfg.max_reps &&
                 std::chrono::steady_clock::now() - start < cfg.time_per_case))
         {
+            data& d = sets[times.size() % sets.size()];
             restore(name, d);
-            // warm: the same loop on the same core first
-            run_loop(name, one_core, d);
-            restore(name, d);
+            if (sets.size() == 1)
+            {
+                // warm: the same loop on the same core first
+                run_loop(name, one_core, d);
+                restore(name, d);
+            }
+            else
+            {
+                touch(name, d);
+            }
             if (cfg.pause.count() > 0)
                 hpx::this_thread::sleep_for(cfg.pause);
             auto const t0 = std::chrono::steady_clock::now();
@@ -950,12 +1010,12 @@ namespace {
                   << std::endl;
         for (std::size_t const elements : sizes)
         {
-            data d(elements);
+            std::vector<data> sets = make_sets(elements);
             for (std::string const& name : loops)
             {
-                decision const chosen = decide(exec, name, d);
+                decision const chosen = decide(exec, name, sets.front());
                 std::cout << name << ',' << elements << ','
-                          << time_per_element(cfg, exec, name, elements, d)
+                          << time_per_element(cfg, exec, name, elements, sets)
                           << ','
                           << static_cast<double>(chosen.iteration_ps) / 1000.0
                           << std::endl;
@@ -979,28 +1039,30 @@ namespace {
                   << std::endl;
         for (std::size_t const elements : sizes)
         {
-            data d(elements);
-            std::size_t const copy_bytes = decide(exec, "copy", d).bytes;
+            std::vector<data> sets = make_sets(elements);
+            std::size_t const copy_bytes =
+                decide(exec, "copy", sets.front()).bytes;
             // (the first runs on new data take longer)
-            (void) time_per_element(cfg, exec, "copy", elements, d);
+            (void) time_per_element(cfg, exec, "copy", elements, sets);
 
             for (std::string const& name : loops)
             {
-                decision const chosen = decide(exec, name, d);
+                decision const chosen = decide(exec, name, sets.front());
                 std::size_t bytes = chosen.bytes;
                 if (bytes == 0 && name.ends_with(scalar))
                 {
-                    bytes = decide(
-                        exec, name.substr(0, name.size() - scalar.size()), d)
+                    bytes = decide(exec,
+                        name.substr(0, name.size() - scalar.size()),
+                        sets.front())
                                 .bytes;
                 }
 
                 // copy right before each loop, so that both run at the same
                 // clock speed
                 double const copy_ns =
-                    time_per_element(cfg, exec, "copy", elements, d);
+                    time_per_element(cfg, exec, "copy", elements, sets);
                 double const ns =
-                    time_per_element(cfg, exec, name, elements, d);
+                    time_per_element(cfg, exec, name, elements, sets);
                 // (without a factor of its own the time of the bytes counts
                 // once)
                 float const factor = chosen.bytes == 0 ? 0.f :
