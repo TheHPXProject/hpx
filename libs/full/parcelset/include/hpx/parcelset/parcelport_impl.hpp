@@ -61,11 +61,13 @@ namespace hpx::parcelset {
     HPX_CXX_EXPORT template <typename ConnectionHandler>
     struct connection_handler_traits;
 
-    // Not HPX_EXPORT: every parcelport instantiates this for itself, also one
-    // outside of the HPX libraries. With HPX_EXPORT, MSVC would expect to find
-    // the instantiation of such a parcelport in the HPX library.
+    // Exported also from applications and components: a parcelport of their own
+    // instantiates this there. With HPX_EXPORT, MSVC would expect to find that
+    // instantiation in the HPX library. Without either, an exported parcelport
+    // would export its base class as well, which instantiates all members, also
+    // those that the parcelport doesn't support.
     HPX_CXX_EXPORT template <typename ConnectionHandler>
-    class parcelport_impl : public parcelport
+    class HPX_ALWAYS_EXPORT parcelport_impl : public parcelport
     {
         using connection = typename connection_handler_traits<
             ConnectionHandler>::connection_type;

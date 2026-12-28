@@ -98,6 +98,18 @@ add_hpx_unit_test(
   ${resend_queued_parcels_PARAMETERS} RUN_SERIAL
 )
 
+# Both define a parcelport of their own, which instantiates parcelport_impl. In
+# the HPX module this template is marked as imported from the HPX library
+# (Windows), the instantiation wouldn't be found there.
+if(HPX_WITH_CXX_MODULES)
+  target_compile_definitions(
+    resend_queued_parcels_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+  target_compile_definitions(
+    resend_queued_parcels_immediate_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+endif()
+
 if(HPX_WITH_PARCELPORT_COUNTERS)
   foreach(optimization array zero_copy zero_copy_receive)
     add_hpx_unit_test(
