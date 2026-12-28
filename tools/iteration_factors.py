@@ -14,9 +14,10 @@ Reads the outputs of
 and prints for each loop the factor HPX has (see
 hpx/parallel/algorithms/iteration_factors.hpp), the one measured on each
 machine and the average over the machines with its range. Outputs given with the
-same machine are runs of the same measurement: their median counts. The numbers
-of elements of a machine, and the machines, are combined with the geometric
-mean.
+same machine are runs of the same measurement: their median counts, and all of
+them must have the same loops and sizes (an interrupted run has fewer). The
+numbers of elements of a machine, and the machines, are combined with the
+geometric mean.
 
 Example:
 
@@ -65,9 +66,13 @@ def read_rows(file):
 
 def collect(arguments):
     """compiled[loop], and measured[loop][machine][elements]: a list of runs"""
-    compiled, measured = {}, {}
+    compiled, measured, cases = {}, {}, {}
     for machine, file in arguments:
-        for row in read_rows(file):
+        rows = read_rows(file)
+        found = {(row["loop"], row["elements"]) for row in rows}
+        if cases.setdefault(machine, found) != found:
+            sys.exit(f"{file}: not the same loops and sizes as {machine}'s other runs")
+        for row in rows:
             loop, factor = row["loop"], float(row["factor"])
             # (0: not known, for instance for a range too small to partition)
             known = compiled.setdefault(loop, factor)
