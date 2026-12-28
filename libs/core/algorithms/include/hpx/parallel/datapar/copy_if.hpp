@@ -72,7 +72,8 @@ namespace hpx::parallel::detail {
             return HPX_FORWARD(Pred, pred);
     }
 
-    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
     constexpr bool datapar_copy_if_auto_applies() noexcept
     {
         if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
