@@ -197,7 +197,7 @@ namespace hpx::parallel {
         /// \param comp     object to Comp two elements
         ///
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp>
-        constexpr void pivot3(Iter first, Iter last, Comp&& comp) noexcept
+        constexpr void pivot3(Iter first, Iter last, Comp&& comp)
         {
             auto n2 = (last - first) / 2;
             Iter it_val =
