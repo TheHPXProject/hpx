@@ -441,6 +441,43 @@ bool test_migrate_component(
     return true;
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// Calls through an unmanaged copy of the id have to follow the object as well.
+bool test_migrate_component_unmanaged_id(
+    hpx::id_type const& source, hpx::id_type const& target)
+{
+    test_client const t1 = hpx::new_<test_client>(source, 42);
+    HPX_TEST_NEQ(hpx::invalid_id, t1.get_id());
+
+    hpx::id_type const id = hpx::unmanaged(t1.get_id());
+
+    // without the migratable bit the calls below might never return
+    bool const is_migratable = hpx::naming::detail::is_migratable(id.get_gid());
+    HPX_TEST(is_migratable);
+    if (!is_migratable)
+    {
+        return false;
+    }
+
+    HPX_TEST_EQ(call_action()(id), source);
+
+    try
+    {
+        test_client const t2(hpx::components::migrate(t1, target));
+        HPX_TEST_NEQ(hpx::invalid_id, t2.get_id());
+
+        HPX_TEST_EQ(call_action()(id), target);
+        HPX_TEST_EQ(get_data_action()(id), 42);
+    }
+    catch (hpx::exception const& e)
+    {
+        hpx::cout << hpx::get_error_what(e) << std::endl;
+        return false;
+    }
+
+    return true;
+}
+
 bool test_migrate_lazy_component(
     hpx::id_type const& source, hpx::id_type const& target)
 {
@@ -1021,6 +1058,13 @@ int main()
         hpx::cout << "test_migrate_lazy_component_client: <-" << id
                   << std::endl;
         HPX_TEST(test_migrate_lazy_component_client(id, hpx::find_here()));
+
+        hpx::cout << "test_migrate_component_unmanaged_id: ->" << id
+                  << std::endl;
+        HPX_TEST(test_migrate_component_unmanaged_id(hpx::find_here(), id));
+        hpx::cout << "test_migrate_component_unmanaged_id: <-" << id
+                  << std::endl;
+        HPX_TEST(test_migrate_component_unmanaged_id(id, hpx::find_here()));
     }
 
     for (hpx::id_type const& id : localities)
