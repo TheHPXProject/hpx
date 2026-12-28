@@ -54,6 +54,13 @@
 
 #include <hpx/config/warnings_prefix.hpp>
 
+// parcelport_impl is meant for the parcelports in the HPX libraries: anywhere
+// else MSVC expects to find its instantiation in these. Only a test with a
+// parcelport of its own defines this (see resend_queued_parcels.cpp).
+#if !defined(HPX_PARCELPORT_IMPL_EXPORT)
+#define HPX_PARCELPORT_IMPL_EXPORT HPX_EXPORT
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parcelset {
 
@@ -61,13 +68,8 @@ namespace hpx::parcelset {
     HPX_CXX_EXPORT template <typename ConnectionHandler>
     struct connection_handler_traits;
 
-    // Exported also from applications and components: a parcelport of their own
-    // instantiates this there. With HPX_EXPORT, MSVC would expect to find that
-    // instantiation in the HPX library. Without either, an exported parcelport
-    // would export its base class as well, which instantiates all members, also
-    // those that the parcelport doesn't support.
     HPX_CXX_EXPORT template <typename ConnectionHandler>
-    class HPX_ALWAYS_EXPORT parcelport_impl : public parcelport
+    class HPX_PARCELPORT_IMPL_EXPORT parcelport_impl : public parcelport
     {
         using connection = typename connection_handler_traits<
             ConnectionHandler>::connection_type;

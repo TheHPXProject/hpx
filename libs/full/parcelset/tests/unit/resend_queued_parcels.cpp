@@ -36,6 +36,12 @@
 // (is_link_lost). The test provokes both, but the background work may come
 // first where the parcelport is to give them up.
 
+// The test's parcelport instantiates parcelport_impl in this executable. By
+// default MSVC would look for that in the HPX library. This has to come before
+// all HPX headers, the test is compiled without the HPX module and without
+// precompiled headers for that reason.
+#define HPX_PARCELPORT_IMPL_EXPORT HPX_ALWAYS_EXPORT
+
 #include <hpx/config.hpp>
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

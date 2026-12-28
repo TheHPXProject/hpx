@@ -98,9 +98,14 @@ add_hpx_unit_test(
   ${resend_queued_parcels_PARAMETERS} RUN_SERIAL
 )
 
-# Both define a parcelport of their own, which instantiates parcelport_impl. In
-# the HPX module this template is marked as imported from the HPX library
-# (Windows), the instantiation wouldn't be found there.
+# The test defines HPX_PARCELPORT_IMPL_EXPORT for its own parcelport. This has
+# no effect on headers that were compiled before, as part of the HPX module or
+# as precompiled headers.
+set_target_properties(
+  resend_queued_parcels_test resend_queued_parcels_immediate_test
+  PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
+)
+
 if(HPX_WITH_CXX_MODULES)
   target_compile_definitions(
     resend_queued_parcels_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
