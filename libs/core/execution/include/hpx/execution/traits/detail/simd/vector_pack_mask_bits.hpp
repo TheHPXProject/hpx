@@ -94,6 +94,21 @@ namespace hpx::parallel::traits {
         }
     }
 
+    // The simd_masks of the standard library store their lanes as bools
+    // themselves, the others go through the bits.
+    HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
+    HPX_HOST_DEVICE HPX_FORCEINLINE void vector_pack_mask_store_bools(
+        detail::ts_simd::simd_mask<T, Abi> const& msk, bool* flags) noexcept
+    {
+#if !defined(HPX_HAVE_DATAPAR_EMULATION) && !defined(HPX_HAVE_DATAPAR_SVE) &&  \
+    !defined(HPX_HAVE_DATAPAR_RVV)
+        msk.copy_to(flags, std::experimental::element_aligned);
+#else
+        detail::store_bits_as_bools<detail::ts_simd::simd_mask<T, Abi>::size()>(
+            vector_pack_mask_to_bits(msk), flags);
+#endif
+    }
+
     HPX_CXX_CORE_EXPORT template <typename Mask>
         requires(detail::is_ts_simd_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Mask vector_pack_mask_from_bits(

@@ -67,6 +67,29 @@ namespace hpx::parallel::traits {
         }
     }
 
+    // The mask narrowed to one byte per lane, which takes a few instructions
+    // whatever the element type.
+    HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(eve::logical_simd_value<Mask>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE void vector_pack_mask_store_bools(
+        Mask const& msk, bool* flags) noexcept
+    {
+        if constexpr (sizeof(bool) == 1)
+        {
+            using bytes =
+                eve::wide<std::uint8_t, detail::eve_mask_traits<Mask>::lanes>;
+            auto const narrow =
+                eve::convert(msk, eve::as<eve::logical<std::uint8_t>>());
+            eve::store(eve::if_else(narrow, bytes(1), bytes(0)),
+                reinterpret_cast<std::uint8_t*>(flags));
+        }
+        else
+        {
+            detail::store_bits_as_bools<Mask::size()>(
+                vector_pack_mask_to_bits(msk), flags);
+        }
+    }
+
     // (EVE has no public operation for this: where the lanes have at least
     // as many bits as there are lanes, lane i of the mask is bit i of the
     // bits, put into all lanes, and-ed with 1 << i; otherwise lane by lane)

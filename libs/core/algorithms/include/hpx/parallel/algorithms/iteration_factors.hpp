@@ -153,12 +153,13 @@ namespace hpx::experimental::iteration_factors {
         std::is_floating_point_v<T> ? iteration_cost{.bytes_factor = {9, 2}} :
                                       memory_bound;
 
-    // 14: remove (remove_if) compares each element and moves it only if it
+    // 11: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,
-    // and the position of the next write depends on it: the loop takes fourteen
-    // times as long as its bytes.
+    // and the position of the next write depends on it: the loop takes eleven
+    // times as long as its bytes, element by element and with packs. (It takes
+    // about three times as long if nothing is removed.)
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost remove{
-        .bytes_factor = {14, 1}};
+        .bytes_factor = {11, 1}};
 
     // 19/2: unique (unique_copy) compares each element with the last one
     // kept and keeps it if they differ. As for remove, the branch on the
