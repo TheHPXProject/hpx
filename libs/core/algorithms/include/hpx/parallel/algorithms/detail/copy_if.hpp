@@ -47,7 +47,8 @@ namespace hpx::parallel::detail {
             // Note: replacing invoke() with HPX_INVOKE() below makes gcc
             // generate errors
             util::const_loop_n<ExPolicy>(part_begin, part_size,
-                [&pred, &proj, &curr](ZipIter it) mutable -> void {
+                [&pred, &proj, &curr](
+                    ZipIter it) mutable HPX_LAMBDA_FORCEINLINE -> void {
                     bool f = static_cast<bool>(
                         hpx::invoke(pred, hpx::invoke(proj, get<0>(*it))));
 

@@ -1111,8 +1111,8 @@ namespace hpx::parallel {
                 using loop_policy = std::conditional_t<scalar_fallback,
                     hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
 
-                parallel::util::const_loop_n<loop_policy>(
-                    part_begin, part_steps, [&](auto it) {
+                parallel::util::const_loop_n<loop_policy>(part_begin,
+                    part_steps, [&](auto it) HPX_LAMBDA_FORCEINLINE {
                         // the scalar loop's indices of a narrow type B are
                         // promoted (it + 1 is an int); the function gets B
                         if constexpr (scalar_fallback)

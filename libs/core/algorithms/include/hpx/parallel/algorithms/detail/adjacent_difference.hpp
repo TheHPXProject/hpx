@@ -69,7 +69,8 @@ namespace hpx::parallel::detail {
         {
             // VS2015RC bails out when op is captured by ref
             util::loop_n<std::decay_t<ExPolicy>>(part_begin, part_size,
-                [op = HPX_FORWARD(Op, op)](auto&& it) mutable {
+                [op = HPX_FORWARD(Op, op)](
+                    auto&& it) mutable HPX_LAMBDA_FORCEINLINE {
                     using hpx::get;
                     get<2>(*it) = HPX_INVOKE(op, get<0>(*it), get<1>(*it));
                 });
