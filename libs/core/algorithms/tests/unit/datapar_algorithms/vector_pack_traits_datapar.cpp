@@ -248,9 +248,10 @@ void test_iota_type()
     test_iota<vector_pack_type_t<T, 16>>();
 }
 
-// vector_pack_mask_to_bits and vector_pack_mask_from_bits for the native packs
-// of all backends: the bits of a comparison of two packs, and the round trip
-// of bit patterns (bits above the last lane are ignored)
+// vector_pack_mask_to_bits, vector_pack_mask_store_bools and
+// vector_pack_mask_from_bits for the native packs of all backends: the bits
+// and flags of a comparison of two packs, and the round trip of bit patterns
+// (bits above the last lane are ignored)
 template <typename T>
 void test_mask_bits()
 {
@@ -285,6 +286,16 @@ void test_mask_bits()
             traits::vector_pack_load<pack_type, T>::unaligned(lhs_ptr) ==
             traits::vector_pack_load<pack_type, T>::unaligned(rhs_ptr);
         HPX_TEST_EQ(traits::vector_pack_mask_to_bits(msk), expected);
+
+        // the lanes as flags, nothing past the last one is written
+        bool flags[lanes + 1];
+        std::fill(std::begin(flags), std::end(flags), true);
+        traits::vector_pack_mask_store_bools(msk, flags);
+        for (std::size_t i = 0; i != lanes; ++i)
+        {
+            HPX_TEST_EQ(flags[i], ((expected >> i) & 1) != 0);
+        }
+        HPX_TEST(flags[lanes]);
 
         // the round trip, the number of lanes
         mask_type const from_bits =
@@ -407,6 +418,9 @@ int hpx_main()
         std::uint64_t(1));
     HPX_TEST(hpx::parallel::traits::vector_pack_mask_from_bits<bool>(3));
     HPX_TEST(!hpx::parallel::traits::vector_pack_mask_from_bits<bool>(2));
+    bool flag = false;
+    hpx::parallel::traits::vector_pack_mask_store_bools(true, &flag);
+    HPX_TEST(flag);
 
     return hpx::local::finalize();
 }
