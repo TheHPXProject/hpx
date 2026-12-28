@@ -77,6 +77,8 @@ namespace hpx::serialization::detail {
                 return;
             }
 #endif
+            // the size comes from the message, it may be wrong
+            ar.check_array_size(size, sizeof(value_type));
             v.resize(size);
             if (size != 0)
             {
