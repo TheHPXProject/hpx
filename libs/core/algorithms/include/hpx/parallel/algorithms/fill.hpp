@@ -205,7 +205,8 @@ namespace hpx::parallel {
 
             auto const size = task_size_with_cost(
                 parts_iteration_cost_v<
-                    sequential_fill_n_t<policy_kind_t<ExPolicy>>, Iter, T>,
+                    sequential_fill_n_t<policy_kind_t<ExPolicy>>, Iter,
+                    T const&>,
                 util::detail::get_fill_task_size<Iter>(
                     count != 0 && fill_memset_byte<Iter>(val) >= 0));
 

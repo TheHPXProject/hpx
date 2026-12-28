@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -73,6 +74,10 @@ constexpr std::int64_t reverse_time = 9000;
 constexpr std::int64_t swap_ranges_time = 10000;
 constexpr std::int64_t replace_if_time = 11000;
 constexpr std::int64_t replace_copy_if_time = 12000;
+constexpr std::int64_t fill_string_time = 13000;
+constexpr std::int64_t search_n_time = 14000;
+constexpr std::int64_t search_n_core_cost = 80;
+constexpr std::int64_t find_first_of_time = 15000;
 
 template <bool V, bool U, std::size_t N, typename Iter, typename F,
     typename Proj>
@@ -129,6 +134,38 @@ struct hpx::parallel::detail::parts_iteration_cost<
 {
     static constexpr factors::iteration_cost value{
         .time = hpx::chrono::picoseconds(fill_time)};
+};
+
+// (a string literal reaches the loop as a pointer)
+template <bool V, bool U, std::size_t N, typename Iter>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_fill_n_t<test_kind<V, U, N>>, Iter,
+    char const*>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(fill_string_time)};
+};
+
+// an iteration of these compares an element with several others
+template <bool V, bool U, std::size_t N, typename Iter, typename Pred,
+    typename Proj>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_search_n_t<test_kind<V, U, N>>, Iter,
+    Pred, Proj>
+{
+    static constexpr factors::iteration_cost value{
+        .core_cost = std::chrono::nanoseconds(search_n_core_cost),
+        .time = hpx::chrono::picoseconds(search_n_time)};
+};
+
+template <bool V, bool U, std::size_t N, typename Iter1, typename Iter2,
+    typename Pred, typename Proj1, typename Proj2>
+struct hpx::parallel::detail::parts_iteration_cost<
+    hpx::parallel::detail::sequential_find_first_of_t<test_kind<V, U, N>>,
+    Iter1, Iter2, Pred, Proj1, Proj2>
+{
+    static constexpr factors::iteration_cost value{
+        .time = hpx::chrono::picoseconds(find_first_of_time)};
 };
 
 template <bool V, bool U, std::size_t N, typename Iter, typename T>
@@ -251,6 +288,22 @@ void test_costs()
         },
         find_if_time, 0);
 
+    // iterations that compare an element with several others: the time is that
+    // of the iteration
+    test_time(
+        [&](auto&& policy) {
+            HPX_TEST(
+                hpx::search_n(policy, c.begin(), c.end(), 3, 2) == c.end());
+        },
+        search_n_time, search_n_core_cost);
+    std::vector<int> const values = {2, 3, 4};
+    test_time(
+        [&](auto&& policy) {
+            HPX_TEST(hpx::find_first_of(policy, c.begin(), c.end(),
+                         values.begin(), values.end()) == c.end());
+        },
+        find_first_of_time, 0);
+
     // iterators that compute their elements
     auto const next = [](auto it) { return *it + 1; };
     hpx::util::transform_iterator const first(c.begin(), next);
@@ -312,6 +365,13 @@ void test_element_loops()
             HPX_TEST_EQ(d.back(), 3);
         },
         fill_time, 0);
+    std::vector<std::string> strings(c.size());
+    test_time(
+        [&](auto&& policy) {
+            hpx::fill(policy, strings.begin(), strings.end(), "text");
+            HPX_TEST_EQ(strings.back(), std::string("text"));
+        },
+        fill_string_time, 0);
     test_time(
         [&](auto&& policy) {
             hpx::iota(policy, c.begin(), c.end(), 0);
