@@ -713,6 +713,28 @@ void test_copy_if_bounded_stores()
 
         test_policy(simd);
         test_policy(par_simd);
+
+        // A projection may change the temporary pack. The output still
+        // contains the original input elements.
+        auto const projection = [](auto& value) {
+            auto const original = value;
+            if constexpr (hpx::parallel::traits::is_vector_pack_v<
+                              std::decay_t<decltype(value)>>)
+            {
+                value = -value;
+            }
+            return original;
+        };
+        std::vector<int> output(expected.size() + 2, -999);
+        auto const first = output.begin() + 1;
+        auto const result = hpx::ranges::copy_if(
+            simd, input.begin(), input.end(), first, pred, projection);
+        HPX_TEST(result.in == input.end());
+        HPX_TEST(result.out == output.end() - 1);
+        HPX_TEST(
+            std::equal(first, result.out, expected.begin(), expected.end()));
+        HPX_TEST_EQ(output.front(), -999);
+        HPX_TEST_EQ(output.back(), -999);
     }
 }
 
