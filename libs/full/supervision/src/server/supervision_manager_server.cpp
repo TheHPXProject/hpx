@@ -2637,12 +2637,11 @@ namespace hpx::supervision::server {
 
     void supervision_manager::start_shutdown(bool const removed) noexcept
     {
-        // Relaxed for removed_: it publishes no other data, and the shutdown
-        // functions that read it run after this call on the same thread, see
-        // runtime_support::shutdown().
+        // The shutdown functions that read removed_ run after this call on the
+        // same thread, see runtime_support::shutdown().
         if (removed)
         {
-            removed_.store(true, std::memory_order_relaxed);
+            removed_.store(true, std::memory_order_release);
         }
         shutdown_started_.store(true, std::memory_order_release);
     }
@@ -2654,7 +2653,6 @@ namespace hpx::supervision::server {
 
     bool supervision_manager::was_removed() const noexcept
     {
-        // Relaxed, see start_shutdown().
-        return removed_.load(std::memory_order_relaxed);
+        return removed_.load(std::memory_order_acquire);
     }
 }    // namespace hpx::supervision::server
