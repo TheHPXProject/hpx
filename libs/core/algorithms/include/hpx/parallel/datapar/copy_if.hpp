@@ -62,8 +62,12 @@ namespace hpx::parallel::detail {
     template <typename T, typename Pred>
     constexpr decltype(auto) datapar_copy_if_pack_predicate(Pred&& pred)
     {
-        if constexpr (datapar_wrapped_bound_comparison<std::decay_t<Pred>, T>())
-            return datapar_unary_pack_function<T>(pred);
+        using pred_type = std::unwrap_ref_decay_t<Pred>;
+        if constexpr (datapar_wrapped_bound_comparison<pred_type, T>())
+        {
+            pred_type const& comparison = pred;
+            return datapar_unary_pack_function<T>(comparison);
+        }
         else
             return HPX_FORWARD(Pred, pred);
     }
@@ -77,13 +81,14 @@ namespace hpx::parallel::detail {
             std::is_same_v<std::remove_cvref_t<Proj>, hpx::identity>)
         {
             using value_type = std::iter_value_t<Iter>;
+            using pred_type = std::unwrap_ref_decay_t<Pred>;
             using backend = traits::policy_datapar_backend_t<ExPolicy>;
-            if constexpr (datapar_kernel_value_type_v<value_type, backend> &&
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<
+                              std::iter_reference_t<Iter>>> &&
+                datapar_kernel_value_type_v<value_type, backend> &&
                 util::detail::iterator_datapar_compatible_v<Iter, backend> &&
-                (datapar_wrapped_bound_comparison<std::decay_t<Pred>,
-                     value_type>() ||
-                    hpx::traits::is_simd_safe_v<std::decay_t<Pred>,
-                        value_type>) )
+                (datapar_wrapped_bound_comparison<pred_type, value_type>() ||
+                    hpx::traits::is_simd_safe_v<pred_type, value_type>) )
             {
                 using pack =
                     traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,

@@ -791,7 +791,12 @@ void test_copy_if_automatic_dispatch()
             hpx::parallel::detail::datapar_copy_if_auto_applies<policy_type,
                 std::vector<int>::iterator, decltype(bound), hpx::identity>() ==
             expect_packs);
+        static_assert(
+            hpx::parallel::detail::datapar_copy_if_auto_applies<policy_type,
+                std::vector<int>::iterator, decltype(std::cref(bound)),
+                hpx::identity>() == expect_packs);
         test_predicate(bound);
+        test_predicate(std::cref(bound));
         test_predicate([](int value) { return value > 0; });
     };
 
