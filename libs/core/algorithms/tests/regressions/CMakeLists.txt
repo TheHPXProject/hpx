@@ -30,6 +30,7 @@ set(tests
     named_chunk_functions_8886
     num_cores
     partial_sort_early_return
+    partial_sort_throwing_comparator
     prefetching_iterator
     ranges_distinct_sentinel_8003
     ranges_distinct_sentinel_8129

@@ -73,12 +73,18 @@ namespace hpx::process::posix::initializers {
             }
         }
 
-        static void terminate_and_wait_for_child(pid_t pid) noexcept
+        template <typename Executor>
+        static void terminate_and_wait_for_child(Executor const& e) noexcept
         {
-            if (pid > 0)
+            if (e.child_pid > 0)
             {
-                ::kill(pid, SIGKILL);
-                wait_for_child(pid);
+#if defined(__linux__)
+                if constexpr (requires { e.child_handle; })
+                    e.child_handle->signal(e.child_pid, SIGKILL);
+                else
+#endif
+                    ::kill(e.child_pid, SIGKILL);
+                wait_for_child(e.child_pid);
             }
         }
 
@@ -177,7 +183,7 @@ namespace hpx::process::posix::initializers {
             }
             else if (read_error != 0)
             {
-                terminate_and_wait_for_child(e.child_pid);
+                terminate_and_wait_for_child(e);
                 e.child_pid = -1;
                 HPX_THROW_EXCEPTION(hpx::error::kernel_error,
                     "throw_on_error::on_fork_success", "read(2) failed: {}",
