@@ -169,6 +169,10 @@ namespace hpx::supervision::server {
         /// can't remove each other's join. A terminal notification and
         /// evict_fenced() remove the entry regardless of its references.
         ///
+        /// All registries on this locality share its local supervision state of
+        /// the peer. Removing the entry removes that state only if no other
+        /// registry on this locality has joined the peer.
+        ///
         /// The entry is identified by its generation, not by the join epoch:
         /// a peer that started a new lifecycle since it was joined keeps its
         /// entry, at a newer epoch, and its joins still hold it.
@@ -313,8 +317,9 @@ namespace hpx::supervision::server {
             std::optional<std::uint64_t> join_epoch, std::uint64_t generation,
             hpx::id_type keep_alive, bool preserve_terminal_state);
 
-        /// Unless \p preserve_terminal_state is set, removes a peer's locally
-        /// tracked supervision state, and unregisters its observers.
+        /// Unless \p preserve_terminal_state is set, or another registry on
+        /// this locality still uses it, removes a peer's locally tracked
+        /// supervision state, and unregisters its observers.
         ///
         /// Performs the actual peer teardown deferred by evict_peer(): first
         /// removes \p peer_locality's locally tracked supervision state, then
@@ -354,7 +359,8 @@ namespace hpx::supervision::server {
         ///        fenced peer: fence the peer in it, so that the tombstone
         ///        stays.
         /// \param remove There was no record of the peer before the join:
-        ///        remove the state the join created.
+        ///        remove the state the join created, unless another registry on
+        ///        this locality uses it by now.
         static void undo_failed_join(hpx::id_type const& peer_locality,
             std::uint64_t epoch, bool fence, bool remove);
 
@@ -382,6 +388,35 @@ namespace hpx::supervision::server {
         static void unregister_lost_peer_name(
             hpx::id_type const& peer_locality);
 
+        /// Counts a registry entry as a user of the state this locality keeps
+        /// for a peer, from its creation until release() or its destruction.
+        /// All registries on this locality share that state, so only the last
+        /// one that uses it may remove it.
+        class HPX_SUPERVISION_DISPATCH_EXPORT local_state_use
+        {
+        public:
+            explicit local_state_use(hpx::id_type const& peer_locality);
+            ~local_state_use();
+
+            local_state_use(local_state_use const&) = delete;
+            local_state_use(local_state_use&&) = delete;
+            local_state_use& operator=(local_state_use const&) = delete;
+            local_state_use& operator=(local_state_use&&) = delete;
+
+            /// Ends the use early, does nothing if that happened already.
+            void release() noexcept;
+
+            /// Whether an entry of any registry on this locality uses the
+            /// state of \p peer_locality.
+            static bool in_use(hpx::id_type const& peer_locality);
+
+        private:
+            // The runtime instance (a process may run several of them, one
+            // after the other), and the locality id of the peer.
+            std::pair<std::size_t, std::uint32_t> key_;
+            bool active_ = true;
+        };
+
         /// Internal bookkeeping for a single joined (or joining) peer.
         ///
         /// Not exposed outside the registry; see peer_snapshot for the
@@ -390,12 +425,17 @@ namespace hpx::supervision::server {
         {
             explicit peer_entry(hpx::id_type const& peer_locality)
               : peer_locality(peer_locality)
+              , state_use(peer_locality)
             {
             }
 
             /// The locality that owns this peer's. Surfaced read-only via
             /// peer_snapshot::peer_locality.
             hpx::id_type const peer_locality;
+
+            /// Keeps the other registries on this locality from removing the
+            /// state of the peer they share with this one.
+            local_state_use state_use;
 
             /// The observer id registered on peer_locality to receive this
             /// peer's terminal lifecycle notification (drives evict_peer()
