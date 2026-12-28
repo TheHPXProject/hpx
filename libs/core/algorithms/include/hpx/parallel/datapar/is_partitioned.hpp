@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <type_traits>
