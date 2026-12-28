@@ -13,6 +13,7 @@
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/parallel_transform_scan.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
+#include <hpx/include/runtime.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "partitioned_vector_scan_mismatched.hpp"
@@ -29,6 +30,16 @@ struct halve
     {
         return value * 0.5;
     }
+};
+
+// can be called for elements of constant input only
+struct halve_const
+{
+    double operator()(int const& value) const
+    {
+        return value * 0.5;
+    }
+    double operator()(int&) const = delete;
 };
 
 // policy is empty for the overload without an execution policy
@@ -55,6 +66,25 @@ void test_convert(scan_range const& range, ExPolicy const&... policy)
         });
 }
 
+template <typename... ExPolicy>
+void test_convert_const_input(ExPolicy const&... policy)
+{
+    hpx::partitioned_vector<int> const in(
+        4, 3, hpx::container_layout(2, hpx::find_all_localities()));
+    hpx::partitioned_vector<double> out(
+        4, hpx::container_layout(2, hpx::find_all_localities()));
+
+    hpx::transform_inclusive_scan(policy..., in.begin(), in.end(), out.begin(),
+        std::multiplies<>{}, halve_const{});
+
+    double expected = 1.0;
+    for (std::size_t i = 0; i != 4; ++i)
+    {
+        expected *= 1.5;
+        HPX_TEST_EQ(out.get_value(hpx::launch::sync, i), expected);
+    }
+}
+
 void test_convert_policies(scan_range const& range)
 {
     using namespace hpx::execution;
@@ -75,6 +105,10 @@ int main()
     // input and output are partitioned differently
     for (scan_range const& range : scan_ranges)
         test_convert_policies(range);
+
+    test_convert_const_input();
+    test_convert_const_input(hpx::execution::seq);
+    test_convert_const_input(hpx::execution::par);
 
     return hpx::util::report_errors();
 }
