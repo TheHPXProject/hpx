@@ -2062,10 +2062,15 @@ namespace hpx::parallel::detail {
                 tok(-1);
 
             // an iteration has the size of the comparison of an element with
-            // the value
-            auto const size = task_size_of_iteration_with<ExPolicy, void,
-                iteration_factors::find, task_size_argument_t<Iter, Proj>,
-                T const&>(hpx::parallel::detail::equal_to{}, first);
+            // the value, or that of the loop the parts run (see
+            // parts_iteration_factor)
+            auto const size = task_size_of_parts_iteration<ExPolicy, void,
+                iteration_factors::find_last,
+                parts_iteration_factor<
+                    sequential_find_last_t<policy_kind_t<policy_type>>, Iter,
+                    std::decay_t<T>, std::decay_t<Proj>>,
+                task_size_argument_t<Iter, Proj>, T const&>(
+                hpx::parallel::detail::equal_to{}, first);
             // a value that is an array stays with a lambda, which copies it
             // (a member can't be initialized from an array)
             auto f1 = [&] {
