@@ -1069,14 +1069,19 @@ namespace hpx::parcelset {
             return;
         }
 
-        std::uint32_t const id = parcels[0].destination_locality_id();
-        bool gone = locality_was_disconnected(id);
+        auto const is_gone = [this, id = parcels[0].destination_locality_id()] {
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
-        // nobody waits for the results of a fenced locality anymore, and
-        // connecting to a dead one may take long
-        gone = gone || detail::was_locality_lost(id);
+            // nobody waits for the results of a fenced locality anymore, and
+            // connecting to a dead one may take long
+            if (detail::was_locality_lost(id))
+            {
+                return true;
+            }
 #endif
-        if (gone || hpx::is_stopped() ||
+            return locality_was_disconnected(id);
+        };
+
+        if (is_gone() || hpx::is_stopped() ||
             !hpx::threads::threadmanager_is(hpx::state::running))
         {
             detail::complete_with_error(parcels, handlers, ec);
@@ -1089,7 +1094,7 @@ namespace hpx::parcelset {
         reschedule_send(
             "parcelhandler::resend_parcels", HPX_MOVE(parcels),
             HPX_MOVE(handlers),
-            [this, &from, ec](std::vector<parcel>&& parcels,
+            [this, &from, ec, is_gone](std::vector<parcel>&& parcels,
                 std::vector<write_handler_type>&& handlers) {
                 destination_ptr destination;
                 hpx::detail::try_catch_exception_ptr(
@@ -1106,7 +1111,9 @@ namespace hpx::parcelset {
                             hpx::get_error_what(ep));
                     });
 
-                if (!destination || destination->first.get() == &from)
+                // it may have been fenced while this thread was waiting
+                if (!destination || destination->first.get() == &from ||
+                    is_gone())
                 {
                     detail::complete_with_error(parcels, handlers, ec);
                     return;
