@@ -736,7 +736,7 @@ namespace hpx::parcelset::policies::mailbox {
 
             // before the peer is told that it may start (the change of its
             // state that follows is a release as well)
-            std::atomic_thread_fence(std::memory_order_release);
+            hpx::atomic_thread_fence(std::memory_order_release);
         }
 
         // Every message gets a fresh id, which the receiver uses to check that
