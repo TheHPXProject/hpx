@@ -33,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -268,6 +269,15 @@ namespace hpx::agas::server {
         void wait_for_migration_locked(std::unique_lock<mutex_type>& l,
             naming::gid_type const& id, error_code& ec);
 
+    private:
+        bool is_migrating_locked(
+            std::unique_lock<mutex_type>& l, naming::gid_type const& id) const;
+
+        // Returns nothing if the object is being migrated and
+        // wait_for_migration is false.
+        std::optional<resolved_type> resolve_gid_impl(
+            naming::gid_type const& id, bool wait_for_migration);
+
     public:
         primary_namespace()
           : base_type(agas::primary_ns_msb, agas::primary_ns_lsb)
@@ -316,6 +326,11 @@ namespace hpx::agas::server {
             naming::gid_type const& locality);
 
         resolved_type resolve_gid(naming::gid_type const& id);
+
+        // As resolve_gid, but returns nothing instead of waiting if the
+        // object is being migrated.
+        std::optional<resolved_type> try_resolve_gid(
+            naming::gid_type const& id);
 
         hpx::id_type colocate(naming::gid_type const& id);
 
