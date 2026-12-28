@@ -611,28 +611,32 @@ namespace hpx::agas {
                 header.endpoints);
         }
 
-        // The explicit name of the locality, if it was given one. A name that
-        // is taken is refused: the locality isn't registered then, it stops
-        // with an error instead.
-        if (!header.locality_name.empty() &&
-            !agas_client.assign_locality_name(prefix, header.locality_name))
-        {
-            std::string const reason = hpx::util::format(
-                "the name '{}' (hpx.locality_name) is taken by another "
-                "locality",
-                header.locality_name);
+        std::uint32_t const locality_id =
+            naming::get_locality_id_from_gid(prefix);
 
-            agas_client.unregister_locality(prefix);
-            bbb.send_refusal(
-                header, naming::get_locality_id_from_gid(prefix), reason);
+        // A locality that is refused stops with an error
+        auto const refuse = [&](std::string const& reason) {
+            bbb.send_refusal(header, locality_id, reason);
 
             // The localities started together can't start without this one
             if (!header.is_connecting)
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "agas::register_worker", "locality {}: {}",
-                    naming::get_locality_id_from_gid(prefix), reason);
+                    "agas::register_worker", "locality {}: {}", locality_id,
+                    reason);
             }
+        };
+
+        // The explicit name of the locality, if it was given one. A name that
+        // is taken is refused.
+        if (!header.locality_name.empty() &&
+            !agas_client.assign_locality_name(prefix, header.locality_name))
+        {
+            agas_client.unregister_locality(prefix);
+            refuse(hpx::util::format(
+                "the name '{}' (hpx.locality_name) is taken by another "
+                "locality",
+                header.locality_name));
             return;
         }
 
@@ -651,8 +655,18 @@ namespace hpx::agas {
 
         // assign cores to the new locality
         runtime& rt = get_runtime_distributed();
-        std::uint32_t first_core =
-            rt.assign_cores(header.hostname, header.cores_needed);
+        std::uint32_t const first_core =
+            rt.assign_cores(header.hostname, locality_id, header.cores_needed);
+
+        // The locality may have been removed from AGAS since it was registered
+        // above, before it had any cores to give back. It must not start on
+        // them, another locality may get them now.
+        if (agas_client.locality_ns_->resolve_locality(prefix).empty())
+        {
+            rt.release_cores(locality_id);
+            refuse("it was removed while it was registering");
+            return;
+        }
 
         parcelset::locality dest;
         notification_header hdr;

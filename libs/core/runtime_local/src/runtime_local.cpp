@@ -1145,10 +1145,13 @@ namespace hpx {
         return "console";
     }
 
-    std::uint32_t runtime::assign_cores(std::string const&, std::uint32_t)
+    std::uint32_t runtime::assign_cores(
+        std::string const&, std::uint32_t, std::uint32_t)
     {
         return 0;
     }
+
+    void runtime::release_cores(std::uint32_t) {}
 
     std::uint32_t runtime::assign_cores()
     {

@@ -356,7 +356,9 @@ namespace hpx {
                 runtime_distributed::assign_cores();
             std::uint32_t const first_used_core =
                 runtime_distributed::assign_cores(
-                    pp ? pp->get_locality_name() : "<console>", cores_needed);
+                    pp ? pp->get_locality_name() : "<console>",
+                    static_cast<std::uint32_t>(agas::booststrap_prefix),
+                    cores_needed);
 
             rtcfg_.set_first_used_core(first_used_core);
             HPX_ASSERT(pp ? pp->here() == pp->agas_locality(rtcfg_) : true);
@@ -2103,22 +2105,18 @@ namespace hpx {
     }
 
     std::uint32_t runtime_distributed::assign_cores(
-        std::string const& locality_basename, std::uint32_t cores_needed)
+        std::string const& locality_basename, std::uint32_t const locality_id,
+        std::uint32_t const cores_needed)
     {
         std::lock_guard<std::mutex> l(mtx_);
+        return assigned_cores_.assign(
+            locality_basename, locality_id, cores_needed);
+    }
 
-        used_cores_map_type::iterator const it =
-            used_cores_map_.find(locality_basename);
-        if (it == used_cores_map_.end())
-        {
-            used_cores_map_.emplace(locality_basename, cores_needed);
-            return 0;
-        }
-
-        std::uint32_t const current = it->second;
-        it->second += cores_needed;
-
-        return current;
+    void runtime_distributed::release_cores(std::uint32_t const locality_id)
+    {
+        std::lock_guard<std::mutex> l(mtx_);
+        assigned_cores_.release(locality_id);
     }
 
     std::uint32_t runtime_distributed::assign_cores()

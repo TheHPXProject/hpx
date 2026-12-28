@@ -415,9 +415,15 @@ namespace hpx {
 
         virtual std::string get_locality_name() const;
 
-        virtual std::uint32_t assign_cores(std::string const&, std::uint32_t);
+        /// Returns the first of the cores that the given locality should use on
+        /// its node, so that localities on the same node use different ones
+        virtual std::uint32_t assign_cores(std::string const& locality_basename,
+            std::uint32_t locality_id, std::uint32_t cores_needed);
 
         virtual std::uint32_t assign_cores();
+
+        /// The given locality is gone, others may use its cores
+        virtual void release_cores(std::uint32_t locality_id);
 
         hpx::program_options::options_description const& get_app_options() const
         {
