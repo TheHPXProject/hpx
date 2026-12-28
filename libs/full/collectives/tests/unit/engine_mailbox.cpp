@@ -181,6 +181,7 @@ namespace {
         cfg.expect_slice_source = !in.slices.empty();
         cfg.slice_source = std::move(in.slices);
         cfg.gather_parts = in.gather;
+        cfg.consume_acc_on_send = !engine::is_truly_copy_constructible_v<T>;
         if (op)
         {
             cfg.reducer = [op](std::optional<T>& acc,
@@ -436,6 +437,43 @@ namespace {
             {
                 HPX_TEST(!r.error);
             }
+        }
+    }
+
+    // Values that can't be copied are moved into the messages. A vector claims
+    // to be copyable, whatever its elements are.
+    void test_move_only(std::uint32_t n, bool use_threads)
+    {
+        using value_type = std::vector<std::unique_ptr<std::uint32_t>>;
+        std::uint32_t const root = n / 2;
+        auto const make_value = [](std::uint32_t i) {
+            value_type value;
+            value.push_back(std::make_unique<std::uint32_t>(i));
+            return value;
+        };
+
+        std::vector<input<value_type>> gather(n);
+        std::vector<input<value_type>> scatter(n);
+        for (std::uint32_t site = 0; site != n; ++site)
+        {
+            gather[site].prog = engine::star_gather(n, site, root);
+            gather[site].value = make_value(site);
+            gather[site].gather = site == root;
+            scatter[site].prog = engine::star_scatter(n, site, root);
+            scatter[root].slices.push_back(make_value(site));
+        }
+
+        auto const gathered = run_all<value_type>(
+            std::move(gather), engine::op_kind::gather, {}, use_threads);
+        auto const scattered = run_all<value_type>(
+            std::move(scatter), engine::op_kind::scatter, {}, use_threads);
+        HPX_TEST_EQ(gathered[root].parts.size(), std::size_t(n));
+        for (std::uint32_t site = 0; site != n; ++site)
+        {
+            HPX_TEST(!gathered[site].error);
+            HPX_TEST_EQ(*gathered[root].parts.at(site).at(0), site);
+            HPX_TEST(!scattered[site].error);
+            HPX_TEST_EQ(*scattered[site].value.value().at(0), site);
         }
     }
 
@@ -884,6 +922,76 @@ namespace {
         engine::registry_cancel_entry({comm, 0, 5, kind});
     }
 
+    // The locality is lost while the operations of all sites start, exchange
+    // messages, and complete. None may wait forever.
+    void test_lost_locality_race()
+    {
+        constexpr std::uint32_t n = 4;
+        constexpr std::uint64_t generations = 4;
+        std::atomic<int> succeeded(0);
+        std::atomic<int> failed(0);
+
+        for (std::uint32_t round = 0; round != 200; ++round)
+        {
+            std::uint32_t const lost = 2000 + round;
+            auto const comm = new_communicator();
+            std::vector<std::shared_ptr<void const>> watches;
+            for (std::uint32_t site = 0; site != n; ++site)
+            {
+                watches.push_back(
+                    engine::registry_watch_localities(comm, site, {lost}));
+            }
+
+            std::vector<hpx::promise<void>> promises(n * generations);
+            std::vector<hpx::future<void>> ready;
+            for (auto& p : promises)
+            {
+                ready.push_back(p.get_future());
+            }
+            std::size_t const loss_at = round % (promises.size() + 1);
+            for (std::size_t i = 0; i <= promises.size(); ++i)
+            {
+                if (i == loss_at)
+                {
+                    hpx::post([lost] { engine::registry_locality_lost(lost); });
+                }
+                if (i == promises.size())
+                {
+                    break;
+                }
+                hpx::post([&, i] {
+                    auto const site = static_cast<std::uint32_t>(i % n);
+                    input<int> in;
+                    in.prog = engine::recursive_multiplying(n, site);
+                    in.value = 1;
+                    start<int>(
+                        {comm, site, i / n + 1, engine::op_kind::all_reduce},
+                        std::move(in), std::plus<int>(), true,
+                        [&, i](outcome<int> r) {
+                            if (r.error)
+                            {
+                                expect_error(
+                                    hpx::error::locality_was_disconnected,
+                                    [&] { std::rethrow_exception(r.error); });
+                                ++failed;
+                            }
+                            else
+                            {
+                                HPX_TEST_EQ(*r.value, static_cast<int>(n));
+                                ++succeeded;
+                            }
+                            promises[i].set_value();
+                        });
+                });
+            }
+            hpx::wait_all(ready);
+        }
+        std::cout << "loss race: " << succeeded << " succeeded, " << failed
+                  << " failed" << std::endl;
+        HPX_TEST_EQ(
+            succeeded + failed, static_cast<int>(200 * n * generations));
+    }
+
     // Messages can still arrive while the runtime stops, after the registry was
     // cleared.
     void deliver_after_exit()
@@ -933,10 +1041,12 @@ namespace {
         using payload = engine::message_payload<std::vector<std::string>>;
         std::vector<std::string> const data{"a", "", "bcd"};
 
-        for (auto const& sent : {payload::from_copy(data),
-                 payload::from_shared(
-                     std::make_shared<std::vector<std::string> const>(data))})
+        for (bool const shared : {false, true})
         {
+            payload const sent = shared ?
+                payload::from_shared(
+                    std::make_shared<std::vector<std::string> const>(data)) :
+                payload::from_copy(data);
             std::vector<char> buffer;
             {
                 hpx::serialization::output_archive out(buffer);
@@ -965,6 +1075,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         test_schedules(n, false);
         test_schedules(n, true);
+        test_move_only(n, false);
+        test_move_only(n, true);
     }
     test_overlapping_generations();
     test_finished_generations();
@@ -974,6 +1086,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_mismatch();
     test_duplicate_start();
     test_lost_locality();
+    test_lost_locality_race();
     test_told_about_lost_locality();
     test_payloads_stay_in_place();
     test_payload_serialization();
