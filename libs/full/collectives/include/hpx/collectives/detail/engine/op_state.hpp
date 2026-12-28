@@ -103,10 +103,9 @@ namespace hpx::collectives::detail::engine {
             return &typeid(T);
         }
 
-        /// Claim and start this operation state. If already started, rejects
-        /// the duplicate caller cleanly via cfg.completion without touching
-        /// any active state.
-        bool start(start_config&& cfg) noexcept
+        /// Start the operation. Its completion is invoked exactly once, with an
+        /// error if the operation was started before.
+        void start(start_config&& cfg) noexcept
         {
             bool duplicate = false;
             {
@@ -127,10 +126,8 @@ namespace hpx::collectives::detail::engine {
             {
                 invoke_completion_safely(HPX_MOVE(cfg.completion),
                     HPX_GET_EXCEPTION(hpx::error::invalid_status,
-                        "op_state::start",
-                        "duplicate collective operation start for active "
-                        "generation"));
-                return false;
+                        "op_state::start", "the operation was started before"));
+                return;
             }
 
             auto self = shared_from_this();
@@ -194,20 +191,48 @@ namespace hpx::collectives::detail::engine {
             }
 
             run_locked_owner();
+        }
+
+        /// Complete with \a ep instead of starting. Also tells the sites that
+        /// wait for messages from this one if \a tell is set.
+        void fail_start(
+            start_config&& cfg, std::exception_ptr ep, bool tell) noexcept
+        {
+            if (tell)
+            {
+                prog_ = HPX_MOVE(cfg.prog);
+                route_ = HPX_MOVE(cfg.route);
+                send_error_fn_ = cfg.send_error_fn;
+                tell_peers(extract_error_message(ep), msg_flags::error,
+                    unknown_sender);
+            }
+            invoke_completion_safely(HPX_MOVE(cfg.completion), HPX_MOVE(ep));
+        }
+
+        [[nodiscard]] bool abandon() noexcept override
+        {
+            // destroyed without the lock
+            std::vector<std::unique_ptr<arrival>> unused;
+            std::lock_guard lock(mtx_);
+            if (started_)
+            {
+                return false;
+            }
+            finished_ = true;
+            unused.swap(inbox_);
             return true;
         }
 
-        /// Enqueue a normal data arrival from the transport layer.
+        /// Hand over a message that has arrived.
         void post(std::uint32_t round, std::uint32_t sender,
             message_payload<T>&& payload) noexcept
         {
             try
             {
-                arrival a{};
-                a.round = round;
-                a.sender = sender;
-                a.is_error = false;
-                a.payload = HPX_MOVE(payload);
+                auto a = std::make_unique<arrival>();
+                a->round = round;
+                a->sender = sender;
+                a->payload = HPX_MOVE(payload);
                 enqueue_and_dispatch(HPX_MOVE(a));
             }
             catch (...)
@@ -287,15 +312,15 @@ namespace hpx::collectives::detail::engine {
             message_payload<T> payload;
         };
 
-        static arrival make_error(std::uint32_t round, std::uint32_t sender,
-            msg_flags flags, std::string error_msg)
+        static std::unique_ptr<arrival> make_error(std::uint32_t round,
+            std::uint32_t sender, msg_flags flags, std::string error_msg)
         {
-            arrival a{};
-            a.round = round;
-            a.sender = sender;
-            a.is_error = true;
-            a.error_msg = HPX_MOVE(error_msg);
-            a.error_flags = flags;
+            auto a = std::make_unique<arrival>();
+            a->round = round;
+            a->sender = sender;
+            a->is_error = true;
+            a->error_msg = HPX_MOVE(error_msg);
+            a->error_flags = flags;
             return a;
         }
 
@@ -386,7 +411,9 @@ namespace hpx::collectives::detail::engine {
             }
         }
 
-        void enqueue_and_dispatch(arrival&& a) noexcept
+        // The caller allocates the arrival: adding it to the inbox does not
+        // touch the payload.
+        void enqueue_and_dispatch(std::unique_ptr<arrival> a) noexcept
         {
             bool should_run = false;
             bool dispatch_async = false;
@@ -443,7 +470,8 @@ namespace hpx::collectives::detail::engine {
             {
                 auto ep = std::current_exception();
                 fail(ep, extract_error_message(ep));
-                std::vector<arrival> unused;    // destroyed without the lock
+                // destroyed without the lock
+                std::vector<std::unique_ptr<arrival>> unused;
                 std::lock_guard lock(mtx_);
                 unused.swap(inbox_);
                 finished_ = true;
@@ -454,7 +482,7 @@ namespace hpx::collectives::detail::engine {
         void run_locked_owner() noexcept
         {
             auto self = shared_from_this();
-            std::vector<arrival> batch;
+            std::vector<std::unique_ptr<arrival>> batch;
             for (;;)
             {
                 bool failed_inbox = false;
@@ -495,9 +523,7 @@ namespace hpx::collectives::detail::engine {
 
                 if (failed_inbox)
                 {
-                    auto ep = make_remote_error_exception(failed_msg.empty() ?
-                            std::string("mailbox delivery failed") :
-                            failed_msg);
+                    auto ep = make_remote_error_exception(failed_msg);
                     fail(HPX_MOVE(ep), failed_msg);
                 }
 
@@ -511,7 +537,7 @@ namespace hpx::collectives::detail::engine {
                             {
                                 break;
                             }
-                            accept(HPX_MOVE(a));
+                            accept(HPX_MOVE(*a));
                         }
                     }
                     catch (...)
@@ -1165,7 +1191,7 @@ namespace hpx::collectives::detail::engine {
             cleanup_runner_state();
         }
 
-        void fail(std::exception_ptr ep, std::string error_msg,
+        void fail(std::exception_ptr ep, std::string const& error_msg,
             std::uint32_t skip_peer = unknown_sender) noexcept
         {
             if (done_)
@@ -1205,7 +1231,7 @@ namespace hpx::collectives::detail::engine {
 
         // Protected by mtx_
         hpx::spinlock mtx_;
-        std::vector<arrival> inbox_;
+        std::vector<std::unique_ptr<arrival>> inbox_;
         bool started_ = false;
         bool running_ = false;
         bool finished_ = false;
@@ -1247,6 +1273,10 @@ namespace hpx::collectives::detail::engine {
         return std::make_shared<op_state<T>>(key);
     }
 
+    HPX_CXX_EXPORT inline constexpr char const* mismatch_message =
+        "the sites use different operations or payload types for the same "
+        "generation";
+
     /// Hand a message that has arrived to its operation. A message for an
     /// operation that has finished, or whose communicator has lost a locality,
     /// is dropped.
@@ -1266,10 +1296,9 @@ namespace hpx::collectives::detail::engine {
                 static_cast<op_state<T>&>(*res.entry)
                     .post(header.round, header.sender, HPX_MOVE(payload));
             }
-            else if (res.status == acquire_status::type_mismatch)
+            else if (res.status == acquire_status::mismatch)
             {
-                res.entry->deliver_error(
-                    error, "collective payload type mismatch");
+                res.entry->deliver_error(error, mismatch_message);
             }
         }
         catch (...)
@@ -1279,46 +1308,60 @@ namespace hpx::collectives::detail::engine {
         }
     }
 
-    /// Get the operation to start at this site.
-    /// \throws hpx::exception if it can't be started: its generation was used
-    ///         already, another site uses a different payload type, or the
-    ///         communicator has lost a locality.
+    /// Start the operation \a key at this site. All errors are passed to
+    /// cfg.completion, which is invoked exactly once.
     HPX_CXX_EXPORT template <typename T>
-    [[nodiscard]] std::shared_ptr<op_state<T>> acquire_op_state(
-        registry_key const& key)
+    void start_operation(registry_key const& key,
+        typename op_state<T>::start_config&& cfg) noexcept
     {
-        auto res = registry_acquire_entry(key, typeid(T), &make_op_state<T>);
-        switch (res.status)
+        std::exception_ptr error;
+        bool tell = false;
+        try
         {
-        case acquire_status::ok:
-            break;
+            auto const res =
+                registry_acquire_entry(key, typeid(T), &make_op_state<T>);
+            switch (res.status)
+            {
+            case acquire_status::ok:
+                static_cast<op_state<T>&>(*res.entry).start(HPX_MOVE(cfg));
+                return;
 
-        case acquire_status::type_mismatch:
+            case acquire_status::mismatch:
+                if (res.entry->abandon())
+                {
+                    // A message from another site has made this entry. Nobody
+                    // will start it, so tell the others from here.
+                    registry_cancel_entry(key);
+                    tell = true;
+                    error = HPX_GET_EXCEPTION(hpx::error::bad_parameter,
+                        "engine::start_operation", mismatch_message);
+                    break;
+                }
+                [[fallthrough]];
+
+            case acquire_status::finished:
+                error = HPX_GET_EXCEPTION(hpx::error::invalid_status,
+                    "engine::start_operation",
+                    "this generation was used already");
+                break;
+
+            case acquire_status::locality_lost:
+                error = make_lost_locality_exception(res.lost_locality);
+                break;
+
+            case acquire_status::stopped:
+                error = HPX_GET_EXCEPTION(hpx::error::invalid_status,
+                    "engine::start_operation", "the runtime has stopped");
+                break;
+            }
+        }
+        catch (...)
         {
-            msg_header error{};
-            error.comm = key.comm;
-            error.generation = key.gen;
-            error.sender = unknown_sender;
-            error.dest_site = key.dest_site;
-            error.kind = key.kind;
-            error.flags = msg_flags::error;
-            res.entry->deliver_error(error, "collective payload type mismatch");
-
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "engine::acquire_op_state",
-                "the sites use different payload types for the same operation");
+            error = std::current_exception();
+            tell = true;
         }
 
-        case acquire_status::finished:
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "engine::acquire_op_state",
-                "the generation {} was used already", key.gen);
-
-        case acquire_status::locality_lost:
-            std::rethrow_exception(
-                make_lost_locality_exception(res.lost_locality));
-        }
-        return std::static_pointer_cast<op_state<T>>(HPX_MOVE(res.entry));
+        op_state<T>(key).fail_start(HPX_MOVE(cfg), HPX_MOVE(error), tell);
     }
 }    // namespace hpx::collectives::detail::engine
 

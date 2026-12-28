@@ -35,10 +35,8 @@
 namespace hpx::collectives::detail::engine {
 
     ///////////////////////////////////////////////////////////////////////////
-    /// Recursive copy-constructibility trait that accurately detects nested
-    /// move-only types inside standard containers and wrappers (for instance
-    /// std::vector<std::unique_ptr<int>>, where std::is_copy_constructible_v
-    /// reports true even though copying fails to instantiate).
+    /// std::is_copy_constructible_v is true for a std::vector of a move-only
+    /// type. This also looks at the elements of the most common wrappers.
     HPX_CXX_EXPORT template <typename T>
     struct is_truly_copy_constructible
       : std::is_copy_constructible<std::remove_cv_t<T>>

@@ -85,6 +85,9 @@ namespace hpx::collectives::detail::engine {
         (std::numeric_limits<std::uint32_t>::max)();
 
     /// One operation at one site. Several sites may share a locality.
+    ///
+    /// A generation is used by one operation only. The kind is not part of the
+    /// identity, so that sites that disagree on it are found out.
     HPX_CXX_EXPORT struct registry_key
     {
         comm_key comm;
@@ -92,7 +95,11 @@ namespace hpx::collectives::detail::engine {
         std::uint64_t gen;
         op_kind kind;
 
-        bool operator==(registry_key const&) const noexcept = default;
+        bool operator==(registry_key const& rhs) const noexcept
+        {
+            return comm == rhs.comm && dest_site == rhs.dest_site &&
+                gen == rhs.gen;
+        }
 
         struct hash
         {
@@ -101,7 +108,6 @@ namespace hpx::collectives::detail::engine {
                 std::size_t seed = comm_key::hash{}(key.comm);
                 combine_hash(seed, key.dest_site);
                 combine_hash(seed, key.gen);
-                combine_hash(seed, static_cast<std::uint8_t>(key.kind));
                 return seed;
             }
         };

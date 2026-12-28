@@ -17,6 +17,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/program_options.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
@@ -167,8 +168,6 @@ namespace {
         reducer<T> const& op, bool use_threads,
         std::function<void(outcome<T>)> done)
     {
-        auto const state = engine::acquire_op_state<T>(key);
-
         typename engine::op_state<T>::start_config cfg;
         cfg.prog = std::make_shared<engine::program const>(std::move(in.prog));
         cfg.route = [](std::uint32_t peer) {
@@ -207,7 +206,7 @@ namespace {
             }
             done(std::move(result));
         };
-        HPX_TEST(state->start(std::move(cfg)));
+        engine::start_operation<T>(key, std::move(cfg));
     }
 
     // Run one operation at all sites and return what they get.
@@ -521,6 +520,45 @@ namespace {
         return res.status == engine::acquire_status::finished;
     }
 
+    // The error that starting an operation completes with, if it does so at once.
+    template <typename T>
+    std::exception_ptr start_error(engine::registry_key const& key)
+    {
+        std::exception_ptr error;
+        input<T> in;
+        in.prog = engine::recursive_multiplying(2, key.dest_site);
+        in.value = T();
+        start<T>(key, std::move(in), std::plus<T>(), true,
+            [&](outcome<T> r) { error = r.error; });
+        return error;
+    }
+
+    template <typename T>
+    void expect_start_error(
+        hpx::error expected, engine::registry_key const& key)
+    {
+        auto const error = start_error<T>(key);
+        HPX_TEST(error);
+        if (error)
+        {
+            expect_error(expected, [&] { std::rethrow_exception(error); });
+        }
+    }
+
+    // Deliver what was sent by hand.
+    void deliver_network()
+    {
+        std::vector<std::function<void()>> messages;
+        {
+            std::lock_guard lock(network_mtx);
+            messages.swap(network);
+        }
+        for (auto const& message : messages)
+        {
+            message();
+        }
+    }
+
     // A generation stays finished, however many finish after it and in whatever
     // order. Late messages leave nothing behind.
     void test_finished_generations()
@@ -537,8 +575,10 @@ namespace {
         std::shuffle(order.begin(), order.end(), gen);
         for (std::uint64_t const g : order)
         {
-            auto const state = engine::acquire_op_state<int>(key(g));
-            engine::registry_finish_entry(key(g), *state);
+            auto const res = engine::registry_acquire_entry(
+                key(g), typeid(int), &engine::make_op_state<int>);
+            HPX_TEST(res.status == engine::acquire_status::ok);
+            engine::registry_finish_entry(key(g), *res.entry);
         }
 
         for (std::uint64_t g = 1; g <= count; ++g)
@@ -552,8 +592,7 @@ namespace {
         header.flags = engine::msg_flags::error;
         engine::registry_deliver_error(header, "late");
         HPX_TEST(is_finished(key(1)));
-        expect_error(hpx::error::invalid_status,
-            [&] { (void) engine::acquire_op_state<int>(key(1)); });
+        expect_start_error<int>(hpx::error::invalid_status, key(1));
 
         // the ones around them are not affected
         HPX_TEST(!is_finished(key(0)));
@@ -633,22 +672,36 @@ namespace {
             std::string("early error"));
     }
 
-    void test_type_mismatch()
+    // Two sites start different operations for the same generation. Both fail,
+    // whichever of them is first.
+    void test_mismatch()
     {
         auto const comm = new_communicator();
-        engine::registry_key const key{comm, 0, 1, engine::op_kind::all_reduce};
-        auto f = start_waiting(key);
-        expect_error(hpx::error::bad_parameter,
-            [&] { (void) engine::acquire_op_state<double>(key); });
+        auto const kind = engine::op_kind::all_reduce;
+
+        // the message arrives after this site has started
+        auto f = start_waiting({comm, 0, 1, kind});
+        engine::deliver<double>(header_for({comm, 0, 1, kind}),
+            engine::message_payload<double>::from_owned(1.0));
         f.wait();
         HPX_TEST(f.has_exception());
 
-        // the same, the other type arrives in a message
-        engine::registry_key const key2{
-            comm, 0, 2, engine::op_kind::all_reduce};
-        f = start_waiting(key2);
-        engine::deliver<double>(
-            header_for(key2), engine::message_payload<double>::from_owned(1.0));
+        // the message arrives first, this site has to tell the other one
+        f = start_waiting({comm, 1, 2, kind});
+        engine::deliver<int>(header_for({comm, 0, 2, kind}),
+            engine::message_payload<int>::from_owned(1));
+        expect_start_error<double>(
+            hpx::error::bad_parameter, {comm, 0, 2, kind});
+        HPX_TEST(is_finished({comm, 0, 2, kind}));
+        deliver_network();
+        HPX_TEST(
+            f.wait_for(std::chrono::seconds(30)) == hpx::future_status::ready);
+        HPX_TEST(f.has_exception());
+
+        // the same type, but another kind of operation
+        f = start_waiting({comm, 0, 3, kind});
+        engine::deliver<int>(header_for({comm, 0, 3, engine::op_kind::barrier}),
+            engine::message_payload<int>::from_owned(1));
         f.wait();
         HPX_TEST(f.has_exception());
     }
@@ -659,20 +712,70 @@ namespace {
         engine::registry_key const key{
             new_communicator(), 0, 1, engine::op_kind::all_reduce};
         auto f = start_waiting(key);
-        auto const state = engine::acquire_op_state<int>(key);
-
-        std::exception_ptr error;
-        engine::op_state<int>::start_config cfg;
-        cfg.completion = [&](engine::op_state<int>*, std::exception_ptr ep) {
-            error = std::move(ep);
-        };
-        HPX_TEST(!state->start(std::move(cfg)));
-        expect_error(
-            hpx::error::invalid_status, [&] { std::rethrow_exception(error); });
+        expect_start_error<int>(hpx::error::invalid_status, key);
+        expect_start_error<double>(hpx::error::invalid_status, key);
 
         engine::deliver<int>(
             header_for(key), engine::message_payload<int>::from_owned(41));
         HPX_TEST_EQ(f.get(), 42);
+    }
+
+    // A site that is told about a lost locality reports that error as well.
+    void test_told_about_lost_locality()
+    {
+        engine::registry_key const key{
+            new_communicator(), 0, 1, engine::op_kind::all_reduce};
+        auto f = start_waiting(key);
+        auto header = header_for(key);
+        header.flags = engine::msg_flags::locality_lost;
+        engine::registry_deliver_error(header, "locality 1 was lost");
+        expect_error(hpx::error::locality_was_disconnected, [&] { f.get(); });
+    }
+
+    // Counts its copies. It has no move operations, so moving copies it as well.
+    struct copied
+    {
+        copied() = default;
+        copied(copied const&)
+        {
+            ++copies;
+        }
+        copied& operator=(copied const&)
+        {
+            ++copies;
+            return *this;
+        }
+
+        template <typename Archive>
+        void serialize(Archive&, unsigned)
+        {
+        }
+
+        static inline std::atomic<int> copies{0};
+    };
+
+    // Messages that wait in the mailbox are not copied when others arrive: that
+    // would run user code while the mailbox is locked.
+    void test_payloads_stay_in_place()
+    {
+        engine::registry_key const key{
+            new_communicator(), 0, 1, engine::op_kind::all_reduce};
+        auto header = header_for(key);
+        int per_message = 0;
+        for (std::uint32_t i = 0; i != 64; ++i)
+        {
+            header.sender = i + 1;
+            auto payload =
+                engine::message_payload<copied>::from_owned(copied{});
+            copied::copies = 0;
+            engine::deliver<copied>(header, std::move(payload));
+            if (i == 0)
+            {
+                per_message = copied::copies;
+            }
+            HPX_TEST_EQ(copied::copies.load(), per_message);
+        }
+        engine::registry_cancel_entry(key);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -686,6 +789,9 @@ namespace {
         auto const other = new_communicator();
 
         auto watch = engine::registry_watch_localities(comm, 0, {alive, lost});
+        expect_error(hpx::error::invalid_status, [&] {
+            (void) engine::registry_watch_localities(comm, 0, {alive});
+        });
         auto const watch_other =
             engine::registry_watch_localities(other, 0, {alive});
 
@@ -706,12 +812,12 @@ namespace {
         }
 
         // later operations fail right away, late messages are dropped
-        expect_error(hpx::error::locality_was_disconnected,
-            [&] { (void) engine::acquire_op_state<int>({comm, 0, 5, kind}); });
+        expect_start_error<int>(
+            hpx::error::locality_was_disconnected, {comm, 0, 5, kind});
         engine::deliver<int>(header_for({comm, 0, 5, kind}),
             engine::message_payload<int>::from_owned(1));
-        expect_error(hpx::error::locality_was_disconnected,
-            [&] { (void) engine::acquire_op_state<int>({comm, 0, 5, kind}); });
+        expect_start_error<int>(
+            hpx::error::locality_was_disconnected, {comm, 0, 5, kind});
 
         // a communicator without the lost locality still works
         HPX_TEST(!unaffected.is_ready());
@@ -722,11 +828,47 @@ namespace {
         // the registry forgets the site together with the last handle
         auto copy = watch;
         watch.reset();
-        expect_error(hpx::error::locality_was_disconnected,
-            [&] { (void) engine::acquire_op_state<int>({comm, 0, 5, kind}); });
+        expect_start_error<int>(
+            hpx::error::locality_was_disconnected, {comm, 0, 5, kind});
         copy.reset();
-        HPX_TEST(engine::acquire_op_state<int>({comm, 0, 5, kind}) != nullptr);
+        HPX_TEST(!start_error<int>({comm, 0, 5, kind}));
         engine::registry_cancel_entry({comm, 0, 5, kind});
+    }
+
+    // Messages can still arrive while the runtime stops, after the registry was
+    // cleared.
+    void deliver_after_exit()
+    {
+        engine::registry_key const key{
+            {424242, 0}, 0, 3, engine::op_kind::all_reduce};
+        engine::deliver<int>(
+            header_for(key), engine::message_payload<int>::from_owned(1));
+        engine::registry_cancel_entry(key);
+    }
+
+    // Every run of the runtime uses the same ids, and must not see what the one
+    // before has left behind.
+    void test_restart()
+    {
+        // new_communicator never returns this one
+        engine::comm_key const comm{424242, 0};
+        auto const kind = engine::op_kind::all_reduce;
+
+        // fails if the site is still watched, the old handle has no effect
+        static std::shared_ptr<void const> watch;
+        watch = engine::registry_watch_localities(comm, 0, {1000});
+        expect_error(hpx::error::invalid_status,
+            [&] { (void) engine::registry_watch_localities(comm, 0, {1000}); });
+
+        // a generation that has finished
+        HPX_TEST(!is_finished({comm, 0, 1, kind}));
+        engine::registry_cancel_entry({comm, 0, 1, kind});
+
+        // an operation that never completes
+        HPX_TEST(!start_error<int>({comm, 0, 2, kind}));
+
+        HPX_TEST(!is_finished({comm, 0, 3, kind}));
+        hpx::register_on_exit(&deliver_after_exit);
     }
 
     // Both kinds of payloads look the same to the receiver.
@@ -773,10 +915,14 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_throwing_reducer(7, false);
     test_throwing_reducer(7, true);
     test_early_error();
-    test_type_mismatch();
+    test_mismatch();
     test_duplicate_start();
     test_lost_locality();
+    test_told_about_lost_locality();
+    test_payloads_stay_in_place();
     test_payload_serialization();
+
+    test_restart();
 
     return hpx::finalize();
 }
@@ -791,7 +937,10 @@ int main(int argc, char* argv[])
     hpx::init_params init_args;
     init_args.desc_cmdline = desc;
 
-    HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
+    for (int i = 0; i != 3; ++i)
+    {
+        HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
+    }
     return hpx::util::report_errors();
 }
 

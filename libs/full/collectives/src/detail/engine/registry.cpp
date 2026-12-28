@@ -58,8 +58,7 @@ namespace hpx::collectives::detail::engine {
             void seed_error(msg_header const& header,
                 std::string error_msg) noexcept override
             {
-                // The first error decides, but keep one even if its text
-                // can't be stored.
+                // the first error decides
                 if (!first)
                 {
                     first.emplace(record{header, HPX_MOVE(error_msg)});
@@ -70,6 +69,11 @@ namespace hpx::collectives::detail::engine {
                 std::string error_msg) noexcept override
             {
                 seed_error(header, HPX_MOVE(error_msg));
+            }
+
+            [[nodiscard]] bool abandon() noexcept override
+            {
+                return true;
             }
 
             std::optional<record> first;
@@ -167,6 +171,9 @@ namespace hpx::collectives::detail::engine {
             }
         };
 
+        using site_map =
+            std::unordered_map<site_key, site_state, site_key::hash>;
+
         std::string lost_locality_message(std::uint32_t id)
         {
             return hpx::util::format(
@@ -220,10 +227,13 @@ namespace hpx::collectives::detail::engine {
             // checking for a finished generation, and checking for a lost
             // locality happen under the same lock. Entries are never invoked
             // or destroyed under it, except for pending_errors.
+            //
+            // Nothing is added once the runtime has stopped. This is checked
+            // under the lock, so clear() finds all that was added before.
             struct alignas(64) shard
             {
                 hpx::spinlock mtx;
-                std::unordered_map<site_key, site_state, site_key::hash> sites;
+                site_map sites;
             };
 
             shard& shard_for(site_key const& key) noexcept
@@ -237,6 +247,10 @@ namespace hpx::collectives::detail::engine {
             {
                 shard& sh = shard_for(site_of(key));
                 std::lock_guard lock(sh.mtx);
+                if (hpx::is_stopped())
+                {
+                    return {nullptr, acquire_status::stopped};
+                }
 
                 site_state& site = sh.sites[site_of(key)];
                 if (site.lost_locality)
@@ -265,13 +279,17 @@ namespace hpx::collectives::detail::engine {
                     auto& errors = static_cast<pending_errors&>(*it->second);
                     entry->seed_error(
                         errors.first->header, HPX_MOVE(errors.first->message));
-                    it->second = entry;
+                    auto node = site.entries.extract(it);
+                    node.key() = key;    // the error may be of another kind
+                    node.mapped() = entry;
+                    site.entries.insert(HPX_MOVE(node));
                     return {HPX_MOVE(entry), acquire_status::ok};
                 }
 
+                bool const same =
+                    it->first.kind == key.kind && *type == payload_type;
                 return {it->second,
-                    *type == payload_type ? acquire_status::ok :
-                                            acquire_status::type_mismatch};
+                    same ? acquire_status::ok : acquire_status::mismatch};
             }
 
             /// Remove the entry of \a key if it is \a expected, or any entry
@@ -285,6 +303,10 @@ namespace hpx::collectives::detail::engine {
                 try
                 {
                     std::lock_guard lock(sh.mtx);
+                    if (hpx::is_stopped())
+                    {
+                        return;
+                    }
                     if (expected != nullptr && !sh.sites.contains(site_of(key)))
                     {
                         return;    // the communicator is gone
@@ -320,6 +342,10 @@ namespace hpx::collectives::detail::engine {
                 try
                 {
                     std::lock_guard lock(sh.mtx);
+                    if (hpx::is_stopped())
+                    {
+                        return;
+                    }
                     site_state& site = sh.sites[site_of(key)];
                     auto const it = site.entries.find(key);
                     if (it == site.entries.end())
@@ -352,10 +378,25 @@ namespace hpx::collectives::detail::engine {
                 std::vector<std::uint32_t> locality_ids)
             {
                 shard& sh = shard_for(key);
-                std::lock_guard lock(sh.mtx);
-                site_state& site = sh.sites[key];
-                site.localities = HPX_MOVE(locality_ids);
-                site.watch = handle;
+                bool usable = false;
+                {
+                    std::lock_guard lock(sh.mtx);
+                    usable =
+                        !hpx::is_stopped() && sh.sites[key].watch == nullptr;
+                    if (usable)
+                    {
+                        site_state& site = sh.sites[key];
+                        site.localities = HPX_MOVE(locality_ids);
+                        site.watch = handle;
+                    }
+                }
+                if (!usable)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                        "engine::registry_watch_localities",
+                        "the runtime has stopped, or the site is watched "
+                        "already");
+                }
             }
 
             void unwatch(site_key const& key, void const* handle) noexcept
@@ -410,7 +451,7 @@ namespace hpx::collectives::detail::engine {
             {
                 for (auto& sh : shards_)
                 {
-                    decltype(sh.sites) removed;
+                    site_map removed;
                     std::unique_lock lock(sh.mtx);
                     removed.swap(sh.sites);
                     lock.unlock();    // before `removed` is destroyed
@@ -428,37 +469,35 @@ namespace hpx::collectives::detail::engine {
             return reg;
         }
 
+        std::mutex exit_mtx;
         std::atomic<bool> exit_function_registered{false};
 
         void on_runtime_exit()
         {
-            // A runtime that is started again needs a new registration.
-            exit_function_registered = false;
+            {
+                // A runtime that is started again needs a new registration.
+                std::lock_guard lock(exit_mtx);
+                exit_function_registered = false;
+            }
             global_registry()->clear();
         }
 
         /// Payloads can refer to components, and a runtime that is started
         /// again uses the same ids again: nothing may outlive the runtime.
-        void clear_on_runtime_exit() noexcept
+        void clear_on_runtime_exit()
         {
-            if (exit_function_registered.load(std::memory_order_relaxed) ||
-                exit_function_registered.exchange(true))
+            if (exit_function_registered)
             {
                 return;
             }
-            try
+            std::lock_guard lock(exit_mtx);
+            // The runtime is marked as stopped before it calls its on_exit
+            // functions. It calls this one if it hasn't stopped afterwards.
+            if (!exit_function_registered && !hpx::is_stopped() &&
+                hpx::register_on_exit(&on_runtime_exit) && !hpx::is_stopped())
             {
-                if (hpx::register_on_exit(&on_runtime_exit))
-                {
-                    return;
-                }
+                exit_function_registered = true;
             }
-            catch (...)
-            {
-                exit_function_registered = false;
-                return;
-            }
-            exit_function_registered = false;
         }
 
         /// Forgets the site once the last copy of the handle goes away.
@@ -508,7 +547,14 @@ namespace hpx::collectives::detail::engine {
     void registry_deliver_error(
         msg_header const& header, std::string error_msg) noexcept
     {
-        clear_on_runtime_exit();
+        try
+        {
+            clear_on_runtime_exit();
+        }
+        catch (...)
+        {
+            return;
+        }
         global_registry()->deliver_error(header, HPX_MOVE(error_msg));
     }
 

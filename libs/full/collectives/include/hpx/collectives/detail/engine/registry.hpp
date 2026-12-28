@@ -33,6 +33,9 @@
 //  - when a locality of its communicator is lost,
 //  - when the handle returned by registry_watch_localities goes away, or
 //  - when the runtime exits.
+//
+// A message that arrives after its communicator is gone can't be told from one
+// that is early. It stays until the runtime exits.
 namespace hpx::collectives::detail::engine {
 
     HPX_CXX_EXPORT struct HPX_EXPORT registry_entry
@@ -52,16 +55,22 @@ namespace hpx::collectives::detail::engine {
         /// Deliver an error to an entry that is in the registry.
         virtual void deliver_error(
             msg_header const& header, std::string error_msg) noexcept = 0;
+
+        /// Give up an operation that has not started: drop its messages, and
+        /// the ones that still arrive. Returns false if it has started.
+        [[nodiscard]] virtual bool abandon() noexcept = 0;
     };
 
     HPX_CXX_EXPORT enum class acquire_status : std::uint8_t {
         ok = 0,
-        /// The entry exists, with a different payload type.
-        type_mismatch,
+        /// The entry exists, for another kind or payload type.
+        mismatch,
         /// The operation has finished already.
         finished,
         /// The communicator has lost a locality.
-        locality_lost
+        locality_lost,
+        /// The runtime has stopped.
+        stopped
     };
 
     HPX_CXX_EXPORT struct registry_acquire_result
@@ -99,6 +108,7 @@ namespace hpx::collectives::detail::engine {
     ///
     /// The returned handle has to outlive all operations of the site. The
     /// registry forgets the site once the handle goes away.
+    /// \throws hpx::exception if the site is watched already.
     HPX_CXX_EXPORT [[nodiscard]] HPX_EXPORT std::shared_ptr<void const>
     registry_watch_localities(comm_key const& comm, std::uint32_t site,
         std::vector<std::uint32_t> locality_ids);
