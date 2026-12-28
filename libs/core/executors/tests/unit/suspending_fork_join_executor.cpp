@@ -841,12 +841,14 @@ void test_placement_modes(Executor const& exec, bool const is_static)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// The elements of a shape that can be read only once
+// A shape that can be read only once: on one core its elements are read in
+// their order, one before each call, whatever the placement mode is.
+template <typename Iter>
 struct stream_shape
 {
-    using iterator = std::istream_iterator<int>;
-    using const_iterator = iterator;
-    using value_type = int;
+    using iterator = Iter;
+    using const_iterator = Iter;
+    using value_type = typename std::iterator_traits<Iter>::value_type;
 
     iterator begin() const
     {
@@ -866,13 +868,43 @@ struct stream_shape
 };
 
 template <typename Executor>
-void test_single_pass_shape(Executor const& exec)
+void test_single_pass_shapes(Executor const& exec)
 {
-    std::istringstream stream("10 20 30 40 50");
-    std::vector<int> const results =
-        hpx::parallel::execution::bulk_sync_execute(
-            exec, [](int const i) { return i; }, stream_shape{&stream, 5});
-    HPX_TEST(results == std::vector<int>({10, 20, 30, 40, 50}));
+    using hpx::threads::thread_placement_hint;
+    namespace ex = hpx::execution::experimental;
+
+    for (auto const mode : {thread_placement_hint::none,
+             thread_placement_hint::breadth_first_reverse})
+    {
+        hpx::threads::thread_schedule_hint hint;
+        hint.placement_mode(mode);
+        auto const one_core =
+            ex::with_processing_units_count(ex::with_hint(exec, hint), 1);
+
+        std::istringstream numbers("10 20 30 40 50");
+        std::vector<int> const values =
+            hpx::parallel::execution::bulk_sync_execute(
+                one_core, [](int const i) { return i; },
+                stream_shape<std::istream_iterator<int>>{&numbers, 5});
+        HPX_TEST(values == std::vector<int>({10, 20, 30, 40, 50}));
+
+        std::istringstream text("abc");
+        std::vector<char> const characters =
+            hpx::parallel::execution::bulk_sync_execute(
+                one_core, [](char const c) { return c; },
+                stream_shape<std::istreambuf_iterator<char>>{&text, 3});
+        HPX_TEST(characters == std::vector<char>({'a', 'b', 'c'}));
+
+        // the elements after the one whose call throws are not read
+        std::istringstream rest("1 2 3");
+        HPX_TEST_THROW(hpx::parallel::execution::bulk_sync_execute(
+                           one_core, [](int) { throw std::runtime_error(""); },
+                           stream_shape<std::istream_iterator<int>>{&rest, 3}),
+            std::runtime_error);
+        int next = 0;
+        rest >> next;
+        HPX_TEST_EQ(next, 2);
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1729,13 +1761,9 @@ int hpx_main()
         test_concurrent_regions(schedule);
         test_regions_across_slot_words(schedule);
 
-        suspending_fork_join_executor const exec(
-            hpx::threads::thread_priority::bound,
-            hpx::threads::thread_stacksize::small_, schedule);
-        test_single_pass_shape(exec);
-        test_single_pass_shape(
-            hpx::execution::experimental::with_processing_units_count(exec, 1));
-
+        test_single_pass_shapes(
+            suspending_fork_join_executor(hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_, schedule));
         test_placement_modes(
             suspending_fork_join_executor(hpx::threads::thread_priority::bound,
                 hpx::threads::thread_stacksize::small_, schedule),

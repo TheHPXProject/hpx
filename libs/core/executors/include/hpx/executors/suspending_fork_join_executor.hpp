@@ -295,29 +295,40 @@ namespace hpx::execution::experimental {
             }
         };
 
-        // Gives access to the elements of a shape by their index. Regions run
-        // most indices one by one. If the iterators of the shape have no random
+        // Gives the iterator to the i-th element of a shape. Regions run most
+        // indices one by one. If the iterators of the shape have no random
         // access, walking to each index anew takes quadratic time: this keeps
-        // the iterators to all elements then.
+        // the iterators to all elements then, unless the shape can be read only
+        // once.
         HPX_CXX_CORE_EXPORT template <typename Iter>
         class shape_iterators
         {
             using traits = std::iterator_traits<Iter>;
+
+            template <typename Tag>
+            static constexpr bool has_category =
+                std::is_base_of_v<Tag, typename traits::iterator_category>;
+
             // (the iterators of std::views::iota have random access, their
             // iterator_category doesn't say so)
             static constexpr bool random_access =
                 std::random_access_iterator<Iter> ||
-                std::is_base_of_v<std::random_access_iterator_tag,
-                    typename traits::iterator_category>;
+                has_category<std::random_access_iterator_tag>;
 
         public:
+            // Whether the elements can be read more than once, and so in any
+            // order.
+            static constexpr bool multi_pass = random_access ||
+                std::forward_iterator<Iter> ||
+                has_category<std::forward_iterator_tag>;
+
             shape_iterators(Iter const& first, std::size_t const size)
               : first_(first)
             {
-                if constexpr (!random_access)
+                if constexpr (multi_pass && !random_access)
                 {
-                    iterators_.reserve(size);
                     // (it++ gives a proxy for some iterators)
+                    iterators_.reserve(size);
                     std::generate_n(std::back_inserter(iterators_), size,
                         [it = first]() mutable {
                             Iter const current = it;
@@ -327,27 +338,23 @@ namespace hpx::execution::experimental {
                 }
             }
 
-            // Call f(i, element) for the elements i to last. (An iterator that
-            // was kept is not advanced: that of a single pass shape can't go
-            // on from its element.)
-            template <typename F>
-            void for_each(std::size_t i, std::size_t const last, F&& f) const
+            // i is less than the size of the shape
+            Iter operator[](std::size_t const i) const
             {
+                auto const n = static_cast<typename traits::difference_type>(i);
                 if constexpr (random_access)
                 {
                     Iter it = first_;
-                    it += static_cast<typename traits::difference_type>(i);
-                    for (/**/; i != last; ++i, ++it)
-                    {
-                        f(i, *it);
-                    }
+                    it += n;
+                    return it;
+                }
+                else if constexpr (multi_pass)
+                {
+                    return iterators_[i];
                 }
                 else
                 {
-                    for (/**/; i != last; ++i)
-                    {
-                        f(i, *iterators_[i]);
-                    }
+                    return std::next(first_, n);
                 }
             }
 
@@ -1428,15 +1435,17 @@ namespace hpx::execution::experimental {
                 spin_duration_, annotation());
         }
 
+        // any_order says whether the body can run its indices in any order
         template <typename Body>
-        void run_region(Body const& body, std::size_t const size) const
+        void run_region(Body const& body, std::size_t const size,
+            bool const any_order = true) const
         {
             // The worker threads have fixed places, the placement mode says
             // which indices a share gets and in which order it runs them.
             using hint = hpx::threads::thread_placement_hint;
             hint const mode =
                 experimental::get_hint(parallel_exec_).placement_mode();
-            if (mode == hint::none || mode == hint::depth_first)
+            if (mode == hint::none || mode == hint::depth_first || !any_order)
             {
                 run_erased_region(detail::region_body(body), size);
                 return;
@@ -1580,16 +1589,15 @@ namespace hpx::execution::experimental {
                 hpx::util::begin(shape), size);
             if constexpr (std::is_void_v<result_type>)
             {
-                auto body = [&, f = f](std::size_t const first,
-                                std::size_t const last) mutable {
-                    elements.for_each(
-                        first, last, [&](std::size_t, auto&& element) {
-                            invoke_element(index_pack_type{}, f,
-                                HPX_FORWARD(decltype(element), element),
-                                argument_pack);
-                        });
+                auto body = [&, f = f](
+                                std::size_t i, std::size_t const last) mutable {
+                    for (auto it = elements[i]; i != last; ++i, ++it)
+                    {
+                        invoke_element(
+                            index_pack_type{}, f, *it, argument_pack);
+                    }
                 };
-                run_region(body, size);
+                run_region(body, size, elements.multi_pass);
             }
             else
             {
@@ -1599,16 +1607,15 @@ namespace hpx::execution::experimental {
                     std::is_same_v<result_type, std::vector<bool>>;
                 std::conditional_t<is_bool, std::vector<char>, result_type>
                     results(size);
-                auto body = [&, f = f](std::size_t const first,
-                                std::size_t const last) mutable {
-                    elements.for_each(
-                        first, last, [&](std::size_t const i, auto&& element) {
-                            results[i] = invoke_element(index_pack_type{}, f,
-                                HPX_FORWARD(decltype(element), element),
-                                argument_pack);
-                        });
+                auto body = [&, f = f](
+                                std::size_t i, std::size_t const last) mutable {
+                    for (auto it = elements[i]; i != last; ++i, ++it)
+                    {
+                        results[i] = invoke_element(
+                            index_pack_type{}, f, *it, argument_pack);
+                    }
                 };
-                run_region(body, size);
+                run_region(body, size, elements.multi_pass);
                 if constexpr (is_bool)
                 {
                     return result_type(results.begin(), results.end());
