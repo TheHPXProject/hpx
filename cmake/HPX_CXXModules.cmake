@@ -96,8 +96,10 @@ macro(hpx_check_cxx_modules_support)
         hpx_error(
           "HPX_WITH_CXX_MODULE_STD=ON requires CMake 'import std;' support, "
           "but CMAKE_CXX_STDLIB_MODULES_JSON is not set "
-          "('${CMAKE_CXX_STDLIB_MODULES_JSON}'). Ensure the compiler and "
-          "standard library provide standard library module metadata."
+          "(CMAKE_CXX_COMPILER_IMPORT_STD_ERROR_MESSAGE="
+          "'${CMAKE_CXX_COMPILER_IMPORT_STD_ERROR_MESSAGE}'). Ensure the "
+          "compiler and standard library provide standard library module "
+          "metadata."
         )
       endif()
     endif()
