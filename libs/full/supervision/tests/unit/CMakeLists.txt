@@ -10,6 +10,7 @@ set(tests
     supervision_await_terminal_shutdown
     supervision_check_activity
     supervision_check_admission
+    supervision_delivery_order
     supervision_failure_detection_timeout
     supervision_observer_disconnected
     supervision_reentrant_callbacks
@@ -23,6 +24,7 @@ set(supervision_await_terminal_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_await_terminal_shutdown_PARAMETERS THREADS_PER_LOCALITY 4)
 set(supervision_check_activity_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_check_admission_PARAMETERS THREADS_PER_LOCALITY 4)
+set(supervision_delivery_order_PARAMETERS THREADS_PER_LOCALITY 4)
 
 # the timeout the test expects on every locality (configured_timeout in the
 # test)

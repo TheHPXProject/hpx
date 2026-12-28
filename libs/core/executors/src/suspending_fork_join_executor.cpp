@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -738,6 +739,11 @@ namespace hpx::execution::experimental::detail {
         }
 
         num_levels_ = kept.size();
+        coarsest_.clear();
+        if (num_levels_ != 0)
+        {
+            coarsest_ = kept.front().second;
+        }
         contiguous_.assign(num_levels_, 0);
         all_contiguous_ = true;
         per_slot_.assign(num_levels_ * n, 0);
@@ -1134,6 +1140,22 @@ namespace hpx::execution::experimental::detail {
             r.caller_share = static_cast<std::size_t>(place - first) - 1;
         }
         r.num_shares = r.slots.size();
+
+        // consecutive slots (cyclically, as region_start gives them when
+        // they are free) become a range, as claim_range's: the shares find
+        // their slots from first_slot and num_slots, on the region's line
+        // they read anyway, instead of all reading the list the calling
+        // thread just wrote
+        if (std::adjacent_find(r.slots.begin(), r.slots.end(),
+                [n = num_threads_](
+                    std::uint32_t const a, std::uint32_t const b) {
+                    return b != (a + 1 == n ? 0 : a + 1);
+                }) == r.slots.end())
+        {
+            r.first_slot = r.slots[0];
+            r.num_slots = static_cast<std::uint32_t>(num_threads_);
+            r.slots.clear();
+        }
         return true;
     }
 
@@ -1549,6 +1571,20 @@ namespace hpx::execution::experimental::detail {
 
     bool region_ranges::next_queue() noexcept
     {
+        // The work of the body is done (see region_body::work_done): the
+        // items that are left have nothing to do. The first share that sees
+        // it marks the region drained, as if it had found all queues empty,
+        // so that the others stop at their next queue as well.
+        if (std::atomic<bool> const* const done = r.body.work_done();
+            done != nullptr && done->load(std::memory_order_acquire))
+        {
+            if (!r.drained.load(std::memory_order_relaxed))
+            {
+                data.mark_drained(r);
+            }
+            return false;
+        }
+
         if (++offset >= shares)
         {
             // all queues were filled before they were looked at, and found
@@ -1897,6 +1933,28 @@ namespace hpx::execution::experimental::detail {
         return true;
     }
 
+    bool suspending_fork_join_shared_data::spans_domains(
+        region const& r) const noexcept
+    {
+        if (domains_.num_levels() == 0)
+        {
+            return false;
+        }
+
+        // the slots of a region claimed by claim_range that doesn't wrap
+        // around
+        if (r.slots.empty() && r.first_slot + r.shares() <= r.num_slots)
+        {
+            return domains_.domains(0, r.first_slot, r.shares()) > 1;
+        }
+
+        std::size_t const first = domains_.coarsest_domain(r.slot(0));
+        return std::ranges::any_of(std::views::iota(std::size_t(1), r.shares()),
+            [&](std::size_t const share) {
+                return domains_.coarsest_domain(r.slot(share)) != first;
+            });
+    }
+
     // Run a region whose slots were claimed.
     void suspending_fork_join_shared_data::run_claimed_region(region& r)
     {
@@ -1932,6 +1990,9 @@ namespace hpx::execution::experimental::detail {
             {
                 fill_queue(r, share);
             }
+            // With at most one item per queue the first pop of each share
+            // empties its queue: all would change the counter at once.
+            r.count_emptied = size > n && spans_domains(r);
             r.filled.store(true, std::memory_order_release);
             drained_mark(reinterpret_cast<offer_word>(&r) | dynamic_tag)
                 .store(0, std::memory_order_relaxed);

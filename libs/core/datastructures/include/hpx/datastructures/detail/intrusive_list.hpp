@@ -28,8 +28,23 @@ namespace hpx::detail {
         intrusive_list(intrusive_list const&) = delete;
         intrusive_list& operator=(intrusive_list const&) = delete;
 
-        intrusive_list(intrusive_list&&) = default;
-        intrusive_list& operator=(intrusive_list&&) = default;
+        constexpr intrusive_list(intrusive_list&& other) noexcept
+          : num_entries(std::exchange(other.num_entries, 0))
+          , root(std::exchange(other.root, nullptr))
+          , last_entry(std::exchange(other.last_entry, nullptr))
+        {
+        }
+
+        constexpr intrusive_list& operator=(intrusive_list&& other) noexcept
+        {
+            if (this != &other)
+            {
+                num_entries = std::exchange(other.num_entries, 0);
+                root = std::exchange(other.root, nullptr);
+                last_entry = std::exchange(other.last_entry, nullptr);
+            }
+            return *this;
+        }
 
         ~intrusive_list() = default;
 
@@ -78,6 +93,11 @@ namespace hpx::detail {
 
         void splice(intrusive_list& queue) noexcept
         {
+            if (&queue == this || queue.empty())
+            {
+                return;
+            }
+
             Entry* start = queue.front();
             Entry* end = queue.back();
 
@@ -107,9 +127,10 @@ namespace hpx::detail {
 
         void erase(Entry const* e) noexcept
         {
-            HPX_ASSERT(num_entries != 0);
             if (e == nullptr)
                 return;
+
+            HPX_ASSERT(num_entries != 0);
 
             --num_entries;
             if (e->next != nullptr)

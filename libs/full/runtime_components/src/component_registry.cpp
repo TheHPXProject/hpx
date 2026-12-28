@@ -7,7 +7,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/logging.hpp>
+#include <hpx/modules/plugin.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -16,10 +19,20 @@
 #include <hpx/runtime_components/component_registry.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <string>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
+// HPX's own plugin lists, defined in runtime_support.cpp. Components that
+// register themselves always register with these, whatever HPX_COMPONENT_NAME
+// is where the component is defined: every module that uses a component then
+// registers it with the same lists, and no module needs
+// HPX_REGISTER_COMPONENT_MODULE.
+HPX_DECLARE_FACTORY_STATIC(HPX_MANGLE_NAME(hpx), registry);
+HPX_DECLARE_FACTORY_STATIC(HPX_MANGLE_NAME(hpx), factory);
+
 namespace hpx::components::detail {
 
     void get_component_info(std::vector<std::string>& fillini,
@@ -85,5 +98,74 @@ namespace hpx::components::detail {
             return false;    // this component has been disabled
         }
         return true;
+    }
+
+    namespace {
+
+        struct component_name_entry
+        {
+            void const* type_id_address;
+            bool conflict;
+        };
+
+        // There is no need to protect this map from concurrent access, as it
+        // is accessed during static initialization and early startup only,
+        // like the static factory data.
+        std::map<std::string, component_name_entry>& component_names()
+        {
+            static std::map<std::string, component_name_entry> names;
+            return names;
+        }
+
+        // The key of a component in the plugin lists, which look components
+        // up in lower case (see HPX_PLUGIN_EXPORT).
+        std::string plugin_list_key(char const* name)
+        {
+            std::string key(name);
+            std::transform(
+                key.begin(), key.end(), key.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+            return key;
+        }
+    }    // namespace
+
+    void register_component_registering_itself(char const* name,
+        void const* type_id_address,
+        util::plugin::abstract_factory<component_registry_base>* registry)
+    {
+        std::string key = plugin_list_key(name);
+
+        auto const [it, inserted] = component_names().emplace(
+            key, component_name_entry{type_id_address, false});
+        if (!inserted && it->second.type_id_address != type_id_address)
+        {
+            it->second.conflict = true;
+        }
+
+        HPX_PLUGIN_LIST_NAME(HPX_MANGLE_NAME(hpx), registry)
+        ()->emplace(HPX_MOVE(key), hpx::any_nonser(registry));
+
+        // the factory is looked up by the name the registry gives the
+        // component's ini section, which keeps the letter case
+        init_registry_factory(
+            {name, &HPX_PLUGIN_LIST_NAME(HPX_MANGLE_NAME(hpx), factory)});
+    }
+
+    void verify_component_name(char const* name)
+    {
+        auto const it = component_names().find(plugin_list_key(name));
+        if (it != component_names().end() && it->second.conflict)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::duplicate_component_id,
+                "component_registry::register_component_type",
+                "more than one component registers itself under the name "
+                "'{}' (letter case is ignored): either two component types "
+                "have the same name (give one of them a different "
+                "component_name), or the modules using one component type "
+                "don't share its type id (export the component class, as "
+                "with HPX_COMPONENT_EXPORT)",
+                name);
+        }
     }
 }    // namespace hpx::components::detail

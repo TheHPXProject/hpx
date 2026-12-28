@@ -13,6 +13,7 @@
 #include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/serialization.hpp>
@@ -25,12 +26,31 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <type_traits>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
 
 ///////////////////////////////////////////////////////////////////////////////
+namespace hpx::components::testing {
+
+    /// The point at which the hook set by set_store_hook is called
+    enum class store_stage
+    {
+        received,     ///< the storage doesn't have the data yet
+        bound,        ///< the storage has the data, the id is bound to it
+        confirming    ///< the storage is asked what became of the data
+    };
+
+    /// Install a function that is called on the locality of a component
+    /// storage while it stores an object. For testing only: an exception thrown
+    /// by the function is sent back instead of the answer of the storage. An
+    /// empty function removes it.
+    HPX_MIGRATE_TO_STORAGE_EXPORT void set_store_hook(
+        hpx::function<void(store_stage)> hook);
+}    // namespace hpx::components::testing
+
 namespace hpx::components::server {
 
     ///////////////////////////////////////////////////////////////////////////
@@ -45,9 +65,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & gids;
-            // clang-format on
         }
     };
 
@@ -104,9 +122,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & bytes_;
-            // clang-format on
         }
 
         buffer_type bytes_;
@@ -148,9 +164,7 @@ namespace hpx::components::server {
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            // clang-format off
             ar & type & id_positions & generation;
-            // clang-format on
         }
     };
 
@@ -244,11 +258,19 @@ namespace hpx::components::server {
         // the last step of the migration of a component to this storage. The
         // data owns the given credits, and holds global ids at the given
         // positions (see stored_info). The address is the one the component
-        // had last, with its actual type.
+        // had last, with its actual type. The attempt identifies this call for
+        // confirm_store, zero if that isn't used.
         naming::gid_type store(component_data data,
             std::vector<naming::gid_type> credits,
             std::optional<std::vector<std::uint64_t>> id_positions,
-            hpx::id_type const& id, naming::address const& current_lva);
+            hpx::id_type const& id, naming::address const& current_lva,
+            std::uint64_t attempt);
+
+        // Find out what became of a call to store whose answer was lost.
+        // Returns true if the data is stored here and the id is bound to this
+        // storage. Returns false if it isn't, a call that arrives only later
+        // is refused then. The credits belong to the caller in this case.
+        bool confirm_store(naming::gid_type const& id, std::uint64_t attempt);
 
         // The same, for data which owns no credits (no managed ids). It is not
         // known whether the data holds unmanaged ids.
@@ -368,12 +390,17 @@ namespace hpx::components::server {
         // Return the number of stored components.
         std::size_t size() const;
 
+        // Returns a number that identifies one call to store, it is never zero
+        // and differs between all localities.
+        static std::uint64_t next_store_attempt() noexcept;
+
         // Gives back the given credits to AGAS. The storage does this for the
         // data it drops, and the caller of store for data the storage refused.
         static void return_credits(
             std::vector<naming::gid_type> const& credits) noexcept;
 
         HPX_DEFINE_COMPONENT_ACTION(component_storage, store)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, confirm_store)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_to_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, migrate_from_here)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, remove_data)
@@ -400,6 +427,12 @@ namespace hpx::components::server {
 
             // keeps this storage alive while the component is stored here
             hpx::id_type host;
+
+            // The call to store that added this entry, what it binds the id
+            // to, and whether AGAS has confirmed that (see confirm_store)
+            std::uint64_t attempt = 0;
+            naming::address addr = {};
+            bool bound = false;
         };
 
         // A restored component that allocate_restored has bound to an id. Its
@@ -447,6 +480,22 @@ namespace hpx::components::server {
         // with 1 for the first entry.
         std::uint64_t last_generation_ = 0;
 
+        // The calls to store that run right now, guarded by mtx_. There are
+        // none while this storage migrates, as they pin it.
+        std::set<std::uint64_t> running_;
+        hpx::condition_variable_any store_done_;
+
+        // The calls to store that failed before they added an entry. They
+        // won't come again, confirm_store removes them. Guarded by mtx_.
+        std::set<std::uint64_t> failed_;
+
+        // The calls to store that confirm_store has given up before they
+        // arrived, guarded by mtx_. The number is removed if the call arrives
+        // after all. Otherwise it is kept on purpose for as long as the storage
+        // lives: nobody knows when the call can't arrive anymore, and it must
+        // be refused then. This is one number for each message that was lost.
+        std::set<std::uint64_t> abandoned_;
+
         // Whether the credits in data_ belong to this instance. Not yet for
         // one that a migration has de-serialized: the old instance owns them
         // until on_migrated, and keeps them if the migration fails before
@@ -455,11 +504,40 @@ namespace hpx::components::server {
     };
 }    // namespace hpx::components::server
 
+namespace hpx::traits {
+
+    // the ids whose credits were renewed (std::vector<naming::gid_type>
+    // answers false)
+    template <>
+    struct needs_preprocessing<hpx::components::server::renewed_credits>
+      : std::false_type
+    {
+    };
+
+    // the serialized state as a block of bytes (which makes stored_data,
+    // whose members are saved one by one, answer false as well)
+    template <>
+    struct needs_preprocessing<hpx::components::server::component_data>
+      : std::false_type
+    {
+    };
+
+    // numbers
+    template <>
+    struct needs_preprocessing<hpx::components::server::stored_info>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
 #include <hpx/config/warnings_suffix.hpp>
 
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::store_action,
     component_storage_store_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::confirm_store_action,
+    component_storage_confirm_store_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::migrate_to_here_action,
     component_storage_migrate_component_to_here_action)

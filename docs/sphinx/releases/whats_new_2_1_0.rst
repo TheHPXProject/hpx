@@ -108,6 +108,23 @@ and for a deeper thread only the pages below it are advised. The default,
 ``0``, keeps one page, as before. Larger values help where ``madvise`` and the
 page faults after it are expensive.
 
+Releasing thread stacks when a worker is idle
+=============================================
+
+``hpx.stacks.unbind_on_reset=3`` (environment variable
+``HPX_STACKS_UNBIND_ON_RESET``) takes ``madvise`` off the path of a thread
+that ends: its stack is only marked, and a worker thread that has been idle
+long enough advises the marked stacks of its queues with ``MADV_FREE``.
+Recycling a thread then costs what it costs without any advice (mode ``0``),
+and the memory is still given back when the program is idle (after
+``hpx.max_idle_loop_count`` rounds without work in a row, fewer in fast idle
+mode: a worker thread that always gets work again before that, for instance
+from frequent timers, keeps its stacks). The local, local-priority (and the
+static schedulers built on them), work-requesting and shared-priority
+schedulers support it. It is the new default; ``1``, the previous default,
+advises each stack with ``MADV_FREE`` when its thread ends, which still gives
+the memory back where workers are rarely idle.
+
 Breaking changes
 ================
 
@@ -292,6 +309,26 @@ Breaking changes
   the peer, while ``query_state(locality, locality)`` asks the locality for
   its current state. The locality can still move on to a newer epoch before
   the dispatch arrives, in which case the dispatch is fenced.
+- The asynchronous ``hpx::supervision::publish_event(locality, target, ev,
+  epoch)`` now returns once the event is recorded by the supervision manager
+  on ``locality``, as documented, instead of once all observers were
+  notified. A publication on the calling locality is recorded before the call
+  returns. The observers are notified in the background, in the order the
+  events were recorded, separately for each locality of observers. Callers
+  that relied on the returned future to wait for the observers must use the
+  synchronous overload (``hpx::launch::sync``) or the local
+  ``publish_event(target, ev, epoch)`` instead, both of which still wait,
+  with one exception: a non-terminal event published while earlier events of
+  the target are still being delivered in the background is delivered after
+  them, in the background as well, and the call returns without waiting
+  for its observers. Code that needs an observer's reaction before it goes on
+  must have that observer acknowledge it rather than rely on the publication
+  returning (:hpx-pr:`8982`).
+- ``hpx::parcelset::parcelport::remove_from_connection_cache`` has a second
+  parameter, ``forced``: true if the locality was disconnected with
+  ``hpx::force_disconnect``, false if it left with ``hpx::disconnect``.
+  Parcelports in other repositories that override it have to add the parameter;
+  those whose connections tell when the other side is done can ignore it.
 - ``hpx::any_cast<T>`` of a ``const`` ``any`` now returns a ``T`` by value, as
   ``std::any_cast`` does, instead of a reference into the ``any``, which
   dangled once a temporary ``any`` was destroyed. Use
@@ -398,6 +435,23 @@ Supervision Module
   ``hpx::error::stale_state``. An epoch newer than the current one, and a
   target that is unknown locally, are still admitted (:hpx-issue:`7834`,
   :hpx-pr:`8439`).
+- A locality that leaves (``hpx::supervision::finalize()``) records
+  ``event::completed`` before it goes on, and waits at most one heartbeat
+  interval for its observers to be told. The supervision dispatcher passes
+  the changes of the state it mirrors for a peer on to the observers of that
+  state, without waiting for them, and publishes ``event::losing_locality``
+  into it as a suspicion once the peer has missed two heartbeat intervals:
+  the peer's next heartbeat clears it (``losing_locality -> running``), a
+  suspected peer may still leave normally (``losing_locality ->
+  completed``), and one that stays silent is fenced as before. Only a peer
+  whose state is ``running`` or ``suspending`` is suspected: a peer that is
+  still in ``started`` (it is initializing) and stops pulsing is fenced
+  without ``losing_locality`` first. A suspected peer is still admitted
+  (:hpx-pr:`8982`).
+- A parcelport that notices by itself that it has lost a locality tells the
+  supervision dispatcher, which suspects the locality at once, and fences it
+  after about one failure-detection timeout of silence instead of two
+  (:hpx-pr:`9019`).
 - The poll timeout of the failure detector can be configured with the new
   setting ``hpx.supervision.failure_detection_timeout`` (in milliseconds,
   default ``60000``, also through the environment variable

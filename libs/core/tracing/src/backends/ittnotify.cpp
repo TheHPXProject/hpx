@@ -183,31 +183,25 @@ namespace hpx::tracing {
     ////////////////////////////////////////////////////////////////////////////
     // regions
 
-    fiber_region::fiber_region(
+    void fiber_region::start(
         fiber_region_init_data const& data, std::size_t) noexcept
-      : task_(get_itt_globals().domain,
+    {
+        task_.emplace(get_itt_globals().domain,
             data.name != nullptr ? util::itt::string_handle(data.name) :
-                                   get_itt_globals().fiber)
-    {
+                                   get_itt_globals().fiber);
     }
 
-    fiber_region::~fiber_region() = default;
-
-    fiber_suspend_region::fiber_suspend_region(char const* desc) noexcept
-      : task_(get_itt_globals().domain,
+    void fiber_suspend_region::start(char const* desc) noexcept
+    {
+        task_.emplace(get_itt_globals().domain,
             desc != nullptr ? util::itt::string_handle(desc) :
-                              get_itt_globals().fiber_suspend)
-    {
+                              get_itt_globals().fiber_suspend);
     }
 
-    fiber_suspend_region::~fiber_suspend_region() = default;
-
-    background_work_region::background_work_region(std::size_t) noexcept
-      : task_(get_itt_globals().domain, get_itt_globals().background)
+    void background_work_region::start(std::size_t) noexcept
     {
+        task_.emplace(get_itt_globals().domain, get_itt_globals().background);
     }
-
-    background_work_region::~background_work_region() = default;
 
     ////////////////////////////////////////////////////////////////////////////
     // markers
@@ -466,77 +460,63 @@ namespace hpx::tracing {
         }
     }    // namespace
 
-    void task_staged(char const* name, void const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
+    // the callers (inline in the header) have checked use_ittnotify_api
+    namespace detail {
 
-        // A staged task has no thread_data yet, hence no id; a plain marker
-        // records the enqueue without opening an overlapped task.
-        util::itt::emit_marker(get_itt_globals().domain,
-            util::itt::string_handle(
-                name_handle(name != nullptr ? name : "staged")));
-    }
+        void task_staged(char const* name, void const*) noexcept
+        {
+            // A staged task has no thread_data yet, hence no id; a plain marker
+            // records the enqueue without opening an overlapped task.
+            util::itt::emit_marker(get_itt_globals().domain,
+                util::itt::string_handle(
+                    name_handle(name != nullptr ? name : "staged")));
+        }
 
-    void task_created(char const*, void const* task_id, void const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
+        void task_created(
+            char const*, void const* task_id, void const*) noexcept
+        {
+            ___itt_id id = task_id_value(task_id);
+            ::itt_id_create(get_itt_globals().domain.domain_, &id);
+        }
 
-        ___itt_id id = task_id_value(task_id);
-        ::itt_id_create(get_itt_globals().domain.domain_, &id);
-    }
+        void task_executing(
+            void const* task_id, char const* name, std::size_t) noexcept
+        {
+            begin_task(task_id, name);
+        }
 
-    void task_executing(
-        void const* task_id, char const* name, std::size_t) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        begin_task(task_id, name);
-    }
+        void task_yielded(void const*, char const*) noexcept
+        {
+            end_current_worker();
+        }
 
-    void task_yielded(void const*, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        end_current_worker();
-    }
+        void task_suspended(void const*, char const*, char const*) noexcept
+        {
+            end_current_worker();
+        }
 
-    void task_suspended(void const*, char const*, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        end_current_worker();
-    }
+        void task_resumed(
+            void const* task_id, char const* name, char const*) noexcept
+        {
+            resume_task(task_id, name);
+        }
 
-    void task_resumed(
-        void const* task_id, char const* name, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        resume_task(task_id, name);
-    }
+        void task_completed(void const* task_id, char const*) noexcept
+        {
+            end_task(task_id);
+        }
 
-    void task_completed(void const* task_id, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        end_task(task_id);
-    }
+        void task_deleted(void const* task_id) noexcept
+        {
+            // A parked task destroyed without resuming must not leave its frames
+            // behind for the next task allocated at the same address.
+            if (saved_frames* slot = find_saved(task_id))
+                release(*slot);
 
-    void task_deleted(void const* task_id) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-
-        // A parked task destroyed without resuming must not leave its frames
-        // behind for the next task allocated at the same address.
-        if (saved_frames* slot = find_saved(task_id))
-            release(*slot);
-
-        ___itt_id id = task_id_value(task_id);
-        ::itt_id_destroy_value(get_itt_globals().domain.domain_, &id);
-    }
+            ___itt_id id = task_id_value(task_id);
+            ::itt_id_destroy_value(get_itt_globals().domain.domain_, &id);
+        }
+    }    // namespace detail
 #endif
 
 #if defined(HPX_HAVE_TRACING_WORK_STEALING_EVENTS)

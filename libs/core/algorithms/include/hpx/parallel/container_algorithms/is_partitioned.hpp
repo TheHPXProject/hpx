@@ -65,7 +65,7 @@ namespace hpx { namespace ranges {
 
     /// Determines if the range [first, last) is partitioned.
     ///
-    /// \note   Complexity: at most (N) predicate evaluations where
+    /// \note   Complexity: O(N) predicate evaluations where
     ///         \a N = distance(first, last).
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
@@ -179,7 +179,7 @@ namespace hpx { namespace ranges {
 
     /// Determines if the range [first, last) is partitioned.
     ///
-    /// \note   Complexity: at most (N) predicate evaluations where
+    /// \note   Complexity: O(N) predicate evaluations where
     ///         \a N = std::size(rng).
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).

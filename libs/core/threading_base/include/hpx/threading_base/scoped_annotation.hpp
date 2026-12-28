@@ -65,15 +65,17 @@ namespace hpx {
             auto const* self = hpx::threads::get_self_ptr();
             if (self != nullptr)
             {
-                desc_ = threads::get_thread_id_data(self->get_thread_id())
-                            ->set_description(name);
+                thrd_ = threads::get_thread_id_data(self->get_thread_id());
+                desc_ = thrd_->set_description(name);
 
+#if defined(HPX_HAVE_TRACING)
                 if (auto timer_data = threads::get_self_timer_data();
                     timer_data.valid())
                 {
                     hpx::tracing::update_task_timer(timer_data, name);
                     threads::set_self_timer_data(HPX_MOVE(timer_data));
                 }
+#endif
             }
         }
 
@@ -84,15 +86,17 @@ namespace hpx {
             {
                 char const* name_c_str =
                     detail::store_function_annotation(HPX_MOVE(name));
-                desc_ = threads::get_thread_id_data(self->get_thread_id())
-                            ->set_description(name_c_str);
+                thrd_ = threads::get_thread_id_data(self->get_thread_id());
+                desc_ = thrd_->set_description(name_c_str);
 
+#if defined(HPX_HAVE_TRACING)
                 if (auto timer_data = threads::get_self_timer_data();
                     timer_data.valid())
                 {
                     hpx::tracing::update_task_timer(timer_data, name_c_str);
                     threads::set_self_timer_data(HPX_MOVE(timer_data));
                 }
+#endif
             }
         }
 
@@ -101,31 +105,65 @@ namespace hpx {
                 std::enable_if_t<!std::is_same_v<std::decay_t<F>, std::string>>>
         explicit scoped_annotation(F&& f)
         {
+#if !defined(HPX_HAVE_THREAD_DESCRIPTION_FULL)
+            // A function without a name of its own would be described by the
+            // current description: nothing would change. Done for every
+            // continuation, so it's skipped. An explicit description and an
+            // action (named by its own overload) are set.
+            if constexpr (!std::is_same_v<std::decay_t<F>,
+                              hpx::threads::thread_description> &&
+                !traits::is_action_v<std::decay_t<F>>)
+            {
+                if (traits::get_function_annotation<std::decay_t<F>>::call(f) ==
+                    nullptr)
+                {
+                    return;
+                }
+            }
+#endif
             auto const* self = hpx::threads::get_self_ptr();
             if (self != nullptr)
             {
-                desc_ =
-                    threads::get_thread_id_data(self->get_thread_id())
-                        ->set_description(hpx::threads::thread_description(f));
+                hpx::threads::thread_description const desc(f);
+                thrd_ = threads::get_thread_id_data(self->get_thread_id());
+                desc_ = thrd_->set_description(desc);
 
-                if (auto timer_data = threads::get_self_timer_data();
-                    timer_data.valid())
+#if defined(HPX_HAVE_TRACING)
+                // the timer is named after the new description (desc_ holds
+                // the one before). A description by address has no name.
+                if (char const* name =
+                        threads::detail::get_description_or(desc, nullptr);
+                    name != nullptr)
                 {
-                    hpx::tracing::update_task_timer(
-                        timer_data, desc_.get_description());
-                    threads::set_self_timer_data(HPX_MOVE(timer_data));
+                    if (auto timer_data = threads::get_self_timer_data();
+                        timer_data.valid())
+                    {
+                        hpx::tracing::update_task_timer(timer_data, name);
+                        threads::set_self_timer_data(HPX_MOVE(timer_data));
+                    }
                 }
+#endif
             }
         }
 
         ~scoped_annotation()
         {
-            auto const* self = hpx::threads::get_self_ptr();
-            if (self != nullptr)
+            // the description is given back only on the thread it was taken
+            // from: a guard can be destroyed on another thread (in a coroutine
+            // frame resumed elsewhere), when the thread that created it may
+            // have ended and its data may have been reused
+            if (thrd_ == nullptr)
             {
-                threads::get_thread_id_data(self->get_thread_id())
-                    ->set_description(desc_);
+                return;
+            }
 
+            auto const* self = hpx::threads::get_self_ptr();
+            if (self != nullptr &&
+                threads::get_thread_id_data(self->get_thread_id()) == thrd_)
+            {
+                thrd_->set_description(desc_);
+
+#if defined(HPX_HAVE_TRACING)
                 // the timer gets its name back as well: a thread that lives
                 // on (a fork-join executor's worker) would otherwise report
                 // the code after this scope under this scope's name. A
@@ -141,9 +179,13 @@ namespace hpx {
                         threads::set_self_timer_data(HPX_MOVE(timer_data));
                     }
                 }
+#endif
             }
         }
 
+        // the thread whose description was changed, if any (only compared,
+        // the destructor writes to the current thread)
+        threads::thread_data* thrd_ = nullptr;
         hpx::threads::thread_description desc_;
     };
 #else
@@ -162,12 +204,14 @@ namespace hpx {
                 desc_ = threads::get_thread_id_data(self->get_thread_id())
                             ->set_description(name);
 
+#if defined(HPX_HAVE_TRACING)
                 if (auto timer_data = threads::get_self_timer_data();
                     timer_data.valid())
                 {
                     hpx::tracing::update_task_timer(timer_data, name);
                     threads::set_self_timer_data(HPX_MOVE(timer_data));
                 }
+#endif
             }
         }
 
@@ -181,12 +225,14 @@ namespace hpx {
                 desc_ = threads::get_thread_id_data(self->get_thread_id())
                             ->set_description(name_c_str);
 
+#if defined(HPX_HAVE_TRACING)
                 if (auto timer_data = threads::get_self_timer_data();
                     timer_data.valid())
                 {
                     hpx::tracing::update_task_timer(timer_data, name_c_str);
                     threads::set_self_timer_data(HPX_MOVE(timer_data));
                 }
+#endif
             }
         }
 

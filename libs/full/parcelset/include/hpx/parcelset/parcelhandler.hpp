@@ -162,7 +162,8 @@ namespace hpx::parcelset {
         ///
         /// \note The function \a sync_put_parcel() is synchronous, it blocks
         ///       until the parcel has been sent by the underlying \a
-        ///       parcelport.
+        ///       parcelport. If sending fails and the installed parcel write
+        ///       handler doesn't handle the error, it is thrown.
         ///
         /// \param p        [in, out] A reference to the parcel to send. The
         ///                 function does not return before the parcel has been
@@ -193,18 +194,25 @@ namespace hpx::parcelset {
         ///                 where \a err is the status code of the operation and
         ///                       \a size is the number of successfully
         ///                              transferred bytes.
-        void put_parcel(parcel p, write_handler_type f);
+        ///
+        /// \note This doesn't throw: any error, whether it happens before or
+        ///       after the parcel is handed to a parcelport, is reported
+        ///       through \a f, exactly once. An exception thrown by \a f is
+        ///       reported (written to std::cerr, and logged).
+        void put_parcel(parcel p, write_handler_type f) noexcept;
 
         /// This put_parcel() function overload is asynchronous, but no
         /// callback is provided by the user.
         ///
-        /// \note   The function \a put_parcel() is asynchronous.
+        /// \note   The function \a put_parcel() is asynchronous. It doesn't
+        ///         throw: an error the installed parcel write handler doesn't
+        ///         handle is reported (written to std::cerr, and logged).
         ///
         /// \param p        [in, out] A reference to the parcel to send. The
         ///                 parcel \a p will be modified in place, as it will
         ///                 get set the resolved destination address and parcel
         ///                 id (if not already set).
-        void put_parcel(parcel p);
+        void put_parcel(parcel p) noexcept;
 
         /// A parcel is submitted for transport at the source locality site to
         /// the parcel set of the locality with the put-parcel command
@@ -225,19 +233,24 @@ namespace hpx::parcelset {
         ///                 where \a err is the status code of the operation and
         ///                       \a size is the number of successfully
         ///                              transferred bytes.
-        void put_parcels(
-            std::vector<parcel> parcels, std::vector<write_handler_type> funcs);
+        ///
+        /// \note As put_parcel(), this doesn't throw: the handlers of the
+        ///       parcels concerned get the error. \a parcels and \a funcs
+        ///       must be of the same size.
+        void put_parcels(std::vector<parcel> parcels,
+            std::vector<write_handler_type> funcs) noexcept;
 
         /// This put_parcel() function overload is asynchronous, but no
         /// callback is provided by the user.
         ///
-        /// \note   The function \a put_parcel() is asynchronous.
+        /// \note   The function \a put_parcel() is asynchronous. As
+        ///         put_parcel(parcel), it doesn't throw.
         ///
         /// \param parcels  [in, out] A reference to the parcel to send. The
         ///                 parcel \a p will be modified in place, as it will
         ///                 get set the resolved destination address and parcel
         ///                 id (if not already set).
-        void put_parcels(std::vector<parcel> parcels);
+        void put_parcels(std::vector<parcel> parcels) noexcept;
 
         /// \brief Factory function used in serialization to create a given
         /// locality endpoint, returns an empty locality if the given
@@ -262,6 +275,32 @@ namespace hpx::parcelset {
         ///                hpx::force_disconnect (instead of leaving).
         void remove_from_connection_cache(naming::gid_type const& gid,
             endpoints_type const& endpoints, bool forced = false);
+
+        /// \brief Tell that what a parcelport can reach has changed
+        ///
+        /// The parcelport a parcel to a locality goes through is chosen once:
+        /// the first enabled one (by priority) whose can_connect accepts the
+        /// locality's endpoint. The choice is kept for the locality until it
+        /// is disconnected. A parcelport whose reach changes meanwhile calls
+        /// this after each change, once for several of them is enough. An
+        /// example is one whose peers come and go: a peer joins it later than
+        /// it was first addressed, or it learns that a peer is gone before
+        /// HPX does.
+        ///
+        /// For the next parcel the choice is made again
+        /// - for the localities reached through \a pp whose endpoint its
+        ///   can_connect doesn't accept anymore,
+        /// - for all localities reached through a parcelport that comes after
+        ///   \a pp, as \a pp may be preferred now. It finds the same
+        ///   parcelport again if nothing has changed for them.
+        ///
+        /// The localities that \a pp doesn't reach anymore are reported as
+        /// suspected (see detail::locality_suspected): they may have died.
+        ///
+        /// \param pp  The parcelport whose reach has changed. Its can_connect
+        ///            is called with a lock held: it must neither suspend nor
+        ///            call the parcelhandler.
+        void reachability_changed(parcelport& pp);
 
         /// \brief return the endpoints associated with this parcelhandler
         /// \returns all connection information for the enabled parcelports
@@ -480,9 +519,39 @@ namespace hpx::parcelset {
         static void list_parcelport(std::ostringstream& strm,
             std::string const& ppname, int priority, bool bootstrap);
 
-        void put_parcel_impl(parcel&& p, write_handler_type&& f);
+        // The handler put_parcel and put_parcels give the parcelports: it runs
+        // the installed parcel write handler, then f, and doesn't throw.
+        write_handler_type make_write_handler(write_handler_type f);
+
+        // These don't throw: every failure, before or after the parcel(s)
+        // were handed on, reaches the handler(s), once.
+        void put_parcel_impl(parcel&& p, write_handler_type&& f) noexcept;
         void put_parcels_impl(std::vector<parcel>&& parcels,
-            std::vector<write_handler_type>&& handlers);
+            std::vector<write_handler_type>&& handlers) noexcept;
+
+        /// The parcelport to use for a locality, and its address there
+        using destination_type =
+            std::pair<std::shared_ptr<parcelport>, locality>;
+        using destination_ptr = std::shared_ptr<destination_type const>;
+
+        // Prepare a parcel for sending. Returns whether the address of its
+        // destination could be resolved locally.
+        static bool initialize_parcel(parcel& p);
+
+        // Hand the parcel to AGAS (its destination isn't resolved) or to the
+        // message handler of its action, and return null. Otherwise return
+        // the parcelport that has to send it: p and f (now with the
+        // bookkeeping of a sent parcel) are still the caller's. If this
+        // throws, the caller completes f, which is empty if it was taken.
+        // destination is the parcelport chosen for the parcel's locality
+        // already, if any.
+        destination_ptr dispatch_parcel(parcel& p, write_handler_type& f,
+            bool resolved_locally, destination_ptr destination = {});
+
+        // put_parcels_impl without the rescheduling: throws only before it
+        // takes the first parcel
+        void put_parcels_resolved(std::vector<parcel>& parcels,
+            std::vector<write_handler_type>& handlers);
 
         /// \brief Invoke the currently installed default write handler for a
         ///        completed parcel send operation.
@@ -504,7 +573,8 @@ namespace hpx::parcelset {
         /// \param handled Whether the installed parcel write handler has
         ///           handled the error \a ec stands for.
         ///
-        /// \details The invocation of \a f is suppressed when it wraps a plain
+        /// \details The invocation of \a f is suppressed when it is empty
+        ///          (no handler was given), or when it wraps a plain
         ///          function pointer whose target is \c default_write_handler,
         ///          since that handler is already invoked separately. \a f is
         ///          identified as \c default_write_handler by comparing
@@ -516,10 +586,15 @@ namespace hpx::parcelset {
         ///          hpx::function are not shared between modules, so
         ///          f.target() finds nothing in one made elsewhere (see
         ///          parcelset::put_parcel(parcel&&)). If \a f is skipped and
-        ///          \a ec reports an error that wasn't \a handled, the error
-        ///          is reported (written to std::cerr, and logged) instead of
-        ///          rethrown: this runs on a thread of the parcelport, where an
-        ///          exception would end the program.
+        ///          \a ec reports an error, nothing is rethrown: this may run
+        ///          on a thread of the parcelport, where an exception would end
+        ///          the program. If the action of \a p has a continuation, the
+        ///          error is sent to the continuation's LCO instead (see
+        ///          parcel::trigger_continuation_error), on a thread of its
+        ///          own. So is the error of a parcel that carries a value to an
+        ///          LCO, to that LCO (see parcel::trigger_destination_error).
+        ///          Otherwise an error that wasn't \a handled is reported
+        ///          (written to std::cerr, and logged).
         static void invoke_if_not_default_handler(write_handler_type const& f,
             std::error_code const& ec, parcel const& p, bool handled = false);
 
@@ -543,28 +618,24 @@ namespace hpx::parcelset {
         std::int64_t get_outgoing_queue_length(bool reset) const;
 
     protected:
-        /// The parcelport to use for a locality, and its address there
-        using destination_type =
-            std::pair<std::shared_ptr<parcelport>, locality>;
-        using destination_ptr = std::shared_ptr<destination_type const>;
-
         destination_ptr find_appropriate_destination(
             naming::gid_type const& dest_gid);
-
-        /// As find_appropriate_destination, but a destination locality that
-        /// was disconnected (it left AGAS before the parcel was sent) doesn't
-        /// throw: the parcel is completed through its write handler \a f with
-        /// hpx::error::locality_was_disconnected instead, as it is for a
-        /// destination that goes away once its parcels were queued, and this
-        /// returns nullptr.
-        destination_ptr find_destination_or_complete(
-            naming::gid_type const& dest_gid, parcel const& p,
-            write_handler_type const& f);
 
         static locality find_endpoint(
             endpoints_type const& eps, std::string const& name);
 
     private:
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // The handler added for lost localities (see
+        // detail::add_locality_lost_handler): has a thread of its own tell
+        // the parcelports (see tell_locality_fenced).
+        static void on_locality_lost(std::uint32_t id);
+
+        // Tells the parcelports that failure detection has fenced the given
+        // locality (see parcelport::locality_fenced).
+        void tell_locality_fenced(std::uint32_t id);
+#endif
+
         parcelport* find_parcelport(
             std::string const& type, error_code& = throws) const;
 
@@ -584,7 +655,9 @@ namespace hpx::parcelset {
         mutable std::mutex pports_mtx_;
 
         /// The destinations found so far, by locality id. Filled only once all
-        /// parcelports can be used, they don't change anymore then.
+        /// parcelports can be used, they don't change anymore then. An entry
+        /// goes when its locality is disconnected, or when a parcelport's
+        /// reach changes (see reachability_changed).
         using destination_cache_type =
             hpx::util::cache::lru_cache<std::uint32_t, destination_ptr>;
         mutex_type destinations_mtx_;

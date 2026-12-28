@@ -29,6 +29,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
 #include <exception>
+#include <initializer_list>
 #include <mutex>
 #include <string_view>
 #include <type_traits>
@@ -79,8 +80,13 @@
 //    The worker is chosen from the schedule hint:
 //    - hint mode thread: the given worker (modulo the number of workers),
 //    - hint mode numa: the next worker in round-robin order on the given NUMA
-//      domain (create_thread only, schedule_thread ignores NUMA hints),
-//    - no hint: the next worker in round-robin order (curr_queue_).
+//      domain,
+//    - no hint: the next worker in round-robin order (curr_queue_). A
+//      normal priority thread created right away (run_now, e.g. the
+//      continuation of a future) goes to the creating worker instead if the
+//      queue picked holds cached_threads_count threads or more and the
+//      creating worker's queue fewer (see avoid_full_queue). With
+//      cached_threads_count 0 the round-robin choice is kept.
 //    With elasticity enabled, select_active_pu moves the thread to a worker
 //    that is not suspended.
 //
@@ -304,7 +310,6 @@ namespace hpx::threads::policies {
           , num_queues_(init.num_queues_)
           , num_high_priority_queues_(init.num_high_priority_queues_)
           , queues_(num_queues_)
-          , thread_numa_domain_(num_queues_, 0)
           , victims_(num_queues_)
           , low_priority_queue_(thread_queue_init_)
           , curr_queue_(0)
@@ -724,6 +729,55 @@ namespace hpx::threads::policies {
         }
 #endif
 
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_allocations(reset);
+            });
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_cache_overflows(reset);
+            });
+        }
+
+    private:
+        // A worker's count covers the same queues as get_num_pending_misses:
+        // its own queues, its high priority queue if it has one, and the
+        // shared low priority queue for the last worker. -1 means all queues.
+        template <typename F>
+        std::int64_t sum_queue_counts(std::size_t num_thread, F&& f)
+        {
+            std::int64_t result = 0;
+            if (num_thread == static_cast<std::size_t>(-1))
+            {
+                for (std::size_t i = 0; i != num_high_priority_queues_; ++i)
+                    result += f(*queues_[i].high_priority_queue_);
+                for (std::size_t i = 0; i != num_queues_; ++i)
+                {
+                    result += f(*queues_[i].bound_queue_);
+                    result += f(*queues_[i].queue_);
+                }
+                return result + f(low_priority_queue_);
+            }
+
+            result += f(*queues_[num_thread].bound_queue_);
+            result += f(*queues_[num_thread].queue_);
+            if (num_thread < num_high_priority_queues_)
+                result += f(*queues_[num_thread].high_priority_queue_);
+            if (num_thread == num_queues_ - 1)
+                result += f(low_priority_queue_);
+            return result;
+        }
+
+    public:
+#endif
+
         ///////////////////////////////////////////////////////////////////////
         void abort_all_suspended_threads() override
         {
@@ -791,6 +845,69 @@ namespace hpx::threads::policies {
             return empty;
         }
 
+        // Release up to max_count dirty stacks of this worker's pooled thread
+        // objects (hpx.stacks.unbind_on_reset=3), one queue after the other.
+        // The low priority queue is shared by all workers: the last one, which
+        // starts it (on_start_thread), releases its stacks.
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            auto& q = queues_[num_thread];
+            std::size_t handled = 0;
+            for (thread_queue_type* queue : {q.queue_, q.bound_queue_,
+                     num_thread < num_high_priority_queues_ ?
+                         q.high_priority_queue_ :
+                         nullptr,
+                     num_thread == num_queues_ - 1 ? &low_priority_queue_ :
+                                                     nullptr})
+            {
+                if (queue != nullptr && handled < max_count)
+                    handled += queue->release_dirty_stacks(max_count - handled);
+            }
+            return handled;
+        }
+
+        ///////////////////////////////////////////////////////////////////////
+        // Threads created right away are not limited by max_thread_count. A
+        // queue holding as many as it can cache may belong to a worker busy
+        // with one long thread; the threads piling up there would be freed,
+        // not recycled. Use the creating worker's queue then, unless fuller.
+        std::size_t avoid_full_queue(std::size_t const target) const noexcept
+        {
+            // a queue is created when its worker starts
+            thread_queue_type const* target_queue = queues_[target].queue_;
+            if (target_queue == nullptr || !target_queue->holds_cache_size())
+            {
+                return target;
+            }
+
+            // with no cache every stack is freed, so moving saves none
+            if (thread_queue_init_.cached_threads_count_ == 0)
+            {
+                return target;
+            }
+
+            std::size_t const self = calling_worker();
+            if (self >= num_queues_ || self == target)
+            {
+                return target;
+            }
+            thread_queue_type const* self_queue = queues_[self].queue_;
+            if (self_queue == nullptr)
+            {
+                return target;
+            }
+
+            std::int64_t const held = target_queue->get_thread_map_count();
+            if (held < static_cast<std::int64_t>(
+                           thread_queue_init_.cached_threads_count_) ||
+                self_queue->get_thread_map_count() >= held)
+            {
+                return target;
+            }
+            return self;
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // create a new thread and schedule it if the initial state is equal to
         // pending
@@ -801,10 +918,13 @@ namespace hpx::threads::policies {
             thread_priority priority = data.priority;
             [[maybe_unused]] threads::task_size const size =
                 data.schedulehint.task_size();
+            bool const no_hint =
+                data.schedulehint.mode() == thread_schedule_hint_mode::none;
             // the caller chose the worker (as opposed to round-robin or NUMA
             // placement), see wake_up_for_small
             [[maybe_unused]] bool const placed_by_caller =
-                data.schedulehint.mode() == thread_schedule_hint_mode::thread;
+                data.schedulehint.mode() == thread_schedule_hint_mode::thread &&
+                data.schedulehint.hint >= 0;
 
             // If the initial priority is initially_bound, promote it to
             // bound for the first scheduling step, regardless of hint mode.
@@ -816,35 +936,20 @@ namespace hpx::threads::policies {
 
             if (data.schedulehint.mode() == thread_schedule_hint_mode::thread)
             {
-                HPX_ASSERT(data.schedulehint.hint >= 0);
-                num_thread = data.schedulehint.hint;
+                HPX_ASSERT(data.schedulehint.hint >= -1);
+                if (data.schedulehint.hint >= 0)
+                {
+                    num_thread =
+                        static_cast<std::size_t>(data.schedulehint.hint);
+                }
             }
             else if (data.schedulehint.mode() ==
                 thread_schedule_hint_mode::numa)
             {
                 // Route to a worker thread on the requested NUMA domain.
                 // Fall back to round-robin if the domain has no threads.
-                HPX_ASSERT(data.schedulehint.hint >= 0);
-                auto const& topo = create_topology();
-                std::size_t num_nodes = topo.get_number_of_numa_nodes();
-                if (num_nodes == 0)
-                    num_nodes = 1;
-                std::size_t const requested_domain =
-                    static_cast<std::size_t>(data.schedulehint.hint) %
-                    num_nodes;
-
-                std::size_t const start =
-                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
-                    num_queues_;
-                for (std::size_t i = 0; i < num_queues_; ++i)
-                {
-                    std::size_t const idx = (start + i) % num_queues_;
-                    if (thread_numa_domain_[idx] == requested_domain)
-                    {
-                        num_thread = idx;
-                        break;
-                    }
-                }
+                num_thread = detail::select_numa_domain_worker(
+                    numa_routing_, data.schedulehint.hint);
                 data.schedulehint.mode(thread_schedule_hint_mode::thread);
             }
             else
@@ -857,6 +962,14 @@ namespace hpx::threads::policies {
                 num_thread =
                     curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
                     num_queues_;
+                // avoid_full_queue counts the normal queues only, so other
+                // priorities keep plain round-robin placement
+                if (no_hint && data.run_now &&
+                    (priority == thread_priority::default_ ||
+                        priority == thread_priority::normal))
+                {
+                    num_thread = avoid_full_queue(num_thread);
+                }
             }
             else if (num_thread >= num_queues_)
             {
@@ -1503,7 +1616,8 @@ namespace hpx::threads::policies {
                     // the caller chose the worker (as opposed to round-robin
                     // placement), as in create_thread
                     bool const placed_by_caller = schedulehint.mode() ==
-                        thread_schedule_hint_mode::thread;
+                            thread_schedule_hint_mode::thread &&
+                        schedulehint.hint >= 0;
                     std::size_t const caller = calling_worker();
                     std::size_t const target = schedule_thread_impl(
                         HPX_MOVE(thrd), schedulehint, allow_fallback, priority);
@@ -1523,29 +1637,23 @@ namespace hpx::threads::policies {
             threads::thread_schedule_hint const schedulehint,
             bool allow_fallback, thread_priority const priority)
         {
-            // NOTE: This scheduler ignores NUMA hints.
             auto num_thread = static_cast<std::size_t>(-1);
             if (schedulehint.mode() == thread_schedule_hint_mode::thread)
             {
                 num_thread = schedulehint.hint;
+            }
+            else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
+            {
+                num_thread = select_active_numa_worker(schedulehint.hint);
+                allow_fallback = false;
             }
             else
             {
                 allow_fallback = false;
             }
 
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread =
-                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
-                    num_queues_;
-            }
-            else if (num_thread >= num_queues_)
-            {
-                num_thread %= num_queues_;
-            }
-
-            num_thread = select_active_pu(num_thread, allow_fallback);
+            num_thread = select_active_pu_for_hint(
+                num_thread, schedulehint, allow_fallback);
 
             [[maybe_unused]] auto const* thrdptr = get_thread_id_data(thrd);
             switch (priority)
@@ -1638,7 +1746,6 @@ namespace hpx::threads::policies {
             bool allow_fallback = false,
             thread_priority priority = thread_priority::default_) override
         {
-            // NOTE: This scheduler ignores NUMA hints.
             std::size_t num_thread = static_cast<std::size_t>(-1);
 
             // If the user specified a concrete thread to use, and the initial
@@ -1647,31 +1754,29 @@ namespace hpx::threads::policies {
             // specified core.
             if (schedulehint.mode() == thread_schedule_hint_mode::thread)
             {
-                HPX_ASSERT(schedulehint.hint >= 0);
-                num_thread = schedulehint.hint;
+                HPX_ASSERT(schedulehint.hint >= -1);
+                if (schedulehint.hint >= 0)
+                {
+                    num_thread = static_cast<std::size_t>(schedulehint.hint);
+                }
 
                 if (priority == thread_priority::initially_bound)
                 {
                     priority = thread_priority::bound;
                 }
             }
+            else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
+            {
+                num_thread = select_active_numa_worker(schedulehint.hint);
+                allow_fallback = false;
+            }
             else
             {
                 allow_fallback = false;
             }
 
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread =
-                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
-                    num_queues_;
-            }
-            else if (num_thread >= num_queues_)
-            {
-                num_thread %= num_queues_;
-            }
-
-            num_thread = select_active_pu(num_thread, allow_fallback);
+            num_thread = select_active_pu_for_hint(
+                num_thread, schedulehint, allow_fallback);
 
             switch (priority)
             {
@@ -2486,9 +2591,13 @@ namespace hpx::threads::policies {
             victim_threads.reserve(num_threads);
             victims_[num_thread].data_.looks_.assign(num_threads, 0);
 
-            // Record this thread's NUMA domain for use in create_thread().
-            thread_numa_domain_[num_thread] =
-                static_cast<std::size_t>(numa_domains[num_thread]);
+            // Record all threads' NUMA domains once so create_thread() /
+            // schedule_thread() see every worker's domain before all workers
+            // finish starting.
+            detail::init_numa_domain_routing(numa_routing_, num_queues_,
+                affinity_data_, [this](std::size_t i) {
+                    return local_to_global_thread_index(i);
+                });
 
             std::size_t const num_pu = affinity_data_.get_pu_num(
                 local_to_global_thread_index(num_thread));
@@ -2652,10 +2761,54 @@ namespace hpx::threads::policies {
         };
         std::vector<worker_queues, util::page_allocator<worker_queues>> queues_;
 
-        // NUMA domain index for each worker thread, indexed by thread number.
-        // Populated during on_start_thread(); used for NUMA-hint routing in
-        // create_thread().
-        std::vector<std::size_t> thread_numa_domain_;
+        bool is_worker_active(std::size_t worker) const
+        {
+            return !has_scheduler_mode(
+                       scheduler_mode::enable_elasticity, worker) ||
+                get_state(worker).load(std::memory_order_relaxed) <=
+                hpx::state::suspended;
+        }
+
+        std::size_t select_active_numa_worker(std::int16_t const hint)
+        {
+            return detail::select_numa_domain_worker(
+                numa_routing_, hint, [this](std::size_t worker) {
+                    return is_worker_active(worker);
+                });
+        }
+
+        std::size_t select_active_pu_for_hint(std::size_t num_thread,
+            thread_schedule_hint const schedulehint, bool allow_fallback)
+        {
+            if (static_cast<std::size_t>(-1) == num_thread)
+            {
+                num_thread =
+                    curr_queue_.data_.fetch_add(1, std::memory_order_relaxed) %
+                    num_queues_;
+            }
+            else if (num_thread >= num_queues_)
+            {
+                num_thread %= num_queues_;
+            }
+
+            if (schedulehint.mode() == thread_schedule_hint_mode::numa &&
+                !is_worker_active(num_thread))
+            {
+                std::size_t const domain_worker =
+                    select_active_numa_worker(schedulehint.hint);
+                if (domain_worker != static_cast<std::size_t>(-1))
+                {
+                    num_thread = domain_worker;
+                }
+            }
+
+            return select_active_pu(num_thread, allow_fallback);
+        }
+
+        // Per-NUMA-domain worker lists and round-robin counters.
+        // Populated once via on_start_thread(); used for NUMA-hint routing in
+        // create_thread() and schedule_thread().
+        detail::numa_domain_routing numa_routing_;
 
         // Written by the owning worker on every attempt to steal.
         struct victims

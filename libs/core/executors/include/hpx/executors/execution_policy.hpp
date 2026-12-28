@@ -398,9 +398,7 @@ namespace hpx::execution {
             template <typename Archive>
             void serialize(Archive& ar, unsigned int const)
             {
-                // clang-format off
                 ar & exec_ & params_;
-                // clang-format on
             }
 
         private:
@@ -1404,6 +1402,75 @@ namespace hpx::execution {
         /// \endcond
     }    // namespace detail
 }    // namespace hpx::execution
+
+namespace hpx::traits {
+
+    // An execution policy saves its executor and its parameters
+    // (execution_policy::serialize): it answers as they do.
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<hpx::execution::detail::
+            sequenced_task_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<
+        hpx::execution::detail::sequenced_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<
+        hpx::execution::detail::parallel_task_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<
+        hpx::execution::detail::parallel_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<hpx::execution::detail::
+            parallel_unsequenced_task_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<hpx::execution::detail::
+            parallel_unsequenced_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<hpx::execution::detail::
+            unsequenced_task_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+
+    template <typename Executor, typename Parameters>
+    struct needs_preprocessing<
+        hpx::execution::detail::unsequenced_policy_shim<Executor, Parameters>>
+      : std::bool_constant<
+            detail::any_needs_preprocessing_v<Executor, Parameters>>
+    {
+    };
+}    // namespace hpx::traits
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::execution::experimental {

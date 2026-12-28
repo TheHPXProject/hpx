@@ -55,6 +55,12 @@ namespace hpx::parcelset {
     parcelhandler& get_parcel_handler();
 }    // namespace hpx::parcelset
 
+namespace hpx::detail {
+
+    // forward declaration only
+    void dijkstra_make_black();
+}    // namespace hpx::detail
+
 namespace hpx::agas::detail {
 
     void register_unassigned_typenames()
@@ -155,7 +161,7 @@ namespace hpx::agas::detail {
             {
                 hpx::actions::detail::action_registry& registry =
                     hpx::actions::detail::action_registry::instance();
-                std::uint32_t max_id = registry.max_id_;
+                std::uint32_t max_id = registry.get_max_registered_id();
 
                 for (std::string const& s : unassigned_ids.action_typenames)
                 {
@@ -265,21 +271,33 @@ namespace hpx::agas {
             });
     }    // }}}
 
+    // The response to a locality that registers after the startup goes
+    // through the bootstrap parcelport: the locality reads no other one
+    // before it is hosted (wait_hosted()), while the parcel handler might
+    // choose any parcelport that can reach it.
+    //
+    // A failure to send it is handled as for any parcel (see
+    // parcelhandler::make_write_handler), not as a fatal error of the startup
+    // (see apply()). The runtime runs already and may be shutting down, so
+    // the termination detection is told of this parcel as well, when it is sent
+    // and when that is done. The parcel handler does it only for the parcels
+    // it sends itself.
     template <typename Action, typename... Args>
-    void big_boot_barrier::apply_late(std::uint32_t /* source_locality_id */
-        ,
-        std::uint32_t const target_locality_id,
-        parcelset::locality const& /* dest */
-        ,
+    void big_boot_barrier::apply_late(std::uint32_t const source_locality_id,
+        std::uint32_t const target_locality_id, parcelset::locality const& dest,
         Action act, Args&&... args)
     {    // {{{
-        naming::address addr(
-            naming::get_gid_from_locality_id(target_locality_id));
+        hpx::detail::dijkstra_make_black();
 
-        parcelset::put_parcel(
-            hpx::id_type(naming::get_gid_from_locality_id(target_locality_id),
-                hpx::id_type::management_type::unmanaged),
-            HPX_MOVE(addr), act, HPX_FORWARD(Args, args)...);
+        auto handler =
+            [f = parcelset::get_parcel_handler().make_write_handler({})](
+                std::error_code const& ec, parcelset::parcel const& p) {
+                hpx::detail::dijkstra_make_black();
+                f(ec, p);
+            };
+
+        apply_cb(source_locality_id, target_locality_id, dest,
+            HPX_MOVE(handler), act, HPX_FORWARD(Args, args)...);
     }    // }}}
 
     //typedef components::detail::heap_factory<
@@ -343,7 +361,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & endpoints;
 
             std::size_t address = reinterpret_cast<std::size_t>(primary_ns_ptr);
@@ -362,7 +379,6 @@ namespace hpx::agas {
             ar & is_connecting;
             ar & registration_id;
             ar & locality_name;
-            // clang-format on
         }
     };
 
@@ -419,7 +435,6 @@ namespace hpx::agas {
         template <typename Archive>
         void serialize(Archive& ar, unsigned int const)
         {
-            // clang-format off
             ar & try_again;
             if (try_again)
                 return;
@@ -439,9 +454,30 @@ namespace hpx::agas {
             ar & agas_endpoints;
             ar & ids;
             ar & endpoints;
-            // clang-format on
         }
     };
+
+}    // namespace hpx::agas
+
+namespace hpx::traits {
+
+    // the endpoints, addresses, numbers, strings and type names of the
+    // locality that registers: nothing whose saving defers to the
+    // preprocessing pass (an endpoints_type answers true only because the
+    // map's answer allows for incomplete element types)
+    template <>
+    struct needs_preprocessing<hpx::agas::registration_header> : std::false_type
+    {
+    };
+
+    // the same for the answer of locality 0
+    template <>
+    struct needs_preprocessing<hpx::agas::notification_header> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::agas {
 
     // {{{ early action forwards
     void register_worker(registration_header const& header);
@@ -654,10 +690,10 @@ namespace hpx::agas {
             // startup synchronization: its response carries the endpoints of
             // all localities registered by the time it is sent (see
             // apply_notification). One registering after that is answered
-            // through the parcelhandler like any later one (see below), so
-            // that a failure to send the response is handled by its policy
-            // (e.g. a connection reset with node fault tolerance), not taken
-            // for a fatal error of the startup.
+            // like any later one (apply_late, see below), so that a failure
+            // to send the response is handled by the policy of the parcel
+            // handler (e.g. a connection reset with node fault tolerance),
+            // not taken for a fatal error of the startup.
             bool const startup_synchronization =
                 agas_client.get_status() == hpx::state::starting;
             std::uint32_t const target_locality_id =

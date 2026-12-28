@@ -298,9 +298,9 @@ namespace hpx::parallel::detail {
 
             // an iteration has the size of the comparison of two elements:
             // most positions don't match the first element of the sequence
-            auto const size =
-                task_size_of_iteration<task_size_argument_t<FwdIter, Proj1>,
-                    task_size_argument_t<FwdIter2, Proj2>>(op, first, s_first);
+            auto const size = task_size_of_iteration<ExPolicy,
+                task_size_argument_t<FwdIter, Proj1>,
+                task_size_argument_t<FwdIter2, Proj2>>(op, first, s_first);
             auto f1 = search_iteration<policy_type, FwdIter2, difference_type,
                 s_difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
                 std::decay_t<Proj2>>{diff, count, tok, s_first,
@@ -500,8 +500,9 @@ namespace hpx::parallel::detail {
 
             // an iteration compares up to count elements with the value
             auto const size = hpx::threads::bulk_task_size(
-                task_size_of_iteration<task_size_argument_t<FwdIter, Proj>,
-                    projected_type const&>(pred, first)
+                task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter, Proj>, projected_type const&>(
+                    pred, first)
                     .size,
                 max_start == 0 ? 0 : static_cast<std::size_t>(count));
             auto f1 = search_n_iteration<policy_type, has_scheduler_executor,

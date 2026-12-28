@@ -1,4 +1,4 @@
-# Copyright (c) 2019-2021 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -37,6 +37,12 @@ set(tests
     stop_token
     stop_token_cb2
 )
+
+# only with the lock verification: an HPX thread that suspends while it holds a
+# lock is reported
+if(HPX_WITH_VERIFY_LOCKS)
+  list(APPEND tests lock_held_while_suspending)
+endif()
 
 set(async_rw_mutex_PARAMETERS THREADS_PER_LOCALITY 4)
 set(barrier_cpp20_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -94,28 +100,18 @@ endforeach()
 # HPX_PRE is a no-op when HPX_WITH_CONTRACTS=OFF or native contracts are absent.
 # Fallback IGNORE uses HPX_ASSERT, which does not call the contract handler.
 if(HPX_WITH_CONTRACTS AND HPX_WITH_CXX26_CONTRACTS)
-  set(latch_contract_violation_tests
-      latch_ctor_contract_violation latch_count_down_contract_violation
+  set(contract_tests
+      barrier_arrive_contract_violation barrier_ctor_contract_violation
       latch_arrive_and_wait_contract_violation
+      latch_count_down_contract_violation latch_ctor_contract_violation
   )
-
-  foreach(test ${latch_contract_violation_tests})
-    source_group("Source Files" FILES ${test}.cpp)
-
-    add_hpx_executable(
-      ${test}_test INTERNAL_FLAGS
-      SOURCES ${test}.cpp
-      EXCLUDE_FROM_ALL
-      HPX_PREFIX ${HPX_BUILD_PREFIX}
-      FOLDER "Tests/Unit/Modules/Core/Synchronization"
-    )
-
-    # without the precondition arrive_and_wait would block forever
-    add_hpx_unit_test("modules.synchronization" ${test} TIMEOUT 60)
-  endforeach()
 elseif(HPX_WITH_CONTRACTS AND NOT HPX_WITH_CONTRACTS_MODE STREQUAL "IGNORE")
-  set(test latch_fallback_handler)
+  set(contract_tests barrier_fallback_handler latch_fallback_handler)
+  set(barrier_fallback_handler_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(latch_fallback_handler_PARAMETERS THREADS_PER_LOCALITY 4)
+endif()
 
+foreach(test ${contract_tests})
   source_group("Source Files" FILES ${test}.cpp)
 
   add_hpx_executable(
@@ -126,12 +122,11 @@ elseif(HPX_WITH_CONTRACTS AND NOT HPX_WITH_CONTRACTS_MODE STREQUAL "IGNORE")
     FOLDER "Tests/Unit/Modules/Core/Synchronization"
   )
 
+  # without the checks some of the calls would block forever
   add_hpx_unit_test(
-    "modules.synchronization" ${test}
-    THREADS_PER_LOCALITY 4
-    TIMEOUT 60
+    "modules.synchronization" ${test} ${${test}_PARAMETERS} TIMEOUT 60
   )
-endif()
+endforeach()
 
 if(HPX_WITH_CXX_MODULES AND ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang"))
   # Clang (last tested version is v22.1.8) crashes compiling the following tests

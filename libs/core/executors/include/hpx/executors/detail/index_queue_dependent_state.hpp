@@ -84,6 +84,14 @@ namespace hpx::parallel::execution::detail {
             return (size + chunk_size - 1) / chunk_size;
         }
 
+        // The most workers that can run jobs at the same time: all jobs are
+        // independent.
+        static constexpr std::uint32_t max_workers(
+            std::uint32_t const num_jobs) noexcept
+        {
+            return num_jobs;
+        }
+
         // The graph, for the worker threads that run the operation.
         void make_graph(std::uint32_t const jobs, std::uint32_t const workers,
             bool const breadth_first) noexcept
@@ -416,6 +424,16 @@ namespace hpx::parallel::execution::detail {
         {
         }
 
+        // The most workers that can run jobs at the same time: the jobs of
+        // the widest level. A worker more would make a node of that many jobs
+        // smaller than the number of workers, which puts it on one worker
+        // (see dependent_jobs_layout).
+        std::uint32_t max_workers(std::uint32_t const num_jobs) const
+        {
+            return (std::min) (num_jobs,
+                dependent_jobs_layout<Graph>::width(graph));
+        }
+
         // each job is one element
         static constexpr chunked_jobs const* chunks() noexcept
         {
@@ -596,11 +614,13 @@ namespace hpx::parallel::execution::detail {
                 worker_thread, reverse_placement_, allow_stealing_};
         }
 
-        // Only the workers that own entries of roots get a task at the start
-        // (the entries are in level order).
+        // The workers that own entries of roots get a task at the start (the
+        // entries are in level order). If they may steal, so do the others:
+        // a root with fewer jobs than workers is one entry, and only a worker
+        // that runs can take jobs from it besides its owner.
         bool has_work(std::uint32_t const worker_thread) const noexcept
         {
-            return layout.has_root_entry(worker_thread);
+            return allow_stealing || layout.has_root_entry(worker_thread);
         }
 
         // The given worker threads have no task. The jobs aren't run any more
@@ -760,8 +780,9 @@ namespace hpx::parallel::execution::detail {
             this->work_remaining.data_.store(
                 std::uint64_t(num_jobs) + 1, std::memory_order_relaxed);
 
-            // launch no more workers than there are jobs
-            this->limit_threads(num_jobs);
+            // launch no more workers than there are jobs that can run at the
+            // same time
+            this->limit_threads(jobs.max_workers(num_jobs));
             std::uint32_t const num_threads = this->num_threads;
 
             using placement = hpx::threads::thread_placement_hint;

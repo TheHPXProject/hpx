@@ -7,7 +7,22 @@
 
 # These tests depend on targets from the HPX build tree. An installed HPX
 # provides imported targets instead, so they cannot run in that configuration.
-if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD OR HPX_WITH_INSTALLED_VERSION)
+if(HPX_WITH_INSTALLED_VERSION)
+  return()
+endif()
+
+# Compile with the same public flags as the modules, without linking hpx_core.
+if(HPX_WITH_COMPILE_ONLY_TESTS AND CMAKE_CXX_COMPILER_ID MATCHES
+                                   "^(GNU|Clang)$"
+)
+  add_hpx_unit_compile_test(
+    build tbb_backend NOLIBS OBJECT
+    SOURCES tbb_backend.cpp
+    DEPENDENCIES hpx_public_flags
+  )
+endif()
+
+if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD)
   return()
 endif()
 
@@ -253,16 +268,25 @@ if(HPX_WITH_PKGCONFIG
   endif()
 endif()
 
-function(create_pkgconfig_generation_test name test_dir)
+function(create_standalone_build_test name test_dir)
   set(build_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  set(cmake_options)
+  if(CMAKE_CONFIGURATION_TYPES)
+    string(REPLACE ";" "\;" configuration_types "${CMAKE_CONFIGURATION_TYPES}")
+    list(APPEND cmake_options
+         "-DCMAKE_CONFIGURATION_TYPES=${configuration_types}"
+    )
+  endif()
   add_custom_target(
     ${name}
     COMMAND
       "${CMAKE_CTEST_COMMAND}" --build-and-test
       "${PROJECT_SOURCE_DIR}/${test_dir}" "${build_dir}" --build-generator
-      "${CMAKE_GENERATOR}" --build-noclean --build-options
-      -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DCMAKE_BUILD_TYPE=$<CONFIGURATION>
-      --test-command "${CMAKE_CTEST_COMMAND}" --output-on-failure
+      "${CMAKE_GENERATOR}" --build-config $<CONFIGURATION> --build-noclean
+      --build-options -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DCMAKE_BUILD_TYPE=$<CONFIGURATION> ${cmake_options} ${ARGN}
+      --test-command "${CMAKE_CTEST_COMMAND}" -C $<CONFIGURATION>
+      --output-on-failure
     VERBATIM
   )
 
@@ -272,12 +296,28 @@ function(create_pkgconfig_generation_test name test_dir)
 endfunction()
 
 if(HPX_WITH_PKGCONFIG)
-  create_pkgconfig_generation_test(
+  create_standalone_build_test(
     tests.unit.build.pkgconfig_generation
     "tests/unit/build/pkgconfig_generation"
   )
   add_hpx_pseudo_dependencies(
     tests.unit.build tests.unit.build.pkgconfig_generation
+  )
+endif()
+
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux"
+    OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+    OR MINGW)
+   AND NOT CMAKE_CROSSCOMPILING
+)
+  create_standalone_build_test(
+    tests.unit.build.static_module_linking
+    "tests/unit/build/static_module_linking"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.build tests.unit.build.static_module_linking
   )
 endif()
 

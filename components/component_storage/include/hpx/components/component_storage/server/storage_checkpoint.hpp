@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -85,6 +86,30 @@ namespace hpx::components::server {
         std::vector<saved_component> components;
         std::vector<external_reference> external;
     };
+}    // namespace hpx::components::server
+
+namespace hpx::traits {
+
+    // Both element types are saved member by member and answer false (ids
+    // without credits, strings, a block of bytes, numbers); they are complete
+    // here, unlike the elements the vector's own answer has to allow for.
+    // This makes storage_checkpoint answer false as well.
+    template <typename Allocator>
+    struct needs_preprocessing<
+        std::vector<hpx::components::server::saved_component, Allocator>>
+      : std::false_type
+    {
+    };
+
+    template <typename Allocator>
+    struct needs_preprocessing<
+        std::vector<hpx::components::server::external_reference, Allocator>>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::components::server {
 
     // What the ids a checkpoint holds (the ids as they were when it was
     // taken) stand for after restoring it: bind_restored returns the new ids

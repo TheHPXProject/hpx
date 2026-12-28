@@ -34,6 +34,7 @@
 #include <hpx/supervision_dispatch.hpp>
 
 #include "discovery_worker_actions.hpp"
+#include "discovery_workers.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -41,6 +42,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace process = hpx::components::process;
@@ -112,12 +114,6 @@ namespace {
             }
         });
     }
-
-    struct worker
-    {
-        process::child child;
-        hpx::id_type locality;
-    };
 
     // Launches a worker locality with the given options and returns it
     // together with its locality id.
@@ -264,10 +260,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
         hpx::launch::sync, hpx::supervision::init_params{.auto_join = true});
     progress("supervision is initialized");
 
+    // let go on every way out of here, see release()
+    launched_workers<3> launched;
+    worker& lost = launched.workers[0];
+    worker& alive = launched.workers[1];
+    worker& slow = launched.workers[2];
+
     std::string const exe = vm["launch"].as<std::string>();
-    worker lost = launch_worker(exe, 1, {"--discovery=root"});
-    worker alive = launch_worker(exe, 2, {"--discovery=root"});
-    worker slow = launch_worker(exe, 3, {"--init=never"});
+    lost = launch_worker(exe, 1, {"--discovery=root"});
+    alive = launch_worker(exe, 2, {"--discovery=root"});
+    slow = launch_worker(exe, 3, {"--init=never"});
 
     if (lost.locality && alive.locality && slow.locality)
     {
@@ -283,22 +285,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_lost_locality(handle, lost, alive.locality);
 
         // shutting down would wait for the crashed locality otherwise
-        HPX_TEST_EQ(hpx::force_disconnect(lost.locality), 0);
+        HPX_TEST_EQ(hpx::force_disconnect(
+                        std::exchange(lost.locality, hpx::invalid_id)),
+            0);
         progress("the lost worker is disconnected");
     }
 
     // let the other workers go
-    for (worker* w : {&alive, &slow})
-    {
-        if (w->locality)
-        {
-            auto const id = hpx::naming::get_locality_id_from_id(w->locality);
-            hpx::async<leave_action>(w->locality).get();
-            progress("locality {} was told to leave", id);
-            HPX_TEST_EQ(w->child.wait_for_exit(hpx::launch::sync), 0);
-            progress("locality {} has exited", id);
-        }
-    }
+    release(alive);
+    release(slow);
+    progress("the workers were let go");
 
     hpx::supervision::finalize();
     progress("supervision is finalized");

@@ -9,6 +9,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <random>
 #include <string>
@@ -204,6 +205,109 @@ void test_reduce_non_const_op()
     }
 }
 
+// The fold of the chunk results calls the reduction the way the chunks do:
+// through a member function pointer, with the accumulated value as an lvalue
+// and the result as a const lvalue for a reduction that takes its first
+// argument by non-const lvalue reference, and with a reduction that returns
+// a reference to one of its arguments.
+struct reduce_member_sum
+{
+    int value = 0;
+
+    reduce_member_sum combine(reduce_member_sum const& rhs) const
+    {
+        return reduce_member_sum{value + rhs.value};
+    }
+};
+
+// an overload for rvalues whose result isn't the sum: the fold uses the other
+struct reduce_void_rvalues
+{
+    int operator()(int const& lhs, int const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    void operator()(int&&, int&&) const {}
+};
+
+// returns its first argument as an rvalue reference for rvalues: the fold
+// moves the accumulated value into the reduction and gets it back
+struct reduce_append
+{
+    std::string operator()(std::string const& lhs, std::string const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    std::string&& operator()(std::string&& lhs, std::string&& rhs) const
+    {
+        lhs += rhs;
+        return std::move(lhs);
+    }
+};
+
+// returns a reference to the larger argument: the fold assigns it to the
+// accumulated value before the arguments go away
+struct reduce_string_max
+{
+    std::string const& operator()(
+        std::string const& lhs, std::string const& rhs) const
+    {
+        // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
+        return lhs < rhs ? rhs : lhs;
+    }
+};
+
+// takes the result it adds as const, as the chunks pass it
+struct reduce_const_rhs
+{
+    int operator()(int& lhs, int const& rhs) const
+    {
+        return lhs + rhs;
+    }
+    int operator()(int&, int&) const = delete;
+};
+
+void test_reduce_final_fold_calls()
+{
+    for (int i = 0; i != 4; ++i)
+    {
+        std::vector<reduce_member_sum> m(1000, reduce_member_sum{1});
+        auto const r = hpx::reduce(hpx::execution::par, m.begin(), m.end(),
+            reduce_member_sum{}, &reduce_member_sum::combine);
+        HPX_TEST_EQ(r.value, 1000);
+
+        std::vector<int> c(1000, 1);
+        auto const s = hpx::reduce(hpx::execution::par, c.begin(), c.end(), 0,
+            [](int& lhs, int const& rhs) { return lhs + rhs; });
+        HPX_TEST_EQ(s, 1000);
+
+        auto const t = hpx::reduce(
+            hpx::execution::par, c.begin(), c.end(), 0, reduce_const_rhs{});
+        HPX_TEST_EQ(t, 1000);
+
+        std::vector<std::string> w(1000, "a");
+        w[617] = "z";
+        auto const u = hpx::reduce(hpx::execution::par, w.begin(), w.end(),
+            std::string(), reduce_string_max{});
+        HPX_TEST_EQ(u, std::string("z"));
+
+        auto const v = hpx::reduce(
+            hpx::execution::par, c.begin(), c.end(), 0, reduce_void_rvalues{});
+        HPX_TEST_EQ(v, 1000);
+
+        auto const x = hpx::reduce(hpx::execution::par, w.begin(), w.end(),
+            std::string(), reduce_append{});
+        HPX_TEST_EQ(x.size(), std::size_t(1000));
+        HPX_TEST_EQ(x[617], 'z');
+
+        std::vector<int> bits(1000, 0);
+        bits[617] = 1;
+        bool const y = hpx::reduce(hpx::execution::par, bits.begin(),
+            bits.end(), false, std::logical_or<>{});
+        HPX_TEST(y);
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -220,6 +324,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_reduce_minmax_not_convertible_to_T();
     test_reduce_init_wider_than_value_type();
     test_reduce_non_const_op();
+    test_reduce_final_fold_calls();
 
     reduce_exception_test();
     reduce_bad_alloc_test();

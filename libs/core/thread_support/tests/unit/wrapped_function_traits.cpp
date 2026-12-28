@@ -120,62 +120,15 @@ struct hpx::traits::get_task_size<sized_function, Size>
 };
 
 template <>
-struct hpx::traits::get_task_time<sized_function>
+struct hpx::traits::get_task_timing<sized_function>
 {
-    static constexpr hpx::chrono::picoseconds call(
+    static constexpr threads::task_size_and_time call(
         sized_function const& f) noexcept
     {
-        return hpx::chrono::picoseconds(
-            static_cast<hpx::chrono::picoseconds::rep>(f.bytes * 1000));
-    }
-};
-
-template <>
-struct hpx::traits::get_task_bytes<sized_function>
-{
-    static constexpr std::size_t call(sized_function const& f) noexcept
-    {
-        return f.bytes;
-    }
-};
-
-template <>
-struct hpx::traits::get_task_bytes_factor<sized_function>
-{
-    static constexpr float call(sized_function const&) noexcept
-    {
-        return 2.f;
-    }
-};
-
-template <>
-struct hpx::traits::get_task_footprint<sized_function>
-{
-    static constexpr std::size_t call(sized_function const& f) noexcept
-    {
-        return f.bytes * 4;
-    }
-};
-
-template <>
-struct hpx::traits::get_task_operations_time<sized_function>
-{
-    static constexpr hpx::chrono::picoseconds call(
-        sized_function const& f) noexcept
-    {
-        return hpx::chrono::picoseconds(
-            static_cast<hpx::chrono::picoseconds::rep>(f.bytes * 500));
-    }
-};
-
-template <>
-struct hpx::traits::get_task_core_cost<sized_function>
-{
-    static constexpr std::chrono::nanoseconds call(
-        sized_function const& f) noexcept
-    {
-        return std::chrono::nanoseconds(
-            static_cast<std::chrono::nanoseconds::rep>(f.bytes * 10));
+        using hpx::chrono::picoseconds;
+        auto const bytes = static_cast<picoseconds::rep>(f.bytes);
+        return {f.size, picoseconds(bytes * 1000), f.bytes, 2.f, f.bytes * 4,
+            picoseconds(bytes * 500), std::chrono::nanoseconds(bytes * 10)};
     }
 };
 
@@ -189,6 +142,48 @@ struct hpx::traits::get_stack_size<sized_function, Default>
         sized_function const&) noexcept
     {
         return value;
+    }
+};
+
+// a function whose timing depends on the types of its arguments
+struct timed_by_argument
+{
+    template <typename T>
+    void operator()(T&&) const
+    {
+    }
+};
+
+template <typename Arg>
+struct hpx::traits::get_task_timing_for<timed_by_argument, Arg>
+{
+    static constexpr threads::task_size_and_time call(
+        timed_by_argument const&) noexcept
+    {
+        threads::task_size_and_time timing;
+        timing.size = threads::task_size::nano;
+        timing.time = hpx::chrono::picoseconds(
+            std::is_floating_point_v<std::remove_cvref_t<Arg>> ? 500 : 250);
+        timing.bytes = sizeof(Arg);
+        return timing;
+    }
+};
+
+// a wrapper that gives a size to calls of a function that has none
+struct unsized_function
+{
+    void operator()(int) const {}
+};
+
+template <typename... Args>
+struct hpx::traits::get_task_size_for<wrapper<unsized_function>, Args...>
+{
+    static constexpr threads::task_size value = threads::task_size::unknown;
+
+    static constexpr threads::task_size call(
+        wrapper<unsized_function> const&) noexcept
+    {
+        return threads::task_size::small_;
     }
 };
 
@@ -211,8 +206,9 @@ static_assert(std::is_same_v<
     std::plus<int>>);
 static_assert(hpx::traits::get_task_size_for<wrapper<std::plus<int> const>, int,
                   int>::value == task_size::nano);
-static_assert(hpx::traits::is_typed_builtin_operation<
-    wrapper<std::less<int> const&>>::value);
+static_assert(
+    hpx::traits::known_operation<wrapper<std::less<int> const&>>::value ==
+    hpx::traits::operation::less);
 
 // wrappers declared with members
 static_assert(hpx::traits::wrapping_function<member_wrapper<std::less<>>>);
@@ -238,16 +234,20 @@ static_assert(
 // builtin operations
 static_assert(
     hpx::traits::is_transparent_builtin_operation<wrapper<std::less<>>>::value);
-static_assert(
-    hpx::traits::is_typed_builtin_operation<wrapper<std::plus<int>>>::value);
-static_assert(!hpx::traits::is_typed_builtin_operation<
-    wrapper<std::plus<std::string>>>::value);
+static_assert(!hpx::traits::is_transparent_builtin_operation<
+    wrapper<std::less<int>>>::value);
+static_assert(hpx::traits::known_operation<wrapper<std::plus<int>>>::value ==
+    hpx::traits::operation::plus);
+static_assert(hpx::traits::get_task_size_for<wrapper<std::plus<std::string>>,
+                  int, int>::value == task_size::unknown);
 static_assert(hpx::traits::is_memory_bound_builtin_operation<
     wrapper<std::less<int>>>::value);
 static_assert(!hpx::traits::is_memory_bound_builtin_operation<
     wrapper<std::divides<int>>>::value);
-static_assert(hpx::traits::is_typed_builtin_operation<
-    wrapper<wrapper<std::less<int>>>>::value);
+static_assert(
+    std::is_same_v<hpx::traits::known_operation<
+                       wrapper<wrapper<std::less<int>>>>::operand_type,
+        int>);
 
 // the size of a call
 static_assert(hpx::traits::get_task_size_for<wrapper<std::less<int>>,
@@ -306,27 +306,19 @@ void test_run_time_values()
         (hpx::traits::get_task_size_for<wrapper<sized_function>, int>::call(
              w) == task_size::medium));
 
-    HPX_TEST(hpx::traits::get_task_time<wrapper<sized_function>>::call(w) ==
-        hpx::chrono::picoseconds(16000));
-    HPX_TEST_EQ(
-        hpx::traits::get_task_bytes<wrapper<sized_function>>::call(w), 16u);
-    HPX_TEST_EQ(
-        hpx::traits::get_task_bytes<wrapper<wrapper<sized_function>>>::call(ww),
-        16u);
-    HPX_TEST_EQ(
-        hpx::traits::get_task_bytes_factor<wrapper<sized_function>>::call(w),
-        2.f);
-
-    HPX_TEST_EQ(
-        hpx::traits::get_task_footprint<wrapper<wrapper<sized_function>>>::call(
-            ww),
-        64u);
-    HPX_TEST(hpx::traits::get_task_operations_time<
-                 wrapper<wrapper<sized_function>>>::call(ww) ==
-        hpx::chrono::picoseconds(8000));
-    HPX_TEST(
-        hpx::traits::get_task_core_cost<wrapper<wrapper<sized_function>>>::call(
-            ww) == std::chrono::nanoseconds(160));
+    for (auto const& timing :
+        {hpx::traits::get_task_timing<wrapper<sized_function>>::call(w),
+            hpx::traits::get_task_timing<
+                wrapper<wrapper<sized_function>>>::call(ww)})
+    {
+        HPX_TEST(timing.size == task_size::medium);
+        HPX_TEST(timing.time == hpx::chrono::picoseconds(16000));
+        HPX_TEST_EQ(timing.bytes, 16u);
+        HPX_TEST_EQ(timing.factor, 2.f);
+        HPX_TEST_EQ(timing.footprint, 64u);
+        HPX_TEST(timing.operations == hpx::chrono::picoseconds(8000));
+        HPX_TEST(timing.core_cost == std::chrono::nanoseconds(160));
+    }
     HPX_TEST(hpx::traits::get_stack_size<wrapper<sized_function>>::call(w) ==
         thread_stacksize::large);
 
@@ -335,7 +327,8 @@ void test_run_time_values()
     HPX_TEST(hpx::traits::get_task_size<member_wrapper<sized_function>>::call(
                  m) == task_size::small_);
     HPX_TEST_EQ(
-        hpx::traits::get_task_bytes<member_wrapper<sized_function>>::call(m),
+        hpx::traits::get_task_timing<member_wrapper<sized_function>>::call(m)
+            .bytes,
         8u);
     HPX_TEST_EQ(&hpx::traits::unwrap_function(m), &m.wrapped_function());
 
@@ -347,8 +340,70 @@ void test_run_time_values()
     HPX_TEST_EQ(&hpx::traits::get_underlying_function(o), &o.g);
 }
 
+template <typename... Args, typename F>
+constexpr hpx::threads::task_size_and_time timing_for(F const& f)
+{
+    return hpx::traits::get_task_timing_for<F, Args...>::call(f);
+}
+
+// The timing of a call with arguments of given types
+void test_timing_for_arguments()
+{
+    // a function without a specialization gives what the other traits give
+    sized_function const f{task_size::medium, 16};
+    for (auto const& timing : {timing_for<int>(f), timing_for<>(f),
+             hpx::traits::get_task_timing_for<sized_function const&, int>::call(
+                 f),
+             timing_for<int>(wrapper<sized_function>{f}),
+             timing_for<int>(member_wrapper<wrapper<sized_function>>(
+                 wrapper<sized_function>{f}))})
+    {
+        HPX_TEST(timing.size == task_size::medium);
+        HPX_TEST(timing.time == hpx::chrono::picoseconds(16000));
+        HPX_TEST_EQ(timing.bytes, std::size_t(16));
+        HPX_TEST_EQ(timing.factor, 2.f);
+        HPX_TEST_EQ(timing.footprint, std::size_t(64));
+        HPX_TEST(timing.operations == hpx::chrono::picoseconds(8000));
+        HPX_TEST(timing.core_cost == std::chrono::nanoseconds(160));
+    }
+
+    static_assert(timing_for<int, int>(std::less<>()).size == task_size::nano);
+    static_assert(timing_for<int, int>(std::less<>()).time.count() == 0);
+    static_assert(timing_for<std::string, std::string>(std::less<>()).size ==
+        task_size::unknown);
+
+    // a specialization gives another timing for each type
+    constexpr timed_by_argument t{};
+    static_assert(timing_for<double&>(t).time.count() == 500);
+    static_assert(timing_for<double&>(t).bytes == sizeof(double));
+    static_assert(timing_for<int const&>(t).time.count() == 250);
+    static_assert(timing_for<int const&>(t).size == task_size::nano);
+
+    // but none for a call without arguments
+    static_assert(timing_for<>(t).size == task_size::unknown);
+
+    // through wrappers and qualified types
+    constexpr wrapper<timed_by_argument> wt{t};
+    static_assert(timing_for<double&>(wt).time.count() == 500);
+    static_assert(timing_for<double&>(wt).bytes == sizeof(double));
+    static_assert(
+        timing_for<int>(wrapper<wrapper<timed_by_argument>>{wt}).time.count() ==
+        250);
+    static_assert(
+        hpx::traits::get_task_timing_for<wrapper<timed_by_argument> const&,
+            double>::call(wt)
+            .time.count() == 500);
+
+    // the size a wrapper knows itself, if the function has none
+    static_assert(
+        timing_for<int>(unsized_function()).size == task_size::unknown);
+    static_assert(
+        timing_for<int>(wrapper<unsized_function>()).size == task_size::small_);
+}
+
 int main()
 {
     test_run_time_values();
+    test_timing_for_arguments();
     return hpx::util::report_errors();
 }

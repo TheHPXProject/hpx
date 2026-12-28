@@ -13,9 +13,15 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization::detail {
+
+    // Whether an element of type T always takes at least sizeof(T) bytes in the
+    // archive, also if it isn't part of an array that is saved as a whole.
+    template <typename T>
+    inline constexpr bool needs_full_size_v = std::is_arithmetic_v<T>;
 
     // Collection sizes travel as std::uint64_t so that the wire format does
     // not depend on the width of std::size_t at either end. A 64 bit sender

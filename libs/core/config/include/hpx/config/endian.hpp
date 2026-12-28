@@ -6,7 +6,8 @@
 
 #pragma once
 
-#include <bit>
+// hpx/config.hpp is included in the global module fragment before import std;
+#include <bit>    // hpxinspect:nostdincludeguard
 
 ///////////////////////////////////////////////////////////////////////////////
 /// \cond NODETAIL

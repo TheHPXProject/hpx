@@ -26,6 +26,7 @@
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/parcelset/detail/held_parcels.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
+#include <hpx/parcelset/reschedule_send.hpp>
 
 #if ASIO_HAS_BOOST_THROW_EXCEPTION != 0
 #include <boost/exception/exception.hpp>
@@ -263,9 +264,7 @@ namespace hpx::parcelset {
             if (p.schedule_action(num_thread))
             {
                 // route this parcel as the object was migrated
-                agas::route(HPX_MOVE(p),
-                    &parcelset::detail::parcel_route_handler,
-                    threads::thread_priority::normal);
+                route_migrated_parcel(HPX_MOVE(p));
             }
         }
 
@@ -447,9 +446,7 @@ namespace hpx::parcelset {
                     {
                         // route parcels to migrated targets, but only if their
                         // data is complete
-                        agas::route(HPX_MOVE(p),
-                            &parcelset::detail::parcel_route_handler,
-                            threads::thread_priority::normal);
+                        route_migrated_parcel(HPX_MOVE(p));
                     }
                     else if (deferred_schedule || deferred_data)
                     {

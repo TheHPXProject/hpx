@@ -349,8 +349,8 @@ namespace hpx::parallel {
                 // element-wise loop and the datapar kernel a part may take run
                 // in the time of these bytes (measured on one core: 0.95 to
                 // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
-                auto const size = task_size_of_iteration_with<FwdIter2,
-                    iteration_factors::memory_bound,
+                auto const size = task_size_of_iteration_with<ExPolicy,
+                    FwdIter2, iteration_factors::memory_bound,
                     task_size_argument_t<FwdIter1>,
                     task_size_argument_t<FwdIter1>>(op, first);
                 // (a part takes the datapar kernel where the sequential

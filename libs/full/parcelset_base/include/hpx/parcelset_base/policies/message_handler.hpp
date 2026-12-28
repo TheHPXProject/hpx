@@ -33,8 +33,10 @@ namespace hpx::parcelset::policies {
 
         virtual ~message_handler() = default;
 
+        // As parcelport::put_parcel, this doesn't throw: any error goes to f,
+        // exactly once.
         virtual void put_parcel(parcelset::locality const& dest, parcel p,
-            write_handler_type f) = 0;
+            write_handler_type f) noexcept = 0;
         virtual bool flush(flush_mode mode, bool stop_buffering = false) = 0;
     };
 }    // namespace hpx::parcelset::policies

@@ -80,6 +80,12 @@ namespace hpx::traits {
     struct needs_preprocessing<std::unordered_set<T, Hash, KeyEqual, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(
+            std::unordered_set<T, Hash, KeyEqual, Allocator> const& c) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                c.begin(), c.end());
+        }
     };
 
     template <typename T, typename Hash, typename KeyEqual, typename Allocator>
@@ -87,5 +93,12 @@ namespace hpx::traits {
         std::unordered_multiset<T, Hash, KeyEqual, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(
+            std::unordered_multiset<T, Hash, KeyEqual, Allocator> const&
+                c) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                c.begin(), c.end());
+        }
     };
 }    // namespace hpx::traits
