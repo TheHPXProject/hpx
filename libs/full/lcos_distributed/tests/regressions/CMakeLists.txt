@@ -9,6 +9,11 @@ set(tests channel_2916 channel_async_unresolved_id_5919 channel_not_empty_2890
           channel_register_as_2722 channel_register_2arg_macro_7613
 )
 
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} channel_lco_error_9000)
+  set(channel_lco_error_9000_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
+endif()
+
 set(channel_2916_FLAGS DEPENDENCIES iostreams_component)
 set(channel_2916_PARAMETERS THREADS_PER_LOCALITY 4)
 

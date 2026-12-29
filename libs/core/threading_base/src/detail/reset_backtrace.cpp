@@ -36,7 +36,14 @@ namespace hpx::threads::detail {
 
     reset_backtrace::~reset_backtrace()
     {
-        threads::set_thread_backtrace(id_, 0, ec_);
+        // ec_ is left alone unless the reset fails: an error reported in the
+        // scope (a failed suspension timeout) has to reach the caller
+        error_code ec(throwmode::lightweight);
+        threads::set_thread_backtrace(id_, 0, ec);
+        if (ec && &ec_ != &throws)
+        {
+            ec_ = HPX_MOVE(ec);
+        }
     }
 }    // namespace hpx::threads::detail
 

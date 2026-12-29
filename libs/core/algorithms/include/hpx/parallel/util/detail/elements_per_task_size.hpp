@@ -11,9 +11,11 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::util::detail {
 
@@ -100,14 +102,15 @@ namespace hpx::parallel::util::detail {
     [[nodiscard]] std::size_t elements_per_task_size(F const& f) noexcept
     {
         using function_type = std::decay_t<F>;
-        if (hpx::traits::get_task_time<function_type>::call(f).count() > 0)
+        auto const timing =
+            hpx::traits::get_task_timing<function_type>::call(f);
+        if (timing.time.count() > 0)
         {
             return 1;
         }
         return elements_per_call<std::decay_t<ExPolicy>,
             typename partition_iterator<std::decay_t<IterOrR>>::type,
-            function_type>::call(f,
-            hpx::traits::get_task_size<function_type>::call(f));
+            function_type>::call(f, timing.size);
     }
 }    // namespace hpx::parallel::util::detail
 

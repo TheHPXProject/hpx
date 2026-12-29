@@ -483,6 +483,7 @@ namespace hpx::parcelset::policies::tcp {
           , connection_(HPX_MOVE(connection))
           , resolver_(io_service)
           , strand_(io_service.get_executor())
+          , retry_timer_(strand_)
           , addresses_(loc.addresses())
           , port_(std::to_string(loc.port()))
           , preferred_(loc.addresses().size() > 1 ?
@@ -655,8 +656,23 @@ namespace hpx::parcelset::policies::tcp {
                 return;
             }
 
-            // A refused connect completed promptly. Yield the I/O strand
-            // between retries, as an HPX caller yields between attempts.
+            // During startup the peer may still be opening its listener.
+            // Space retries without blocking the I/O thread.
+            if (next_endpoint_ == 0 &&
+                !threads::threadmanager_is_at_least(hpx::state::running))
+            {
+                retry_timer_.expires_after(
+                    std::chrono::milliseconds(HPX_NETWORK_RETRIES_SLEEP));
+                retry_timer_.async_wait(
+                    [self = shared_from_this()](std::error_code const& ec) {
+                        if (ec)
+                            self->complete(ec);
+                        else
+                            self->connect();
+                    });
+                return;
+            }
+
             ::asio::post(
                 strand_, [self = shared_from_this()] { self->connect(); });
         }
@@ -685,6 +701,7 @@ namespace hpx::parcelset::policies::tcp {
         std::shared_ptr<sender> connection_;
         tcp::resolver resolver_;
         ::asio::strand<::asio::io_context::executor_type> strand_;
+        ::asio::steady_timer retry_timer_;
         std::vector<std::string> addresses_;
         std::string port_;
         std::optional<tcp::endpoint> preferred_;

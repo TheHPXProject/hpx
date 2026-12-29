@@ -79,28 +79,26 @@ int main(int argc, char** argv)
         HPX_TEST(bool(ec));
     }
 
-    // A peer that previously accepted connections has now gone away.
-    auto const closed_port = listener.local_endpoint().port();
-    listener.close();
-    auto const refused_destination = hpx::parcelset::locality(
-        hpx::parcelset::policies::tcp::locality("127.0.0.1", closed_port));
-    auto refused = std::make_shared<std::promise<std::error_code>>();
-    auto refused_result = refused->get_future();
-    parcelport.async_create_connection(refused_destination,
-        [refused](auto connection, std::error_code const ec) {
-            HPX_TEST(!connection);
-            refused->set_value(ec);
+    // Reserve a port without listening, as a peer does during startup.
+    ::asio::ip::tcp::acceptor late_listener(io);
+    late_listener.open(::asio::ip::tcp::v4());
+    late_listener.bind({::asio::ip::address_v4::loopback(), 0});
+    auto const late_destination = hpx::parcelset::locality(
+        hpx::parcelset::policies::tcp::locality(
+            "127.0.0.1", late_listener.local_endpoint().port()));
+    auto late = std::make_shared<std::promise<bool>>();
+    auto result = late->get_future();
+    parcelport.async_create_connection(late_destination,
+        [late](auto connection, std::error_code const ec) {
+            late->set_value(connection != nullptr && !ec);
         });
-    if (refused_result.wait_for(std::chrono::seconds(10)) ==
-        std::future_status::ready)
-    {
-        HPX_TEST(refused_result.get() ==
-            hpx::make_system_error_code(hpx::error::locality_was_disconnected));
-    }
+    HPX_TEST(result.wait_for(std::chrono::seconds(1)) ==
+        std::future_status::timeout);
+    late_listener.listen();
+    if (result.wait_for(std::chrono::seconds(5)) == std::future_status::ready)
+        HPX_TEST(result.get());
     else
-    {
-        HPX_TEST_MSG(false, "connect retries did not complete after refusal");
-    }
+        HPX_TEST_MSG(false, "connect did not finish after the peer started");
 
     parcelport.stop();
     return hpx::util::report_errors();

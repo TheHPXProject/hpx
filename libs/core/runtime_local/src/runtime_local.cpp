@@ -300,10 +300,12 @@ namespace hpx {
             struct sigaction new_action = {};
             new_action.sa_sigaction = detail::termination_handler_siginfo;
             sigemptyset(&new_action.sa_mask);
-            // a second signal of the same kind (for instance a fault while
-            // printing the diagnostics) ends the process instead of entering
-            // the handler again
-            new_action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+            // The handler stays installed for a second signal of the same
+            // kind: another thread that receives one waits for the reporting
+            // thread to end the process, and a fault on the reporting thread
+            // itself restores the default action and raises the signal again
+            // (see coroutines::terminate_on_signal).
+            new_action.sa_flags = SA_SIGINFO;
 
             sigaction(SIGINT, &new_action, nullptr);    // Interrupted
             sigaction(SIGBUS, &new_action, nullptr);    // Bus error
@@ -1143,10 +1145,13 @@ namespace hpx {
         return "console";
     }
 
-    std::uint32_t runtime::assign_cores(std::string const&, std::uint32_t)
+    std::uint32_t runtime::assign_cores(
+        std::string const&, std::uint32_t, std::uint32_t)
     {
         return 0;
     }
+
+    void runtime::release_cores(std::uint32_t) {}
 
     std::uint32_t runtime::assign_cores()
     {
@@ -1924,7 +1929,14 @@ namespace hpx {
             }
 
             report_error(exception_, false);
-            finalize(-1.0);    // make sure the application exits
+
+            // Make sure the application exits. Not with finalize(): it waits
+            // for all work of the application to finish, on all localities,
+            // also for work that waits for this hpx_main and never finishes
+            // now (e.g. another locality waiting in a barrier this one
+            // doesn't reach anymore, #8967). finalize_after_error() aborts
+            // such work instead, this locality knows the application failed.
+            finalize_after_error(-1.0);
         }
 
         return {threads::thread_schedule_state::terminated,
@@ -2273,6 +2285,12 @@ namespace hpx {
 
         notify_finalize();
         return 0;
+    }
+
+    int runtime::finalize_after_error(double shutdown_timeout)
+    {
+        // nothing outside this process can wait for the failed hpx_main
+        return finalize(shutdown_timeout);
     }
 
     bool runtime::is_networking_enabled()

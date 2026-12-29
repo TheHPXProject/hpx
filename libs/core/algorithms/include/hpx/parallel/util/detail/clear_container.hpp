@@ -9,9 +9,11 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/futures.hpp>
 
-#include <array>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {

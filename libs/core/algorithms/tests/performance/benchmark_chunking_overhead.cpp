@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
-#include <ratio>
 #include <string>
 #include <vector>
 
@@ -81,12 +80,13 @@ namespace {
         // the loop body of the parallel merge, with the size merge gives it
         auto const chunk = [](std::size_t, std::size_t) {};
         auto const f = hpx::threads::detail::with_task_size(chunk,
-            hpx::parallel::detail::task_size_of_iteration_with<iterator,
-                std::ratio<6>,
+            hpx::parallel::detail::task_size_of_iteration_writing<Policy,
+                iterator,
                 hpx::parallel::detail::task_size_argument_t<iterator,
                     hpx::identity>,
                 hpx::parallel::detail::task_size_argument_t<iterator,
-                    hpx::identity>>(std::less<>(), v1.cbegin()));
+                    hpx::identity>>(hpx::experimental::iteration_factors::merge,
+                std::less<>(), v1.cbegin()));
 
         std::size_t const count = 2 * size;
         hpx::util::counting_iterator<std::size_t> first(std::size_t(0));

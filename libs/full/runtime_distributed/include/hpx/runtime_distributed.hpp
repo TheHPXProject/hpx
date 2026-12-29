@@ -20,6 +20,7 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <hpx/runtime_distributed/applier.hpp>
+#include <hpx/runtime_distributed/detail/assigned_cores.hpp>
 #include <hpx/runtime_distributed/find_localities.hpp>
 #include <hpx/runtime_distributed/runtime_fwd.hpp>
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
@@ -29,7 +30,6 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <condition_variable>
 #include <exception>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -116,6 +116,15 @@ namespace hpx {
         void stop(bool blocking = true) override;
 
         int finalize(double shutdown_timeout) override;
+
+        /// \brief End the application after hpx_main (or a startup function)
+        ///        has failed with an exception, see
+        ///        runtime::finalize_after_error()
+        ///
+        /// Asks the root locality to shut down all localities without waiting
+        /// for the application's work to end (no termination detection), and
+        /// to have each locality abort its suspended threads before it stops.
+        int finalize_after_error(double shutdown_timeout) override;
 
         /// \brief Stop the runtime system, wait for termination
         ///
@@ -382,9 +391,11 @@ namespace hpx {
             components::component_type type) const;
 
         std::uint32_t assign_cores(std::string const& locality_basename,
-            std::uint32_t num_threads) override;
+            std::uint32_t locality_id, std::uint32_t cores_needed) override;
 
         std::uint32_t assign_cores() override;
+
+        void release_cores(std::uint32_t locality_id) override;
 
     private:
         threads::thread_result_type run_helper(
@@ -423,9 +434,8 @@ namespace hpx {
 #if defined(HPX_HAVE_SUPERVISION)
         supervision::supervision_manager supervision_manager_;
 #endif
-        // locality basename -> used cores
-        using used_cores_map_type = std::map<std::string, std::uint32_t>;
-        used_cores_map_type used_cores_map_;
+        // the cores used on each node (by locality basename)
+        detail::assigned_cores assigned_cores_;
 
         std::unique_ptr<components::server::runtime_support> runtime_support_;
         std::shared_ptr<util::query_counters> active_counters_;

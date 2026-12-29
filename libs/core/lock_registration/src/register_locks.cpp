@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -31,7 +32,7 @@ namespace hpx::util {
           : ignore_(false)
           , user_data_(nullptr)
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
-          , backtrace_(hpx::util::trace(trace_depth))
+          , backtrace_(trace_depth)
 #endif
         {
         }
@@ -41,7 +42,7 @@ namespace hpx::util {
           : ignore_(false)
           , user_data_(data)
 #ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
-          , backtrace_(hpx::util::trace(trace_depth))
+          , backtrace_(trace_depth)
 #endif
         {
         }
@@ -271,6 +272,42 @@ namespace hpx::util {
         }
     }    // namespace detail
 
+    // The return addresses were recorded when each lock was taken (see
+    // lock_data); they are turned into symbols only here.
+    std::string held_locks_backtrace()
+    {
+        std::string message;
+#ifdef HPX_HAVE_VERIFY_LOCKS_BACKTRACE
+        // The report may become part of an exception that is sent to another
+        // locality (the caller of an action that suspended), which refuses it
+        // if its limit for the size of a message is set lower: the size
+        // mustn't grow with the number of locks held.
+        constexpr std::size_t max_locks_reported = 4;
+
+        std::size_t num_locks = 0;
+        for (auto const& entry : detail::register_locks::get_lock_map())
+        {
+            if (!entry.second.ignore_ && ++num_locks <= max_locks_reported)
+            {
+                std::string const trace = entry.second.backtrace_.trace();
+                if (trace.empty())
+                {
+                    // none are recorded: this is a build without stacktraces,
+                    // or hpx.trace_depth is 0
+                    return {};
+                }
+                message += "\na lock that is held was taken at:\n" + trace;
+            }
+        }
+        if (num_locks > max_locks_reported)
+        {
+            message += "\nmore locks that are held: " +
+                std::to_string(num_locks - max_locks_reported) + "\n";
+        }
+#endif
+        return message;
+    }
+
     void verify_no_locks()
     {
         using detail::register_locks;
@@ -307,7 +344,8 @@ namespace hpx::util {
                         HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                             "verify_no_locks",
                             "suspending thread while at least one lock is "
-                            "being held (default handler)");
+                            "being held (default handler){}",
+                            held_locks_backtrace());
                     }
                 }
             }

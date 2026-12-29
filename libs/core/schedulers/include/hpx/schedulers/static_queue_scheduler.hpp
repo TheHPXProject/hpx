@@ -197,15 +197,8 @@ namespace hpx::threads::policies {
                 return schedulehint;
 
             // pick the target the way local_queue_scheduler does, so that a
-            // round-robin choice is checked as well
-            std::size_t target =
-                schedulehint.mode() == thread_schedule_hint_mode::thread ?
-                static_cast<std::size_t>(schedulehint.hint) :
-                static_cast<std::size_t>(-1);
-            if (target == static_cast<std::size_t>(-1))
-                target = this->curr_queue_++ % queue_size;
-            else
-                target %= queue_size;
+            // round-robin or NUMA choice is checked as well
+            std::size_t target = this->select_target_thread(schedulehint);
 
             if (target != self &&
                 this->get_state(target).load(std::memory_order_relaxed) >=

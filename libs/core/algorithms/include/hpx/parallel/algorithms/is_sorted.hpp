@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -233,6 +235,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_sorted.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -244,12 +247,14 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -345,15 +350,14 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the predicate called with two
-                // adjacent elements, or that of the loop the parts run (see
-                // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
-                    iteration_factors::memory_bound,
-                    parts_iteration_factor<
-                        sequential_is_sorted_t<std::decay_t<ExPolicy>>,
-                        FwdIter_, util::invoke_projected<Pred, Proj>>,
+                // adjacent elements
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter_, Proj>,
-                    task_size_argument_t<FwdIter_, Proj>>(pred, first);
+                    task_size_argument_t<FwdIter_, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_is_sorted_t<policy_kind_t<ExPolicy>>,
+                        FwdIter_, util::invoke_projected<Pred, Proj>>,
+                    pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
                 hpx::parallel::util::cancellation_token<> tok;
@@ -470,15 +474,14 @@ namespace hpx::parallel {
                 using policy_type = std::decay_t<decltype(policy)>;
 
                 // an iteration has the size of the predicate called with two
-                // adjacent elements, or that of the loop the parts run (see
-                // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
-                    iteration_factors::memory_bound,
-                    parts_iteration_factor<
-                        sequential_is_sorted_until_t<policy_type>, FwdIter_,
-                        util::invoke_projected<Pred, Proj>>,
+                // adjacent elements
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter_, Proj>,
-                    task_size_argument_t<FwdIter_, Proj>>(pred, first);
+                    task_size_argument_t<FwdIter_, Proj>>(
+                    parts_iteration_cost_v<sequential_is_sorted_until_t<
+                                               policy_kind_t<policy_type>>,
+                        FwdIter_, util::invoke_projected<Pred, Proj>>,
+                    pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 

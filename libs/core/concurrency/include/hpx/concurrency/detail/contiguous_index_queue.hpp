@@ -128,6 +128,17 @@ namespace hpx::concurrency::detail {
             return current_range.data_.pop_left_chunk(divisor);
         }
 
+        /// \brief Attempt to pop a range of items from the left of the
+        ///        queue, and tell whether they were the last ones.
+        ///
+        /// As pop_left_chunk(divisor); emptied is set to whether the queue
+        /// is empty after the items were taken (unchanged if none were).
+        hpx::optional<std::pair<T, T>> pop_left_chunk(
+            T const divisor, bool& emptied) noexcept
+        {
+            return current_range.data_.pop_left_chunk(divisor, emptied);
+        }
+
         /// \brief Attempt to pop a range of items from the right of the queue.
         ///
         /// Attempt to pop a range of items from the right (end) of the queue
@@ -141,6 +152,17 @@ namespace hpx::concurrency::detail {
         hpx::optional<std::pair<T, T>> pop_right_chunk(T const divisor) noexcept
         {
             return current_range.data_.pop_right_chunk(divisor);
+        }
+
+        /// \brief Attempt to pop a range of items from the right of the
+        ///        queue, and tell whether they were the last ones.
+        ///
+        /// As pop_right_chunk(divisor); emptied is set to whether the queue
+        /// is empty after the items were taken (unchanged if none were).
+        hpx::optional<std::pair<T, T>> pop_right_chunk(
+            T const divisor, bool& emptied) noexcept
+        {
+            return current_range.data_.pop_right_chunk(divisor, emptied);
         }
 
         /// \brief Attempt to pop an item from the given end of the queue.

@@ -14,6 +14,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_DATAPAR)
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
@@ -24,10 +25,12 @@
 #include <hpx/parallel/util/invoke_projected.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -641,6 +644,33 @@ namespace hpx::parallel::detail {
             return HPX_FORWARD(Pred, pred);
         }
     }
+
+    // Whether pred doesn't hold for the elements (or packs) of two zipped
+    // ranges, each after its projection: what the kernels of equal and mismatch
+    // look for. A type of its own, not a lambda, as its call has to be inlined
+    // always: GCC 13 otherwise calls it for each pack in some programs, which
+    // passes the packs through memory (14 instead of 3 times as long as copy
+    // for doubles on a Cortex-X925).
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename Proj1, typename Proj2>
+    struct datapar_zip_differs
+    {
+        Pred& pred;
+        Proj1& proj1;
+        Proj2& proj2;
+
+        template <typename Tuple>
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            Tuple const& t) const
+        {
+            return !(HPX_INVOKE(pred, HPX_INVOKE(proj1, hpx::get<0>(t)),
+                HPX_INVOKE(proj2, hpx::get<1>(t))));
+        }
+    };
+
+    // (a deduction guide declares no name, so it isn't exported)
+    template <typename Pred, typename Proj1, typename Proj2>
+    datapar_zip_differs(Pred&, Proj1&, Proj2&)
+        -> datapar_zip_differs<Pred, Proj1, Proj2>;
 
     ///////////////////////////////////////////////////////////////////////////
     // Whether the policies other than the vectorpack ones may call Pred, the

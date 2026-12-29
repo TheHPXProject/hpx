@@ -14,10 +14,12 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
@@ -51,7 +53,7 @@ namespace hpx::parallel::traits {
 
         HPX_CXX_CORE_EXPORT template <typename Tuple, typename... Iter,
             std::size_t... Is>
-        constexpr Tuple aligned_pack(
+        HPX_FORCEINLINE constexpr Tuple aligned_pack(
             hpx::util::zip_iterator<Iter...> const& iter,
             hpx::util::index_pack<Is...>)
         {
@@ -64,7 +66,7 @@ namespace hpx::parallel::traits {
 
         HPX_CXX_CORE_EXPORT template <typename Tuple, typename... Iter,
             std::size_t... Is>
-        constexpr Tuple unaligned_pack(
+        HPX_FORCEINLINE constexpr Tuple unaligned_pack(
             hpx::util::zip_iterator<Iter...> const& iter,
             hpx::util::index_pack<Is...>)
         {
@@ -82,7 +84,7 @@ namespace hpx::parallel::traits {
         using value_type = hpx::tuple<Vector...>;
 
         template <typename... Iter>
-        static constexpr value_type aligned(
+        HPX_FORCEINLINE static constexpr value_type aligned(
             hpx::util::zip_iterator<Iter...> const& iter)
         {
             return traits::detail::aligned_pack<value_type>(
@@ -90,7 +92,7 @@ namespace hpx::parallel::traits {
         }
 
         template <typename... Iter>
-        static constexpr value_type unaligned(
+        HPX_FORCEINLINE static constexpr value_type unaligned(
             hpx::util::zip_iterator<Iter...> const& iter)
         {
             return traits::detail::unaligned_pack<value_type>(
@@ -105,7 +107,7 @@ namespace hpx::parallel::traits {
         // skips the ones of iterators to const (input ranges)
         HPX_CXX_CORE_EXPORT template <typename Tuple, typename... Iter,
             std::size_t... Is>
-        constexpr void aligned_pack(Tuple& value,
+        HPX_FORCEINLINE constexpr void aligned_pack(Tuple& value,
             hpx::util::zip_iterator<Iter...> const& iter,
             hpx::util::index_pack<Is...>)
         {
@@ -125,7 +127,7 @@ namespace hpx::parallel::traits {
 
         HPX_CXX_CORE_EXPORT template <typename Tuple, typename... Iter,
             std::size_t... Is>
-        constexpr void unaligned_pack(Tuple& value,
+        HPX_FORCEINLINE constexpr void unaligned_pack(Tuple& value,
             hpx::util::zip_iterator<Iter...> const& iter,
             hpx::util::index_pack<Is...>)
         {
@@ -148,7 +150,7 @@ namespace hpx::parallel::traits {
     struct vector_pack_store<hpx::tuple<Vector...>, ValueType>
     {
         template <typename V, typename... Iter>
-        static constexpr void aligned(
+        HPX_FORCEINLINE static constexpr void aligned(
             V& value, hpx::util::zip_iterator<Iter...> const& iter)
         {
             traits::detail::aligned_pack(
@@ -156,7 +158,7 @@ namespace hpx::parallel::traits {
         }
 
         template <typename V, typename... Iter>
-        static constexpr void unaligned(
+        HPX_FORCEINLINE static constexpr void unaligned(
             V& value, hpx::util::zip_iterator<Iter...> const& iter)
         {
             traits::detail::unaligned_pack(

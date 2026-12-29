@@ -56,7 +56,11 @@ namespace {
         // handler has to name the sender instead of a fault address (on
         // macOS the code of a signal sent with kill, SI_USER, is positive,
         // like the codes of the faults)
-        sent_with_kill
+        sent_with_kill,
+        // several threads fault with SIGSEGV at once: the others have to wait
+        // for the thread that reports instead of ending the process before
+        // the report is done
+        concurrent_same_signal
     };
 
     char const* name(fault_kind kind)
@@ -71,6 +75,8 @@ namespace {
             return "SIGSEGV while allocating memory";
         case fault_kind::sent_with_kill:
             return "SIGSEGV sent with kill";
+        case fault_kind::concurrent_same_signal:
+            return "SIGSEGV on several threads at once";
         }
         return "unknown";
     }
@@ -180,6 +186,26 @@ namespace {
             kill(getpid(), SIGSEGV);
             for (;;)
                 std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        case fault_kind::concurrent_same_signal:
+        {
+            constexpr int num_threads = 16;
+            std::atomic<bool> go(false);
+            std::vector<std::thread> threads;
+            threads.reserve(num_threads);
+            for (int i = 0; i != num_threads; ++i)
+            {
+                threads.emplace_back([&go] {
+                    while (!go.load(std::memory_order_relaxed))
+                        std::this_thread::yield();
+                    write_to_null_pointer();
+                });
+            }
+            go.store(true, std::memory_order_relaxed);
+            for (auto& t : threads)
+                t.join();
+            break;
+        }
         }
 
         // not reached: the process ends in the signal handler
@@ -221,6 +247,7 @@ namespace {
         {
         case fault_kind::hpx_thread:
         case fault_kind::os_thread:
+        case fault_kind::concurrent_same_signal:
             // a fault the kernel raised, at address 0
             HPX_TEST_MSG(output.find(at_null) != std::string::npos, name(kind));
             HPX_TEST_MSG(!reports_sender, name(kind));
@@ -380,6 +407,11 @@ int main(int argc, char* argv[])
     }
 
     run_child(fault_kind::sent_with_kill, argc, argv);
+
+    for (int i = 0; i != 3; ++i)
+    {
+        run_child(fault_kind::concurrent_same_signal, argc, argv);
+    }
 
     return hpx::util::report_errors();
 }

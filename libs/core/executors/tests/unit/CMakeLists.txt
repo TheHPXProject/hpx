@@ -12,6 +12,7 @@ set(tests
     bulk_execute_dependent
     bulk_completion_scheduler
     bulk_scheduler_context
+    bulk_scheduler_safety
     created_executor
     execution_policy_mappings
     executor_scheduler
