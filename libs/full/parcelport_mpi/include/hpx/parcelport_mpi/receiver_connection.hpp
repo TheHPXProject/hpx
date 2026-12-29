@@ -46,9 +46,9 @@ namespace hpx::parcelset::policies::mpi {
 
         using buffer_type = parcel_buffer<>;
 
-        constexpr int ack_tag() const noexcept
+        int ack_tag() const noexcept
         {
-            return static_cast<int>(tag_ | util::mpi_environment::MPI_ACK_TAG);
+            return tag_ | util::mpi_environment::MPI_ACK_TAG;
         }
 
     public:

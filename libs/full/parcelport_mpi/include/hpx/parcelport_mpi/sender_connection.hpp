@@ -106,9 +106,9 @@ namespace hpx::parcelset::policies::mpi {
         {
         }
 
-        constexpr int ack_tag() const noexcept
+        int ack_tag() const noexcept
         {
-            return static_cast<int>(tag_ | util::mpi_environment::MPI_ACK_TAG);
+            return tag_ | util::mpi_environment::MPI_ACK_TAG;
         }
 
         using handler_type = hpx::move_only_function<void(error_code const&)>;
