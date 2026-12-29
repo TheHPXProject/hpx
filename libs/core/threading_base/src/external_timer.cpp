@@ -256,6 +256,18 @@ namespace hpx::tracing {
     {
     }
 
+    void parcel_created(std::uint64_t const /*tag_msb*/,
+        std::uint64_t const /*tag_lsb*/, char const* /*action_name*/,
+        std::uint64_t const /*target_locality_id*/,
+        std::uint64_t const /*parent_thread_id*/) noexcept
+    {
+    }
+
+    void parcel_action_done(std::uint64_t const /*tag_msb*/,
+        std::uint64_t const /*tag_lsb*/) noexcept
+    {
+    }
+
     void set_enable_parent_task_handler(enable_parent_task_handler_type f)
     {
         util::set_enable_parent_task_handler(f);

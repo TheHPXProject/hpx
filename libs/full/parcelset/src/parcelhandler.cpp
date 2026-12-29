@@ -1613,10 +1613,29 @@ namespace hpx::parcelset {
 
     bool parcelhandler::initialize_parcel(parcel& p)
     {
-        init_parcel(p);
+        [[maybe_unused]] bool const is_new = init_parcel(p);
 
         naming::address& addr = p.addr();
-        return addr || agas::resolve_local(p.destination(), addr);
+        bool const resolved_locally =
+            addr || agas::resolve_local(p.destination(), addr);
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        // Report a parcel that was given a new id. A parcel that is routed
+        // through AGAS keeps its id, so that it is reported only once, by the
+        // locality that created it. This is done after trying to resolve the
+        // address: the target is the locality the parcel is sent to, for a
+        // routed parcel the one that created the id of the destination.
+        if (is_new)
+        {
+            hpx::tracing::parcel_created(p.parcel_id().get_msb(),
+                p.parcel_id().get_lsb(), p.get_action_name(),
+                p.destination_locality_id(),
+                reinterpret_cast<std::uint64_t>(
+                    p.get_parent_thread_id().get()));
+        }
+#endif
+
+        return resolved_locally;
     }
 
     parcelhandler::destination_ptr parcelhandler::dispatch_parcel(parcel& p,
@@ -2353,7 +2372,7 @@ namespace hpx::parcelset {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    void parcelhandler::init_parcel(parcel& p)
+    bool parcelhandler::init_parcel(parcel& p)
     {
         // ensure the source locality id is set (if no component id is given)
         if (!p.source_id())
@@ -2371,8 +2390,10 @@ namespace hpx::parcelset {
             error_code ec(throwmode::lightweight);    // ignore all errors
             std::uint32_t locality_id = agas::get_locality_id(ec);
             p.parcel_id() = parcelset::parcel::generate_unique_id(locality_id);
+            return true;
         }
 #endif
+        return false;
     }
 }    // namespace hpx::parcelset
 

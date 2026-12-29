@@ -558,6 +558,52 @@ namespace hpx::tracing {
             hpx::tracy::message(buffer, std::strlen(buffer), 0x9C27B0u);
         }
 
+        void parcel_created_impl(std::uint64_t tag_msb, std::uint64_t tag_lsb,
+            char const* action_name, std::uint64_t target_locality_id,
+            std::uint64_t parent_thread_id) noexcept
+        {
+            char buffer[512];
+            // "Parcel Created: id=<msb>:<lsb> to=L#<N> thread=0x<hex>
+            // action=<name>", the name cut to fit
+            if (action_name == nullptr)
+                action_name = "";
+            if (target_locality_id == invalid_locality)
+            {
+                std::snprintf(buffer, sizeof(buffer),
+                    "Parcel Created: id=%016llx:%016llx to=L#unknown "
+                    "thread=0x%016llx action=%s",
+                    static_cast<unsigned long long>(tag_msb),
+                    static_cast<unsigned long long>(tag_lsb),
+                    static_cast<unsigned long long>(parent_thread_id),
+                    action_name);
+            }
+            else
+            {
+                std::snprintf(buffer, sizeof(buffer),
+                    "Parcel Created: id=%016llx:%016llx to=L#%llu "
+                    "thread=0x%016llx action=%s",
+                    static_cast<unsigned long long>(tag_msb),
+                    static_cast<unsigned long long>(tag_lsb),
+                    static_cast<unsigned long long>(target_locality_id),
+                    static_cast<unsigned long long>(parent_thread_id),
+                    action_name);
+            }
+            hpx::tracy::message(buffer, std::strlen(buffer), 0xFF9800u);
+        }
+
+        void parcel_action_done_impl(
+            std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept
+        {
+            char buffer[64];
+            // "Parcel Action Done: id=<msb>:<lsb>" + NUL
+            static_assert(sizeof(buffer) >= 23 + 16 + 1 + 16 + 1);
+            std::snprintf(buffer, sizeof(buffer),
+                "Parcel Action Done: id=%016llx:%016llx",
+                static_cast<unsigned long long>(tag_msb),
+                static_cast<unsigned long long>(tag_lsb));
+            hpx::tracy::message(buffer, std::strlen(buffer), 0x009688u);
+        }
+
     }    // namespace detail
 
     ////////////////////////////////////////////////////////////////////////////
