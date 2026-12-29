@@ -233,9 +233,9 @@ namespace hpx::supervision {
     ///               terminal publication for that target is a no-op that
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
-    ///               synchronously as part of this call. If a final registry leave
-    ///               has queued a fence for these observers, later events are
-    ///               queued behind it. A callback may publish the next epoch
+    ///               synchronously unless delivery is queued behind a background
+    ///               notification or a deferred registry fence. A callback
+    ///               may publish the next epoch
     ///               without waiting for its own delivery to finish.
     /// \note         The futures returned from \a await_terminal() are made
     ///               ready on a separate HPX thread, possibly only after this

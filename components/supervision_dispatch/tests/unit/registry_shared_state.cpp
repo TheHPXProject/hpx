@@ -35,6 +35,8 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
@@ -297,6 +299,19 @@ void test_mirror_after_remove(hpx::id_type const& peer)
     HPX_TEST(!ec);
     HPX_TEST(result.result == hpx::supervision::publish_result::applied);
     HPX_TEST_EQ(state_of(peer).epoch, std::uint64_t{4});
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    auto const locality = hpx::naming::get_locality_id_from_id(peer);
+    auto const before = hpx::parcelset::detail::locality_generation(locality);
+    forget(peer);
+    manager.publish_event_tracked(
+        peer, event::started, 4, ec, false, reservation);
+    HPX_TEST(!ec);
+    auto const stale = manager.publish_event_tracked(
+        peer, event::failed, 4, ec, true, 0, before);
+    HPX_TEST(!ec);
+    HPX_TEST(stale.result == hpx::supervision::publish_result::stale_epoch);
+    HPX_TEST(state_of(peer).last_event == event::started);
+#endif
     manager.release_registry_target(peer, reservation, false);
 }
 

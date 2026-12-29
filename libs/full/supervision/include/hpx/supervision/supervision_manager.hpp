@@ -70,7 +70,8 @@ namespace hpx::supervision {
         server::supervision_manager::tracked_publication publish_event_tracked(
             hpx::id_type const& target, event ev, std::uint64_t epoch,
             hpx::error_code& ec = throws, bool overtake = false,
-            std::uint64_t reservation = 0) const;
+            std::uint64_t reservation = 0,
+            std::optional<std::uint64_t> probe_generation = {}) const;
         /// \endcond
 
         /// \brief Publishes a non-terminal event as a sign of life of

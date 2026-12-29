@@ -913,6 +913,23 @@ namespace {
         }
     }
 
+    struct probed_epoch
+    {
+        std::uint64_t epoch;
+        std::optional<std::uint64_t> generation;
+    };
+
+    std::optional<std::uint64_t> probe_generation(
+        [[maybe_unused]] hpx::id_type const& locality)
+    {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        return hpx::parcelset::detail::locality_generation(
+            hpx::naming::get_locality_id_from_id(locality));
+#else
+        return {};
+#endif
+    }
+
     // Track query_state failures during executing the failure detection loop.
     struct peer_tracking
     {
@@ -927,7 +944,7 @@ namespace {
         // Last lifecycle epoch (state.epoch) observed from a successful
         // query_state for this peer. Unset until the first successful query;
         // only a value observed this way is valid to fence against.
-        std::optional<std::uint64_t> last_lifecycle_epoch;
+        std::optional<probed_epoch> last_lifecycle_epoch;
 
         std::uint32_t consecutive_query_failures = 0;
     };
@@ -1060,22 +1077,17 @@ namespace {
     // the peer to be unresponsive. A peer that reports event::failed itself
     // is alive and may still reply.
     void fence_unresponsive_peer(
-        hpx::id_type const& peer_locality, std::uint64_t const epoch)
+        hpx::id_type const& peer_locality, probed_epoch const observed)
     {
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        auto const locality =
-            hpx::naming::get_locality_id_from_id(peer_locality);
-        auto const generation =
-            hpx::parcelset::detail::locality_generation(locality);
-#endif
+        auto const epoch = observed.epoch;
         // Not waited for: an observer may be blocked in a callback that waits
         // for a call to this very peer, and only abandoning the calls below
         // releases it.
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const published =
             hpx::supervision::get_supervision_manager().publish_event_tracked(
-                peer_locality, hpx::supervision::event::failed, epoch, ec,
-                true);
+                peer_locality, hpx::supervision::event::failed, epoch, ec, true,
+                0, observed.generation);
 
         // Not applied: the peer has completed or entered a new epoch meanwhile.
         if (ec || published.result != hpx::supervision::publish_result::applied)
@@ -1091,6 +1103,7 @@ namespace {
             auto const state =
                 hpx::supervision::query_state(peer_locality, ec_check);
             return !ec_check && state.epoch == epoch &&
+                probe_generation(peer_locality) == observed.generation &&
                 state.last_event == hpx::supervision::event::failed;
         };
 
@@ -1111,7 +1124,8 @@ namespace {
         hpx::detail::try_catch_exception_ptr(
             [&]() {
                 hpx::parcelset::detail::locality_lost(
-                    locality, epoch, generation);
+                    hpx::naming::get_locality_id_from_id(peer_locality), epoch,
+                    *observed.generation);
             },
             [&](std::exception_ptr const& e) { failure = e; });
 #endif
@@ -1227,6 +1241,7 @@ namespace {
     void probe_lost_peer(hpx::supervision::server::peer_snapshot const& peer,
         std::chrono::milliseconds const& poll_timeout)
     {
+        auto const generation = probe_generation(peer.peer_locality);
         suspect_peer(peer.peer_locality,
             std::chrono::steady_clock::duration::zero(),
             "was lost by a parcelport");
@@ -1242,7 +1257,8 @@ namespace {
         if (stalled_after_grace(
                 state.event_sequence_number, peer, state.epoch, poll_timeout))
         {
-            fence_unresponsive_peer(peer.peer_locality, state.epoch);
+            fence_unresponsive_peer(
+                peer.peer_locality, {state.epoch, generation});
         }
     }
 
@@ -1523,6 +1539,7 @@ namespace {
                 // peer_snapshot carries no epoch of its own. This reads this
                 // locality's mirror of the peer's state (kept up to date by
                 // the registry's observer), it does not contact the peer.
+                auto const generation = probe_generation(peer.peer_locality);
                 hpx::error_code ec(hpx::throwmode::lightweight);
                 auto const state =
                     hpx::supervision::query_state(peer.peer_locality, ec);
@@ -1602,7 +1619,7 @@ namespace {
                 }
 
                 // update failure tracking
-                last_lifecycle_epoch = state.epoch;
+                last_lifecycle_epoch = probed_epoch{state.epoch, generation};
                 failures = 0;
 
                 // await_terminal() ends with future_cancelled (or a lost
@@ -1616,7 +1633,7 @@ namespace {
                 // as does any other hpx::exception. An unanticipated failure
                 // (not an hpx::exception) is reported, and fences only if the
                 // stall is confirmed the same way.
-                auto cont = [peer, epoch = state.epoch,
+                auto cont = [peer, generation, epoch = state.epoch,
                                 seq = state.event_sequence_number,
                                 poll_timeout](auto&& f) {
                     hpx::detail::try_catch_exception_ptr([&]() { f.get(); },
@@ -1655,7 +1672,7 @@ namespace {
                                 // fence locally only, never touch the peer's
                                 // own registry
                                 fence_unresponsive_peer(
-                                    peer.peer_locality, epoch);
+                                    peer.peer_locality, {epoch, generation});
                             }
                         });
                 };

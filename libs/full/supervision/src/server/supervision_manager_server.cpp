@@ -717,7 +717,8 @@ namespace hpx::supervision::server {
     supervision_manager::apply_event_outcome supervision_manager::apply_event(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
         delivery_mode& mode, registry_change change, std::uint64_t reservation,
-        event_deliveries& batch)
+        event_deliveries& batch,
+        [[maybe_unused]] std::optional<std::uint64_t> probe_generation)
     {
         sweep_expired_waiters();
 
@@ -736,6 +737,19 @@ namespace hpx::supervision::server {
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // Reopening a shadow publishes the new generation under this lock.
+            // Reject the old probe before it can change the replacement state.
+            if (probe_generation &&
+                parcelset::detail::locality_generation(
+                    naming::get_locality_id_from_id(target)) !=
+                    *probe_generation)
+            {
+                return {.result = publish_result::stale_epoch,
+                    .notification = {},
+                    .first_event = {}};
+            }
+#endif
             if (change == registry_change::mirror)
             {
                 auto const owner = registry_owners_.find(target);
@@ -1003,14 +1017,15 @@ namespace hpx::supervision::server {
     supervision_manager::tracked_publication
     supervision_manager::publish_event_tracked(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, bool const overtake,
-        std::uint64_t reservation)
+        std::uint64_t reservation,
+        std::optional<std::uint64_t> probe_generation)
     {
         // the agents can drop what was overtaken only for a terminal event
         HPX_ASSERT(!overtake || is_terminal(ev));
         return publish_and_notify(target, ev, epoch,
             overtake ? delivery_mode::overtaking : delivery_mode::background,
             reservation ? registry_change::mirror : registry_change::none,
-            reservation);
+            reservation, probe_generation);
     }
 
     publish_result supervision_manager::publish_heartbeat(
@@ -1046,7 +1061,8 @@ namespace hpx::supervision::server {
     supervision_manager::tracked_publication
     supervision_manager::publish_and_notify(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, delivery_mode mode,
-        registry_change change, std::uint64_t reservation)
+        registry_change change, std::uint64_t reservation,
+        std::optional<std::uint64_t> probe_generation)
     {
         // see ordered_publications_mtx_
         std::unique_lock<hpx::mutex> ordered(
@@ -1058,8 +1074,8 @@ namespace hpx::supervision::server {
 
         event_deliveries batch;
         auto [result, notification, previous_event, previous_epoch,
-            first_event] =
-            apply_event(target, ev, epoch, mode, change, reservation, batch);
+            first_event] = apply_event(target, ev, epoch, mode, change,
+            reservation, batch, probe_generation);
         if (result != publish_result::applied)
             return {.result = result, .delivered = {}};
 

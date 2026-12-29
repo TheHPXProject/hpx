@@ -167,7 +167,8 @@ namespace hpx::supervision::server {
         ///                 may be stuck. Used to fence a target.
         tracked_publication publish_event_tracked(hpx::id_type const& target,
             event ev, std::uint64_t epoch, bool overtake = false,
-            std::uint64_t reservation = 0);
+            std::uint64_t reservation = 0,
+            std::optional<std::uint64_t> probe_generation = {});
         /// \endcond
 
         /// \cond NOINTERNAL
@@ -581,7 +582,8 @@ namespace hpx::supervision::server {
         tracked_publication publish_and_notify(hpx::id_type const& target,
             event ev, std::uint64_t epoch, delivery_mode mode,
             registry_change change = registry_change::none,
-            std::uint64_t reservation = 0);
+            std::uint64_t reservation = 0,
+            std::optional<std::uint64_t> probe_generation = {});
 
         // Whether an event of target published in the background is still
         // being delivered to some locality (see
@@ -860,7 +862,8 @@ namespace hpx::supervision::server {
         // notifications.
         apply_event_outcome apply_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch, delivery_mode& mode, registry_change change,
-            std::uint64_t reservation, event_deliveries& batch);
+            std::uint64_t reservation, event_deliveries& batch,
+            std::optional<std::uint64_t> probe_generation = {});
 
         // Waiters by the (target, epoch) they were registered for: waiters_,
         // and those taken out of it, which are completed once mtx_ is

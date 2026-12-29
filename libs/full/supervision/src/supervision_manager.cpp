@@ -86,7 +86,8 @@ namespace hpx::supervision {
     server::supervision_manager::tracked_publication
     supervision_manager::publish_event_tracked(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, hpx::error_code& ec,
-        bool const overtake, std::uint64_t reservation) const
+        bool const overtake, std::uint64_t reservation,
+        std::optional<std::uint64_t> probe_generation) const
     {
         using tracked_publication =
             server::supervision_manager::tracked_publication;
@@ -103,7 +104,7 @@ namespace hpx::supervision {
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
                 auto result = server_->publish_event_tracked(
-                    target, ev, epoch, overtake, reservation);
+                    target, ev, epoch, overtake, reservation, probe_generation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
