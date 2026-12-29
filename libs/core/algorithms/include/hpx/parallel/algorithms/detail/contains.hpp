@@ -29,7 +29,8 @@ namespace hpx::parallel::detail {
             // before the search starts (loop_pred stops at last anyway)
             auto const itr =
                 util::loop_pred<std::decay_t<hpx::execution::sequenced_policy>>(
-                    first, last, [&val, &proj](auto const& cur) {
+                    first, last,
+                    [&val, &proj](auto const& cur) HPX_LAMBDA_FORCEINLINE {
                         return HPX_INVOKE(proj, *cur) == val;
                     });
 
@@ -40,8 +41,8 @@ namespace hpx::parallel::detail {
         constexpr void operator()(Iterator first, T const& val,
             std::size_t count, Token& tok, Proj&& proj) const
         {
-            util::const_loop_n<ExPolicy>(
-                first, count, tok, [&val, &tok, &proj](auto const& cur) {
+            util::const_loop_n<ExPolicy>(first, count, tok,
+                [&val, &tok, &proj](auto const& cur) HPX_LAMBDA_FORCEINLINE {
                     if (HPX_INVOKE(proj, *cur) == val)
                     {
                         tok.cancel();

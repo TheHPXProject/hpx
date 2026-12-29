@@ -85,8 +85,8 @@ namespace hpx::parallel::detail {
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [diff, count, s_first, &tok, &curr, op = HPX_FORWARD(Pred, op),
                     proj1 = HPX_FORWARD(Proj1, proj1),
-                    proj2 = HPX_FORWARD(Proj2, proj2)](
-                    reference v, std::size_t i) mutable -> void {
+                    proj2 = HPX_FORWARD(Proj2, proj2)](reference v,
+                    std::size_t i) mutable HPX_LAMBDA_FORCEINLINE -> void {
                     ++curr;
                     if (HPX_INVOKE(op, HPX_INVOKE(proj1, v),
                             HPX_INVOKE(proj2, *s_first)))
@@ -168,7 +168,9 @@ namespace hpx::parallel::detail {
             std::size_t idx = 0;
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [max_start, count, it, &value_proj, &tok, &idx, &pred, &proj](
-                    reference, std::size_t abs_idx) mutable -> void {
+                    reference,
+                    std::size_t abs_idx) mutable HPX_LAMBDA_FORCEINLINE
+                -> void {
                     if (static_cast<difference_type>(abs_idx) >= max_start)
                         return;
                     Iter start = it;

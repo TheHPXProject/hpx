@@ -127,7 +127,7 @@ namespace hpx::util {
         struct dereference_iterator<hpx::tuple<Ts...>>
         {
             template <std::size_t... Is>
-            HPX_HOST_DEVICE static constexpr
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
                 typename zip_iterator_reference<hpx::tuple<Ts...>>::type
                 call(
                     util::index_pack<Is...>, hpx::tuple<Ts...> const& iterators)
@@ -139,8 +139,8 @@ namespace hpx::util {
         HPX_CXX_CORE_EXPORT struct increment_iterator
         {
             template <typename T>
-            HPX_HOST_DEVICE constexpr void operator()(T& iter) const
-                noexcept(noexcept(++std::declval<T&>()))
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void operator()(
+                T& iter) const noexcept(noexcept(++std::declval<T&>()))
             {
                 ++iter;
             }
@@ -149,8 +149,8 @@ namespace hpx::util {
         HPX_CXX_CORE_EXPORT struct decrement_iterator
         {
             template <typename T>
-            HPX_HOST_DEVICE constexpr void operator()(T& iter) const
-                noexcept(noexcept(--std::declval<T&>()))
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void operator()(
+                T& iter) const noexcept(noexcept(--std::declval<T&>()))
             {
                 --iter;
             }
@@ -164,8 +164,9 @@ namespace hpx::util {
             }
 
             template <typename T>
-            HPX_HOST_DEVICE constexpr void operator()(T& iter) const noexcept(
-                noexcept(std::declval<T&>() += std::declval<std::ptrdiff_t>()))
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void operator()(
+                T& iter) const noexcept(noexcept(std::declval<T&>() +=
+                std::declval<std::ptrdiff_t>()))
             {
                 iter += n_;
             }
@@ -364,8 +365,9 @@ namespace hpx::util {
                     other.get_iterator_tuple());
             }
 
-            HPX_HOST_DEVICE constexpr typename base_type::reference
-            dereference() const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr
+                typename base_type::reference
+                dereference() const
             {
                 return dereference_iterator<IteratorTuple>::call(
                     util::make_index_pack_t<
@@ -373,17 +375,17 @@ namespace hpx::util {
                     iterators_);
             }
 
-            HPX_HOST_DEVICE void increment()
+            HPX_HOST_DEVICE HPX_FORCEINLINE void increment()
             {
                 this->apply(increment_iterator());
             }
 
-            HPX_HOST_DEVICE void decrement()
+            HPX_HOST_DEVICE HPX_FORCEINLINE void decrement()
             {
                 this->apply(decrement_iterator());
             }
 
-            HPX_HOST_DEVICE void advance(std::ptrdiff_t n)
+            HPX_HOST_DEVICE HPX_FORCEINLINE void advance(std::ptrdiff_t n)
             {
                 this->apply(advance_iterator(n));
             }
@@ -447,13 +449,14 @@ namespace hpx::util {
             }
 
             template <typename F, std::size_t... Is>
-            HPX_HOST_DEVICE void apply(F&& f, util::index_pack<Is...>)
+            HPX_HOST_DEVICE HPX_FORCEINLINE void apply(
+                F&& f, util::index_pack<Is...>)
             {
                 (f(hpx::get<Is>(iterators_)), ...);
             }
 
             template <typename F>
-            HPX_HOST_DEVICE void apply(F&& f)
+            HPX_HOST_DEVICE HPX_FORCEINLINE void apply(F&& f)
             {
                 return apply(HPX_FORWARD(F, f),
                     util::make_index_pack<
