@@ -112,12 +112,12 @@ namespace hpx::util::cache {
             {
                 storage_ = HPX_MOVE(other.storage_);
                 map_ = HPX_MOVE(other.map_);
-                statistics_ = HPX_MOVE(other.statistics_);
                 max_size_ = other.max_size_;
                 current_size_ = other.current_size_;
                 other.map_.clear();
                 other.storage_.clear();
                 other.current_size_ = 0;
+                statistics_ = HPX_MOVE(other.statistics_);
             }
             return *this;
         }

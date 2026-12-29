@@ -194,20 +194,20 @@ namespace hpx::util::cache {
         {
             if (this != &other)
             {
+                update_policy_ = HPX_MOVE(other.update_policy_);
                 store_ = HPX_MOVE(other.store_);
                 entry_heap_ = HPX_MOVE(other.entry_heap_);
-                update_policy_ = HPX_MOVE(other.update_policy_);
-                insert_policy_ = HPX_MOVE(other.insert_policy_);
-                statistics_ = HPX_MOVE(other.statistics_);
-                if (store_.get_allocator() != other.store_.get_allocator())
-                {
-                    rebuild_heap();
-                }
                 max_size_ = other.max_size_;
                 current_size_ = other.current_size_;
                 other.entry_heap_.clear();
                 other.store_.clear();
                 other.current_size_ = 0;
+                if (store_.get_allocator() != other.store_.get_allocator())
+                {
+                    rebuild_heap();
+                }
+                insert_policy_ = HPX_MOVE(other.insert_policy_);
+                statistics_ = HPX_MOVE(other.statistics_);
             }
             return *this;
         }
