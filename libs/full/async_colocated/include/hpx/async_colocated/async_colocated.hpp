@@ -91,7 +91,7 @@ namespace hpx::detail {
         void operator()(hpx::id_type) const noexcept {}
     };
 
-    template <typename Action>
+    HPX_CXX_EXPORT template <typename Action>
     struct pinned_colocated_invocation
     {
         using arguments_type = typename Action::arguments_type;
