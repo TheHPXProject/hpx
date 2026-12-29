@@ -4,7 +4,7 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//bazel:codegen.bzl", "hpx_full_generated_files", "hpx_generated_files")
 load(
@@ -68,6 +68,42 @@ config_setting(
 _REQUIRES_DISTRIBUTED_RUNTIME = select({
     ":config_distributed_runtime": [],
     "//conditions:default": ["@platforms//:incompatible"],
+})
+
+# Data-parallel (SIMD) algorithm backend (matches CMake's HPX_WITH_DATAPAR_BACKEND).
+# "auto" enables STD_EXPERIMENTAL_SIMD whenever the standard library provides
+# <experimental/simd> (excluding RISC-V where libstdc++ packs have 1 lane).
+string_flag(
+    name = "datapar_backend",
+    build_setting_default = "auto",
+    values = [
+        "auto",
+        "std_experimental_simd",
+        "emulate",
+        "none",
+    ],
+)
+
+config_setting(
+    name = "config_datapar_std_experimental_simd",
+    flag_values = {":datapar_backend": "std_experimental_simd"},
+)
+
+config_setting(
+    name = "config_datapar_emulate",
+    flag_values = {":datapar_backend": "emulate"},
+)
+
+config_setting(
+    name = "config_datapar_none",
+    flag_values = {":datapar_backend": "none"},
+)
+
+_DATAPAR_BACKEND = select({
+    ":config_datapar_std_experimental_simd": "std_experimental_simd",
+    ":config_datapar_emulate": "emulate",
+    ":config_datapar_none": "none",
+    "//conditions:default": "auto",
 })
 
 # ==============================================================================
@@ -160,6 +196,7 @@ _FULL_SRCS = glob(
 
 hpx_generated_files(
     name = "hpx_core_gen",
+    datapar_backend = _DATAPAR_BACKEND,
     defines = CORE_DEFAULT_DEFINES + select({
         ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],
@@ -181,6 +218,7 @@ hpx_generated_files(
 
 hpx_generated_files(
     name = "hpx_core_module_gen",
+    datapar_backend = _DATAPAR_BACKEND,
     defines = CORE_DEFAULT_DEFINES + select({
         ":config_distributed_runtime": DISTRIBUTED_DEFAULT_DEFINES,
         "//conditions:default": [],

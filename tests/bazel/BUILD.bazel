@@ -26,6 +26,13 @@ cc_test(
 )
 
 cc_test(
+    name = "datapar_test",
+    size = "small",
+    srcs = ["datapar_test.cpp"],
+    deps = ["//:hpx_core"],
+)
+
+cc_test(
     name = "header_full_runtime_test",
     size = "small",
     srcs = ["header_full_runtime_test.cpp"],

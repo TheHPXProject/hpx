@@ -123,6 +123,26 @@ def _hpx_generated_files_impl(ctx):
     if ctx.attr.with_cxx_modules and "HPX_HAVE_CXX_MODULES" not in defines_list:
         defines_list.append("HPX_HAVE_CXX_MODULES")
 
+    datapar = ctx.attr.datapar_backend
+    if datapar == "std_experimental_simd":
+        for d in [
+            "HPX_HAVE_DATAPAR",
+            "HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD",
+            "HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD",
+            "HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD",
+        ]:
+            if d not in defines_list:
+                defines_list.append(d)
+    elif datapar == "emulate":
+        for d in [
+            "HPX_HAVE_DATAPAR",
+            "HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD",
+            "HPX_HAVE_DATAPAR_EMULATION",
+            "HPX_HAVE_DATAPAR_DEFAULT_EMULATION",
+        ]:
+            if d not in defines_list:
+                defines_list.append(d)
+
     define_lines = []
     config_strings_lines = []
     for d in defines_list:
@@ -146,6 +166,21 @@ def _hpx_generated_files_impl(ctx):
 #endif
 #if __cpp_lib_execution >= 201902L && !defined(HPX_HAVE_CXX20_STD_EXECUTION_POLICES)
 #define HPX_HAVE_CXX20_STD_EXECUTION_POLICES
+#endif
+#endif""")
+
+    if datapar == "auto":
+        # Match CMake's default: enable STD_EXPERIMENTAL_SIMD whenever the
+        # standard library ships <experimental/simd> (excluding RISC-V, where
+        # libstdc++ native packs have only 1 lane), and fall back to NONE on
+        # libc++ or toolchains without it.
+        define_lines.append("""\
+#if defined(__has_include) && !defined(__riscv)
+#if __has_include(<experimental/simd>) && !defined(HPX_HAVE_DATAPAR)
+#define HPX_HAVE_DATAPAR
+#define HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD
+#define HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD
+#define HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD
 #endif
 #endif""")
 
@@ -358,6 +393,7 @@ hpx_generated_files = rule(
         "modules": attr.string_list(mandatory = True),
         "extra_enabled_modules": attr.string_list(default = []),
         "defines": attr.string_list(default = []),
+        "datapar_backend": attr.string(default = "auto"),
         "with_cxx_modules": attr.bool(default = False),
         "module_hdrs": attr.label_list(allow_files = True, mandatory = True),
         "include_local_tpls": attr.label_list(allow_files = [".in"], default = []),

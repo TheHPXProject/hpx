@@ -129,6 +129,11 @@ Configuration flags
 - ``--@hpx//:with_distributed_runtime=false``: Disable distributed runtime
   defines (matching ``-DHPX_WITH_DISTRIBUTED_RUNTIME=OFF`` in CMake) for
   local-only builds.
+- ``--@hpx//:datapar_backend=<auto|std_experimental_simd|emulate|none>``:
+  Select the data-parallel (SIMD) algorithm backend (matching CMake's
+  ``HPX_WITH_DATAPAR_BACKEND``). Defaults to ``auto``, which enables
+  ``STD_EXPERIMENTAL_SIMD`` whenever the standard library provides
+  ``<experimental/simd>`` and falls back to ``none`` otherwise.
 
 Building and testing |hpx| with Bazel
 =====================================
