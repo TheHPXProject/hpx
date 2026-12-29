@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <atomic>
 #include <exception>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -104,35 +105,6 @@ namespace hpx::threads::policies {
 #endif
 
     namespace detail {
-
-        ////////////////////////////////////////////////////////////////////////
-        HPX_CXX_CORE_EXPORT template <typename IsWorkerActive>
-        std::size_t select_numa_worker(
-            std::vector<std::size_t> const& domain_workers, std::size_t start,
-            IsWorkerActive&&
-                is_active) noexcept(std::is_nothrow_invocable_r_v<bool,
-            IsWorkerActive&, std::size_t>)
-        {
-            std::size_t const num_workers = domain_workers.size();
-            for (std::size_t i = 0; i != num_workers; ++i)
-            {
-                std::size_t const worker =
-                    domain_workers[(start + i) % num_workers];
-                if (is_active(worker))
-                {
-                    return worker;
-                }
-            }
-            return static_cast<std::size_t>(-1);
-        }
-
-        HPX_CXX_CORE_EXPORT inline std::size_t select_numa_worker(
-            std::vector<std::size_t> const& domain_workers,
-            std::size_t start) noexcept
-        {
-            return select_numa_worker(domain_workers, start,
-                [](std::size_t) noexcept { return true; });
-        }
 
         ////////////////////////////////////////////////////////////////////////
         inline unsigned int random_seed() noexcept
@@ -908,6 +880,29 @@ namespace hpx::threads::policies {
                     empty;
             }
             return empty;
+        }
+
+        // Release up to max_count dirty stacks of this worker's pooled thread
+        // objects (hpx.stacks.unbind_on_reset=3), one queue after the other,
+        // from the same queues that cleanup_terminated(num_thread, true)
+        // cleans. The low priority queue is shared by all workers: the last
+        // one releases its stacks, as it cleans up its terminated threads.
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            auto& d = data_[num_thread].data_;
+            std::size_t handled = 0;
+            for (thread_queue_type* queue : {d.queue_, d.bound_queue_,
+                     num_thread < num_high_priority_queues_ ?
+                         d.high_priority_queue_ :
+                         nullptr,
+                     num_thread == num_queues_ - 1 ? &low_priority_queue_ :
+                                                     nullptr})
+            {
+                if (queue != nullptr && handled < max_count)
+                    handled += queue->release_dirty_stacks(max_count - handled);
+            }
+            return handled;
         }
 
         ///////////////////////////////////////////////////////////////////////

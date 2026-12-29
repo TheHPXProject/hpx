@@ -344,6 +344,20 @@ namespace hpx::supervision::server {
             hpx::id_type const& activity_observer,
             bool preserve_terminal_state);
 
+        /// \brief Undoes what a failed join() did to the state this locality
+        ///        keeps for \p peer_locality, before its reservation is
+        ///        released.
+        ///
+        /// \param peer_locality The peer whose join failed.
+        /// \param epoch The epoch the join started in that state.
+        /// \param fence The join started \p epoch over the tombstone of a
+        ///        fenced peer: fence the peer in it, so that the tombstone
+        ///        stays.
+        /// \param remove There was no record of the peer before the join:
+        ///        remove the state the join created.
+        static void undo_failed_join(hpx::id_type const& peer_locality,
+            std::uint64_t epoch, bool fence, bool remove);
+
     private:
         /// Unregisters the observers of a peer that evict_fenced() removed
         /// because it was fenced (event::failed), without waiting for the

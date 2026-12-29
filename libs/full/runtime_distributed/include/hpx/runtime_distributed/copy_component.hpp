@@ -47,7 +47,8 @@ namespace hpx::components {
     future<hpx::id_type> copy(hpx::id_type const& to_copy)
     {
         using action_type = server::copy_component_action_here<Component>;
-        return hpx::detail::async_colocated<action_type>(to_copy, to_copy);
+        return hpx::detail::async_colocated_impl<action_type, false>(
+            to_copy, to_copy);
     }
 
     /// \brief Copy given component to the specified target locality
@@ -73,7 +74,7 @@ namespace hpx::components {
         hpx::id_type const& to_copy, hpx::id_type const& target_locality)
     {
         using action_type = server::copy_component_action<Component>;
-        return hpx::detail::async_colocated<action_type>(
+        return hpx::detail::async_colocated_impl<action_type, false>(
             to_copy, to_copy, target_locality);
     }
 
@@ -109,7 +110,7 @@ namespace hpx::components {
             typename client_base<Derived, Stub, Data>::server_component_type;
         using action_type = server::copy_component_action<component_type>;
 
-        return Derived(hpx::detail::async_colocated<action_type>(
+        return Derived(hpx::detail::async_colocated_impl<action_type, false>(
             to_copy, to_copy, target_locality));
     }
 }    // namespace hpx::components

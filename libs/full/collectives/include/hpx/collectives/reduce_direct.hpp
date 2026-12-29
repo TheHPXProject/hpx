@@ -275,8 +275,8 @@ namespace hpx::lcos {
 
                     hpx::id_type id(ids_next[0]);
                     reduce_futures.push_back(
-                        hpx::detail::async_colocated<reduce_impl_action>(id,
-                            act, HPX_MOVE(ids_next), reduce_op,
+                        hpx::detail::async_colocated_impl<reduce_impl_action,
+                            false>(id, act, HPX_MOVE(ids_next), reduce_op,
                             global_idx + applied, vs...));
 
                     applied += next_fan;
@@ -309,7 +309,7 @@ namespace hpx::lcos {
                     "empty list of targets for reduce operation"));
         }
 
-        return hpx::detail::async_colocated<reduce_impl_action>(
+        return hpx::detail::async_colocated_impl<reduce_impl_action, false>(
             ids[0], Action(), ids, HPX_FORWARD(ReduceOp, reduce_op), 0, vs...);
     }
 

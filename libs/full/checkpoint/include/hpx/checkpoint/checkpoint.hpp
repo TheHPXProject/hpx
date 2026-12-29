@@ -250,7 +250,7 @@ namespace hpx::util {
             // there (a local call doesn't leave this locality)
             using action_type = detail::get_component_state_action<
                 typename Client::server_component_type>;
-            return hpx::detail::async_colocated<action_type>(
+            return hpx::detail::async_colocated_impl<action_type, false>(
                 c.get_id(), c.get_id());
         }
     } save_component_state{};

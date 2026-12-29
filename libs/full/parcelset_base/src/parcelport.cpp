@@ -106,6 +106,8 @@ namespace hpx::parcelset {
                 key + ".other_nodes.conduit_host_chunks", host_chunks) != 0;
     }
 
+    void parcelport::locality_fenced(locality const& /* loc */) {}
+
     int parcelport::priority() const noexcept
     {
         return priority_;

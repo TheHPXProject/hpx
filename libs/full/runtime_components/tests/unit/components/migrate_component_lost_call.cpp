@@ -28,6 +28,7 @@
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/collectives.hpp>
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
@@ -156,6 +157,12 @@ struct test_server
         return data_;
     }
 
+    [[nodiscard]] int read_for_broadcast() const
+    {
+        return data_ == 52 ? wait_until_released() : data_;
+    }
+    HPX_DEFINE_COMPONENT_ACTION(
+        test_server, read_for_broadcast, read_for_broadcast_action)
     HPX_DEFINE_COMPONENT_ACTION(test_server, block, block_action)
     HPX_DEFINE_COMPONENT_ACTION(
         test_server, wait_until_released, wait_until_released_action)
@@ -174,6 +181,12 @@ private:
 
 using server_type = hpx::components::component<test_server>;
 HPX_REGISTER_COMPONENT(server_type, test_server)
+
+using read_for_broadcast_action = test_server::read_for_broadcast_action;
+HPX_REGISTER_ACTION_DECLARATION(read_for_broadcast_action)
+HPX_REGISTER_ACTION(read_for_broadcast_action)
+HPX_REGISTER_BROADCAST_ACTION_DECLARATION(read_for_broadcast_action)
+HPX_REGISTER_BROADCAST_ACTION(read_for_broadcast_action)
 
 using block_action = test_server::block_action;
 HPX_REGISTER_ACTION_DECLARATION(block_action)
@@ -261,6 +274,21 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
     hpx::id_type const local =
         hpx::new_<test_server>(here, 43).get();    // NOLINT
 
+    // Hold the second result open. The broadcast coordinator must allow
+    // its first component to migrate once that component's own call ends.
+    auto first = hpx::new_<test_server>(here, 51).get();
+    auto second = hpx::new_<test_server>(here, 52).get();
+    auto values =
+        hpx::lcos::broadcast<read_for_broadcast_action>({first, second});
+    HPX_TEST(wait_until([] { return calls_started.load() == 1; }));
+    auto move_first = hpx::components::migrate<test_server>(first, target);
+    HPX_TEST(move_first.wait_for(step_timeout) == hpx::future_status::ready);
+    released.store(true);
+    HPX_TEST(move_first.get() == first);
+    HPX_TEST(values.get() == std::vector<int>({51, 52}));
+    calls_started.store(0);
+    released.store(false);
+
     // The outer action returns a pending future. The anchor must stay
     // pinned until that future is ready.
     auto anchor = hpx::new_<test_server>(here, 45).get();
@@ -297,6 +325,7 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
             calls_started.load(std::memory_order_relaxed) == 1;
     }));
 
+    auto old_address = hpx::agas::resolve(hpx::launch::sync, anchor);
     // Deliver the pin request to the old host, as if its placement lookup
     // completed immediately before the anchor migrated back to the console.
     HPX_TEST(
@@ -305,7 +334,7 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
     auto forwarded = forwarded_reply.get_future();
     using forward_action =
         hpx::detail::pinned_colocated_action<forwarded_action>;
-    hpx::post<forward_action>(target, anchor,
+    hpx::post<forward_action>(target, anchor, HPX_MOVE(old_address),
         forwarded_action::arguments_type{},
         forwarded_action::continuation_type(forwarded_reply.get_id()));
     HPX_TEST(wait_until([] { return calls_started.load() == 2; }));

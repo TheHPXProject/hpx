@@ -356,7 +356,9 @@ namespace hpx {
                 runtime_distributed::assign_cores();
             std::uint32_t const first_used_core =
                 runtime_distributed::assign_cores(
-                    pp ? pp->get_locality_name() : "<console>", cores_needed);
+                    pp ? pp->get_locality_name() : "<console>",
+                    static_cast<std::uint32_t>(agas::booststrap_prefix),
+                    cores_needed);
 
             rtcfg_.set_first_used_core(first_used_core);
             HPX_ASSERT(pp ? pp->here() == pp->agas_locality(rtcfg_) : true);
@@ -559,6 +561,10 @@ namespace hpx {
             {
                 lbt_ << "runtime_distributed::run_helper: bootstrap "
                         "aborted, bailing out";
+                if (post_main_ != nullptr)
+                {
+                    post_main_();
+                }
                 return threads::thread_result_type(
                     threads::thread_schedule_state::terminated,
                     threads::invalid_thread_id);
@@ -967,7 +973,34 @@ namespace hpx {
         //   tell main locality to start application exit, duplicated requests
         // will be ignored
         hpx::post<components::server::runtime_support::shutdown_all_action>(
-            hpx::find_root_locality(), shutdown_timeout);
+            hpx::find_root_locality(), shutdown_timeout, false);
+#else
+        HPX_ASSERT(false);
+        HPX_UNUSED(shutdown_timeout);
+#endif
+        return 0;
+    }
+
+    int runtime_distributed::finalize_after_error(double shutdown_timeout)
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // -1.0 stands for the configured shutdown timeout, as for
+        // hpx::finalize(), which resolves it before it calls finalize(): it
+        // limits how long the localities wait for their aborted threads to
+        // end (no limit by default, hpx.shutdown_timeout is -1.0 then too).
+        if (shutdown_timeout == -1.0)
+        {
+            shutdown_timeout = util::get_entry_as<double>(
+                get_config(), "hpx.shutdown_timeout", -1.0);
+        }
+
+        // As finalize(), but the root locality doesn't wait for the
+        // application to become idle, and all localities abort their
+        // suspended threads before they stop: some of them may wait for this
+        // locality's failed hpx_main, which never comes (#8967). Requests
+        // after the first one (of whatever kind) are ignored by the root.
+        hpx::post<components::server::runtime_support::shutdown_all_action>(
+            hpx::find_root_locality(), shutdown_timeout, true);
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(shutdown_timeout);
@@ -2076,22 +2109,18 @@ namespace hpx {
     }
 
     std::uint32_t runtime_distributed::assign_cores(
-        std::string const& locality_basename, std::uint32_t cores_needed)
+        std::string const& locality_basename, std::uint32_t const locality_id,
+        std::uint32_t const cores_needed)
     {
         std::lock_guard<std::mutex> l(mtx_);
+        return assigned_cores_.assign(
+            locality_basename, locality_id, cores_needed);
+    }
 
-        used_cores_map_type::iterator const it =
-            used_cores_map_.find(locality_basename);
-        if (it == used_cores_map_.end())
-        {
-            used_cores_map_.emplace(locality_basename, cores_needed);
-            return 0;
-        }
-
-        std::uint32_t const current = it->second;
-        it->second += cores_needed;
-
-        return current;
+    void runtime_distributed::release_cores(std::uint32_t const locality_id)
+    {
+        std::lock_guard<std::mutex> l(mtx_);
+        assigned_cores_.release(locality_id);
     }
 
     std::uint32_t runtime_distributed::assign_cores()

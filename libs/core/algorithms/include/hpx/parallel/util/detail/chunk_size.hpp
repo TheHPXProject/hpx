@@ -21,15 +21,17 @@
 #include <hpx/parallel/util/detail/chunk_size_iterator.hpp>
 #include <hpx/parallel/util/detail/elements_per_task_size.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <chrono>
 #include <concepts>
-#include <cstddef>
 #include <optional>
 #include <ratio>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
@@ -303,7 +305,8 @@ namespace hpx::parallel::util::detail {
         if constexpr (hpx::execution::experimental::extract_uses_task_size_v<
                           parameters_type>)
         {
-            auto const loop_cost = hpx::traits::get_task_core_cost<F>::call(f);
+            auto const loop_cost =
+                hpx::traits::get_task_timing<F>::call(f).core_cost;
             if (loop_cost.count() > 0 && iteration_duration &&
                 !runs_on_one_core(policy, iteration_duration, count))
             {

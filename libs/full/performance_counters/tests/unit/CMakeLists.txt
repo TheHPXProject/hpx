@@ -6,6 +6,7 @@
 
 set(tests
     all_counters
+    coroutine_stack_counters
     counter_raw_values
     path_elements
     pool_thread_counter_index
@@ -13,6 +14,7 @@ set(tests
     scheduler_tuning_counters
     scheduler_tuning_settings_pools
     stack_counters
+    statistics_parameters
 )
 
 # a pool with the tuned scheduler and one with another scheduler
@@ -23,6 +25,9 @@ set(pool_thread_counter_index_PARAMETERS THREADS_PER_LOCALITY 2)
 
 # one worker, so that all tasks share a queue and its cache
 set(stack_counters_PARAMETERS THREADS_PER_LOCALITY 1)
+# one worker, so that the threads run one after the other on it and its thread
+# objects are reused
+set(coroutine_stack_counters_PARAMETERS THREADS_PER_LOCALITY 1)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

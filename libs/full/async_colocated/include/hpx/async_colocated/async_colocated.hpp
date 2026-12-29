@@ -88,19 +88,20 @@ namespace hpx::detail {
     {
         using arguments_type = typename Action::arguments_type;
 
-        static void call(hpx::id_type anchor, arguments_type arguments,
-            typename Action::continuation_type reply)
+        static void call(hpx::id_type anchor, naming::address addr,
+            arguments_type arguments, typename Action::continuation_type reply)
         {
             // Forwarding may move the continuation before a send throws.
             auto const destination = reply.get_id();
             hpx::detail::try_catch_exception_ptr(
-                [&] { dispatch(anchor, arguments, reply); },
+                [&] { dispatch(anchor, addr, arguments, reply); },
                 [&](std::exception_ptr const& ep) {
                     hpx::set_lco_error(destination, ep);
                 });
         }
 
-        static void dispatch(hpx::id_type& anchor, arguments_type& arguments,
+        static void dispatch(hpx::id_type& anchor, naming::address& addr,
+            arguments_type& arguments,
             typename Action::continuation_type& reply)
         {
             auto const here =
@@ -116,45 +117,26 @@ namespace hpx::detail {
                         return pin(local.address_);
                     });
             };
-            naming::address addr;
             std::pair<bool, components::pinned_ptr> state;
-            if (!agas::is_local_address_cached(
-                    anchor, addr, state, pin_if_current))
+            for (;;)
             {
-                // Migratable components disable address caching. A local miss
-                // can mean the object lives here but its id is managed elsewhere.
-                auto const home =
-                    hpx::id_type(agas::primary_namespace::get_service_instance(
-                                     anchor.get_gid()),
-                        hpx::id_type::management_type::unmanaged);
-                do
+                if (!addr || !naming::is_locality(addr.locality_))
+                    HPX_THROW_EXCEPTION(hpx::error::no_success,
+                        "async_colocated", "anchor has no executing locality");
+                hpx::id_type host(
+                    addr.locality_, hpx::id_type::management_type::unmanaged);
+                if (host != here)
                 {
-                    auto const resolution = hpx::async<
-                        agas::server::primary_namespace::resolve_gid_action>(
-                        home, anchor.get_gid())
-                                                .get();
-                    auto const& owner = hpx::get<2>(resolution);
-                    if (!owner || !naming::is_locality(owner))
-                        HPX_THROW_EXCEPTION(hpx::error::no_success,
-                            "async_colocated",
-                            "anchor has no executing locality");
-                    hpx::id_type host(
-                        owner, hpx::id_type::management_type::unmanaged);
-                    if (host != here)
-                    {
-                        // The final host replies directly. Losing this host
-                        // after it forwards the call cannot strand the caller.
-                        hpx::post<pinned_colocated_action<Action>>(host,
-                            HPX_MOVE(anchor), HPX_MOVE(arguments),
-                            HPX_MOVE(reply));
-                        return;
-                    }
-                    auto const gva =
-                        hpx::get<1>(resolution)
-                            .resolve(anchor.get_gid(), hpx::get<0>(resolution));
-                    state = pin_if_current(
-                        naming::address(gva.prefix, gva.type, gva.lva()));
-                } while (state.first);
+                    hpx::post<pinned_colocated_action<Action>>(host,
+                        HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(arguments),
+                        HPX_MOVE(reply));
+                    return;
+                }
+                state = pin_if_current(addr);
+                if (!state.first)
+                    break;
+                // Migration overtook the address sent by the AGAS home.
+                addr = agas::resolve(hpx::launch::sync, anchor);
             }
 
             hpx::distributed::promise<void> completed;
@@ -192,14 +174,23 @@ namespace hpx::detail {
         typename Action::local_result_type operator()(
             hpx::id_type lco, hpx::id_type host)
         {
-            host = util::functional::extract_locality{}(host, anchor);
+            // The continuation runs on the AGAS home. Resolve there so the
+            // destination can pin immediately on the usual, unmigrated path.
+            static_cast<void>(
+                util::functional::extract_locality{}(host, anchor));
+            auto addr = agas::resolve(hpx::launch::sync, anchor);
+            if (!addr || !naming::is_locality(addr.locality_))
+                HPX_THROW_EXCEPTION(hpx::error::no_success, "async_colocated",
+                    "anchor has no executing locality");
+            host = hpx::id_type(
+                addr.locality_, hpx::id_type::management_type::unmanaged);
             if constexpr (std::is_same_v<Continuation, util::unused_type>)
                 hpx::post<pinned_colocated_action<Action>>(host,
-                    HPX_MOVE(anchor), HPX_MOVE(arguments),
+                    HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(arguments),
                     typename Action::continuation_type(HPX_MOVE(lco)));
             else
                 hpx::post<pinned_colocated_action<Action>>(host,
-                    HPX_MOVE(anchor), HPX_MOVE(arguments),
+                    HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(arguments),
                     HPX_MOVE(continuation));
             return typename Action::local_result_type();
         }

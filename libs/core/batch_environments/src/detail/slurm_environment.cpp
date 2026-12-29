@@ -46,90 +46,63 @@ namespace {
             std::string const& prefix = boost::fusion::at_c<0>(value);
             boost::optional<ranges_type> const& ranges =
                 boost::fusion::at_c<1>(value);
-            bool push_now = tmp_nodes.empty();
+
+            // the names this part of the host name expands to
+            std::vector<std::string> names;
             if (ranges)
             {
                 for (range_type const& range : *ranges)
                 {
                     if (range.size() == 1)
                     {
-                        std::string s(prefix);
-                        s += range[0];
-                        if (push_now)
-                        {
-                            tmp_nodes.push_back(s);
-                        }
-                        else
-                        {
-                            for (std::string& node : tmp_nodes)
-                            {
-                                node += s;
-                            }
-                        }
+                        names.push_back(prefix + range[0]);
+                        continue;
                     }
-                    else
+
+                    std::size_t begin =
+                        hpx::util::from_string<std::size_t>(range[0]);
+                    std::size_t end =
+                        hpx::util::from_string<std::size_t>(range[1]);
+                    if (begin > end)
+                        std::swap(begin, end);
+
+                    for (std::size_t i = begin; i <= end; ++i)
                     {
-                        std::size_t begin =
-                            hpx::util::from_string<std::size_t>(range[0]);
-                        std::size_t end =
-                            hpx::util::from_string<std::size_t>(range[1]);
-                        if (begin > end)
-                            std::swap(begin, end);
-
-                        std::vector<std::string> vs;
-
-                        for (std::size_t i = begin; i <= end; ++i)
+                        std::string s(prefix);
+                        std::size_t dec = 10;
+                        // pad with zeros
+                        for (std::size_t j = 0; j < range[0].length() - 1; ++j)
                         {
-                            std::string s(prefix);
-                            std::size_t dec = 10;
-                            // pad with zeros
-                            for (std::size_t j = 0; j < range[0].length() - 1;
-                                ++j)
+                            if (i < dec)
                             {
-                                if (i < dec)
-                                {
-                                    s += "0";
-                                }
-                                dec *= 10;
+                                s += "0";
                             }
-                            s += std::to_string(i);
-                            if (push_now)
-                            {
-                                tmp_nodes.push_back(s);
-                            }
-                            else
-                            {
-                                vs.push_back(s);
-                            }
+                            dec *= 10;
                         }
-                        if (!push_now)
-                        {
-                            std::vector<std::string> tmp;
-                            std::swap(tmp, tmp_nodes);
-                            for (std::string s : tmp)
-                            {
-                                for (std::string const& s2 : vs)
-                                {
-                                    s += s2;
-                                    tmp_nodes.push_back(s);
-                                }
-                            }
-                        }
+                        s += std::to_string(i);
+                        names.push_back(HPX_MOVE(s));
                     }
                 }
             }
             else
             {
-                if (push_now)
+                names.push_back(prefix);
+            }
+
+            if (tmp_nodes.empty())
+            {
+                tmp_nodes = HPX_MOVE(names);
+                continue;
+            }
+
+            // append each of the names to each of the nodes found so far
+            std::vector<std::string> nodes_so_far;
+            std::swap(nodes_so_far, tmp_nodes);
+            for (std::string const& node : nodes_so_far)
+            {
+                for (std::string const& name : names)
                 {
-                    tmp_nodes.push_back(prefix);
-                }
-                else
-                {
-                    for (std::string& node : tmp_nodes)
-                    {
-                        node += prefix;
-                    }
+                    tmp_nodes.push_back(node + name);
                 }
             }
         }

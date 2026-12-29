@@ -277,7 +277,7 @@ namespace hpx {
             [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
                 const noexcept
             {
-                return traits::get_task_time<F>::call(_f);
+                return traits::get_task_timing<F>::call(_f).time;
             }
 
             // A bound argument that is a bind expression itself is called
@@ -403,13 +403,16 @@ namespace hpx::traits {
         }
     };
 
+    // the size and the run time, nothing about the bytes of the function
     template <typename F, typename... Ts>
-    struct get_task_time<hpx::detail::bound<F, Ts...>>
+    struct get_task_timing<hpx::detail::bound<F, Ts...>>
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
             hpx::detail::bound<F, Ts...> const& f) noexcept
         {
-            return f.get_task_time();
+            return threads::task_size_and_time{
+                get_task_size<hpx::detail::bound<F, Ts...>>::call(f),
+                f.get_task_time()};
         }
     };
 
