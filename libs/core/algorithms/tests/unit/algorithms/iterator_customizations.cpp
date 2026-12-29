@@ -17,6 +17,8 @@ int hpx_main()
 {
     customizations::test_customizations(hpx::execution::seq);
     customizations::test_customizations(hpx::execution::par);
+    customizations::test_customizations(hpx::execution::unseq);
+    customizations::test_customizations(hpx::execution::par_unseq);
     return hpx::local::finalize();
 }
 

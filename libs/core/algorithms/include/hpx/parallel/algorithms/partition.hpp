@@ -476,6 +476,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/output_position.hpp>
 #include <hpx/parallel/algorithms/detail/partition_copy.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
+#include <hpx/parallel/algorithms/detail/rotate.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
