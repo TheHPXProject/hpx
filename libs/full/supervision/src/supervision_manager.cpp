@@ -336,10 +336,10 @@ namespace hpx::supervision {
             });
     }
 
-    void supervision_manager::commit_registry_target(hpx::id_type const& target,
+    bool supervision_manager::commit_registry_target(hpx::id_type const& target,
         std::uint64_t reservation, std::uint64_t epoch) const
     {
-        server_->commit_registry_target(target, reservation, epoch);
+        return server_->commit_registry_target(target, reservation, epoch);
     }
 
     bool supervision_manager::fail_exclusive_registry_target(

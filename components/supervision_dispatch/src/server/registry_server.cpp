@@ -839,8 +839,19 @@ namespace hpx::supervision::server {
                 entry.join_epoch = join_epoch;
             }
             join_epoch = entry.join_epoch;
-            get_supervision_manager().commit_registry_target(
-                peer_locality, reservation, seed.epoch);
+            // A newer event may legitimately supersede the join's seed.
+            // Explicit removal invalidates the reservation itself.
+            if (!get_supervision_manager().commit_registry_target(
+                    peer_locality, reservation, seed.epoch))
+            {
+                peers_.erase(peer_locality);
+                cond_.notify_all(HPX_MOVE(l));
+                cleanup_peer(peer_locality, reservation, lifecycle_observer,
+                    activity_observer, true);
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "hpx::supervision::server::registry::join",
+                    "the peer was removed while joining");
+            }
             entry.ready = true;
 
             // the reference of this join() (see peer_entry::joins)

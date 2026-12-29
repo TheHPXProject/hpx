@@ -2072,19 +2072,20 @@ namespace hpx::supervision::server {
         return snapshot;
     }
 
-    void supervision_manager::commit_registry_target(hpx::id_type const& target,
+    bool supervision_manager::commit_registry_target(hpx::id_type const& target,
         std::uint64_t reservation, std::uint64_t epoch)
     {
         std::lock_guard l(mtx_);
         auto const it = registry_owners_.find(target);
         if (it == registry_owners_.end() ||
             it->second.generation != reservation)
-            return;
+            return false;
         auto& owner = it->second;
         if (owner.committed_epoch < epoch)
             owner.committed_epoch = epoch;
         if (owner.pending_fence <= epoch)
             owner.pending_fence.reset();
+        return true;
     }
 
     void supervision_manager::release_registry_target(

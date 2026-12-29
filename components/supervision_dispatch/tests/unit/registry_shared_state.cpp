@@ -414,6 +414,24 @@ void test_deferred_fence_delivery(hpx::id_type const& peer)
     hpx::supervision::unregister_observer(hpx::launch::sync, peer, second);
 }
 
+void test_removed_join_reservation(hpx::id_type const& peer)
+{
+    forget(peer);
+    hpx::supervision::registry const registry(hpx::find_here());
+    hold_first_join holding(false);
+    auto joining = registry.join(peer);
+    holding.wait_until_held();
+    forget(peer);
+    holding.release();
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    joining.get(ec);
+    HPX_TEST_EQ(hpx::get_error(ec), hpx::error::invalid_status);
+    HPX_TEST(registry.snapshot_peers().get().empty());
+
+    auto replacement = registry.join(hpx::launch::sync, peer);
+    registry.leave(peer, replacement).get();
+}
+
 int hpx_main()
 {
     std::vector<hpx::id_type> const peers = hpx::find_remote_localities();
@@ -426,6 +444,7 @@ int hpx_main()
         test_failed_join_keeps_epoch_of_other_join(peers.front());
         test_self_join_seed_rollback();
         test_mirror_after_remove(peers.front());
+        test_removed_join_reservation(peers.front());
         test_deferred_fence_delivery(peers.front());
     }
     return hpx::finalize();

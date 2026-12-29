@@ -321,7 +321,8 @@ namespace hpx::supervision::server {
         bool fail_exclusive_registry_target(hpx::id_type const& target,
             std::uint64_t reservation, std::uint64_t epoch);
         /// A successful join supersedes a pending rollback of its epoch.
-        void commit_registry_target(hpx::id_type const& target,
+        /// Returns false if explicit removal invalidated the reservation.
+        bool commit_registry_target(hpx::id_type const& target,
             std::uint64_t reservation, std::uint64_t epoch);
 
         std::optional<lifecycle_state> acquire_registry_target(
