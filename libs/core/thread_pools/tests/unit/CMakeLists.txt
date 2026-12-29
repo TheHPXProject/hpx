@@ -8,7 +8,6 @@ set(tests
     bound_thread_yield
     create_background_thread
     fast_idle_cap
-    idle_background_work
     polling_role_handover
     reset_counters_concurrently
     scheduler_utilization
@@ -17,6 +16,10 @@ set(tests
     stop_background_thread
     thread_pool_startup
 )
+
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} idle_background_work)
+endif()
 
 if(HPX_WITH_THREAD_IDLE_RATES)
   set(tests ${tests} idle_rate_no_data)

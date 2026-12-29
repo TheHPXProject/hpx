@@ -26,7 +26,8 @@
 #include <cstdint>
 #include <memory>
 
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF) &&                           \
+    defined(HPX_HAVE_NETWORKING)
 
 namespace {
 
@@ -200,7 +201,8 @@ int main(int argc, char* argv[])
     hpx::local::init_params init_args;
     init_args.cfg = {"hpx.os_threads=1", "hpx.max_idle_loop_count=10",
         "hpx.max_idle_backoff_time=100000"};
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF) &&                           \
+    defined(HPX_HAVE_NETWORKING)
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const&) {
         rp.create_thread_pool("default",
@@ -212,7 +214,8 @@ int main(int argc, char* argv[])
 
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
 
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF) &&                           \
+    defined(HPX_HAVE_NETWORKING)
     hpx::threads::policies::register_scheduler_tuner(
         "reading", [](hpx::threads::policies::scheduler_tuner_context const&) {
             return std::make_unique<reading_tuner>();

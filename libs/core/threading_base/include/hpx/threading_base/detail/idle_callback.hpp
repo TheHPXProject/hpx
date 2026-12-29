@@ -171,10 +171,12 @@ namespace hpx::threads::policies {
             if (step.spin_rounds != 0)
             {
                 l.unlock();
+#if defined(HPX_HAVE_NETWORKING)
                 // A polling sentinel spins only if do_some_work has reset its
                 // count: its backoff starts over, and so does the time below.
                 // Otherwise a spin that finds work would be counted twice.
                 data.sentinel_timed = false;
+#endif
                 spinning_workers_.data_.fetch_add(1, std::memory_order_relaxed);
                 auto const has_own_work = [&] {
                     return get_queue_length(num_thread) != 0;
@@ -241,21 +243,19 @@ namespace hpx::threads::policies {
             std::size_t no_sentinel = 0;
 #if defined(HPX_HAVE_NETWORKING)
             bool const background_work = has_background_work(num_thread);
-            bool const is_sentinel = may_become_sentinel &&
-                (data.polling_sentinel ||
-                    (background_work &&
-                        sentinel_.data_.worker.load(
-                            std::memory_order_relaxed) == num_thread + 1));
             if (may_become_sentinel &&
-                (is_sentinel ||
+                (data.polling_sentinel ||
                     sentinel_.data_.worker.compare_exchange_strong(
                         no_sentinel, num_thread + 1,
                         std::memory_order_relaxed)))
+#else
+            if (may_become_sentinel &&
                 sentinel_.data_.worker.compare_exchange_strong(
                     no_sentinel, num_thread + 1, std::memory_order_relaxed))
 #endif
             {
                 l.unlock();
+#if defined(HPX_HAVE_NETWORKING)
                 if (background_work)
                 {
                     // Return to the scheduling loop instead of spinning
@@ -287,6 +287,7 @@ namespace hpx::threads::policies {
                     data.polling_sentinel = true;
                     return true;
                 }
+#endif
 
                 // a period spun through as the sentinel instead of sleeping;
                 // without a spin it is counted in the step it would have

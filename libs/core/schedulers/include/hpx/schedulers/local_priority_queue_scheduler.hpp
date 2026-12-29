@@ -423,16 +423,20 @@ namespace hpx::threads::policies {
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             if constexpr (Rules::counts)
             {
+#if defined(HPX_HAVE_NETWORKING)
                 if (auto const idle_us =
                         this->polling_sentinel_idle_time(num_thread))
                 {
                     rules_.on_sentinel(num_thread,
                         rules_.step_of_idle_time(num_thread, *idle_us), true);
                 }
-                else if (rounds != 0 &&
-                    this->has_scheduler_mode(
-                        policies::scheduler_mode::fast_idle_mode, num_thread) &&
-                    !this->fast_idle_mode_entered(num_thread))
+                else
+#endif
+                    if (rounds != 0 &&
+                        this->has_scheduler_mode(
+                            policies::scheduler_mode::fast_idle_mode,
+                            num_thread) &&
+                        !this->fast_idle_mode_entered(num_thread))
                 {
                     rules_.on_rounds_found_work(
                         num_thread, this->idle_backoff_count(num_thread));

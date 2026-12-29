@@ -407,6 +407,7 @@ namespace hpx::threads::detail {
         auto publish_on_exit =
             hpx::experimental::scope_exit(publish_loop_counts);
 
+
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);
         auto tfunc_time_collector = hpx::experimental::scope_exit(
@@ -418,7 +419,9 @@ namespace hpx::threads::detail {
         // do background work in parcel layer and in agas
         background_work background(
             scheduler, num_thread, params, counters, idle_loop_count);
+#if defined(HPX_HAVE_NETWORKING)
         scheduler.set_has_background_work(num_thread, background.enabled());
+#endif
         background.start();
 
         // a worker that leaves its scheduling loop doesn't poll anymore
@@ -790,10 +793,12 @@ namespace hpx::threads::detail {
                         scheduler.SchedulingPolicy::get_queue_length(
                             num_thread) == 0)
                     {
+#if defined(HPX_HAVE_NETWORKING)
                         // A worker that suspends gives up any idle sentinel
                         // role it kept while polling background work, so an
                         // active worker can take over the sentinel.
                         scheduler.release_idle_sentinel(num_thread);
+#endif
                         hpx::tracing::os_thread_sleep(num_thread);
                         scheduler.SchedulingPolicy::suspend(num_thread);
                     }
