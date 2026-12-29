@@ -13,6 +13,8 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <exception>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -23,10 +25,11 @@ namespace {
         return hpx::local::finalize();
     }
 
-    void test_rejected(std::string const& option)
+    // returns the result of hpx::local::init, or 1000 if it threw
+    int init(std::vector<std::string> options)
     {
-        std::vector<std::string> arguments = {
-            "invalid_numeric_options_test", option};
+        std::vector<std::string> arguments = {"invalid_numeric_options_test"};
+        arguments.insert(arguments.end(), options.begin(), options.end());
 
         std::vector<char*> args;
         for (std::string& a : arguments)
@@ -35,14 +38,24 @@ namespace {
 
         try
         {
-            int const result = hpx::local::init(
+            return hpx::local::init(
                 hpx_main, static_cast<int>(args.size() - 1), args.data());
-            HPX_TEST_EQ_MSG(result, -1, option);
+        }
+        catch (std::exception const& e)
+        {
+            std::cerr << "init threw: " << e.what() << '\n';
+            return 1000;
         }
         catch (...)
         {
-            HPX_TEST_MSG(false, option + " threw instead of being rejected");
+            return 1000;
         }
+    }
+
+    void test_rejected(std::string const& option)
+    {
+        // -1, not an exception (1000) or the result of a started runtime
+        HPX_TEST_EQ_MSG(init({option}), -1, option);
     }
 }    // namespace
 
