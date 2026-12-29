@@ -8,6 +8,8 @@ name: Depreport
 
 on:
   pull_request:
+  # Each commit of master, as the deployment of the documentation needs the
+  # report of the commit it was built from
   push:
     branches:
       - master
