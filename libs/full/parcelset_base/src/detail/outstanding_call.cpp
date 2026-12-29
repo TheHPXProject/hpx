@@ -214,7 +214,7 @@ namespace hpx::parcelset::detail {
             // Resolution may wait for migration. Hold a separate reference
             // while checking, since a reply can arrive in the meantime.
             add_call_reference();
-            auto check = [this] {
+            auto check_final_loss = [this] {
                 auto id = naming::get_locality_id_from_gid(object_);
                 bool lost = finally_lost(id);
                 if (!lost)
@@ -229,8 +229,9 @@ namespace hpx::parcelset::detail {
                 }
                 release_call_reference();
             };
-            hpx::detail::try_catch_exception_ptr([&] { hpx::post(check); },
-                [&](std::exception_ptr const&) { check(); });
+            hpx::detail::try_catch_exception_ptr(
+                [&] { hpx::post(check_final_loss); },
+                [&](std::exception_ptr const&) { check_final_loss(); });
         }
     }
 

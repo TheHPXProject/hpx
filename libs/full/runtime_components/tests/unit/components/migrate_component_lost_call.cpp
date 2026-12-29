@@ -31,6 +31,8 @@
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/memory.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
@@ -59,6 +61,23 @@ constexpr std::chrono::seconds step_timeout(60);
 // The atomics below are flags and counters which publish no other data: the
 // test polls them (or reads them after the corresponding call returned), so
 // relaxed memory order is sufficient.
+
+// The late checker drops its reference after deciding whether to abandon
+// the call. Observe that point so the test cannot win the race by replying
+// before the checker runs.
+struct observed_call : hpx::lcos::detail::promise_data<int>
+{
+    hpx::promise<void> checked;
+    std::atomic_flag signalled{};
+
+private:
+    void release_call_reference() noexcept override
+    {
+        if (!signalled.test_and_set())
+            checked.set_value();
+        intrusive_ptr_release(this);
+    }
+};
 
 // The number of calls that don't return which have started on this locality.
 std::atomic<int> calls_started(0);
@@ -276,12 +295,21 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
 
     // A call registered just as late can still receive a normal result
     // when its object lives on the surviving locality.
-    hpx::detail::colocated_promise<int, int> survivor;
-    auto surviving_result = survivor.get_future();
-    auto const surviving_reply = survivor.get_id();
-    survivor.send(local.get_gid(), [] {});
-    hpx::set_lco_value(surviving_reply, 43);
-    HPX_TEST_EQ(surviving_result.get(), 43);
+    hpx::intrusive_ptr<observed_call> survivor(new observed_call);
+    auto checked = survivor->checked.get_future();
+    survivor->mark_as_started();
+    auto surviving_result =
+        hpx::traits::future_access<hpx::future<int>>::create(survivor);
+    survivor->track_object(local.get_gid());
+    HPX_TEST(checked.wait_for(step_timeout) == hpx::future_status::ready);
+    HPX_TEST(!surviving_result.is_ready());
+    bool const claimed = survivor->claim_completion();
+    HPX_TEST(claimed);
+    if (claimed)
+    {
+        survivor->set_value(43);
+        HPX_TEST_EQ(surviving_result.get(), 43);
+    }
 
     // the calls to the worker fail
     for (hpx::future<int>* f : {&called, &colocated})
