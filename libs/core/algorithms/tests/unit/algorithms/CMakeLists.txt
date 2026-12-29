@@ -91,6 +91,7 @@ set(tests
     merge_move_iterator
     min_element
     minmax_element
+    minmax_element_copies
     mismatch
     mismatch_binary
     move
