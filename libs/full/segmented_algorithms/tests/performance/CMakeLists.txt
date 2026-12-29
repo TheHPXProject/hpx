@@ -25,34 +25,20 @@ foreach(benchmark ${benchmarks})
     add_hpx_performance_test(
       "modules.segmented_algorithms"
       partitioned_vector_sort_performance_2_localities
-      EXECUTABLE
-      partitioned_vector_sort_performance
-      PSEUDO_DEPS_NAME
-      partitioned_vector_sort_performance
-      LOCALITIES
-      2
-      THREADS_PER_LOCALITY
-      2
-      ARGS
-      --vector_size=65536
-      --test_count=1
-      --partitions_per_locality=8
+      EXECUTABLE partitioned_vector_sort_performance
+      PSEUDO_DEPS_NAME partitioned_vector_sort_performance
+      LOCALITIES 2
+      THREADS_PER_LOCALITY 2
+      ARGS --vector_size=65536 --test_count=1 --partitions_per_locality=8
     )
     add_hpx_performance_test(
       "modules.segmented_algorithms"
       partitioned_vector_sort_performance_4_localities
-      EXECUTABLE
-      partitioned_vector_sort_performance
-      PSEUDO_DEPS_NAME
-      partitioned_vector_sort_performance
-      LOCALITIES
-      4
-      THREADS_PER_LOCALITY
-      2
-      ARGS
-      --vector_size=65536
-      --test_count=1
-      --partitions_per_locality=8
+      EXECUTABLE partitioned_vector_sort_performance
+      PSEUDO_DEPS_NAME partitioned_vector_sort_performance
+      LOCALITIES 4
+      THREADS_PER_LOCALITY 2
+      ARGS --vector_size=65536 --test_count=1 --partitions_per_locality=8
     )
   else()
     add_hpx_performance_test("modules.segmented_algorithms" ${benchmark})
