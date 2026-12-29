@@ -33,6 +33,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -353,6 +354,15 @@ void test_argument_serialization_fails(hpx::id_type const& there)
         },
         failing_value{});
     check_send_error(f);
+
+    if (f_error.wait_for(std::chrono::seconds(10)) != hpx::future_status::ready)
+    {
+        // The callback may still run and use the promise: report the failure
+        // and leave.
+        HPX_TEST_MSG(false, "the callback wasn't called");
+        hpx::util::report_errors();
+        std::exit(1);
+    }
     HPX_TEST(hpx::get_error_what(f_error.get()).find("failing_value") !=
         std::string::npos);
 }

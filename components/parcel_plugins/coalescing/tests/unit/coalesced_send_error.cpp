@@ -191,9 +191,19 @@ void test_buffered_parcel_fails(hpx::id_type const& there)
     HPX_TEST_MSG(caught, "sync_put_parcel didn't throw the error");
     wait_for_received(there, 3);
 
-    // Sending works on after the failures.
-    ph.sync_put_parcel(make_parcel(there, false));
+    // Sending works on after the failures. A parcel that holds the error of an
+    // earlier attempt doesn't keep it.
+    hpx::parcelset::parcel const p = make_parcel(there, false);
+    p.set_send_error(std::make_exception_ptr(std::runtime_error("stale")));
+    ph.sync_put_parcel(p);
+    HPX_TEST(!p.send_error());
     wait_for_received(there, 4);
+
+    // the same for several parcels
+    p.set_send_error(std::make_exception_ptr(std::runtime_error("stale")));
+    ph.put_parcels({p});
+    HPX_TEST(!p.send_error());
+    wait_for_received(there, 5);
 }
 
 int hpx_main()

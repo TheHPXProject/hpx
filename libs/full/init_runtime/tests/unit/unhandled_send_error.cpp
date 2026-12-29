@@ -20,6 +20,9 @@
 // installed parcel write handler that handles all errors: these must not be
 // reported.
 //
+// A parcel that can't be sent because an argument fails to serialize is
+// reported with the exception the serialization threw.
+//
 // The other locality is a worker process started with
 // process::launch_connecting_locality() (see force_disconnect_worker.cpp), as
 // this test runs as a single locality.
@@ -39,6 +42,7 @@
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
@@ -50,9 +54,11 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <streambuf>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <unordered_set>
 #include <vector>
 
@@ -71,6 +77,25 @@ bool worker_is_running()
     return hpx::is_running();
 }
 HPX_PLAIN_ACTION(worker_is_running, worker_is_running_action)
+
+// An argument that fails to serialize
+constexpr char const* serialization_error = "this argument can't be serialized";
+
+struct failing_argument
+{
+    template <typename Archive>
+    void serialize(Archive&, unsigned)
+    {
+        if constexpr (std::is_same_v<Archive,
+                          hpx::serialization::output_archive>)
+        {
+            throw std::runtime_error(serialization_error);
+        }
+    }
+};
+
+void take_failing_argument(failing_argument) {}
+HPX_PLAIN_ACTION(take_failing_argument, take_failing_argument_action)
 
 // How long a parcel to the killed locality may take to fail
 constexpr std::chrono::seconds send_error_timeout(5);
@@ -442,6 +467,33 @@ void test_handled_send_error(fs::path const& exe, cerr_capture const& cerr)
     HPX_TEST_EQ(static_cast<std::size_t>(0), cerr.count(result->reports));
 }
 
+// The report of a parcel that nobody waits for tells why it couldn't be sent
+void test_unhandled_serialization_error(
+    fs::path const& exe, cerr_capture const& cerr)
+{
+    worker_locality worker(exe);
+    HPX_TEST(worker.id());
+    if (!worker.started())
+    {
+        HPX_TEST_MSG(false, "the worker didn't start");
+        return;
+    }
+
+    // The worker doesn't know this action, but the parcel never gets there.
+    hpx::post<take_failing_argument_action>(worker.id(), failing_argument{});
+
+    auto const deadline = std::chrono::steady_clock::now() + send_error_timeout;
+    while (cerr.count(serialization_error) == 0 &&
+        std::chrono::steady_clock::now() < deadline)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    HPX_TEST_LT(static_cast<std::size_t>(0), cerr.count(serialization_error));
+
+    worker.kill();
+    worker.remove();
+}
+
 // The tests, run as the HPX main function. 'cerr' is owned by main(), see
 // there.
 int run_tests(hpx::program_options::variables_map& vm, cerr_capture const& cerr)
@@ -455,6 +507,7 @@ int run_tests(hpx::program_options::variables_map& vm, cerr_capture const& cerr)
         exe = vm["launch"].as<std::string>();
     }
 
+    test_unhandled_serialization_error(exe, cerr);
     test_unhandled_send_error(exe, cerr);
     test_handled_send_error(exe, cerr);
 
