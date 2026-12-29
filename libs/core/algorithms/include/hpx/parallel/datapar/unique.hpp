@@ -496,24 +496,26 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::unique_kernel) instead of that of the element-wise
-    // loop (iteration_factors::unique; see parts_iteration_factor); for
+    // loop (iteration_factors::unique; see parts_iteration_cost); for
     // unique and for the parts of unique_copy.
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
         requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
-    struct parts_iteration_factor<sequential_unique_t<ExPolicy>, InIter, Pred,
+    struct parts_iteration_cost<sequential_unique_t<ExPolicy>, InIter, Pred,
         Proj>
     {
-        using factor = iteration_factors::unique_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::unique_kernel;
     };
 
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
         requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
-    struct parts_iteration_factor<sequential_unique_copy_t<ExPolicy>, InIter,
+    struct parts_iteration_cost<sequential_unique_copy_t<ExPolicy>, InIter,
         Pred, Proj>
     {
-        using factor = iteration_factors::unique_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::unique_kernel;
     };
 
     // The parts of the parallel unique_copy (see sequential_unique_copy_t):

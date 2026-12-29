@@ -338,6 +338,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -427,7 +428,11 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>>(op, first);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_find_if_t<policy_kind_t<ExPolicy>>, FwdIter,
+                        F, Proj>,
+                    op, first);
                 auto f1 = none_of_iteration<policy_type, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{
                     HPX_FORWARD(F, op), tok, HPX_FORWARD(Proj, proj)};
@@ -522,7 +527,11 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>>(op, first);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_find_if_t<policy_kind_t<ExPolicy>>, FwdIter,
+                        F, Proj>,
+                    op, first);
                 auto f1 = any_of_iteration<policy_type, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{
                     HPX_FORWARD(F, op), tok, HPX_FORWARD(Proj, proj)};
@@ -617,7 +626,11 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>>(op, first);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_find_if_not_t<policy_kind_t<ExPolicy>>,
+                        FwdIter, F, Proj>,
+                    op, first);
                 auto f1 = all_of_iteration<policy_type, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{
                     HPX_FORWARD(F, op), tok, HPX_FORWARD(Proj, proj)};

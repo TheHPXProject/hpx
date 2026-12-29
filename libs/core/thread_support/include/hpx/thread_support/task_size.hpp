@@ -162,7 +162,7 @@ namespace hpx::threads {
         std::size_t bytes = 0;
 
         // For an iteration that calls a function on elements it reads and
-        // writes (see hpx::parallel::detail::task_size_of_iteration_with): the
+        // writes (see hpx::parallel::detail::task_size_of_iteration): the
         // time of the iteration over that of its bytes, which it takes at least
         // the minimal time of an iteration for. Zero for bytes that are moved
         // without calling a function (a copy of trivially copyable elements),
@@ -181,8 +181,8 @@ namespace hpx::threads {
 
         // For an iteration whose operations take longer than its bytes when
         // its data is in the caches (see
-        // hpx::parallel::detail::task_size_of_iteration_with and the
-        // operation counts of iteration_factors): the time of those
+        // hpx::parallel::detail::task_size_of_iteration and the
+        // calls of iteration_factors::iteration_cost): the time of those
         // operations, the operations per iteration times the time of one.
         // task_size_chunk_size takes the larger of it and the time of the
         // bytes. Zero if the bytes alone give the time. It is kept apart
@@ -195,7 +195,7 @@ namespace hpx::threads {
         // For a loop body: what each core the loop runs on costs it beyond
         // what it costs any loop on the executor, for a loop that does more
         // work on several cores than on one or combines the results of its
-        // chunks in order (see iteration_factors::scan_core_cost). The loop
+        // chunks in order (see iteration_factors::scan_chain). The loop
         // is then given fewer cores; its chunks don't change. Zero for all
         // other loops.
         std::chrono::nanoseconds core_cost = std::chrono::nanoseconds(0);

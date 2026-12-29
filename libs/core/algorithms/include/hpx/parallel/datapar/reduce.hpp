@@ -849,35 +849,37 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // Where the parts of reduce and transform_reduce take the kernel, an
-    // iteration has the kernel's factor (iteration_factors::reduce_kernel)
+    // iteration has the kernel's cost (iteration_factors::reduce_kernel)
     // instead of that of the scalar loop (iteration_factors::reduce
-    // and transform_reduce_binary; see parts_iteration_factor).
+    // and transform_reduce_binary; see parts_iteration_cost).
     template <typename ExPolicy, typename Iter, typename T, typename Reduce>
         requires(
             datapar_reduce_applies<ExPolicy, T, Reduce, hpx::identity, Iter>())
-    struct parts_iteration_factor<sequential_reduce_t<ExPolicy>, Iter, T,
-        Reduce>
+    struct parts_iteration_cost<sequential_reduce_t<ExPolicy>, Iter, T, Reduce>
     {
-        using factor = iteration_factors::reduce_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_kernel;
     };
 
     template <typename ExPolicy, typename Iter, typename T, typename Reduce,
         typename Convert>
         requires(datapar_reduce_applies<ExPolicy, T, Reduce, Convert, Iter>())
-    struct parts_iteration_factor<sequential_reduce_t<ExPolicy>, Iter, T,
-        Reduce, Convert>
+    struct parts_iteration_cost<sequential_reduce_t<ExPolicy>, Iter, T, Reduce,
+        Convert>
     {
-        using factor = iteration_factors::reduce_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_kernel;
     };
 
     template <typename ExPolicy, typename Iter1, typename Iter2, typename T,
         typename Reduce, typename Convert>
         requires(datapar_reduce_applies<ExPolicy, T, Reduce, Convert, Iter1,
             Iter2>())
-    struct parts_iteration_factor<sequential_reduce_t<ExPolicy>, Iter1, Iter2,
-        T, Reduce, Convert>
+    struct parts_iteration_cost<sequential_reduce_t<ExPolicy>, Iter1, Iter2, T,
+        Reduce, Convert>
     {
-        using factor = iteration_factors::reduce_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_kernel;
     };
 
     // Whether the parts of reduce and transform_reduce with ExPolicy on a

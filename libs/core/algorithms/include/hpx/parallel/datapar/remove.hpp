@@ -474,9 +474,9 @@ namespace hpx::parallel::detail {
     }
 
     // Where the parts take the kernel and it compresses its packs, an iteration
-    // has the kernel's factor (iteration_factors::remove_kernel) instead of
+    // has the kernel's cost (iteration_factors::remove_kernel) instead of
     // that of the element-wise loop (iteration_factors::remove; see
-    // parts_iteration_factor).
+    // parts_iteration_cost).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Pred, typename Proj>
     constexpr bool datapar_remove_if_compresses() noexcept
@@ -494,10 +494,11 @@ namespace hpx::parallel::detail {
 
     template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
         requires(datapar_remove_if_compresses<ExPolicy, Iter, Pred, Proj>())
-    struct parts_iteration_factor<sequential_remove_if_t<ExPolicy>, Iter, Pred,
+    struct parts_iteration_cost<sequential_remove_if_t<ExPolicy>, Iter, Pred,
         Proj>
     {
-        using factor = iteration_factors::remove_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::remove_kernel;
     };
 
     // (step 2 calls no predicate, see datapar_remove_range_applies)

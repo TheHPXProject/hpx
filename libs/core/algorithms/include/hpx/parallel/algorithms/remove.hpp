@@ -376,15 +376,12 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size =
-                    // (see iteration_factors::remove, or that of the loop the
-                    // parts run, see parts_iteration_factor)
-                    task_size_of_parts_iteration<ExPolicy, void,
-                        iteration_factors::remove,
-                        parts_iteration_factor<
-                            sequential_remove_if_t<policy_kind_t<ExPolicy>>,
-                            Iter, std::decay_t<Pred>, std::decay_t<Proj>>,
-                        task_size_argument_t<Iter, Proj>>(pred, first);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter,
+                        Pred, Proj>,
+                    pred, first);
                 auto f1 = remove_if_part_iteration<std::decay_t<ExPolicy>, Iter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
@@ -445,11 +442,12 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size =
-                    // (see iteration_factors::remove)
-                    task_size_of_iteration_with<ExPolicy, void,
-                        iteration_factors::remove,
-                        task_size_argument_t<Iter, Proj>>(pred, first);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter,
+                        Pred, Proj>,
+                    pred, first);
                 auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};

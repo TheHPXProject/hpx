@@ -33,6 +33,7 @@ if(HPX_WITH_DATAPAR)
       algorithms_backend_datapar
       loops_backend_datapar
       policy_datapar_backend_datapar
+      iteration_cost_backend_datapar
       filln_datapar
       find_datapar
       find_if_kernel_datapar
