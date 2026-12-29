@@ -63,6 +63,19 @@ namespace hpx::detail {
         bool started_ = false;
         std::thread thread_;
     };
+
+    /// Lets a class have the limit before and after its other base classes: as
+    /// the first base class. (The names in startup_limit itself would clash
+    /// with those of the other base classes.)
+    HPX_CXX_EXPORT struct startup_limit_base
+    {
+        explicit startup_limit_base(std::chrono::milliseconds const limit)
+          : startup_limit_(limit)
+        {
+        }
+
+        startup_limit startup_limit_;
+    };
 }    // namespace hpx::detail
 
 #include <hpx/config/warnings_suffix.hpp>

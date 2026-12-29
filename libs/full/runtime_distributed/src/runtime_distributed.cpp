@@ -237,24 +237,14 @@ namespace hpx {
                 std::chrono::duration<double>(
                     (std::min) (seconds, max_seconds)));
         }
-
-        // Throws if hpx.startup_timeout is invalid. This has to happen before
-        // the base class is constructed: that can't be destroyed before the
-        // constructor of runtime_distributed has begun.
-        static util::runtime_configuration& check_startup_limit(
-            util::runtime_configuration& cfg)
-        {
-            get_startup_limit(cfg);
-            return cfg;
-        }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
     runtime_distributed::runtime_distributed(util::runtime_configuration& rtcfg,
         int (*pre_main)(runtime_mode), void (*post_main)())
-      : runtime(detail::check_startup_limit(rtcfg))
+      : detail::startup_limit_base(detail::get_startup_limit(rtcfg))
+      , runtime(rtcfg)
       , mode_(rtcfg_.mode_)
-      , startup_limit_(detail::get_startup_limit(rtcfg_))
 #if defined(HPX_HAVE_NETWORKING)
       , parcel_handler_(rtcfg_)
 #endif

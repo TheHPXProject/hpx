@@ -14,7 +14,6 @@
 #include <cstdlib>
 #include <future>
 #include <mutex>
-#include <system_error>
 #include <thread>
 
 #if defined(HPX_WINDOWS)
@@ -72,23 +71,9 @@ namespace hpx::detail {
 
     startup_limit::startup_limit(std::chrono::milliseconds const limit)
     {
-        if (limit <= std::chrono::milliseconds(0))
-        {
-            return;
-        }
-
-        try
+        if (limit > std::chrono::milliseconds(0))
         {
             thread_ = std::thread([this, limit] { watch(limit); });
-        }
-        catch (std::system_error const& e)
-        {
-            // Not passed on: the runtime can't be destroyed yet. It needs more
-            // threads anyway, and reports it if it can't start them.
-            std::fprintf(stderr,
-                "hpx: hpx.startup_timeout has no effect, as no thread could be "
-                "started: %s\n",
-                e.what());
         }
     }
 

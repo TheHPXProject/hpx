@@ -45,7 +45,12 @@ namespace hpx {
     /// The \a runtime class encapsulates the HPX runtime system in a simple to
     /// use way. It makes sure all required parts of the HPX runtime system are
     /// properly initialized.
-    HPX_CXX_EXPORT class HPX_EXPORT runtime_distributed : public runtime
+    // The limit for the start is in the first base class, so that it is there
+    // before everything the start may hang in, and also covers the
+    // destruction of the runtime after a start that has failed.
+    HPX_CXX_EXPORT class HPX_EXPORT runtime_distributed
+      : private detail::startup_limit_base
+      , public runtime
     {
     public:
         /// Construct a new HPX runtime instance
@@ -424,10 +429,6 @@ namespace hpx {
         static void default_errorsink(std::string const&);
 
         runtime_mode mode_;
-
-        // Before everything the start may hang in, and destroyed after it
-        detail::startup_limit startup_limit_;
-
         util::unique_id_ranges id_pool_;
 #if defined(HPX_HAVE_NETWORKING)
         notification_policy_type parcel_handler_notifier_;
