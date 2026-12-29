@@ -57,9 +57,9 @@ namespace hpx {
     /// end of the range. This version removes all elements that are
     /// equal to \a value. Executed according to the policy.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the operator==().
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         operator==().
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -153,9 +153,9 @@ namespace hpx {
     /// end of the range. This version removes all elements for which predicate
     /// \a pred returns true. Executed according to the policy.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the predicate \a pred.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         predicate \a pred.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution

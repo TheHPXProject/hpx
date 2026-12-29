@@ -84,10 +84,10 @@ namespace hpx { namespace ranges {
     /// equivalent elements from the range [first, last) and returns a
     /// past-the-end iterator for the new logical end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first - 1 applications of
-    ///         the predicate \a pred and no more than twice as many
-    ///         applications of the projection \a proj.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first - 1 applications of the
+    ///         predicate \a pred and no more than twice as many applications
+    ///         of the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -220,10 +220,10 @@ namespace hpx { namespace ranges {
     /// equivalent elements from the range \a rng and returns a
     /// past-the-end iterator for the new logical end of the range.
     ///
-    /// \note   Complexity: Performs not more than N assignments,
-    ///         exactly N - 1 applications of the predicate \a pred and
-    ///         no more than twice as many applications of the projection
-    ///         \a proj, where N = std::distance(begin(rng), end(rng)).
+    /// \note   Complexity: Performs O(N) assignments and swaps, exactly N - 1
+    ///         applications of the predicate \a pred and no more than twice
+    ///         as many applications of the projection \a proj, where N =
+    ///         std::distance(begin(rng), end(rng)).
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
