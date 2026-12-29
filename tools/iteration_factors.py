@@ -25,7 +25,9 @@ Example:
 
 A loop named ..._scalar runs the element-wise loop of the algorithm: compare it
 with the factor of that loop, HPX prints none for it. A factor of 0 is printed
-as '-', it isn't known. Don't mix executors in one call.
+as '-', it isn't known; machines with different factors, for instance for a loop
+that has a kernel on one of them only, show all of them ('3.5/11'). Don't mix
+executors in one call.
 """
 
 import argparse
@@ -62,7 +64,7 @@ def read_rows(file):
 
 
 def collect(arguments):
-    """compiled[loop], and measured[loop][machine][elements]: a list of runs"""
+    """compiled[loop][machine], and measured[loop][machine][elements]: a list of runs"""
     compiled, measured, cases = {}, {}, {}
     for machine, file in arguments:
         rows = read_rows(file)
@@ -71,12 +73,11 @@ def collect(arguments):
             sys.exit(f"{file}: not the same loops and sizes as {machine}'s other runs")
         for row in rows:
             loop, factor = row["loop"], float(row["factor"])
-            # (0: not known, for instance for a range too small to partition)
-            known = compiled.setdefault(loop, factor)
-            if known == 0:
-                compiled[loop] = factor
-            elif factor not in (0, known):
-                sys.exit(f"{file}: HPX's factor of {loop} differs from {known:g}")
+            # (0: not known, for instance for a range too small to partition;
+            # machines may differ: remove has no kernel with NEON)
+            known = compiled.setdefault(loop, {})
+            if factor > 0 and known.setdefault(machine, factor) != factor:
+                sys.exit(f"{file}: HPX's factor of {loop} differs from {known[machine]:g}")
             by_size = measured.setdefault(loop, {}).setdefault(machine, {})
             value = float(row["measured_factor"])
             if value > 0:
@@ -107,7 +108,7 @@ def main():
             if sizes
         }
         cells = [f"{factors[m]:.2f}" if m in factors else "-" for m in machines]
-        factor = f"{compiled[loop]:g}" if compiled[loop] > 0 else "-"
+        factor = "/".join(f"{f:g}" for f in sorted(set(compiled[loop].values()))) or "-"
         if factors:
             low, high = min(factors.values()), max(factors.values())
             average = f"{geomean(factors.values()):.2f}"
