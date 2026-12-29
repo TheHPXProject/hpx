@@ -249,11 +249,13 @@ bool try_channel_range_close_while_waiting()
             queue.set(i);
         }
 
-        // the next element is set only after this one was received
-        while (received_elements != i + 1)
+        // the next element is set only after this one was received; don't wait
+        // forever if the loop has ended early
+        while (received_elements != i + 1 && !consumer.is_ready())
         {
             hpx::this_thread::yield();
         }
+        HPX_TEST_EQ(received_elements.load(), i + 1);
     }
 
     // let the loop wait for an element that never comes
