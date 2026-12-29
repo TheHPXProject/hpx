@@ -16,9 +16,9 @@
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
-#include <chrono>
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iterator>
 #include <type_traits>
 #endif
