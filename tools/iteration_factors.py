@@ -222,11 +222,13 @@ def write_factors(file, arguments, min_gain):
         if best != now:
             changed.append(f"    {constant}={best.numerator}/{best.denominator}  # {now}")
     lines = [
+        # REUSE-IgnoreStart (the header of the file written, not of this one)
         f"# Copyright (c) {datetime.date.today().year} TheHPXProject",
         "#",
         "# SPDX-License-Identifier: BSL-1.0",
         "# Distributed under the Boost Software License, Version 1.0. (See accompanying",
         "# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)",
+        # REUSE-IgnoreEnd
         "",
         "# Iteration factors for HPX_WITH_ITERATION_FACTORS_FILE, written by",
         "# tools/iteration_factors.py; the factors HPX had are in the comments.",

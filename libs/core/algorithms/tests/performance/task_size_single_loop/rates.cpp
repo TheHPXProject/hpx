@@ -151,8 +151,15 @@ namespace single_loop {
                     if (where == placement::cold)
                         continue;
 
-                    float const factor = decide(exec, l, d).factor;
-                    std::string const name = constant_of(l.name, factor);
+                    decision const at_built_in = decide(exec, l, d);
+                    std::string const name =
+                        constant_of(l.name, at_built_in.factor);
+                    // (as --factors prints it: 1 if the algorithm gives only
+                    // the bytes of its iteration)
+                    float const factor =
+                        at_built_in.factor == 0.f && at_built_in.bytes != 0 ?
+                        1.f :
+                        at_built_in.factor;
                     std::vector<rate_times> results;
                     std::ranges::transform(scales, std::back_inserter(results),
                         [&](double const scale) {
