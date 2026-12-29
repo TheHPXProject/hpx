@@ -110,6 +110,7 @@ set(tests
     remove2
     remove_if
     remove_if1
+    remove_large
     remove_copy
     remove_copy_if
     replace

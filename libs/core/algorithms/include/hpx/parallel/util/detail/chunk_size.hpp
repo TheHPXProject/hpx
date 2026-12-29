@@ -48,6 +48,31 @@ namespace hpx::parallel::util::detail {
             } -> std::same_as<Executor>;
         };
 
+    // The executor using the given number of cores: exec itself if it can't be
+    // told how many to use.
+    HPX_CXX_CORE_EXPORT template <typename Executor>
+    [[nodiscard]] auto executor_with_processing_units_count(
+        Executor exec, std::size_t const cores)
+    {
+        HPX_ASSERT(cores != 0);
+
+        if constexpr (std::derived_from<Executor,
+                          hpx::execution::parallel_executor>)
+        {
+            // (its with_processing_units_count may return an executor of the
+            // type of its base)
+            static_cast<hpx::execution::parallel_executor&>(exec).num_cores_ =
+                cores;
+            return exec;
+        }
+        else
+        {
+            return hpx::experimental::prefer(
+                hpx::execution::experimental::with_processing_units_count,
+                HPX_MOVE(exec), cores);
+        }
+    }
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     void update_policy_processing_units_count(
         ExPolicy& policy, std::size_t cores)

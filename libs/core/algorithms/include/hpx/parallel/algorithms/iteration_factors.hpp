@@ -166,8 +166,8 @@ namespace hpx::experimental::iteration_factors {
     // 11: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,
     // and the position of the next write depends on it: the loop takes eleven
-    // times as long as its bytes, element by element and with packs. (It takes
-    // about three times as long if nothing is removed.)
+    // times as long as its bytes. (It takes about three times as long if
+    // nothing is removed. The datapar kernel has its own factor.)
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost remove{
         .bytes_factor = {11, 1}};
 

@@ -56,6 +56,12 @@ namespace hpx::experimental::iteration_factors {
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost unique_kernel{
         .bytes_factor = {7, 2}};
 
+    // 7/2: the remove (remove_if) kernel compares a pack and compresses the
+    // kept lanes to the front. (It takes about twice as long as its bytes if
+    // nothing is removed.)
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost remove_kernel{
+        .bytes_factor = {7, 2}};
+
     // 1: the reduce (transform_reduce) kernel adds each pack to one of four
     // running ones, so that it doesn't wait for the latency of the operation:
     // it takes no longer than its bytes, of one range or of two.
