@@ -55,9 +55,11 @@ void test_convert(scan_range const& range, ExPolicy const&... policy)
     for (std::size_t i = 0; i != values.size(); ++i)
         values[i] = factors[i % std::size(factors)];
 
+    // Without an initial value some standard libraries keep the running value in
+    // the type of the input. Starting with 1.0 gives the same products.
     std::vector<double> expected(values.size());
     std::transform_inclusive_scan(
-        values.begin(), values.end(), expected.begin(), op, conv);
+        values.begin(), values.end(), expected.begin(), op, conv, 1.0);
 
     test_scan("transform_inclusive_scan, int to double", range, values,
         expected, [&](auto first, auto last, auto dest) {
