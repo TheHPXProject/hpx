@@ -23,6 +23,7 @@
 #include <iterator>
 #include <numeric>
 #include <random>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -219,6 +220,20 @@ void test_outputs(Policy const& policy)
         });
 }
 
+// a projection that doesn't accept a const bool&
+struct mutable_projection
+{
+    bool operator()(bools::reference x) const
+    {
+        return x;
+    }
+    bool operator()(bool& x) const
+    {
+        return x;
+    }
+    bool operator()(bool const&) const = delete;
+};
+
 template <typename Policy>
 void test_in_place(Policy const& policy)
 {
@@ -332,9 +347,26 @@ void test_in_place(Policy const& policy)
         a,
         [&](bools& r) {
             hpx::nth_element(policy, r.begin(), r.begin() + half, r.end());
-            HPX_TEST(
-                !r[half] || std::all_of(r.begin() + half, r.end(), is_set));
+            HPX_TEST(r[half] ?
+                    std::all_of(r.begin() + half, r.end(), is_set) :
+                    std::none_of(r.begin(), r.begin() + half, is_set));
             std::sort(r.begin(), r.end());
+        },
+        sort);
+
+    test(
+        a,
+        [&](bools& r) {
+            hpx::ranges::nth_element(policy, r.begin(), r.begin() + half,
+                r.end(), std::less<>(), mutable_projection{});
+            std::sort(r.begin(), r.end());
+        },
+        sort);
+    test(
+        a,
+        [&](bools& r) {
+            hpx::radix_sort(policy, r.begin(), r.end(),
+                [](bool const x) { return static_cast<int>(x); });
         },
         sort);
 
@@ -372,6 +404,17 @@ void test_adapted(Policy const& policy)
             HPX_TEST(n == numbers);
         },
         [&](bools& r) { r = a; });
+
+    // the iterators of this view have the proxy as their value type
+    test(
+        a,
+        [&](bools& r) {
+            auto view = r | std::views::transform([](auto x) { return x; });
+            static_assert(
+                detail::has_shared_elements_v<decltype(view.begin())>);
+            hpx::fill(policy, view.begin(), view.end(), true);
+        },
+        [&](bools& r) { std::fill(r.begin(), r.end(), true); });
 }
 
 // The result of a task policy is still a future, that of a scheduler a sender.

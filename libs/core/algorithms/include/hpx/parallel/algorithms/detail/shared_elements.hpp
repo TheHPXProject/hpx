@@ -21,12 +21,17 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // Whether assigning through a reference to an element may write memory
     // other elements share: Reference is a proxy for a bool, as the references
-    // of std::vector<bool> are, or a tuple that has one (a zip iterator's). A
-    // const std::vector<bool> can't be written, its references are plain bools.
+    // of std::vector<bool> are, or a tuple that has one (a zip iterator's). An
+    // iterator that returns such a proxy from a function (that of a transform
+    // view) has the proxy as its value type as well. A const std::vector<bool>
+    // can't be written, its references are plain bools.
     HPX_CXX_CORE_EXPORT template <typename Reference, typename Value>
     struct is_shared_element
-      : std::bool_constant<std::is_same_v<Value, bool> &&
-            std::is_class_v<Reference> && std::is_assignable_v<Reference, bool>>
+      : std::bool_constant<std::is_class_v<Reference> &&
+            std::is_assignable_v<Reference, bool> &&
+            (std::is_same_v<Value, bool> ||
+                (std::is_same_v<Value, Reference> &&
+                    std::is_convertible_v<Reference, bool>) )>
     {
     };
 

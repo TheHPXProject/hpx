@@ -161,8 +161,8 @@ namespace hpx::parallel::detail {
     struct radix_sort_algo
       : public algorithm<radix_sort_algo<RandomIt>, RandomIt>
     {
-        static constexpr written_elements writes = written_elements::arguments;
-
+        // (elements that share memory are sorted by a single thread, see
+        // radix_sort_parallel_engine)
         constexpr radix_sort_algo() noexcept
           : algorithm<radix_sort_algo, RandomIt>("radix_sort")
         {

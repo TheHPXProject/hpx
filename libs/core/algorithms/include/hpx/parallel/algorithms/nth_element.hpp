@@ -248,9 +248,8 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct nth_element : algorithm<nth_element<Iter>, Iter>
         {
-            static constexpr written_elements writes =
-                written_elements::arguments;
-
+            // (the elements are written by partition, which takes care of those
+            // that share memory, and by the calling thread)
             constexpr nth_element() noexcept
               : algorithm<nth_element, Iter>("nth_element")
             {
