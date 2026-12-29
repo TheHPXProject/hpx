@@ -80,9 +80,20 @@ function(
           -L$<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}>$<BUILD_INTERFACE:$<TARGET_FILE_DIR:${target}>>
       )
     else()
-      set(_libraries
-          $<INSTALL_INTERFACE:-L${CMAKE_INSTALL_LIBDIR};-l$<TARGET_FILE_BASE_NAME:$<TARGET_NAME:${target}>>>$<BUILD_INTERFACE:$<TARGET_FILE:${target}>>
+      get_property(
+        whole_archive
+        TARGET ${target}
+        PROPERTY HPX_WHOLE_ARCHIVE
       )
+      if(whole_archive)
+        # The whole-archive option supplies the archive itself. Preserve its
+        # installed library search path without a second library argument.
+        set(_libraries "$<INSTALL_INTERFACE:-L${CMAKE_INSTALL_LIBDIR}>")
+      else()
+        set(_libraries
+            $<INSTALL_INTERFACE:-L${CMAKE_INSTALL_LIBDIR};-l$<TARGET_FILE_BASE_NAME:$<TARGET_NAME:${target}>>>$<BUILD_INTERFACE:$<TARGET_FILE:${target}>>
+        )
+      endif()
     endif()
   else()
     set(_libraries "")
@@ -411,6 +422,40 @@ function(hpx_generate_pkgconfig_from_target target template is_build)
       set(hpx_pic_option ON)
     endif()
   endforeach()
+
+  # Whole-archive options are emitted before ordinary libraries by CMake.
+  # Preserve that order in pkg-config, and use the installed archive path rather
+  # than a build-tree target file for the installed .pc file.
+  string(
+    CONCAT whole_archive_pattern
+           "^\\$<HOST_LINK:SHELL:-Wl\\$<COMMA>--whole-archive "
+           "\"\\$<TARGET_FILE:\\$<TARGET_NAME:([^>]+)>>\" "
+           "-Wl\\$<COMMA>--no-whole-archive>$"
+  )
+  set(whole_archive_modules)
+  foreach(option IN LISTS hpx_link_options)
+    if(option MATCHES "${whole_archive_pattern}")
+      list(APPEND whole_archive_modules ${CMAKE_MATCH_1})
+      list(REMOVE_ITEM hpx_link_options "${option}")
+    endif()
+  endforeach()
+  list(REMOVE_DUPLICATES whole_archive_modules)
+  set(whole_archive_libraries)
+  foreach(module IN LISTS whole_archive_modules)
+    string(CONCAT module_archive "$<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}/"
+                  "$<TARGET_FILE_NAME:$<TARGET_NAME:${module}>>>"
+                  "$<BUILD_INTERFACE:$<TARGET_FILE:${module}>>"
+    )
+    # Remove ordinary occurrences collected from private link dependencies.
+    # pkgconf can remove earlier occurrences of duplicate linker arguments.
+    list(REMOVE_ITEM hpx_link_libraries "${module_archive}")
+    list(APPEND whole_archive_libraries "${module_archive}")
+  endforeach()
+  if(whole_archive_libraries)
+    list(PREPEND hpx_link_libraries "-Wl,--whole-archive"
+         ${whole_archive_libraries} "-Wl,--no-whole-archive"
+    )
+  endif()
 
   # Filter between install and build interface
   hpx_sanitize_usage_requirements(hpx_compile_definitions ${is_build})

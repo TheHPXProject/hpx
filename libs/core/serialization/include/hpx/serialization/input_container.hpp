@@ -19,6 +19,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <vector>
 #endif
@@ -325,6 +326,45 @@ namespace hpx::serialization {
             // we have read data from the main serialization chunk only if the
             // type information was stored
             return type_info_size;
+        }
+
+        [[nodiscard]] std::size_t bytes_left() const noexcept override
+        {
+            if (filter_)
+            {
+                return (std::numeric_limits<std::size_t>::max)();
+            }
+            return access_traits::size(cont_) - window_.current_;
+        }
+
+        [[nodiscard]] bool next_is_chunk(
+            std::size_t const size) const noexcept override
+        {
+            if (chunks_ == nullptr || size < zero_copy_serialization_threshold_)
+            {
+                return false;
+            }
+
+            std::size_t next = current_chunk_;
+            if (next < get_num_chunks() &&
+                get_chunk_type(next) == chunk_type::chunk_type_index)
+            {
+                // Only the type of the data and the marker of a device
+                // transport (with its type) may come before the chunk.
+                constexpr std::size_t max_prefix =
+                    2 * sizeof(detail::fundamental_types) +
+                    sizeof(std::uint8_t);
+                std::size_t const read_from_chunk =
+                    window_.current_ - chunk_start_;
+                if (get_chunk_size(next) > read_from_chunk + max_prefix)
+                {
+                    return false;
+                }
+                ++next;
+            }
+            return next < get_num_chunks() &&
+                get_chunk_type(next) != chunk_type::chunk_type_index &&
+                get_chunk_size(next) == size;
         }
 
     private:

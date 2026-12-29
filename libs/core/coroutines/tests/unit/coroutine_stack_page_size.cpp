@@ -88,7 +88,8 @@ namespace {
         // Mode 2 is MADV_DONTNEED, after which Linux reads the pages as zero.
         int const old_mode = posix::unbind_on_reset;
         posix::unbind_on_reset = 2;
-        HPX_TEST(posix::reset_stack(stack, size));
+        bool dirty = false;    // the mode 3 mark, not used by mode 2
+        HPX_TEST(posix::reset_stack(stack, size, dirty));
         posix::unbind_on_reset = old_mode;
 
         std::size_t const top = size - page;

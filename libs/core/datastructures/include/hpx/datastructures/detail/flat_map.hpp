@@ -1,5 +1,5 @@
 //  Copyright (C) 2019-2022 T. Zachary Laine
-//  Copyright (c) 2023 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -419,10 +419,11 @@ namespace hpx::detail {
             mutable_iterator first(c.keys.begin(), c.values.begin());
             mutable_iterator last(c.keys.end(), c.values.end());
 #if USE_CONCEPTS
-            std::ranges::sort(first, last, value_comp());
+            std::ranges::stable_sort(first, last, value_comp());
 #else
-            std::sort(first, last, value_comp());
+            std::stable_sort(first, last, value_comp());
 #endif
+            deduplicate();
         }
         template <typename Alloc>
             requires(uses<Alloc>)
@@ -435,10 +436,11 @@ namespace hpx::detail {
             mutable_iterator first(c.keys.begin(), c.values.begin());
             mutable_iterator last(c.keys.end(), c.values.end());
 #if USE_CONCEPTS
-            std::ranges::sort(first, last, value_comp());
+            std::ranges::stable_sort(first, last, value_comp());
 #else
-            std::sort(first, last, value_comp());
+            std::stable_sort(first, last, value_comp());
 #endif
+            deduplicate();
         }
         template <typename Container>
             requires(container<Container>)
@@ -745,22 +747,25 @@ namespace hpx::detail {
                 c.keys.begin() + prev_size, c.values.begin() + prev_size);
             mutable_iterator inserted_last(c.keys.end(), c.values.end());
 #if USE_CONCEPTS
-            std::ranges::sort(inserted_first, inserted_last, value_comp());
+            std::ranges::stable_sort(
+                inserted_first, inserted_last, value_comp());
 #else
-            std::sort(inserted_first, inserted_last, value_comp());
+            std::stable_sort(inserted_first, inserted_last, value_comp());
 #endif
 
-            if (!prev_size)
-                return;
-
-            mutable_iterator mutable_first(c.keys.begin(), c.values.begin());
+            if (prev_size)
+            {
+                mutable_iterator mutable_first(
+                    c.keys.begin(), c.values.begin());
 #if USE_CONCEPTS
-            std::ranges::inplace_merge(
-                mutable_first, inserted_first, inserted_last, value_comp());
+                std::ranges::inplace_merge(
+                    mutable_first, inserted_first, inserted_last, value_comp());
 #else
-            std::inplace_merge(
-                mutable_first, inserted_first, inserted_last, value_comp());
+                std::inplace_merge(
+                    mutable_first, inserted_first, inserted_last, value_comp());
 #endif
+            }
+            deduplicate();
         }
         template <typename InputIterator>
         void insert(sorted_unique_t, InputIterator first, InputIterator last)
@@ -787,6 +792,7 @@ namespace hpx::detail {
             std::inplace_merge(
                 mutable_first, inserted_first, inserted_last, value_comp());
 #endif
+            deduplicate();
         }
         void insert(std::initializer_list<value_type> il)
         {
@@ -984,7 +990,7 @@ namespace hpx::detail {
         const_iterator find(K const& x) const
         {
             auto it = key_find(x);
-            return iterator(it, project(it));
+            return const_iterator(it, project(it));
         }
         size_type count(key_type const& x) const
         {
@@ -1170,6 +1176,35 @@ namespace hpx::detail {
 
         using mutable_iterator = flat_map_iterator<key_type&, mapped_type&,
             key_iter_t, mapped_iter_t>;
+
+        void deduplicate()
+        {
+            if (c.keys.size() < 2)
+                return;
+
+            auto key_write = c.keys.begin();
+            auto val_write = c.values.begin();
+            auto key_read = key_write + 1;
+            auto val_read = val_write + 1;
+
+            for (; key_read != c.keys.end(); ++key_read, ++val_read)
+            {
+                if (compare(*key_write, *key_read) ||
+                    compare(*key_read, *key_write))
+                {
+                    ++key_write;
+                    ++val_write;
+                    if (key_write != key_read)
+                    {
+                        *key_write = HPX_MOVE(*key_read);
+                        *val_write = HPX_MOVE(*val_read);
+                    }
+                }
+            }
+
+            c.keys.erase(key_write + 1, c.keys.end());
+            c.values.erase(val_write + 1, c.values.end());
+        }
 
         mapped_iter_t project(key_iter_t key_it)
         {

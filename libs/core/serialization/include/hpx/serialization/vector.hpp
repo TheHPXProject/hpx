@@ -9,6 +9,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/serialization/array.hpp>
 #include <hpx/serialization/detail/serialize_collection.hpp>
 #include <hpx/serialization/detail/to_size.hpp>
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <type_traits>
 #include <vector>
 #endif
@@ -42,7 +44,7 @@ namespace hpx::serialization {
         std::size_t const count = detail::to_size(size);
 
         // normal load ... no chance of doing bitwise here ...
-        v.reserve(count);
+        v.reserve((std::min) (count, ar.bytes_left()));
         for (std::size_t i = 0; i != count; ++i)
         {
             bool b = false;
@@ -65,6 +67,14 @@ namespace hpx::serialization {
 
         std::size_t const count = detail::to_size(size);
 
+        // elements that need no data would be loaded until the memory is used up
+        if (count > v.max_size())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::serialization_error,
+                "hpx::serialization::serialize",
+                "a vector can't hold {} elements", count);
+        }
+
         using element_type =
             std::remove_const_t<typename std::vector<T, Allocator>::value_type>;
 
@@ -86,6 +96,7 @@ namespace hpx::serialization {
                 !(ar.disable_array_optimization() || ar.endianess_differs()));
 #endif
             // bitwise load ...
+            ar.check_array_size(count, sizeof(element_type));
             if (v.size() < count)
             {
                 v.resize(count);
@@ -169,5 +180,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::vector<T, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(std::vector<T, Allocator> const& v) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                v.begin(), v.end());
+        }
     };
 }    // namespace hpx::traits

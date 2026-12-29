@@ -13,6 +13,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #endif
@@ -112,20 +113,31 @@ namespace hpx::tracing {
         char const* name = nullptr;
     };
 
+    // The regions are entered on every suspension and every background work
+    // call: while ITT is inactive they cost a check of use_ittnotify_api, the
+    // task is started out of line only while it is active.
+
     /// Scoped ITT tracing region for a fiber.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_region
     {
         /// Starts a fiber region on the specified worker.
-        HPX_CORE_EXPORT explicit fiber_region(
-            fiber_region_init_data const& data,
-            std::size_t num_thread) noexcept;
-        HPX_CORE_EXPORT ~fiber_region();
+        explicit fiber_region(
+            fiber_region_init_data const& data, std::size_t num_thread) noexcept
+        {
+            if (use_ittnotify_api)
+            {
+                start(data, num_thread);
+            }
+        }
 
         fiber_region(fiber_region const&) = delete;
         fiber_region& operator=(fiber_region const&) = delete;
 
     private:
-        util::itt::task task_;
+        HPX_CORE_EXPORT void start(fiber_region_init_data const& data,
+            std::size_t num_thread) noexcept;
+
+        std::optional<util::itt::task> task_;
     };
 
     ////////////////////////////////////////////////////////////////////////////
@@ -133,19 +145,25 @@ namespace hpx::tracing {
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
     {
         /// Starts a suspension region with the given description.
-        HPX_CORE_EXPORT explicit fiber_suspend_region(
-            char const* desc) noexcept;
-        HPX_CORE_EXPORT ~fiber_suspend_region();
+        explicit fiber_suspend_region(char const* desc) noexcept
+        {
+            if (use_ittnotify_api)
+            {
+                start(desc);
+            }
+        }
 
         fiber_suspend_region(fiber_suspend_region const&) = delete;
         fiber_suspend_region& operator=(fiber_suspend_region const&) = delete;
 
     private:
+        HPX_CORE_EXPORT void start(char const* desc) noexcept;
+
         // overlapped_task, not task: the region can span a self.yield()
         // and be destroyed on a different worker than it was constructed
         // on. __itt_task_end without an id would close whatever is on the
         // resuming worker's stack.
-        util::itt::overlapped_task task_;
+        std::optional<util::itt::overlapped_task> task_;
     };
 
     ////////////////////////////////////////////////////////////////////////////
@@ -153,16 +171,22 @@ namespace hpx::tracing {
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_work_region
     {
         /// Starts a background-work region on the specified worker.
-        HPX_CORE_EXPORT explicit background_work_region(
-            std::size_t num_thread = 0) noexcept;
-        HPX_CORE_EXPORT ~background_work_region();
+        explicit background_work_region(std::size_t num_thread = 0) noexcept
+        {
+            if (use_ittnotify_api)
+            {
+                start(num_thread);
+            }
+        }
 
         background_work_region(background_work_region const&) = delete;
         background_work_region& operator=(
             background_work_region const&) = delete;
 
     private:
-        util::itt::task task_;
+        HPX_CORE_EXPORT void start(std::size_t num_thread) noexcept;
+
+        std::optional<util::itt::task> task_;
     };
 
     // Off by default, as for Tracy, so that a build without the option has no
@@ -325,32 +349,83 @@ namespace hpx::tracing {
 
 #if defined(HPX_HAVE_TRACING_LIFECYCLE_EVENTS)
     // The task-lifecycle signals drive ITT overlapped tasks so VTune can
-    // follow a fiber as it migrates between worker threads. Each is emitted
-    // out-of-line and gated on the live tool state inside the translation
-    // unit, mirroring the other real ITT entry points below.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_staged(
-        char const* name, void const* task_id = nullptr) noexcept;
+    // follow a fiber as it migrates between worker threads. They run for
+    // every task: the live tool state is checked inline, the signal is
+    // emitted out of line only while ITT is active.
+    namespace detail {
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_created(char const* name,
-        void const* task_id, void const* parent_id = nullptr) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_staged(
+            char const* name, void const* task_id) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_created(char const* name,
+            void const* task_id, void const* parent_id) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_executing(
+            void const* task_id, char const* name, std::size_t worker) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_yielded(
+            void const* task_id, char const* name) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_suspended(
+            void const* task_id, char const* name, char const* desc) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_resumed(
+            void const* task_id, char const* name, char const* desc) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_completed(
+            void const* task_id, char const* name) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_deleted(
+            void const* task_id) noexcept;
+    }    // namespace detail
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_executing(
-        void const* task_id, char const* name, std::size_t worker) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_staged(
+        char const* name, void const* task_id = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_staged(name, task_id);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_yielded(
-        void const* task_id, char const* name) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_created(char const* name,
+        void const* task_id, void const* parent_id = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_created(name, task_id, parent_id);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_suspended(void const* task_id,
-        char const* name, char const* desc = nullptr) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_executing(
+        void const* task_id, char const* name, std::size_t worker) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_executing(task_id, name, worker);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_resumed(void const* task_id,
-        char const* name, char const* desc = nullptr) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_yielded(
+        void const* task_id, char const* name) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_yielded(task_id, name);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_completed(
-        void const* task_id, char const* name) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_suspended(void const* task_id,
+        char const* name, char const* desc = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_suspended(task_id, name, desc);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_deleted(
-        void const* task_id) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_resumed(void const* task_id,
+        char const* name, char const* desc = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_resumed(task_id, name, desc);
+    }
+
+    HPX_CXX_CORE_EXPORT inline void task_completed(
+        void const* task_id, char const* name) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_completed(task_id, name);
+    }
+
+    HPX_CXX_CORE_EXPORT inline void task_deleted(void const* task_id) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_deleted(task_id);
+    }
 #else
     HPX_CXX_CORE_EXPORT constexpr void task_staged(
         char const*, void const* = nullptr) noexcept

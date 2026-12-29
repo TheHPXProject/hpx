@@ -101,7 +101,8 @@ jobs:
           -DHPX_WITH_DATAPAR=On \
           -DHPX_WITH_DATAPAR_BACKEND=EMULATE \
           -DHPX_WITH_DEVICE_CONDUIT_UCX=On \
-          -DHPX_WITH_PARCELPORT_COUNTERS=On
+          -DHPX_WITH_PARCELPORT_COUNTERS=On \
+          -DHPX_WITH_COROUTINE_COUNTERS=On
 
           # Disable logging for now as otherwise we run out of diskspace on the
           # github runner instance

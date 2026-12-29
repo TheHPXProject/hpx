@@ -6,8 +6,11 @@
 
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
@@ -22,6 +25,57 @@
 unsigned int seed = std::random_device{}();
 std::mt19937 gen(seed);
 std::uniform_int_distribution<> dis(0, (std::numeric_limits<int>::max)());
+
+struct counting_output_iterator
+  : hpx::util::iterator_adaptor<counting_output_iterator,
+        std::vector<int>::iterator, void, std::forward_iterator_tag>
+{
+    using iterator_adaptor::iterator_adaptor;
+
+    static inline std::atomic<std::size_t> increments{0};
+
+private:
+    friend class hpx::util::iterator_core_access;
+
+    void increment()
+    {
+        increments.fetch_add(1, std::memory_order_relaxed);
+        ++this->base_reference();
+    }
+};
+
+void test_copy_if_output_traversal()
+{
+    using namespace hpx::execution;
+    auto const policy =
+        par.with(hpx::execution::experimental::static_chunk_size(256));
+    std::vector<int> input(4096);
+    std::iota(input.begin(), input.end(), 0);
+    std::vector<int> output(input.size(), -1);
+    std::vector<int> expected(output);
+    auto const pred = [](int i) { return i % 3 == 0; };
+    auto const end =
+        std::copy_if(input.begin(), input.end(), expected.begin(), pred);
+    auto const matches = std::distance(expected.begin(), end);
+
+    auto check_copy = [&](auto const& execution_policy,
+                          std::size_t max_increments) {
+        std::fill(output.begin(), output.end(), -1);
+        counting_output_iterator::increments = 0;
+        auto const result = hpx::copy_if(execution_policy, input.begin(),
+            input.end(), counting_output_iterator(output.begin()), pred);
+
+        HPX_TEST(output == expected);
+        HPX_TEST_EQ(std::distance(output.begin(), result.base()), matches);
+        HPX_TEST_LTE(
+            counting_output_iterator::increments.load(), max_increments);
+    };
+
+    check_copy(policy, 2 * static_cast<std::size_t>(matches));
+    auto const single_chunk =
+        par.with(hpx::execution::experimental::static_chunk_size(4096));
+    check_copy(single_chunk, static_cast<std::size_t>(matches));
+}
 
 void test_copy_if_seq()
 {
@@ -131,6 +185,7 @@ void test_copy_if_async(ExPolicy&& p)
 void test_copy_if()
 {
     test_copy_if_seq();
+    test_copy_if_output_traversal();
 
     test_copy_if(hpx::execution::seq);
     test_copy_if(hpx::execution::par);

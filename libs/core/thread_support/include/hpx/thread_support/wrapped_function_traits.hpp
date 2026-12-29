@@ -22,8 +22,7 @@ namespace hpx::traits {
     /// function object and call it with their arguments unchanged, as the
     /// wrappers other libraries put around the functions users give them do.
     /// What HPX knows about the wrapped function (its task size and stack
-    /// size, the operation it performs, see is_typed_builtin_operation and
-    /// comparator_order) then holds for the wrapper too.
+    /// size, the operation it performs, see known_operation) then holds for the wrapper too.
     ///
     /// A wrapper type declares this with the members
     ///
@@ -107,7 +106,7 @@ namespace hpx::traits {
     /// task size or a name (nano_task, timed_task, annotated_function, ...)
     /// specialize it instead of wrapped_function_traits: they do what the
     /// function they wrap does, but its size or its name is for them to say.
-    /// The traits that give those (get_task_size, get_task_time,
+    /// The traits that give those (get_task_size, get_task_timing,
     /// get_function_annotation, ...) look through wrapping_function only, so
     /// that what is given to a wrapper wins over what the function inside has.
     ///

@@ -13,8 +13,10 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/thread_support.hpp>
 
 #include <functional>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -166,6 +168,132 @@ static_assert(
     traits::binary_operation_of_v<my_add, float> == binary_operation::plus);
 static_assert(traits::is_identity_projection_v<my_identity>);
 static_assert(traits::comparison_of_v<my_less, int> == comparison_kind::less);
+
+///////////////////////////////////////////////////////////////////////////////
+// function objects of another library, registered with known_operation: all
+// traits give for them what they give for those of the standard library
+namespace library {
+
+    // library::op<T> converts its operands to T, library::op<> does not
+#define LIBRARY_FUNCTION(op)                                                   \
+    template <typename T = void>                                               \
+    struct op : std::op<T>                                                     \
+    {                                                                          \
+    } /**/
+
+    LIBRARY_FUNCTION(plus);
+    LIBRARY_FUNCTION(minus);
+    LIBRARY_FUNCTION(multiplies);
+    LIBRARY_FUNCTION(divides);
+    LIBRARY_FUNCTION(modulus);
+    LIBRARY_FUNCTION(negate);
+    LIBRARY_FUNCTION(equal_to);
+    LIBRARY_FUNCTION(not_equal_to);
+    LIBRARY_FUNCTION(less);
+    LIBRARY_FUNCTION(greater);
+    LIBRARY_FUNCTION(less_equal);
+    LIBRARY_FUNCTION(greater_equal);
+    LIBRARY_FUNCTION(logical_and);
+    LIBRARY_FUNCTION(logical_or);
+    LIBRARY_FUNCTION(logical_not);
+    LIBRARY_FUNCTION(bit_and);
+    LIBRARY_FUNCTION(bit_or);
+    LIBRARY_FUNCTION(bit_xor);
+    LIBRARY_FUNCTION(bit_not);
+
+#undef LIBRARY_FUNCTION
+
+    // as fmin does, gives the number if the other operand is a NaN
+    struct minimum
+    {
+        template <typename T>
+        constexpr T operator()(T const& lhs, T const& rhs) const
+        {
+            return rhs != rhs || lhs < rhs ? lhs : rhs;
+        }
+    };
+}    // namespace library
+
+template <>
+struct hpx::traits::known_operation<library::minimum>
+  : hpx::traits::operation_on<hpx::traits::operation::minimum, void, false>
+{
+};
+
+template <typename F, typename G, typename T>
+constexpr bool same_operation()
+{
+    return traits::comparison_of_v<F, T> == traits::comparison_of_v<G, T> &&
+        traits::comparator_order_v<F, T> == traits::comparator_order_v<G, T> &&
+        traits::is_equality_predicate_v<F, T> ==
+        traits::is_equality_predicate_v<G, T> &&
+        traits::binary_operation_of_v<F, T> ==
+        traits::binary_operation_of_v<G, T> &&
+        traits::unary_operation_of_v<F, T> ==
+        traits::unary_operation_of_v<G, T> &&
+        traits::get_task_size_for<F, T>::value ==
+        traits::get_task_size_for<G, T>::value &&
+        traits::get_task_size_for<F, T, T>::value ==
+        traits::get_task_size_for<G, T, T>::value;
+}
+
+template <typename F, typename G>
+constexpr bool same_function_object()
+{
+    return traits::is_transparent_builtin_operation<F>::value ==
+        traits::is_transparent_builtin_operation<G>::value &&
+        traits::is_memory_bound_builtin_operation<F>::value ==
+        traits::is_memory_bound_builtin_operation<G>::value &&
+        same_operation<F, G, int>() && same_operation<F, G, long>() &&
+        same_operation<F, G, double>() && same_operation<F, G, std::string>();
+}
+
+#define TEST_LIBRARY_FUNCTION(op)                                              \
+    template <typename T>                                                      \
+    struct hpx::traits::known_operation<library::op<T>>                        \
+      : hpx::traits::operation_on<hpx::traits::operation::op, T>               \
+    {                                                                          \
+    };                                                                         \
+                                                                               \
+    static_assert(traits::known_operation<library::op<>>::value ==             \
+        traits::operation::op);                                                \
+    static_assert(same_function_object<library::op<>, std::op<>>());           \
+    static_assert(same_function_object<library::op<int>, std::op<int>>());     \
+    static_assert(                                                             \
+        same_function_object<library::op<double>, std::op<double>>());         \
+    static_assert(same_function_object<library::op<std::string>,               \
+        std::op<std::string>>()) /**/
+
+TEST_LIBRARY_FUNCTION(plus);
+TEST_LIBRARY_FUNCTION(minus);
+TEST_LIBRARY_FUNCTION(multiplies);
+TEST_LIBRARY_FUNCTION(divides);
+TEST_LIBRARY_FUNCTION(modulus);
+TEST_LIBRARY_FUNCTION(negate);
+TEST_LIBRARY_FUNCTION(equal_to);
+TEST_LIBRARY_FUNCTION(not_equal_to);
+TEST_LIBRARY_FUNCTION(less);
+TEST_LIBRARY_FUNCTION(greater);
+TEST_LIBRARY_FUNCTION(less_equal);
+TEST_LIBRARY_FUNCTION(greater_equal);
+TEST_LIBRARY_FUNCTION(logical_and);
+TEST_LIBRARY_FUNCTION(logical_or);
+TEST_LIBRARY_FUNCTION(logical_not);
+TEST_LIBRARY_FUNCTION(bit_and);
+TEST_LIBRARY_FUNCTION(bit_or);
+TEST_LIBRARY_FUNCTION(bit_xor);
+TEST_LIBRARY_FUNCTION(bit_not);
+
+#undef TEST_LIBRARY_FUNCTION
+
+// an operation that differs for floating point values is applied to others only
+static_assert(traits::binary_operation_of_v<library::minimum, int> ==
+    binary_operation::minimum);
+static_assert(traits::binary_operation_of_v<library::minimum, double> ==
+    binary_operation::none);
+static_assert(
+    traits::get_task_size_for<library::minimum, double, double>::value ==
+    hpx::threads::task_size::nano);
 
 ///////////////////////////////////////////////////////////////////////////////
 // wrappers apply the function object they wrap

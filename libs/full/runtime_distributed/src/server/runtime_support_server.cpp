@@ -93,6 +93,10 @@ HPX_REGISTER_ACTION_ID(
     hpx::components::server::runtime_support::shutdown_all_action,
     shutdown_all_action, hpx::actions::shutdown_all_action_id)
 HPX_REGISTER_ACTION_ID(
+    hpx::components::server::runtime_support::abort_suspended_threads_action,
+    abort_suspended_threads_action,
+    hpx::actions::abort_suspended_threads_action_id)
+HPX_REGISTER_ACTION_ID(
     hpx::components::server::runtime_support::terminate_action,
     terminate_action, hpx::actions::terminate_action_id)
 HPX_REGISTER_ACTION_ID(
@@ -245,15 +249,31 @@ namespace hpx::components::server {
         // A locality that is removed tells the remover as soon as its
         // (pre-)shutdown functions have run, see remove_locality(): the
         // remover doesn't need to wait for the threads to end in stop().
-        if (force_disconnect && respond_to)
+        bool const acknowledged = force_disconnect && respond_to;
+        if (acknowledged)
         {
             hpx::trigger_lco_event(respond_to, false);
-            stop(timeout, hpx::invalid_id, false, force_disconnect);
-            return;
+        }
+
+        // After an error, threads may wait for the failed locality: abort
+        // them instead of waiting for them in stop() (see
+        // shutdown_all_after_error()). A removed locality first completes
+        // its calls still waiting for a reply, as stop() does: a thread
+        // checking one would keep the wait busy otherwise.
+        if (application_failed())
+        {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            if (force_disconnect)
+            {
+                parcelset::detail::abandon_all_outstanding_calls();
+            }
+#endif
+            abort_suspended_threads_and_wait(timeout);
         }
 
         // initiate system shutdown
-        stop(timeout, respond_to, false, force_disconnect);
+        stop(timeout, acknowledged ? hpx::invalid_id : respond_to, false,
+            force_disconnect);
     }
 
     // function to be called to terminate this locality immediately
@@ -523,7 +543,9 @@ namespace hpx::components::server {
     // initiate system shutdown for all localities
     static void invoke_shutdown_functions(
         [[maybe_unused]] std::vector<hpx::id_type> const& localities,
-        [[maybe_unused]] bool pre_shutdown)
+        [[maybe_unused]] bool pre_shutdown,
+        [[maybe_unused]] std::uint32_t after_error_requested_by =
+            naming::invalid_locality_id)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         std::vector<hpx::future<void>> results;
@@ -533,8 +555,8 @@ namespace hpx::components::server {
         {
             using call_shutdown_functions_action = hpx::components::server::
                 runtime_support::call_shutdown_functions_action;
-            results.push_back(
-                hpx::async(call_shutdown_functions_action(), l, pre_shutdown));
+            results.push_back(hpx::async(call_shutdown_functions_action(), l,
+                pre_shutdown, after_error_requested_by));
         }
 
         wait_all_ignore_disconnected_localities(results);
@@ -1001,7 +1023,23 @@ namespace hpx::components::server {
             applier::applier& appl = hpx::applier::get_applier();
             threads::threadmanager const& tm = appl.get_thread_manager();
 
-            tm.wait();
+            // Stop waiting once the application has failed, as the probes
+            // below do (see shutdown_all_after_error()).
+            struct application_failed_token
+            {
+                runtime_support& self;
+
+                [[nodiscard]] bool stop_requested() const
+                {
+                    return self.application_failed();
+                }
+            };
+
+            // a zero duration means no time limit
+            [[maybe_unused]] bool const idle =
+                tm.wait_for(application_failed_token{*this},
+                    hpx::chrono::steady_duration(
+                        std::chrono::steady_clock::duration::zero()));
             [[maybe_unused]] auto const result = tm.cleanup_terminated(true);
 
             return 0;
@@ -1078,6 +1116,8 @@ namespace hpx::components::server {
                 // earlier probes (see dijkstra_termination()).
                 std::uint64_t const probe = ++dijkstra_last_initiated_probe_;
 
+                bool uncertain = false;
+
                 // Fulfilled by the token of this probe once it comes back
                 // (see dijkstra_termination()). A fresh promise for every
                 // probe: the one of the previous probe may have been given
@@ -1090,7 +1130,6 @@ namespace hpx::components::server {
                 // error may suspend this thread (it collects the exception's
                 // information), which must not happen while the spinlock is
                 // held. Declared before the lock, so it is destroyed after it.
-                bool uncertain = false;
                 hpx::promise<void> previous_token_arrived;
                 std::vector<std::uint64_t> observations;
                 hpx::future<void> token_arrived;
@@ -1290,7 +1329,16 @@ namespace hpx::components::server {
                               undeliverable_probes, max_undeliverable_probes) &&
                     !at_limit;
 
-                if (reprobe)
+                // The application's work may never end once it has failed,
+                // see shutdown_all_after_error().
+                if (application_failed())
+                {
+                    LRT_(info).format(
+                        "runtime_support::dijkstra_termination_detection: "
+                        "the application has failed, stop probing.");
+                    reprobe = false;
+                }
+                else if (reprobe)
                 {
                     LRT_(info).format(
                         "runtime_support::dijkstra_termination_detection: "
@@ -1346,13 +1394,21 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    void runtime_support::shutdown_all(double const timeout)
+    void runtime_support::shutdown_all(
+        double const timeout, bool const after_error)
     {
         if (find_here() != hpx::find_root_locality())
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "runtime_support::shutdown_all",
                 "shutdown_all should be invoked on the root locality only");
+        }
+
+        // Recorded also if a shutdown runs already, which switches to the
+        // shutdown after an error then (see shutdown_all_after_error()).
+        if (after_error)
+        {
+            enter_error_shutdown(get_locality_id());
         }
 
         // make sure shutdown_all is invoked only once
@@ -1378,7 +1434,13 @@ namespace hpx::components::server {
         threads::threadmanager const& tm = appl.get_thread_manager();
         tm.resume();
 
-        std::size_t count = dijkstra_termination_detection();
+        std::size_t count =
+            application_failed() ? 0 : dijkstra_termination_detection();
+        if (application_failed())
+        {
+            shutdown_all_after_error(timeout, false);
+            return;
+        }
 
         LRT_(info).format("runtime_support::shutdown_all: passed first "
                           "termination detection (count: {}).",
@@ -1398,11 +1460,25 @@ namespace hpx::components::server {
         // work that was triggered by the invocation of the shutdown
         // functions.
         count = dijkstra_termination_detection();
+        if (application_failed())
+        {
+            shutdown_all_after_error(timeout, true);
+            return;
+        }
 
         LRT_(info).format("runtime_support::shutdown_all: passed second "
                           "termination detection (count: {}).",
             count);
 
+        shutdown_other_localities(timeout);
+
+        // Now make sure this local locality gets shut down as well.
+        // There is no need to respond...
+        stop(timeout, hpx::invalid_id, false, false);
+    }
+
+    void runtime_support::shutdown_other_localities(double const timeout)
+    {
         // Shut down all localities except the local one, we can't use
         // broadcast here as we have to handle the back parcel in a special
         // way.
@@ -1425,10 +1501,6 @@ namespace hpx::components::server {
 
         LRT_(info).format("runtime_support::shutdown_all: all localities have "
                           "been shut down");
-
-        // Now make sure this local locality gets shut down as well.
-        // There is no need to respond...
-        stop(timeout, hpx::invalid_id, false, false);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1477,6 +1549,252 @@ namespace hpx::components::server {
     {
         return *(get_runtime().get_config().get_section("application"));
     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    ///////////////////////////////////////////////////////////////////////////
+    // A locality to which no call is made, but whose loss matters as if one
+    // was: lost() is invoked when the locality is lost, unless the watch was
+    // claimed before (see parcelset::detail::outstanding_call).
+    struct runtime_support::locality_watch
+      : parcelset::detail::outstanding_call
+      , std::enable_shared_from_this<locality_watch>
+    {
+        locality_watch() = default;
+
+        // Returns whether the locality was lost, the watch ends either way.
+        [[nodiscard]] bool claim_lost()
+        {
+            return !claim_completion();
+        }
+
+    protected:
+        virtual void lost() {}
+
+    private:
+        void add_call_reference() noexcept override
+        {
+            self_ = shared_from_this();
+        }
+
+        void release_call_reference() noexcept override
+        {
+            self_.reset();
+        }
+
+        void complete_abandoned(std::exception_ptr) override
+        {
+            lost();
+        }
+
+        // keeps the watch alive while it is tracked
+        std::shared_ptr<locality_watch> self_;
+    };
+
+    namespace {
+
+        // Start watching the given locality, throw if it is lost already.
+        template <typename Watch>
+        void start_watch(
+            Watch& watch, std::uint32_t const locality_id, char const* function)
+        {
+            // Tracking first also covers a loss recorded before.
+            watch.track(locality_id);
+            if (parcelset::detail::was_locality_lost(locality_id))
+            {
+                // either this or the abandoning ends the watch
+                (void) watch.claim_lost();
+                HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+                    function, "locality {} was lost", locality_id);
+            }
+        }
+    }    // namespace
+
+    std::shared_ptr<runtime_support::locality_watch>
+    runtime_support::watch_locality(hpx::id_type const& locality)
+    {
+        std::uint32_t const locality_id =
+            naming::get_locality_id_from_id(locality);
+        if (locality_id == agas::get_locality_id())
+            return nullptr;
+
+        auto watch = std::make_shared<locality_watch>();
+        start_watch(*watch, locality_id,
+            "runtime_support::create_named_component_at_home");
+
+        // A tracked watch keeps itself alive. End it with the last reference
+        // to the returned pointer, in case nobody asks whether the locality was
+        // lost because the creation has failed before that.
+        auto* const ptr = watch.get();
+        return std::shared_ptr<locality_watch>(
+            ptr, [watch = HPX_MOVE(watch)](locality_watch*) {
+                (void) watch->claim_lost();
+            });
+    }
+
+    bool runtime_support::was_lost(std::shared_ptr<locality_watch> const& watch)
+    {
+        return watch && watch->claim_lost();
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The object is deleted if its home is lost before the home confirms
+    // having bound its id. If the object isn't constructed yet then, it is
+    // deleted once it is.
+    struct runtime_support::pending_named_component : locality_watch
+    {
+        explicit pending_named_component(naming::gid_type const& id)
+          : id(naming::detail::get_stripped_gid(id))
+        {
+        }
+
+        using registry_type = std::map<naming::gid_type,
+            std::shared_ptr<pending_named_component>>;
+
+        struct registry
+        {
+            hpx::spinlock mtx;
+            registry_type entries;
+        };
+
+        static registry& get_registry()
+        {
+            static registry r;
+            return r;
+        }
+
+        static std::shared_ptr<pending_named_component> find(
+            naming::gid_type const& id)
+        {
+            auto& r = get_registry();
+            std::lock_guard<hpx::spinlock> l(r.mtx);
+            auto const it =
+                r.entries.find(naming::detail::get_stripped_gid(id));
+            return it == r.entries.end() ? nullptr : it->second;
+        }
+
+        // Ends the pending state: keeps the object or deletes it. The lock has
+        // to be held, it is released.
+        bool resolve(std::unique_lock<hpx::spinlock>& l, bool keep)
+        {
+            HPX_ASSERT(!done);
+            done = true;
+            naming::address const discard = keep ? naming::address() : address;
+            address = naming::address();
+            l.unlock();
+
+            auto& r = get_registry();
+            {
+                std::lock_guard<hpx::spinlock> rl(r.mtx);
+                r.entries.erase(id);
+            }
+
+            if (discard)
+                components::server::destroy_component(id, discard);
+            return keep;
+        }
+
+        // The home is lost: delete the object, or have it deleted once it is
+        // constructed.
+        void lost() override
+        {
+            std::unique_lock<hpx::spinlock> l(mtx);
+            if (done)
+                return;
+            home_lost = true;
+            if (address)
+                resolve(l, false);
+        }
+
+        hpx::spinlock mtx;
+        naming::gid_type const id;
+        naming::address address;    // set once the object is constructed
+        bool home_lost = false;
+        bool done = false;
+    };
+
+    std::shared_ptr<runtime_support::pending_named_component>
+    runtime_support::start_named_component(naming::gid_type const& id)
+    {
+        std::uint32_t const home = naming::get_locality_id_from_gid(id);
+        if (home == agas::get_locality_id())
+            return nullptr;    // nothing to watch, the home binds locally
+
+        auto pending = std::make_shared<pending_named_component>(id);
+        {
+            auto& r = pending_named_component::get_registry();
+            std::lock_guard<hpx::spinlock> l(r.mtx);
+            r.entries.emplace(pending->id, pending);
+        }
+
+        try
+        {
+            start_watch(
+                *pending, home, "runtime_support::create_named_component");
+        }
+        catch (...)
+        {
+            abort_named_component(pending);
+            throw;
+        }
+        return pending;
+    }
+
+    naming::address runtime_support::add_named_component(
+        std::shared_ptr<pending_named_component> const& pending,
+        naming::address const& addr)
+    {
+        if (!pending)
+            return addr;
+
+        std::unique_lock<hpx::spinlock> l(pending->mtx);
+        if (!pending->done && !pending->home_lost)
+        {
+            pending->address = addr;
+            return addr;
+        }
+
+        // The home was lost while the object was constructed.
+        if (!pending->done)
+            pending->resolve(l, false);
+        else
+            l.unlock();
+        components::server::destroy_component(pending->id, addr);
+        HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+            "runtime_support::create_named_component",
+            "the home of the object was lost before its id was bound");
+    }
+
+    void runtime_support::abort_named_component(
+        std::shared_ptr<pending_named_component> const& pending) noexcept
+    {
+        if (!pending)
+            return;
+
+        // The object wasn't constructed: there is nothing to delete.
+        (void) pending->claim_lost();
+        std::unique_lock<hpx::spinlock> l(pending->mtx);
+        if (!pending->done)
+            pending->resolve(l, false);
+    }
+
+    bool runtime_support::confirm_named_component(
+        naming::gid_type const& id, bool const bound)
+    {
+        auto const pending = pending_named_component::find(id);
+        if (!pending)
+            return false;    // deleted already, or kept before
+
+        // If the home was taken for lost, the object is deleted (by lost(),
+        // if the abandoning claimed the watch first).
+        bool const home_lost = pending->claim_lost();
+        std::unique_lock<hpx::spinlock> l(pending->mtx);
+        if (pending->done)
+            return false;
+        if (home_lost)
+            pending->home_lost = true;
+        return pending->resolve(l, bound && !pending->home_lost);
+    }
+#endif
 
     ///////////////////////////////////////////////////////////////////////////
     void runtime_support::destroy_component(
@@ -1543,6 +1861,10 @@ namespace hpx::components::server {
         terminated_ = false;
         force_disconnected_ = false;
         shutdown_all_invoked_.store(false);
+        {
+            std::lock_guard<hpx::spinlock> el(error_shutdown_mtx_);
+            error_shutdown_ = error_shutdown_state{};
+        }
 
         // A runtime that runs again runs its shutdown functions again.
         // Relaxed is enough: nothing runs them before the runtime has been
@@ -1562,12 +1884,277 @@ namespace hpx::components::server {
         }
     }
 
+    ///////////////////////////////////////////////////////////////////////////
+    // The shutdown after hpx_main has thrown on some locality (#8967)
+    namespace {
+
+        // How long the root locality waits for the other localities to have
+        // aborted their threads if no shutdown timeout limits it
+        constexpr std::chrono::seconds abort_on_all_localities_limit(10);
+
+        // How long aborted threads get to end before the threads that are
+        // suspended (again) are aborted in the next round
+        constexpr std::chrono::seconds abort_round_grace_period(1);
+
+        // How long sending the batched reference counts is waited for
+        constexpr std::chrono::seconds refcount_flush_limit(2);
+
+        std::chrono::steady_clock::time_point deadline_after(
+            std::chrono::steady_clock::duration const d)
+        {
+            return std::chrono::steady_clock::now() + d;
+        }
+
+        std::chrono::steady_clock::duration to_duration(double const s)
+        {
+            return std::chrono::duration_cast<
+                std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(s));
+        }
+    }    // namespace
+
+    // After hpx_main has thrown on some locality, the application's work may
+    // never end: a thread may wait for the failed locality (e.g. in a barrier
+    // it doesn't reach anymore), and the termination detection would wait
+    // for it forever. The root locality goes through these steps instead:
+    //
+    // 1. All localities abort their suspended threads and wait for their
+    //    threads to end, within one deadline (the shutdown timeout, or
+    //    abort_on_all_localities_limit). This comes before the shutdown
+    //    functions: they may wait for such a thread, and they tear down what
+    //    the application's threads use (e.g. the global barrier). The
+    //    requests are sent from threads of their own (a connect may block),
+    //    and handed on before the root aborts its own threads (which would
+    //    abort the threads sending them). Each request carries the root's id,
+    //    and switches the locality into the error shutdown.
+    // 2. The (pre-)shutdown functions run. A locality aborts its suspended
+    //    threads once before they start if that hasn't happened yet (its
+    //    request may not have been handled in time). Once they have started,
+    //    no abort round of step 1 runs there anymore: they must not be
+    //    aborted.
+    // 3. All localities are shut down, each aborts the threads suspended
+    //    again before it stops (see shutdown()).
+    //
+    // A normal shutdown switches to this if the error is reported while it
+    // runs: the termination detection stops probing then. If the shutdown
+    // functions have run already, step 2 is skipped.
+    void runtime_support::shutdown_all_after_error(
+        double const timeout, bool const shutdown_functions_done)
+    {
+        LRT_(info).format("runtime_support::shutdown_all: the application has "
+                          "failed, aborting suspended threads");
+
+        std::uint32_t const here = get_locality_id();
+        auto const deadline = deadline_after(timeout > 0.0 ?
+                to_duration(timeout) :
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    abort_on_all_localities_limit));
+
+        // step 1
+        std::vector<hpx::future<hpx::future<void>>> requests;
+        for (hpx::id_type const& id : find_all_localities())
+        {
+            if (naming::get_locality_id_from_id(id) != here)
+            {
+                requests.emplace_back(hpx::async([id, timeout, here] {
+                    return hpx::async<abort_suspended_threads_action>(
+                        id, timeout, here);
+                }));
+            }
+        }
+
+        std::vector<hpx::future<void>> answers;
+        for (auto& f : requests)
+        {
+            if (f.wait_until(deadline) == hpx::future_status::ready)
+            {
+                answers.emplace_back(HPX_MOVE(f));
+            }
+        }
+
+        abort_suspended_threads_until(timeout > 0.0, deadline, true);
+
+        try
+        {
+            [[maybe_unused]] auto const unanswered =
+                wait_all_ignore_disconnected_localities(answers,
+                    (std::max) (deadline - std::chrono::steady_clock::now(),
+                        std::chrono::steady_clock::duration::zero()));
+        }
+        catch (...)
+        {
+            LRT_(warning).format(
+                "runtime_support::shutdown_all: a locality failed to abort "
+                "its threads, ignoring");
+        }
+
+        // step 2
+        if (!shutdown_functions_done)
+        {
+            invoke_shutdown_functions(find_all_localities(), true, here);
+            invoke_shutdown_functions(find_all_localities(), false, here);
+        }
+
+        // step 3
+        shutdown_other_localities(timeout);
+        abort_suspended_threads_and_wait(timeout);
+        stop(timeout, hpx::invalid_id, false, false);
+    }
+
+    bool runtime_support::enter_error_shutdown(std::uint32_t const requested_by)
+    {
+        // Only the root locality asks for the shutdown after an error, which
+        // shuts the locality down next. Aborting its threads at any other
+        // time would leave it running with its suspended work cancelled.
+        std::uint32_t const root =
+            naming::get_locality_id_from_id(hpx::find_root_locality());
+        if (requested_by != root)
+        {
+            LRT_(warning).format(
+                "runtime_support: ignoring the request of locality {} to abort "
+                "suspended threads, only the root locality ({}) may ask for "
+                "this",
+                requested_by, root);
+            return false;
+        }
+
+        std::lock_guard<hpx::spinlock> l(error_shutdown_mtx_);
+        error_shutdown_.failed = true;
+        return true;
+    }
+
+    bool runtime_support::application_failed()
+    {
+        std::lock_guard<hpx::spinlock> l(error_shutdown_mtx_);
+        return error_shutdown_.failed;
+    }
+
+    void runtime_support::abort_suspended_threads(
+        double const timeout, std::uint32_t const requested_by)
+    {
+        if (enter_error_shutdown(requested_by))
+        {
+            abort_suspended_threads_until(timeout > 0.0,
+                deadline_after(to_duration(timeout > 0.0 ? timeout : 0.0)),
+                true);
+        }
+    }
+
+    void runtime_support::abort_suspended_threads_and_wait(double const timeout)
+    {
+        abort_suspended_threads_until(timeout > 0.0,
+            deadline_after(to_duration(timeout > 0.0 ? timeout : 0.0)), false);
+    }
+
+    void runtime_support::flush_agas_reference_counts(
+        std::chrono::steady_clock::duration const limit)
+    {
+        // Send the changes of reference counts AGAS still batches for this
+        // locality, as the termination detection would: the objects they
+        // release are destroyed then. The sends need the root locality, so
+        // they run on a thread of their own, waited for at most the limit.
+        // Aborting the suspended threads aborts that thread if it is late.
+        hpx::future<void> flushed = hpx::async([] {
+            error_code ec(throwmode::lightweight);
+            naming::get_agas_client().start_shutdown(ec);
+        });
+        if (limit > std::chrono::steady_clock::duration::zero())
+        {
+            [[maybe_unused]] auto const status = flushed.wait_for(limit);
+        }
+    }
+
+    bool runtime_support::abort_suspended_threads_once(
+        bool const before_shutdown_functions)
+    {
+        // aborting doesn't suspend, it is done under the lock
+        std::lock_guard<hpx::spinlock> l(error_shutdown_mtx_);
+        if (before_shutdown_functions &&
+            error_shutdown_.shutdown_functions_started)
+        {
+            return false;
+        }
+        hpx::applier::get_applier()
+            .get_thread_manager()
+            .abort_all_suspended_threads();
+        error_shutdown_.aborted = true;
+        return true;
+    }
+
+    void runtime_support::abort_suspended_threads_until(bool const use_timeout,
+        std::chrono::steady_clock::time_point const deadline,
+        bool const before_shutdown_functions)
+    {
+        // Supervision services end once told (see stop()), they don't have to
+        // be aborted.
+        notify_supervision_of_shutdown(false);
+
+        auto flush_limit =
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                refcount_flush_limit);
+        if (use_timeout)
+        {
+            flush_limit = (std::min) (flush_limit,
+                deadline - std::chrono::steady_clock::now());
+        }
+        flush_agas_reference_counts(flush_limit);
+
+        threads::threadmanager& tm =
+            hpx::applier::get_applier().get_thread_manager();
+        std::size_t const shutdown_check_count =
+            util::get_entry_as<std::size_t>(
+                get_runtime().get_config(), "hpx.shutdown_check_count", 10);
+
+        // Abort in rounds, giving the aborted threads time to end between
+        // them: a thread may suspend again while it unwinds (to report the
+        // error, or to take the stack backtrace of the exception on another
+        // thread), and aborting it again right away would interrupt that,
+        // endlessly. The first round runs even if no time is left, without
+        // waiting then. A zero wait would mean no limit.
+        for (bool first_round = true; /**/; first_round = false)
+        {
+            auto round =
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    abort_round_grace_period);
+            bool no_time_left = false;
+            if (use_timeout)
+            {
+                auto const left = deadline - std::chrono::steady_clock::now();
+                no_time_left =
+                    left <= std::chrono::steady_clock::duration::zero();
+                if (no_time_left && !first_round)
+                {
+                    break;
+                }
+                round = (std::min) (round, left);
+            }
+
+            if (!abort_suspended_threads_once(before_shutdown_functions))
+            {
+                LRT_(info).format(
+                    "runtime_support: the shutdown functions have started, "
+                    "stop aborting suspended threads");
+                break;
+            }
+
+            if (no_time_left ||
+                util::detail::yield_while_count_timeout(
+                    [&tm] {
+                        [[maybe_unused]] auto const result =
+                            tm.cleanup_terminated(true);
+                        return tm.is_busy();
+                    },
+                    shutdown_check_count, hpx::chrono::steady_duration(round),
+                    "runtime_support::abort_suspended_threads_until"))
+            {
+                break;
+            }
+        }
+    }
+
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
         bool remove_from_remote_caches, bool force_disconnect)
     {
-        // Push pending logs before taking the mutex, as cleanup can suspend.
-        components::cleanup_logging();
-
         std::unique_lock<std::mutex> l(mtx_);
         if (!stop_called_)
         {
@@ -1585,174 +2172,199 @@ namespace hpx::components::server {
                 force_disconnect = true;
             }
 
-            applier::applier& appl = hpx::applier::get_applier();
-            threads::threadmanager& tm = appl.get_thread_manager();
-            agas::addressing_service& agas_client = naming::get_agas_client();
-
-            error_code ec(throwmode::lightweight);
-
+            bool const removed = force_disconnected_;
             stop_called_ = true;
-
-            // Waiting for all threads below requires supervision services
-            // to have ended, this locality may not have been part of any
-            // termination detection (e.g. if it disconnects).
-            notify_supervision_of_shutdown(force_disconnected_);
-
             {
+                // wait() must be released even if a shutdown step throws.
+                // The unlock guard reacquires mtx_ before this guard runs.
+                auto signal_done =
+                    hpx::experimental::scope_exit([this]() noexcept {
+                        stop_done_ = true;
+                        wait_condition_.notify_all();
+                    });
                 unlock_guard<std::mutex> ul(mtx_);
-
-                if (timeout == -1.0)
+                bool reply_sent = false;
+                std::exception_ptr failure;
+                try
                 {
-                    timeout = 0.0;
-                }
+                    notify_supervision_of_shutdown(removed);
+                    components::cleanup_logging();
+
+                    applier::applier& appl = hpx::applier::get_applier();
+                    threads::threadmanager& tm = appl.get_thread_manager();
+                    agas::addressing_service& agas_client =
+                        naming::get_agas_client();
+                    error_code ec(throwmode::lightweight);
+
+                    if (timeout == -1.0)
+                    {
+                        timeout = 0.0;
+                    }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-                // The locality that called hpx::force_disconnect() makes all
-                // others drop this one right after it told it to stop: replies
-                // to the calls this locality made may not arrive anymore. The
-                // wait for the threads below must not wait for them. Complete
-                // these calls, and the ones made from now on, with
-                // locality_was_disconnected. The calls are still sent.
-                if (force_disconnect)
-                {
-                    parcelset::detail::abandon_all_outstanding_calls();
-                }
+                    // The locality that called hpx::force_disconnect() makes all
+                    // others drop this one right after it told it to stop: replies
+                    // to the calls this locality made may not arrive anymore. The
+                    // wait for the threads below must not wait for them. Complete
+                    // these calls, and the ones made from now on, with
+                    // locality_was_disconnected. The calls are still sent.
+                    if (force_disconnect)
+                    {
+                        parcelset::detail::abandon_all_outstanding_calls();
+                    }
 #endif
 
-                auto const duration_timeout = hpx::chrono::steady_duration(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::duration<double>(timeout)));
+                    auto const duration_timeout = hpx::chrono::steady_duration(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::duration<double>(timeout)));
 
-                util::runtime_configuration const& cfg =
-                    get_runtime().get_config();
-                std::size_t const shutdown_check_count =
-                    util::get_entry_as<std::size_t>(
-                        cfg, "hpx.shutdown_check_count", 10);
-                bool const success = util::detail::yield_while_count_timeout(
-                    [&tm] {
-                        [[maybe_unused]] auto const result =
-                            tm.cleanup_terminated(true);
-                        return tm.is_busy();
-                    },
-                    shutdown_check_count, duration_timeout,
-                    "runtime_support::stop");
+                    util::runtime_configuration const& cfg =
+                        get_runtime().get_config();
+                    std::size_t const shutdown_check_count =
+                        util::get_entry_as<std::size_t>(
+                            cfg, "hpx.shutdown_check_count", 10);
+                    bool const success =
+                        util::detail::yield_while_count_timeout(
+                            [&tm] {
+                                [[maybe_unused]] auto const result =
+                                    tm.cleanup_terminated(true);
+                                return tm.is_busy();
+                            },
+                            shutdown_check_count, duration_timeout,
+                            "runtime_support::stop");
 
-                // If it took longer than expected, kill all suspended threads as
-                // well.
-                if (!success)
-                {
-                    // now we have to wait for all threads to be aborted
-                    util::detail::yield_while_count_timeout(
-                        [&tm] {
-                            tm.abort_all_suspended_threads();
-                            [[maybe_unused]] auto const result =
-                                tm.cleanup_terminated(true);
-                            return tm.is_busy();
-                        },
-                        shutdown_check_count, duration_timeout,
-                        "runtime_support::stop");
-                }
+                    // If it took longer than expected, kill all suspended threads as
+                    // well.
+                    if (!success)
+                    {
+                        // now we have to wait for all threads to be aborted
+                        util::detail::yield_while_count_timeout(
+                            [&tm] {
+                                tm.abort_all_suspended_threads();
+                                [[maybe_unused]] auto const result =
+                                    tm.cleanup_terminated(true);
+                                return tm.is_busy();
+                            },
+                            shutdown_check_count, duration_timeout,
+                            "runtime_support::stop");
+                    }
 
-                // Drop the locality from the partition table.
-                naming::gid_type const here = agas_client.get_local_locality();
+                    // Drop the locality from the partition table.
+                    naming::gid_type const here =
+                        agas_client.get_local_locality();
 
-                // unregister fixed components
+                    // unregister fixed components
 #if defined(HPX_HAVE_SUPERVISION)
-                auto const& supervision_manager =
-                    supervision::get_supervision_manager();
-                supervision_manager.unregister_server_instance(ec);
+                    auto const& supervision_manager =
+                        supervision::get_supervision_manager();
+                    supervision_manager.unregister_server_instance(ec);
 #endif
-                agas_client.unregister_server_instances(ec);
+                    agas_client.unregister_server_instances(ec);
 
-                agas_client.unbind_local(
-                    appl.get_runtime_support_raw_gid(), ec);
+                    agas_client.unbind_local(
+                        appl.get_runtime_support_raw_gid(), ec);
 
-                // the locality removes itself: the caches drop its own
-                // endpoints
+                    // the locality removes itself: the caches drop its own
+                    // endpoints
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_NETWORKING)
-                parcelset::endpoints_type const& here_endpoints =
-                    get_runtime_distributed().endpoints();
+                    parcelset::endpoints_type const& here_endpoints =
+                        get_runtime_distributed().endpoints();
 #else
-                parcelset::endpoints_type const here_endpoints;
+                    parcelset::endpoints_type const here_endpoints;
 #endif
 
-                if (remove_from_remote_caches)
-                    remove_locality_from_connection_cache(
-                        agas::get_locality(), here_endpoints);
+                    if (remove_from_remote_caches)
+                        remove_locality_from_connection_cache(
+                            agas::get_locality(), here_endpoints);
 
-                if (!force_disconnect)
-                    agas_client.unregister_locality(here, ec);
+                    if (!force_disconnect)
+                        agas_client.unregister_locality(here, ec);
 
-                if (remove_from_remote_caches)
-                    remove_locality_from_console_connection_cache(
-                        agas::get_locality(), here_endpoints);
+                    if (remove_from_remote_caches)
+                        remove_locality_from_console_connection_cache(
+                            agas::get_locality(), here_endpoints);
 
-                if (respond_to)
-                {
-#if !defined(HPX_COMPUTE_DEVICE_CODE)
-#if defined(HPX_HAVE_NETWORKING)
-                    // respond synchronously
-                    using void_lco_type = lcos::base_lco_with_value<void>;
-                    using action_type = void_lco_type::set_event_action;
-#endif
-#else
-                    HPX_ASSERT(false);
-#endif
-
-                    naming::address addr;
-                    if (agas::is_local_address_cached(respond_to, addr))
-                    {
-                        // this should never happen
-                        HPX_ASSERT(false);
-                    }
-#if defined(HPX_HAVE_NETWORKING)
-                    else
+                    if (respond_to)
                     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
-                        // apply remotely, parcel is sent synchronously
-                        hpx::detail::post_r_sync<action_type>(
-                            HPX_MOVE(addr), respond_to);
+#if defined(HPX_HAVE_NETWORKING)
+                        // respond synchronously
+                        using void_lco_type = lcos::base_lco_with_value<void>;
+                        using action_type = void_lco_type::set_event_action;
+#endif
 #else
                         HPX_ASSERT(false);
 #endif
-                    }
+
+                        naming::address addr;
+                        if (agas::is_local_address_cached(respond_to, addr))
+                        {
+                            // this should never happen
+                            HPX_ASSERT(false);
+                        }
+#if defined(HPX_HAVE_NETWORKING)
+                        else
+                        {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+                            // apply remotely, parcel is sent synchronously
+                            hpx::detail::post_r_sync<action_type>(
+                                HPX_MOVE(addr), respond_to);
+                            reply_sent = true;
+#else
+                            HPX_ASSERT(false);
 #endif
-                }
+                        }
+#endif
+                    }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-                // This locality left (hpx::disconnect): all others dropped it
-                // from their connection caches above, so none of them sends
-                // anything to it anymore, including the replies to the calls
-                // it made. A thread that waits for such a reply from now on
-                // (e.g. one started by a parcel that arrived after the wait
-                // for the threads above) would keep the thread manager busy,
-                // and its stop would wait for it forever. Complete these
-                // calls, and the ones made from now on, with
-                // locality_was_disconnected. The calls this locality received
-                // are still answered: the others still receive from it.
-                //
-                // This is the cutoff for the results of the calls this
-                // locality made: a reply that is still on its way is dropped
-                // (as it was before when it arrived after the parcel handler
-                // stopped, only that the call was never completed then). The
-                // remote action may or may not have run.
-                //
-                // Calls can't be completed earlier: until the others dropped
-                // this locality their replies may still arrive. A thread
-                // waiting for a reply that never comes keeps the wait for the
-                // threads above from ending, as before. If the locality it
-                // waits for was found dead, hpx::force_disconnect() completes
-                // the call; otherwise a shutdown timeout makes the wait above
-                // abort the thread.
-                if (remove_from_remote_caches)
-                {
-                    parcelset::detail::abandon_all_outstanding_calls();
-                }
+                    // This locality left (hpx::disconnect): all others dropped it
+                    // from their connection caches above, so none of them sends
+                    // anything to it anymore, including the replies to the calls
+                    // it made. A thread that waits for such a reply from now on
+                    // (e.g. one started by a parcel that arrived after the wait
+                    // for the threads above) would keep the thread manager busy,
+                    // and its stop would wait for it forever. Complete these
+                    // calls, and the ones made from now on, with
+                    // locality_was_disconnected. The calls this locality received
+                    // are still answered: the others still receive from it.
+                    //
+                    // This is the cutoff for the results of the calls this
+                    // locality made: a reply that is still on its way is dropped
+                    // (as it was before when it arrived after the parcel handler
+                    // stopped, only that the call was never completed then). The
+                    // remote action may or may not have run.
+                    //
+                    // Calls can't be completed earlier: until the others dropped
+                    // this locality their replies may still arrive. A thread
+                    // waiting for a reply that never comes keeps the wait for the
+                    // threads above from ending, as before. If the locality it
+                    // waits for was found dead, hpx::force_disconnect() completes
+                    // the call; otherwise a shutdown timeout makes the wait above
+                    // abort the thread.
+                    if (remove_from_remote_caches)
+                    {
+                        parcelset::detail::abandon_all_outstanding_calls();
+                    }
 #endif
+                }
+                catch (...)
+                {
+                    failure = std::current_exception();
+                }
+                if (failure)
+                {
+                    if (respond_to && !reply_sent)
+                    {
+                        // The error reply is best effort: the parcelport may
+                        // stop before the posted parcel reaches the initiator.
+                        hpx::detail::try_catch_exception_ptr(
+                            [&] { hpx::set_lco_error(respond_to, failure); },
+                            [](std::exception_ptr const&) {});
+                    }
+                    std::rethrow_exception(failure);
+                }
             }
-
-            stop_done_ = true;
-            wait_condition_.notify_all();
 
             // The main thread notifies stop_condition_, so don't wait if we're
             // on the main thread.
@@ -2061,8 +2673,47 @@ namespace hpx::components::server {
         }
     }
 
-    void runtime_support::call_shutdown_functions(bool const pre_shutdown)
+    void runtime_support::call_shutdown_functions(
+        bool const pre_shutdown, std::uint32_t const after_error_requested_by)
     {
+        // After an error, the suspended threads are aborted once before the
+        // shutdown functions start, if that hasn't happened yet; from then on
+        // no early abort round runs (see shutdown_all_after_error()). The
+        // batched reference counts go first, as in every abort, outside the
+        // lock (sending them suspends).
+        if (after_error_requested_by != naming::invalid_locality_id)
+        {
+            enter_error_shutdown(after_error_requested_by);
+        }
+
+        auto const abort_pending = [this] {
+            return error_shutdown_.failed && !error_shutdown_.aborted &&
+                !error_shutdown_.shutdown_functions_started;
+        };
+
+        bool pending = false;
+        {
+            std::lock_guard<hpx::spinlock> l(error_shutdown_mtx_);
+            pending = abort_pending();
+        }
+        if (pending)
+        {
+            flush_agas_reference_counts(
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    refcount_flush_limit));
+        }
+        {
+            std::lock_guard<hpx::spinlock> l(error_shutdown_mtx_);
+            if (abort_pending())
+            {
+                hpx::applier::get_applier()
+                    .get_thread_manager()
+                    .abort_all_suspended_threads();
+                error_shutdown_.aborted = true;
+            }
+            error_shutdown_.shutdown_functions_started = true;
+        }
+
         // The pre-shutdown functions finish before the shutdown functions
         // start, whoever runs them. Every caller runs the pre-shutdown phase
         // first already, for them this finds it done (or waits for it).
