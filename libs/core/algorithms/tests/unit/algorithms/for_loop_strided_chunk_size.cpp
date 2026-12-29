@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <type_traits>
 #include <utility>
@@ -173,7 +174,7 @@ namespace {
                 hpx::traits::get_task_size<std::decay_t<F>>::call(f));
             out_->iterations.push_back(f.iterations_);
             out_->chunk_distances.push_back(hpx::get<1>(elem));
-            HPX_INVOKE(std::forward<F>(f), elem);
+            std::invoke(std::forward<F>(f), elem);
         }
 
         template <typename F, typename Shape, typename... Ts>

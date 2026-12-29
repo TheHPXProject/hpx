@@ -358,6 +358,9 @@ namespace hpx::parallel::util::detail {
         return iteration_duration;
     }
 
+    // Number of times the loop body runs for the given distance and stride.
+    // Chunk sizes are based on this count, not on the distance. It is also
+    // used to set the final values of the induction variables after the loop.
     HPX_CXX_CORE_EXPORT template <typename Size, typename Stride>
     [[nodiscard]] HPX_HOST_DEVICE constexpr std::size_t iteration_count(
         Size const size, Stride const stride) noexcept
@@ -369,6 +372,8 @@ namespace hpx::parallel::util::detail {
         {
             return count;
         }
+        // (count+step-1) / step could go past what std::size_t can hold, for a
+        // very large stride and wrap to a small value, so we divide first
         return count / step + (count % step != 0 ? 1 : 0);
     }
 
@@ -428,8 +433,10 @@ namespace hpx::parallel::util::detail {
             adjust_chunk_size_and_max_chunks(
                 cores, groups, max_chunks, chunk_size);
         }
-        chunk_size = strided_chunk_distance(chunk_size, num_calls, elements);
-        return strided_chunk_distance(chunk_size, count, stride);
+        // groups -> calls -> distance
+        std::size_t chunk_calls =
+            strided_chunk_distance(chunk_size, num_calls, elements);
+        return strided_chunk_distance(chunk_calls, count, stride);
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Stride>
