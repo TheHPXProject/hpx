@@ -36,6 +36,7 @@ namespace {
         std::atomic<bool> caller_ran{false};
         std::atomic<bool> release_workers{false};
         std::atomic<std::size_t> completed{0};
+        std::size_t completed_when_caller_left = 0;
         std::atomic<bool> interrupted{false};
         std::exception_ptr unexpected;
 
@@ -73,6 +74,8 @@ namespace {
             {
                 unexpected = std::current_exception();
             }
+            completed_when_caller_left =
+                completed.load(std::memory_order_acquire);
         });
 
         while (!caller_ran.load(std::memory_order_acquire))
@@ -101,7 +104,7 @@ namespace {
 
         HPX_TEST(!unexpected);
         HPX_TEST(interrupted.load(std::memory_order_acquire));
-        HPX_TEST_EQ(completed.load(std::memory_order_acquire), shape.size());
+        HPX_TEST_EQ(completed_when_caller_left, shape.size());
     }
 
     void test_busy_region()
