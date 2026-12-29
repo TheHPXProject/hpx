@@ -622,7 +622,6 @@ namespace hpx::parallel {
                 using algorithm_result =
                     util::detail::algorithm_result<ExPolicy, FwdIter>;
                 using difference_type = std::iter_difference_t<FwdIter>;
-                using value_type = std::iter_value_t<FwdIter>;
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
