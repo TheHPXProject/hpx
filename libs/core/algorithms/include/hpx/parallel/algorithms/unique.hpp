@@ -446,8 +446,7 @@ namespace hpx::parallel {
                     return flagged_moves(HPX_FORWARD(ExPolicy, policy), first,
                         last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
                 }
-                else if constexpr (std::random_access_iterator<FwdIter> &&
-                    std::indirectly_swappable<FwdIter>)
+                else if constexpr (movable_in_parallel<FwdIter>)
                 {
                     return parallel_moves(HPX_FORWARD(ExPolicy, policy), first,
                         last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
@@ -673,7 +672,6 @@ namespace hpx::parallel {
                     // still where the parts left them)
                     std::vector<kept_run> runs;
                     runs.reserve(std::size(parts));
-                    std::size_t kept = 0;
                     std::size_t last_kept = static_cast<std::size_t>(-1);
                     for (auto const& part : parts)
                     {
@@ -691,11 +689,9 @@ namespace hpx::parallel {
                             skip = 1;
                         }
 
-                        kept_run& run = runs.emplace_back();
-                        run.source = part_begin + skip;
-                        run.size = part_kept - skip;
-                        run.dest = kept;
-                        kept += run.size;
+                        kept_run const& run = runs.emplace_back(
+                            kept_run{.source = part_begin + skip,
+                                .size = part_kept - skip});
                         if (run.size != 0)
                         {
                             last_kept = run.source + run.size - 1;
@@ -703,7 +699,7 @@ namespace hpx::parallel {
                     }
 
                     return move_runs_together(
-                        exec, params, first, count, runs, kept);
+                        HPX_MOVE(exec), params, first, count, HPX_MOVE(runs));
                 };
 
                 return util::partitioner<ExPolicy, FwdIter, part_result>::call(

@@ -330,12 +330,7 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, Iter first,
                 Sent last, Pred&& pred, Proj&& proj)
             {
-                // Iterators with proxies for their elements don't take the
-                // parallel moves: for std::vector<bool> two parts may write to
-                // the same word.
-                if constexpr (std::random_access_iterator<Iter> &&
-                    std::indirectly_swappable<Iter> &&
-                    std::is_lvalue_reference_v<std::iter_reference_t<Iter>>)
+                if constexpr (movable_in_parallel<Iter>)
                 {
                     return parallel_moves(HPX_FORWARD(ExPolicy, policy), first,
                         last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
@@ -391,20 +386,16 @@ namespace hpx::parallel {
                               count](auto&& parts) mutable -> Iter {
                     std::vector<kept_run> runs;
                     runs.reserve(std::size(parts));
-                    std::size_t kept = 0;
                     std::transform(std::begin(parts), std::end(parts),
                         std::back_inserter(runs), [&](auto const& part) {
-                            kept_run run;
-                            run.source = static_cast<std::size_t>(
-                                std::distance(first, part.first));
-                            run.size = static_cast<std::size_t>(
-                                std::distance(part.first, part.second));
-                            run.dest = kept;
-                            kept += run.size;
-                            return run;
+                            return kept_run{
+                                .source = static_cast<std::size_t>(
+                                    std::distance(first, part.first)),
+                                .size = static_cast<std::size_t>(
+                                    std::distance(part.first, part.second))};
                         });
                     return move_runs_together(
-                        exec, params, first, count, runs, kept);
+                        HPX_MOVE(exec), params, first, count, HPX_MOVE(runs));
                 };
 
                 return util::partitioner<ExPolicy, Iter, part_result>::call(

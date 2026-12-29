@@ -32,15 +32,23 @@ namespace hpx::parallel::detail {
     {
         std::size_t source = 0;    // S_t
         std::size_t size = 0;      // m_t
-        std::size_t dest = 0;      // D_t
 
         // set by move_runs_together:
+        std::size_t dest = 0;     // D_t
         std::size_t front = 0;    // f_t
         // where step 1 leaves the front
         std::size_t front_at = 0;
         // the node of the front in the graph of step 2
         std::uint32_t node = 0;
     };
+
+    // The iterators whose elements move_runs_together moves. Those with proxies
+    // for their elements don't: for std::vector<bool> two jobs may write to the
+    // same word.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    concept movable_in_parallel =
+        std::random_access_iterator<Iter> && std::indirectly_swappable<Iter> &&
+        std::is_lvalue_reference_v<std::iter_reference_t<Iter>>;
 
     // Moves the elements of [first, last) to dest, which is not after first,
     // with iter_move as the sequential algorithms do (with memmove for pointers
@@ -111,8 +119,7 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename Executor, typename Parameters,
         std::random_access_iterator Iter>
     Iter move_runs_together(Executor&& executor, Parameters&& params,
-        Iter first, std::size_t const count, std::vector<kept_run>& runs,
-        std::size_t const kept)
+        Iter first, std::size_t const count, std::vector<kept_run> runs)
     {
         using difference_type = std::iter_difference_t<Iter>;
         using value_type = std::iter_value_t<Iter>;
@@ -120,6 +127,12 @@ namespace hpx::parallel::detail {
         auto at = [first](std::size_t const pos) {
             return std::next(first, static_cast<difference_type>(pos));
         };
+
+        std::size_t kept = 0;
+        std::for_each(runs.begin(), runs.end(), [&kept](kept_run& run) {
+            run.dest = kept;
+            kept += run.size;
+        });
 
         // the jobs of a step: move the elements [a, a + n) to b, or reverse
         // [a, a + n) (swap the elements i and n - 1 - i for i in [b, c))

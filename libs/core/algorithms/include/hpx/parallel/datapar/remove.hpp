@@ -293,22 +293,15 @@ namespace hpx::parallel::detail {
         });
     }
 
-    // Step 2: moves the elements of [first, first + count) whose flag is not
-    // set to the front, in their order; returns the end of the elements kept.
-    // The ones before the first flag that is set stay where they are.
+    // Moves the elements of [src, src + count) whose flag is not set to dest,
+    // which is not after src, in their order; returns the end of the elements
+    // moved.
     template <typename Pack, typename T>
-    T* datapar_remove_flagged_n(T* first, bool const* flags, std::size_t count)
+    T* datapar_move_flagged_n(
+        T const* src, bool const* flags, std::size_t count, T* dest)
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
         using mask_type = traits::vector_pack_mask_type_t<Pack>;
-
-        bool const* const removed = find_first_flag(flags, count);
-        std::size_t const kept = static_cast<std::size_t>(removed - flags);
-
-        T* dest = first + kept;
-        T const* src = dest;
-        flags = removed;
-        count -= kept;
 
         for (; count >= lanes; count -= lanes, src += lanes, flags += lanes)
         {
@@ -329,6 +322,18 @@ namespace hpx::parallel::detail {
         return dest;
     }
 
+    // Step 2: moves the elements of [first, first + count) whose flag is not
+    // set to the front, in their order; returns the end of the elements kept.
+    // The ones before the first flag that is set stay where they are.
+    template <typename Pack, typename T>
+    T* datapar_remove_flagged_n(T* first, bool const* flags, std::size_t count)
+    {
+        bool const* const removed = find_first_flag(flags, count);
+        std::size_t const kept = static_cast<std::size_t>(removed - flags);
+        return datapar_move_flagged_n<Pack>(
+            first + kept, removed, count - kept, first + kept);
+    }
+
     // Removes the elements of [first, first + count) the predicate holds for,
     // which is called with one element after the other; returns the end of the
     // elements kept. The loop that calls the predicate only stores its
@@ -341,7 +346,6 @@ namespace hpx::parallel::detail {
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
         constexpr std::size_t block = 1024 - 1024 % lanes;
-        using mask_type = traits::vector_pack_mask_type_t<Pack>;
 
         bool flags[block];
         T* dest = first;
@@ -349,32 +353,9 @@ namespace hpx::parallel::detail {
         {
             std::size_t const size = (std::min) (block, count);
             sequential_remove_if_flags_helper(first, size, flags, pred, proj);
-            if (dest == first)
-            {
-                dest = datapar_remove_flagged_n<Pack>(first, flags, size);
-            }
-            else
-            {
-                T const* src = first;
-                bool const* flag = flags;
-                std::size_t n = size;
-                for (; n >= lanes; n -= lanes, src += lanes, flag += lanes)
-                {
-                    dest = datapar_remove_store(
-                        traits::vector_pack_load<Pack, T>::unaligned(src),
-                        traits::vector_pack_mask_from_bits<mask_type>(
-                            datapar_load_flags<lanes>(flag)),
-                        src, dest);
-                }
-                std::for_each_n(src, n, [&](T const& value) {
-                    if (!*flag)
-                    {
-                        *dest = value;
-                        ++dest;
-                    }
-                    ++flag;
-                });
-            }
+            dest = dest == first ?
+                datapar_remove_flagged_n<Pack>(first, flags, size) :
+                datapar_move_flagged_n<Pack>(first, flags, size, dest);
             first += size;
             count -= size;
         }
