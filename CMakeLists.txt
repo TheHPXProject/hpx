@@ -423,6 +423,20 @@ if(DEFINED HPX_WITH_DYNAMIC_HPX_MAIN)
   unset(HPX_WITH_DYNAMIC_HPX_MAINCategory CACHE)
 endif()
 
+if(DEFINED HPX_WITH_RUN_MAIN_EVERYWHERE)
+  # OFF was the default and is what HPX always does now
+  if(HPX_WITH_RUN_MAIN_EVERYWHERE)
+    message(
+      WARNING
+        "HPX_WITH_RUN_MAIN_EVERYWHERE has been removed and is ignored. Define "
+        "HPX_HAVE_RUN_MAIN_EVERYWHERE for the targets that should run hpx_main "
+        "on all localities instead."
+    )
+  endif()
+  unset(HPX_WITH_RUN_MAIN_EVERYWHERE CACHE)
+  unset(HPX_WITH_RUN_MAIN_EVERYWHERECategory CACHE)
+endif()
+
 # ##############################################################################
 # Some platforms do not support dynamic linking. Enable this to link all
 # libraries statically. This also changes some of the internals of HPX related
@@ -1981,21 +1995,6 @@ if(HPX_WITH_THREAD_DEBUG_INFO)
     hpx_add_config_define(HPX_HAVE_THREAD_DESCRIPTION_FULL)
   endif()
   hpx_add_config_define(HPX_HAVE_THREAD_MINIMAL_DEADLOCK_DETECTION)
-endif()
-
-# run hpx_main on all localities by default (will be removed after V1.11.0)
-hpx_option(
-  HPX_WITH_RUN_MAIN_EVERYWHERE
-  BOOL
-  "Run hpx_main by default on all localities (default: OFF, deprecated, will be removed)."
-  OFF
-  ADVANCED
-)
-if(HPX_WITH_RUN_MAIN_EVERYWHERE)
-  hpx_info("Note: the configuration parameter HPX_WITH_RUN_MAIN_EVERYWHERE is\n"
-           "     deprecated and will be removed in the future."
-  )
-  hpx_add_config_define(HPX_HAVE_RUN_MAIN_EVERYWHERE)
 endif()
 
 if(HPX_WITH_NETWORKING)
