@@ -360,6 +360,11 @@ namespace hpx::util {
         return sections_.find(sec_name) != sections_.end();
     }
 
+    // 26110: Caller failing to hold lock 'l' before calling function
+#if defined(HPX_MSVC)
+#pragma warning(push)
+#pragma warning(disable : 26110)
+#endif
     section* section::get_section(
         std::unique_lock<mutex_type>& l, std::string const& sec_name)
     {
@@ -435,6 +440,9 @@ namespace hpx::util {
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_section",
             "No such section ({}) in section: {}", sec_name, name);
     }
+#if defined(HPX_MSVC)
+#pragma warning(pop)
+#endif
 
     void section::add_entry(std::unique_lock<mutex_type>& l,
         std::string const& fullkey, std::string const& key, std::string val)
@@ -652,6 +660,11 @@ namespace hpx::util {
         return entries_.find(key) != entries_.end();
     }
 
+    // 26110: Caller failing to hold lock 'l' before calling function
+#if defined(HPX_MSVC)
+#pragma warning(push)
+#pragma warning(disable : 26110)
+#endif
     std::string section::get_entry(
         std::unique_lock<mutex_type>& l, std::string const& key) const
     {
@@ -690,6 +703,9 @@ namespace hpx::util {
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_entry",
             "No such section ({}) in section: {}", key, name);
     }
+#if defined(HPX_MSVC)
+#pragma warning(pop)
+#endif
 
     std::string section::get_entry(std::unique_lock<mutex_type>& l,
         std::string const& key, std::string const& default_val) const
