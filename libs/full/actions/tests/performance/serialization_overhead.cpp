@@ -182,7 +182,7 @@ double benchmark_serialization(std::size_t data_size, std::size_t iterations,
 ///////////////////////////////////////////////////////////////////////////////
 std::size_t data_size = 1;
 std::size_t iterations = 1000;
-std::size_t concurrency = 1;
+std::size_t concurrency_level = 1;
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -191,24 +191,24 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool zerocopy = vm.count("zerocopy") != 0;
 
     std::vector<hpx::future<double>> timings;
-    for (std::size_t i = 0; i != concurrency; ++i)
+    for (std::size_t i = 0; i != concurrency_level; ++i)
     {
         timings.push_back(hpx::async(&benchmark_serialization, data_size,
             iterations, continuation, zerocopy));
     }
 
     double overall_time = 0;
-    for (std::size_t i = 0; i != concurrency; ++i)
+    for (std::size_t i = 0; i != concurrency_level; ++i)
         overall_time += timings[i].get();
 
     if (print_header)
         hpx::cout << "datasize,testcount,average_time[s]\n" << std::flush;
 
     hpx::util::format_to(hpx::cout, "{},{},{}\n", data_size, iterations,
-        overall_time / static_cast<double>(concurrency))
+        overall_time / static_cast<double>(concurrency_level))
         << std::flush;
     hpx::util::print_cdash_timing(
-        "Serialization", overall_time / static_cast<double>(concurrency));
+        "Serialization", overall_time / static_cast<double>(concurrency_level));
 
     return hpx::finalize();
 }
@@ -222,7 +222,7 @@ int main(int argc, char* argv[])
     // clang-format off
     cmdline.add_options()
         ("concurrency",
-            hpx::program_options::value<std::size_t>(&concurrency)
+            hpx::program_options::value<std::size_t>(&concurrency_level)
                 ->default_value(1),
             "number of concurrent serialization operations (default: 1)")
         ("data_size",

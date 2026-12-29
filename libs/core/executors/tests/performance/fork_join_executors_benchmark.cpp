@@ -66,7 +66,7 @@ double median(std::vector<double> v)
     return v[v.size() / 2];
 }
 
-void print(std::string const& executor, std::string const& test,
+void print_result(std::string const& executor, std::string const& test,
     std::size_t const size, std::size_t const gap_us, double const ns)
 {
     std::cout << std::left << std::setw(40) << executor << std::setw(12) << test
@@ -153,14 +153,15 @@ void run_benchmarks(
 {
     for (std::size_t const size : opts.sizes)
     {
-        print(name, "region", size, 0, time_regions(exec, opts, size, 0));
+        print_result(
+            name, "region", size, 0, time_regions(exec, opts, size, 0));
     }
 
     for (std::size_t const gap_us : opts.gaps_us)
     {
         for (std::size_t const size : opts.sizes)
         {
-            print(name, "gap", size, gap_us,
+            print_result(name, "gap", size, gap_us,
                 time_regions(exec, opts, size, gap_us));
         }
     }
@@ -203,21 +204,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     if (opts.other_work_size != 0)
     {
-        print("none", "other_work", opts.other_work_size, 0,
+        print_result("none", "other_work", opts.other_work_size, 0,
             time_other_work<hpx::execution::parallel_executor>(nullptr, opts));
         {
             ex::fork_join_executor const exec;
-            print("fork_join_executor", "other_work", opts.other_work_size, 0,
-                time_other_work(&exec, opts));
+            print_result("fork_join_executor", "other_work",
+                opts.other_work_size, 0, time_other_work(&exec, opts));
         }
         {
             ex::suspending_fork_join_executor const exec;
-            print("suspending_fork_join_executor", "other_work",
+            print_result("suspending_fork_join_executor", "other_work",
                 opts.other_work_size, 0, time_other_work(&exec, opts));
         }
         {
             ex::shared_suspending_fork_join_executor const exec;
-            print("shared_suspending_fork_join_executor", "other_work",
+            print_result("shared_suspending_fork_join_executor", "other_work",
                 opts.other_work_size, 0, time_other_work(&exec, opts));
         }
     }
