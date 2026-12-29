@@ -746,8 +746,8 @@ namespace hpx::components::server {
                 // completion callback (only TCP does, so far), and one that
                 // never gets a reply from a lost peer may not run it in any
                 // useful time, so the wait is bounded. A send that doesn't
-                // complete in time counts as failed, and makes the probe
-                // unsuccessful (see send_failed above): the destination may
+                // complete in time is reported as a timeout with the token.
+                // It leaves the color unchanged: the destination may
                 // only be slow, and the next probe asks it again. Its token
                 // may still be delivered later, the receiving localities and
                 // the initiator drop such a duplicate (see
