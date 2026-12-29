@@ -617,6 +617,11 @@ inline void test_unique_large()
     for (int const range : {2, 6, 1000})
     {
         test_unique_large_one<int>(par, 1000000, range, make_int, seed);
+        // (with two cores the elements move in parallel from fewer elements
+        // up)
+        test_unique_large_one<int>(
+            par.with(hpx::execution::experimental::num_cores(2)), 1000000,
+            range, make_int, seed);
         test_unique_large_one<int>(par_unseq, 1000000, range, make_int, seed);
         test_unique_large_one<std::string>(
             par, 200000, range, make_string, seed);

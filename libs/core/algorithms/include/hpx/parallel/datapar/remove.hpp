@@ -327,6 +327,92 @@ namespace hpx::parallel::detail {
         return dest;
     }
 
+    // Removes the elements of [first, first + count) the predicate holds for,
+    // which is called with one element after the other; returns the end of the
+    // elements kept. The loop that calls the predicate only stores its
+    // results, for a block of elements at a time, the kept elements of the
+    // block move as packs: so no branch depends on the predicate, which costs
+    // more than the rest of the loop if it can't be predicted.
+    template <typename Pack, typename T, typename Pred, typename Proj>
+    T* datapar_remove_if_blocks_n(
+        T* first, std::size_t count, Pred& pred, Proj& proj)
+    {
+        constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
+        constexpr std::size_t block = 1024;
+        using mask_type = traits::vector_pack_mask_type_t<Pack>;
+        static_assert(block % lanes == 0);
+
+        bool flags[block];
+        T* dest = first;
+        while (count != 0)
+        {
+            std::size_t const size = (std::min) (block, count);
+            sequential_remove_if_flags_helper(first, size, flags, pred, proj);
+            if (dest == first)
+            {
+                dest = datapar_remove_flagged_n<Pack>(first, flags, size);
+            }
+            else
+            {
+                T const* src = first;
+                bool const* flag = flags;
+                std::size_t n = size;
+                for (; n >= lanes; n -= lanes, src += lanes, flag += lanes)
+                {
+                    dest = datapar_remove_store(
+                        traits::vector_pack_load<Pack, T>::unaligned(src),
+                        traits::vector_pack_mask_from_bits<mask_type>(
+                            datapar_load_flags<lanes>(flag)),
+                        src, dest);
+                }
+                std::for_each_n(src, n, [&](T const& value) {
+                    if (!*flag)
+                    {
+                        *dest = value;
+                        ++dest;
+                    }
+                    ++flag;
+                });
+            }
+            first += size;
+            count -= size;
+        }
+        return dest;
+    }
+
+    // Whether remove_if with ExPolicy runs that loop: where the elements can
+    // move as packs and the predicate can't be called with them.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename Pred, typename Proj>
+    constexpr bool datapar_remove_if_blocks_applies() noexcept
+    {
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+            std::sized_sentinel_for<Sent, Iter>)
+        {
+            return datapar_remove_range_applies<ExPolicy, Iter>() &&
+                !datapar_remove_if_applies<ExPolicy, Iter, Pred, Proj>();
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename Pred, typename Proj>
+        requires(datapar_remove_if_blocks_applies<ExPolicy, Iter, Sent,
+            std::decay_t<Pred>, std::decay_t<Proj>>())
+    Iter hpx_invoke(sequential_remove_if_t<ExPolicy>, Iter first, Sent last,
+        Pred& pred, Proj& proj)
+    {
+        using value_type = std::iter_value_t<Iter>;
+        value_type* const begin = std::to_address(first);
+        value_type* const end =
+            datapar_remove_if_blocks_n<datapar_remove_pack_t<ExPolicy, Iter>>(
+                begin, static_cast<std::size_t>(last - first), pred, proj);
+        return std::next(first, end - begin);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policies run the default implementation without packs
     // where the kernels don't apply, the others take the kernels where
