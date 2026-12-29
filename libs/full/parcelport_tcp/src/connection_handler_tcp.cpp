@@ -512,6 +512,8 @@ namespace hpx::parcelset::policies::tcp {
                 }
                 else
                 {
+                    // DNS resolution is outside the refused-connect window.
+                    retries_.emplace();
                     connect();
                 }
                 return;
@@ -651,7 +653,7 @@ namespace hpx::parcelset::policies::tcp {
                 ++attempts_;
             }
             if (endpoints_.empty() || attempts_ >= HPX_MAX_NETWORK_RETRIES ||
-                (next_endpoint_ == 0 && retries_.exhausted(last_error_)))
+                (next_endpoint_ == 0 && retries_->exhausted(last_error_)))
             {
                 complete(some_timed_out_ && is_peer_gone_error(last_error_) ?
                         std::error_code(::asio::error::timed_out) :
@@ -709,7 +711,7 @@ namespace hpx::parcelset::policies::tcp {
         std::string port_;
         std::optional<tcp::endpoint> preferred_;
         std::size_t next_endpoint_ = 0;
-        refused_connect_retries retries_;
+        std::optional<refused_connect_retries> retries_;
         std::chrono::milliseconds timeout_;
         callback_type callback_;
         std::vector<tcp::endpoint> endpoints_;
