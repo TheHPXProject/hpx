@@ -68,6 +68,12 @@ namespace hpx::parcelset::policies::mpi {
             header header_ = header(header_data);
             header_.assert_valid();
 
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            // every message carries at least one parcel, the count is zero only
+            // if the sender has not set it
+            HPX_ASSERT(header_.num_parcels() != 0);
+#endif
+
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             parcelset::data_point& data = buffer_.data_point_;
             data.time_ = timer_.elapsed_nanoseconds();
