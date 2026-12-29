@@ -831,8 +831,8 @@ namespace hpx::supervision::server {
                 // passed on.
                 //
                 // The state is removed below if this join has created it. A
-                // record that was there before stays: it was not created by this
-                // attempt (a kept terminal record of an earlier peer, its
+                // record that was there before stays: it was not created by
+                // this attempt (a kept terminal record of an earlier peer, its
                 // observers and waiters), and a peer that refuses the join (it
                 // is leaving, see hpx::supervision::finalize()) must not erase
                 // it.

@@ -18,6 +18,7 @@
 
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
@@ -25,6 +26,7 @@
 #include <hpx/supervision_dispatch.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -35,6 +37,9 @@
 using hpx::supervision::event;
 
 namespace {
+
+    // generous, for loaded CI machines
+    constexpr std::chrono::seconds test_timeout{30};
 
     hpx::supervision::lifecycle_state local_state(hpx::id_type const& peer)
     {
@@ -126,10 +131,10 @@ void test_failed_join_removes_shared_state()
 }
 
 // An activity observer joins the peer with the second registry once it is told
-// that the state was removed after a failed join. The failed join waits for that
-// observer, so it must have released its reservation of the peer by then: both
-// would wait for each other otherwise. The state was either kept for the join by
-// the first registry (shared), or created by the join itself.
+// that the state was removed after a failed join. The failed join may wait for
+// that observer, so it must have released its reservation of the peer by then:
+// both would wait for each other otherwise. The state was either kept for the
+// join by the first registry (shared), or created by the join itself.
 void test_join_from_observer_after_failed_join(bool const shared)
 {
     hpx::id_type const here = hpx::find_here();
@@ -154,8 +159,11 @@ void test_join_from_observer_after_failed_join(bool const shared)
     }
 
     std::atomic<bool> removed(false);
-    std::atomic<bool> joined_again(false);
     hpx::supervision::joined_peer second_join;
+
+    // made ready once the observer has joined the peer
+    hpx::promise<void> joined_again;
+    hpx::future<void> const joined = joined_again.get_future();
 
     hpx::id_type const observer =
         hpx::supervision::register_activity_observer(hpx::launch::sync, here,
@@ -165,7 +173,7 @@ void test_join_from_observer_after_failed_join(bool const shared)
                     !removed.exchange(true))
                 {
                     second_join = second.join(hpx::launch::sync, here);
-                    joined_again.store(true, std::memory_order_release);
+                    joined_again.set_value();
                 }
                 return true;
             });
@@ -193,8 +201,10 @@ void test_join_from_observer_after_failed_join(bool const shared)
     hpx::supervision::testing::set_join_hook_for_testing({});
 
     HPX_TEST(error.find("the join fails for the test") != std::string::npos);
-    HPX_TEST(removed.load(std::memory_order_acquire));
-    HPX_TEST(joined_again.load(std::memory_order_acquire));
+
+    // The failed join doesn't wait for the observer if an earlier activity
+    // notification for the peer is still being delivered.
+    HPX_TEST(joined.wait_for(test_timeout) == hpx::future_status::ready);
 
     // The join of the observer is in effect, its state wasn't removed.
     HPX_TEST_EQ(second.snapshot_peers(hpx::launch::sync).size(),
