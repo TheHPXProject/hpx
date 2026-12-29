@@ -187,7 +187,7 @@ namespace {
             cfg.reducer = [op](std::optional<T>& acc,
                               engine::message_payload<T>&& incoming,
                               bool incoming_on_left) {
-                T const other = incoming.take();
+                T const& other = incoming.get();    // leaves it there
                 acc = incoming_on_left ? op(other, *acc) : op(*acc, other);
             };
         }
@@ -823,6 +823,19 @@ namespace {
         }
     }
 
+    // The operation waits for a message of this round, but from another site.
+    void test_unexpected_sender()
+    {
+        engine::registry_key const key{
+            new_communicator(), 0, 1, engine::op_kind::all_reduce};
+        auto f = start_waiting(key);
+        auto header = header_for(key);
+        header.sender = 0;
+        engine::deliver<int>(
+            header, engine::message_payload<int>::from_owned(1));
+        expect_error_soon(hpx::error::bad_parameter, std::move(f));
+    }
+
     // Errors that arrive before the start: the first one decides.
     void test_first_error_decides()
     {
@@ -1141,6 +1154,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_mismatch();
     test_different_roots(false);
     test_different_roots(true);
+    test_unexpected_sender();
     test_first_error_decides();
     test_duplicate_start();
     test_lost_locality();
