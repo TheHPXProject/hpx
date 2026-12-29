@@ -18,8 +18,10 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,11 +31,16 @@ namespace {
     public:
         using connection_handler::connection_handler;
 
-        void queue_overflow(
+        void queue_pending(
             hpx::parcelset::locality const& dest, write_handler_type handler)
         {
-            hpx::parcelset::parcel pending;
-            enqueue_overflow(dest, &pending, &handler, 1, true);
+            // Seed the pending queue without starting another connection.
+            std::lock_guard const lock(mtx_);
+            auto& [parcels, handlers] = pending_parcels_[dest];
+            parcels.emplace_back();
+            handlers.push_back(std::move(handler));
+            if (parcel_destinations_.insert(dest).second)
+                ++num_parcel_destinations_;
         }
 
         void mark_write_started()
@@ -109,7 +116,7 @@ int main(int argc, char** argv)
 
     std::promise<std::error_code> queued_done;
     auto queued_result = queued_done.get_future();
-    parcelport.queue_overflow(destination,
+    parcelport.queue_pending(destination,
         [&queued_done](std::error_code ec, hpx::parcelset::parcel const&) {
             queued_done.set_value(ec);
         });
