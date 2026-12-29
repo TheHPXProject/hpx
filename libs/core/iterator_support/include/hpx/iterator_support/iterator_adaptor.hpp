@@ -216,6 +216,26 @@ namespace hpx::util {
             --iterator_;
         }
 
+        template <typename Iter>
+            requires(requires(Iter const& a, Iter const& b) { b - a; })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename base_adaptor_type::difference_type
+            compute_distance_same(Iter const& first, Iter const& last) noexcept(
+                noexcept(last - first))
+        {
+            return last - first;
+        }
+
+        template <typename Iter>
+            requires(!requires(Iter const& a, Iter const& b) { b - a; })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename base_adaptor_type::difference_type
+            compute_distance_same(Iter const& first, Iter const& last) noexcept(
+                noexcept(std::distance(first, last)))
+        {
+            return std::distance(first, last);
+        }
+
         template <typename Iter1, typename Iter2>
             requires(requires(Iter1 const& a, Iter2 const& b) { b - a; })
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
@@ -227,13 +247,45 @@ namespace hpx::util {
         }
 
         template <typename Iter1, typename Iter2>
-            requires(!requires(Iter1 const& a, Iter2 const& b) { b - a; })
+            requires(!requires(Iter1 const& a, Iter2 const& b) { b - a; } &&
+                std::is_same_v<Iter1, Iter2>)
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
             typename base_adaptor_type::difference_type
             compute_distance(Iter1 const& first, Iter2 const& last) noexcept(
                 noexcept(std::distance(first, last)))
         {
             return std::distance(first, last);
+        }
+
+        template <typename Iter1, typename Iter2>
+            requires(!requires(Iter1 const& a, Iter2 const& b) { b - a; } &&
+                !std::is_same_v<Iter1, Iter2> &&
+                std::is_convertible_v<Iter1 const&, Iter2>)
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename base_adaptor_type::difference_type
+            compute_distance(Iter1 const& first, Iter2 const& last) noexcept(
+                std::is_nothrow_convertible_v<Iter1 const&, Iter2> &&
+                noexcept(compute_distance_same<Iter2>(
+                    static_cast<Iter2>(first), last)))
+        {
+            return compute_distance_same<Iter2>(
+                static_cast<Iter2>(first), last);
+        }
+
+        template <typename Iter1, typename Iter2>
+            requires(!requires(Iter1 const& a, Iter2 const& b) { b - a; } &&
+                !std::is_same_v<Iter1, Iter2> &&
+                !std::is_convertible_v<Iter1 const&, Iter2> &&
+                std::is_convertible_v<Iter2 const&, Iter1>)
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename base_adaptor_type::difference_type
+            compute_distance(Iter1 const& first, Iter2 const& last) noexcept(
+                std::is_nothrow_convertible_v<Iter2 const&, Iter1> &&
+                noexcept(compute_distance_same<Iter1>(
+                    first, static_cast<Iter1>(last))))
+        {
+            return compute_distance_same<Iter1>(
+                first, static_cast<Iter1>(last));
         }
 
         template <typename OtherDerived, typename OtherIterator, typename V,

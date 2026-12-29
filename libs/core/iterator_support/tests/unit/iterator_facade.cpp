@@ -14,6 +14,8 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 

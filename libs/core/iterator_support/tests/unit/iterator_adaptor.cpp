@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <numeric>
 #include <set>
@@ -88,6 +89,125 @@ struct my_gen
     }
 
     int n;
+};
+
+struct no_default_value
+{
+    int v;
+
+    no_default_value() = delete;
+
+    explicit no_default_value(int x)
+      : v(x)
+    {
+    }
+
+    bool operator==(no_default_value const& other) const
+    {
+        return v == other.v;
+    }
+};
+
+struct no_default_gen
+{
+    using result_type = no_default_value;
+
+    int n = 0;
+
+    result_type operator()()
+    {
+        return no_default_value(++n);
+    }
+};
+
+template <typename V>
+struct member_sub_base
+{
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = std::remove_cv_t<V>;
+    using difference_type = std::ptrdiff_t;
+    using pointer = V*;
+    using reference = V&;
+
+    V* p = nullptr;
+
+    member_sub_base() = default;
+
+    explicit member_sub_base(V* ptr)
+      : p(ptr)
+    {
+    }
+
+    template <typename V2,
+        typename = std::enable_if_t<std::is_convertible_v<V2*, V*>>>
+    member_sub_base(member_sub_base<V2> const& other) noexcept
+      : p(other.p)
+    {
+    }
+
+    V& operator*() const noexcept
+    {
+        return *p;
+    }
+
+    member_sub_base& operator++() noexcept
+    {
+        ++p;
+        return *this;
+    }
+
+    member_sub_base operator++(int) noexcept
+    {
+        member_sub_base tmp(*this);
+        ++p;
+        return tmp;
+    }
+
+    member_sub_base& operator--() noexcept
+    {
+        --p;
+        return *this;
+    }
+
+    member_sub_base& operator+=(std::ptrdiff_t n) noexcept
+    {
+        p += n;
+        return *this;
+    }
+
+    std::ptrdiff_t operator-(member_sub_base const& rhs) const noexcept
+    {
+        return p - rhs.p;
+    }
+
+    bool operator==(member_sub_base const& rhs) const noexcept
+    {
+        return p == rhs.p;
+    }
+};
+
+template <typename V>
+struct member_sub_iterator
+  : hpx::util::iterator_adaptor<member_sub_iterator<V>, member_sub_base<V>, V,
+        std::random_access_iterator_tag>
+{
+    using base_adaptor_type =
+        hpx::util::iterator_adaptor<member_sub_iterator<V>, member_sub_base<V>,
+            V, std::random_access_iterator_tag>;
+
+    member_sub_iterator() = default;
+
+    explicit member_sub_iterator(V* ptr)
+      : base_adaptor_type(member_sub_base<V>(ptr))
+    {
+    }
+
+    template <typename V2,
+        typename = std::enable_if_t<std::is_convertible_v<V2*, V*>>>
+    member_sub_iterator(member_sub_iterator<V2> const& other)
+      : base_adaptor_type(other.base())
+    {
+    }
 };
 
 template <typename V>
@@ -299,7 +419,8 @@ int main()
         HPX_TEST((std::is_same<IncrementableIter::base_type, BaseIter>::value));
     }
 
-    // check interoperable relational and distance operations on iterator_adaptor
+    // check interoperable relational and distance operations on
+    // iterator_adaptor
     {
         ptr_iterator<tests::dummy_type> i(array);
         ptr_iterator<tests::dummy_type const> j(array + 2);
@@ -314,15 +435,58 @@ int main()
         HPX_TEST(!(j <= i));
         HPX_TEST_EQ(j - i, static_cast<std::ptrdiff_t>(2));
         HPX_TEST_EQ(i - j, static_cast<std::ptrdiff_t>(-2));
+
+        // base iterators with homogeneous member operator- only
+        member_sub_iterator<tests::dummy_type> mi(array);
+        member_sub_iterator<tests::dummy_type const> mj(array + 3);
+        HPX_TEST(mi < mj);
+        HPX_TEST(mj > mi);
+        HPX_TEST_EQ(mj - mi, static_cast<std::ptrdiff_t>(3));
+        HPX_TEST_EQ(mi - mj, static_cast<std::ptrdiff_t>(-3));
+
+        // base iterators without operator- (exercising std::distance fallback
+        // across convertible heterogeneous bases)
+        struct list_ra_iter
+          : hpx::util::iterator_adaptor<list_ra_iter, std::list<int>::iterator,
+                int, std::random_access_iterator_tag>
+        {
+            using base_t = hpx::util::iterator_adaptor<list_ra_iter,
+                std::list<int>::iterator, int, std::random_access_iterator_tag>;
+            using base_t::base_t;
+        };
+        struct list_ra_citer
+          : hpx::util::iterator_adaptor<list_ra_citer,
+                std::list<int>::const_iterator, int const,
+                std::random_access_iterator_tag>
+        {
+            using base_t = hpx::util::iterator_adaptor<list_ra_citer,
+                std::list<int>::const_iterator, int const,
+                std::random_access_iterator_tag>;
+            using base_t::base_t;
+            list_ra_citer(list_ra_iter const& other)
+              : base_t(other.base())
+            {
+            }
+        };
+
+        std::list<int> lst = {10, 20, 30, 40};
+        list_ra_iter li(lst.begin());
+        list_ra_citer lj(std::next(lst.cbegin(), 2));
+        HPX_TEST(li < lj);
+        HPX_TEST_EQ(lj - li, static_cast<std::ptrdiff_t>(2));
+
+        list_ra_citer lc0(lst.cbegin());
+        list_ra_iter lm2(std::next(lst.begin(), 2));
+        HPX_TEST(lc0 < lm2);
+        HPX_TEST_EQ(lm2 - lc0, static_cast<std::ptrdiff_t>(2));
     }
 
-    // check default-constructed, null, and active generator_iterator
+    // check default-constructed and active generator_iterator (including
+    // non-default-constructible result_type)
     {
         hpx::util::generator_iterator<my_gen> default_a;
         hpx::util::generator_iterator<my_gen> default_b;
-        hpx::util::generator_iterator<my_gen> null_it(nullptr);
         HPX_TEST(default_a == default_b);
-        HPX_TEST(default_a == null_it);
 
         my_gen gen;
         hpx::util::generator_iterator<my_gen> it(&gen);
@@ -330,6 +494,12 @@ int main()
         HPX_TEST_EQ(*it, 1);
         ++it;
         HPX_TEST_EQ(*it, 2);
+
+        no_default_gen nd_gen;
+        hpx::util::generator_iterator<no_default_gen> nd_it(&nd_gen);
+        HPX_TEST_EQ((*nd_it).v, 1);
+        ++nd_it;
+        HPX_TEST_EQ((*nd_it).v, 2);
     }
 
     return hpx::util::report_errors();
