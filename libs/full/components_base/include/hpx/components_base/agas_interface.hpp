@@ -221,7 +221,8 @@ namespace hpx::agas {
         launch::sync_policy, hpx::id_type const& id, error_code& ec = throws);
 
     // Returns false if no address is available right now: the id is unknown, or
-    // the object is being migrated (this doesn't wait for that, resolve does).
+    // the object is being migrated. This doesn't wait for the migration to end
+    // (unless networking is disabled), resolve does.
     HPX_CXX_EXPORT HPX_EXPORT bool resolve_local(naming::gid_type const& gid,
         naming::address& addr, error_code& ec = throws);
 

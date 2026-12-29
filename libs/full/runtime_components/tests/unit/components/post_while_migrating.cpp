@@ -31,9 +31,6 @@ namespace {
     // generous, for loaded CI machines
     constexpr std::chrono::seconds test_timeout{30};
 
-    // the time a migration that was started is given to get under way
-    constexpr std::chrono::milliseconds migration_delay{500};
-
     // Of the locality the actions below run on: the number of actions that
     // currently hold their object, and whether they may go on.
     std::atomic<std::size_t> holding{0};
@@ -73,6 +70,16 @@ void set_released(bool const value)
     released = value;
 }
 HPX_PLAIN_ACTION(set_released, set_released_action)
+
+// Whether the given object, which lives on the locality this runs on, is being
+// migrated. An object is marked as such after AGAS has begun its migration.
+bool is_migrating(hpx::id_type const& id)
+{
+    return hpx::agas::was_object_migrated(id.get_gid(), [] {
+        return hpx::components::pinned_ptr();
+    }).first;
+}
+HPX_PLAIN_ACTION(is_migrating, is_migrating_action)
 
 ///////////////////////////////////////////////////////////////////////////////
 struct test_server
@@ -184,7 +191,7 @@ void test_calls_return(hpx::id_type const& source, hpx::id_type const& target)
 
     hpx::future<hpx::id_type> migrated =
         hpx::components::migrate<test_server>(id, target);
-    hpx::this_thread::sleep_for(migration_delay);
+    HPX_TEST(wait_until([&] { return is_migrating_action()(source, id); }));
 
     // on another thread, for this one to be able to release the object if the
     // calls do wait
@@ -226,7 +233,10 @@ void test_objects_post_to_each_other(hpx::id_type const& target)
     {
         migrated.push_back(hpx::components::migrate<test_server>(id, target));
     }
-    hpx::this_thread::sleep_for(migration_delay);
+    for (hpx::id_type const& id : ids)
+    {
+        HPX_TEST(wait_until([&] { return is_migrating(id); }));
+    }
     released = true;
 
     for (auto const& f : migrated)
