@@ -178,6 +178,7 @@ namespace hpx::local::detail {
 
                 parse_commandline(ini, options, cmd_line, vm,
                     util::commandline_error_mode::allow_unregistered |
+                        util::commandline_error_mode::rethrow_on_error |
                         util::commandline_error_mode::
                             report_missing_config_file);
 

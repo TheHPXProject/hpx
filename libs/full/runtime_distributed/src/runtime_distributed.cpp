@@ -561,6 +561,10 @@ namespace hpx {
             {
                 lbt_ << "runtime_distributed::run_helper: bootstrap "
                         "aborted, bailing out";
+                if (post_main_ != nullptr)
+                {
+                    post_main_();
+                }
                 return threads::thread_result_type(
                     threads::thread_schedule_state::terminated,
                     threads::invalid_thread_id);

@@ -9,7 +9,8 @@
 // locality, and that it is properly removed from AGAS again once it
 // disconnects. It also checks that an additional argument that would change
 // the name the new locality reports its id under is refused, and that a
-// process that ends before it has connected fails the launch.
+// process that ends before it has connected, or that refuses its command line,
+// fails the launch.
 
 #include <hpx/config.hpp>
 
@@ -110,6 +111,23 @@ int hpx_main(hpx::program_options::variables_map& vm)
         {
             process::launch_connecting_locality(hpx::filesystem::to_string(exe),
                 {}, {"HPX_TEST_EXIT_BEFORE_CONNECTING=1"});
+        }
+        catch (hpx::exception const& e)
+        {
+            failed = e.get_error() == hpx::error::network_error;
+        }
+        HPX_TEST(failed);
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+    }
+
+    // A locality that refuses its command line fails the launch as well. It
+    // leaves alone, and doesn't end this application.
+    {
+        bool failed = false;
+        try
+        {
+            process::launch_connecting_locality(
+                hpx::filesystem::to_string(exe), {"--unknown=1"});
         }
         catch (hpx::exception const& e)
         {
