@@ -35,9 +35,9 @@ using par_policy = hpx::execution::parallel_policy;
 // hpx::traits::is_memory_bound_builtin_operation): an int is 4 bytes, 0.125 ns
 // at the default 16 bytes per nanosecond (two ints 0.25 ns): a chunk of 100
 // iterations is nano and the worker's call of 100 chunks small.
-// minmax_element's element-wise loop has 8 times the run time of the int it
-// reads (see hpx::experimental::iteration_factors::minmax_element), 1 ns: a
-// chunk of 100 iterations is small and the worker's call of 100 chunks
+// minmax_element's element-wise loop has 6 times the run time of the int it
+// reads (see hpx::experimental::iteration_factors::minmax_element), 0.75 ns: a
+// chunk of 200 iterations is small and the worker's call of 100 chunks
 // medium.
 #if defined(HPX_HAVE_DATAPAR)
 // Where the parts run the datapar kernel instead (contiguous builtin elements,
@@ -77,9 +77,13 @@ void test_multi_call_sizes()
         task_size::small_);
 
     // minmax_element runs its element-wise loop on a deque
-    std::deque<int> const d(10000, 1);
+    auto const by_200 =
+        hpx::execution::par(hpx::execution::task)
+            .with(hpx::execution::experimental::static_chunk_size(200));
+    std::vector<int> const w(20000, 1);
+    std::deque<int> const d(20000, 1);
     check_only_size(
-        [&] { hpx::minmax_element(by_100, d.begin(), d.end()).get(); },
+        [&] { hpx::minmax_element(by_200, d.begin(), d.end()).get(); },
         task_size::medium);
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -90,14 +94,14 @@ void test_multi_call_sizes()
         !same_factor(hpx::experimental::iteration_factors::minmax_element,
             detail::parts_iteration_cost_v<
                 detail::sequential_minmax_element_t<
-                    detail::policy_kind_t<std::decay_t<decltype(by_100)>>>,
-                std::vector<int>::iterator, detail::less, hpx::identity>);
+                    detail::policy_kind_t<std::decay_t<decltype(by_200)>>>,
+                std::vector<int>::const_iterator, detail::less, hpx::identity>);
     check_only_size(
-        [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
+        [&] { hpx::minmax_element(by_200, w.begin(), w.end()).get(); },
         minmax_kernel ? task_size::small_ : task_size::medium);
 #else
     check_only_size(
-        [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
+        [&] { hpx::minmax_element(by_200, w.begin(), w.end()).get(); },
         task_size::medium);
 #endif
 

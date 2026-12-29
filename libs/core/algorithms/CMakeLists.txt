@@ -315,12 +315,19 @@ set(algorithms_compat_headers
 
 set(algorithms_sources handle_exception_termination_handler.cpp task_group.cpp)
 
+include(cmake/HPX_SetupIterationFactors.cmake)
+hpx_setup_iteration_factors(
+  "${CMAKE_CURRENT_BINARY_DIR}/include/hpx/parallel/algorithms/detail/configured_iteration_factors.hpp"
+)
+
 include(HPX_AddModule)
 add_hpx_module(
   core algorithms
   GLOBAL_HEADER_GEN ON
   GLOBAL_HEADER_MODULE_GEN ON
   HEADERS ${algorithms_headers}
+  GENERATED_HEADERS
+    hpx/parallel/algorithms/detail/configured_iteration_factors.hpp
   COMPAT_HEADERS ${algorithms_compat_headers}
   ADD_TO_GLOBAL_HEADER
     "hpx/parallel/util/detail/chunk_size.hpp"
