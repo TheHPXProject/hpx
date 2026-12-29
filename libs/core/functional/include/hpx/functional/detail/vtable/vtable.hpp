@@ -86,6 +86,26 @@ namespace hpx::util::detail {
             return storage;
         }
 
+        // Constructs a T from vs in the small buffer storage or on the heap.
+        // The heap buffer is freed if the constructor throws.
+        template <typename T, typename... Ts>
+        static void* construct(
+            void* storage, std::size_t storage_size, Ts&&... vs)
+        {
+            if (is_stored_locally<T>(storage_size))
+            {
+                // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
+                return ::new (storage) T(HPX_FORWARD(Ts, vs)...);
+            }
+
+            using storage_t = hpx::aligned_storage_t<sizeof(T), alignof(T)>;
+            std::unique_ptr<storage_t> buffer(new storage_t);
+            // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
+            void* obj = ::new (buffer.get()) T(HPX_FORWARD(Ts, vs)...);
+            static_cast<void>(buffer.release());
+            return obj;
+        }
+
         template <typename T>
         static void _deallocate(
             void* obj, std::size_t storage_size, bool destroy) noexcept

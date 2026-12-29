@@ -80,7 +80,7 @@ namespace hpx::util::detail {
     }
 
     void function_base::op_assign(
-        function_base const& other, vtable const* /* empty_vtable */)
+        function_base const& other, vtable const* empty_vtable)
     {
         if (vptr == other.vptr)
         {
@@ -95,16 +95,15 @@ namespace hpx::util::detail {
         }
         else
         {
-            destroy();
-            vptr = other.vptr;
+            // the function stays empty if the allocation or the copy
+            // constructor throws
+            reset(empty_vtable);
             if (other.object != nullptr)
             {
-                object = vptr->copy(storage, detail::function_storage_size,
-                    other.object, /*destroy*/ false);
-            }
-            else
-            {
-                object = nullptr;
+                object = other.vptr->copy(storage,
+                    detail::function_storage_size, other.object,
+                    /*destroy*/ false);
+                vptr = other.vptr;
             }
         }
     }

@@ -190,25 +190,26 @@ namespace hpx::util::detail {
             if (!detail::is_empty_function(f))
             {
                 constexpr vtable const* f_vptr = get_vtable<T>();
-                void* buffer;
                 if (vptr == f_vptr)
                 {
                     HPX_ASSERT(object != nullptr);
 
                     // reuse object storage
-                    buffer = object;
+                    void* buffer = object;
                     std::destroy_at(
                         std::addressof(vtable::template get<T>(object)));
+                    // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
+                    object = ::new (buffer) T(HPX_FORWARD(F, f));
                 }
                 else
                 {
-                    destroy();
+                    // the function stays empty if the allocation or the
+                    // constructor throws
+                    base_type::reset(get_empty_vtable());
+                    object = vtable::template construct<T>(
+                        storage, function_storage_size, HPX_FORWARD(F, f));
                     vptr = f_vptr;
-                    buffer = vtable::template allocate<T>(
-                        storage, function_storage_size);
                 }
-                // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
-                object = ::new (buffer) T(HPX_FORWARD(F, f));
             }
             else
             {

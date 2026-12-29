@@ -21,6 +21,7 @@ set(function_tests
     function_args
     function_arith
     function_bind_test
+    function_exception_safety
     function_object_size
     function_ref
     function_ref_wrapper
