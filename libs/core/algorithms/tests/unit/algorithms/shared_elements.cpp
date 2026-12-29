@@ -11,10 +11,10 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
-#include <hpx/parallel/algorithms/detail/shared_elements.hpp>
 
 #include <algorithm>
 #include <cstddef>
