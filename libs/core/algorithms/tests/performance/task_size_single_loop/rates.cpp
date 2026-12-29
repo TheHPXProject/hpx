@@ -115,7 +115,8 @@ namespace single_loop {
     // iteration is its bytes times the loop's factor over the rate, so a loop
     // at twice the rate runs as it would with half its factor: the rate at
     // which a loop is fastest says what its factor should be. The rates take
-    // turns, in another order in each repetition.
+    // turns, in another order in each repetition. A factor of 0: the algorithm
+    // says nothing about its iteration.
     void run_rates(config const& cfg, executor const& exec,
         std::vector<loop> const& loops, std::vector<std::size_t> const& sizes,
         std::vector<placement> const& placements)
@@ -123,8 +124,10 @@ namespace single_loop {
         std::size_t const workers = hpx::get_num_worker_threads();
         std::size_t const built_in =
             ex::detail::get_task_size_chunk_size_defaults().copy_bytes_per_ns;
-        // (rates by cache level would take precedence)
+        // (rates by cache level would take precedence, and a minimal time of an
+        // iteration doesn't change with the rate as it does with the factor)
         ex::detail::set_memory_rates({});
+        ex::detail::set_min_iteration_time_ps(0);
 
         if (!sizes.empty())
             warm_up(cfg, exec, loops, sizes.back());
@@ -202,10 +205,9 @@ namespace single_loop {
                         std::ranges::sort(r.times);
                         std::cout << l.name << ',' << name << ',' << elements
                                   << ',' << placement_name(where) << ','
-                                  << (factor == 0.f ? 1.f : factor) << ','
-                                  << built_in << ',' << r.rate << ',' << r.cores
-                                  << ',' << r.times[r.times.size() / 2]
-                                  << std::endl;
+                                  << factor << ',' << built_in << ',' << r.rate
+                                  << ',' << r.cores << ','
+                                  << r.times[r.times.size() / 2] << std::endl;
                     }
                 }
             }

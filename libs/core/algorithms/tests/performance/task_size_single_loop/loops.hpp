@@ -178,7 +178,8 @@ namespace single_loop {
     {
         random,           // a
         sorted_halves,    // b
-        coin              // coin
+        coin,             // coin
+        ones              // ones
     };
 
     struct traits

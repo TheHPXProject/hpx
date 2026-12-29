@@ -64,6 +64,7 @@ namespace single_loop {
         input const reads = l.properties.reads;
         std::vector<double> const& values_read = reads == input::coin ? d.coin :
             reads == input::sorted_halves                             ? d.b :
+            reads == input::ones                                      ? d.ones :
                                                                         d.a;
 
         double sum = std::accumulate(d.chars_a.begin(), d.chars_a.end(), 0.0);

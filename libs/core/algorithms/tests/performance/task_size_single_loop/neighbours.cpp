@@ -26,16 +26,17 @@ namespace single_loop {
                                 policy, d.a.begin(), d.a.end()) != d.a.end();
                         (void) found;
                     }),
-            make_loop("is_sorted", {},
+            make_loop("is_sorted", {.reads = input::ones},
                 [](auto const& policy, data& d) {
                     bool const volatile sorted =
                         hpx::is_sorted(policy, d.ones.begin(), d.ones.end());
                     (void) sorted;
                 }),
-            make_loop("is_heap", {}, [](auto const& policy, data& d) {
-                bool const volatile heap =
-                    hpx::is_heap(policy, d.ones.begin(), d.ones.end());
-                (void) heap;
-            })};
+            make_loop("is_heap", {.reads = input::ones},
+                [](auto const& policy, data& d) {
+                    bool const volatile heap =
+                        hpx::is_heap(policy, d.ones.begin(), d.ones.end());
+                    (void) heap;
+                })};
     }
 }    // namespace single_loop
