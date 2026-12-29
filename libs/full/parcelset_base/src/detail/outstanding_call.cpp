@@ -42,8 +42,14 @@ namespace hpx::parcelset::detail {
         // outstanding_call::track().
         std::atomic<bool> abandon_new_calls{false};
 
+        std::atomic<bool> has_final_loss{false};
+        bool finally_lost(std::uint32_t locality_id);
+        std::uint32_t resolve_object_locality(
+            naming::gid_type const& object) noexcept;
+
         std::exception_ptr make_abandoned_exception(
-            std::uint32_t const locality_id)
+            std::uint32_t const locality_id) noexcept
+        try
         {
             // names the locality: it is the one that is lost
             return with_lost_locality(
@@ -54,6 +60,12 @@ namespace hpx::parcelset::detail {
                                       "of a call to it arrived",
                         locality_id)),
                 locality_id);
+        }
+        catch (...)
+        {
+            // Exception construction may allocate. A detached call must
+            // still be completed if constructing its error fails.
+            return std::current_exception();
         }
 
         // These errors name no locality: it is this locality that left,
@@ -193,6 +205,33 @@ namespace hpx::parcelset::detail {
         object_ = object;
         naming::detail::strip_credits_from_gid(object_);
         link();
+
+        // A final-loss sweep can have visited this list before link(). Its
+        // flag is published before it takes the list lock. Either the sweep
+        // sees this call, or registration sees the flag after linking.
+        if (has_final_loss.load(std::memory_order_acquire))
+        {
+            // Resolution may wait for migration. Hold a separate reference
+            // while checking, since a reply can arrive in the meantime.
+            add_call_reference();
+            auto check = [this] {
+                auto id = naming::get_locality_id_from_gid(object_);
+                bool lost = finally_lost(id);
+                if (!lost)
+                {
+                    id = resolve_object_locality(object_);
+                    lost =
+                        id != naming::invalid_locality_id && finally_lost(id);
+                }
+                if (lost && claim_abandoned())
+                {
+                    complete_abandoned_call(this, make_abandoned_exception(id));
+                }
+                release_call_reference();
+            };
+            hpx::detail::try_catch_exception_ptr([&] { hpx::post(check); },
+                [&](std::exception_ptr const&) { check(); });
+        }
     }
 
     void outstanding_call::link()
@@ -286,6 +325,34 @@ namespace hpx::parcelset::detail {
         // (acquire) by the threads checking calls once a locality is lost
         std::atomic<std::uint32_t (*)(naming::gid_type const&)>
             object_locality_resolver(nullptr);
+
+        std::uint32_t resolve_object_locality(
+            naming::gid_type const& object) noexcept
+        {
+            auto const resolver =
+                object_locality_resolver.load(std::memory_order_acquire);
+            if (resolver == nullptr)
+            {
+                return naming::invalid_locality_id;
+            }
+
+            // An object can't migrate while an action invoked on it runs, as the
+            // action pins it: the call is executed (or its result is sent) where
+            // the object lives. The lookup waits for a migration of the object to
+            // end. An action colocated with the object doesn't pin it, though: if
+            // the object migrates while such an action runs, this tracks the
+            // call on the object's new locality instead of the one the action
+            // runs on (see #8815).
+            try
+            {
+                return resolver(object);
+            }
+            catch (...)
+            {
+                // the object can't be found, leave the call alone
+                return naming::invalid_locality_id;
+            }
+        }
     }    // namespace
 
     void set_object_locality_resolver(
@@ -305,29 +372,7 @@ namespace hpx::parcelset::detail {
             return true;
         }
 
-        auto const resolver =
-            object_locality_resolver.load(std::memory_order_acquire);
-        if (resolver == nullptr)
-        {
-            return false;
-        }
-
-        // An object can't migrate while an action invoked on it runs, as the
-        // action pins it: the call is executed (or its result is sent) where
-        // the object lives. The lookup waits for a migration of the object to
-        // end. An action colocated with the object doesn't pin it, though: if
-        // the object migrates while such an action runs, this tracks the
-        // call on the object's new locality instead of the one the action
-        // runs on (see #8815).
-        try
-        {
-            return resolver(object_) == locality_id;
-        }
-        catch (...)
-        {
-            // the object can't be found, leave the call alone
-            return false;
-        }
+        return resolve_object_locality(object_) == locality_id;
     }
 
     void outstanding_call::complete_abandoned_call(
@@ -417,19 +462,7 @@ namespace hpx::parcelset::detail {
             return;
         }
 
-        // Creating the exception allocates, which may fail. The collected
-        // calls hold references that have to be released either way: abandon
-        // the ones whose object lives on the lost locality with that failure
-        // instead.
-        std::exception_ptr e;
-        try
-        {
-            e = make_abandoned_exception(locality_id);
-        }
-        catch (...)
-        {
-            e = std::current_exception();
-        }
+        auto const e = make_abandoned_exception(locality_id);
 
         // Looking up where an object lives may take a while (it waits for a
         // migration to end), each call is looked at by a thread of its own.
@@ -464,12 +497,6 @@ namespace hpx::parcelset::detail {
             [](outstanding_call const*) { return true; }, &make_left_exception);
     }
 
-    void resume_outstanding_calls() noexcept
-    {
-        // Publishes nothing: it only stops abandoning calls tracked later.
-        abandon_new_calls.store(false, std::memory_order_relaxed);
-    }
-
     namespace {
 
         // The localities that were lost and the functions to invoke for
@@ -480,6 +507,8 @@ namespace hpx::parcelset::detail {
         {
             hpx::spinlock mtx;
             std::unordered_set<std::uint32_t> ids;
+            // Only final losses affect calls registered after the sweep.
+            std::unordered_set<std::uint32_t> final_ids;
 
             // the latest epoch each fenced locality has joined again in (one
             // entry per locality that has joined again after a fence), see
@@ -493,6 +522,13 @@ namespace hpx::parcelset::detail {
         {
             static lost_localities lost;
             return lost;
+        }
+
+        bool finally_lost(std::uint32_t const id)
+        {
+            auto& lost = get_lost_localities();
+            std::lock_guard<hpx::spinlock> l(lost.mtx);
+            return lost.final_ids.contains(id);
         }
 
         // Records the loss and handles it, see locality_lost. The epoch of a
@@ -513,6 +549,11 @@ namespace hpx::parcelset::detail {
                         return false;
                     }
                 }
+                else
+                {
+                    lost.final_ids.insert(locality_id);
+                    has_final_loss.store(true, std::memory_order_release);
+                }
                 lost.ids.insert(locality_id);
                 handlers = lost.handlers;
             }
@@ -527,6 +568,16 @@ namespace hpx::parcelset::detail {
             return true;
         }
     }    // namespace
+
+    void resume_outstanding_calls() noexcept
+    {
+        // A new runtime in this process can use the same locality ids.
+        auto& lost = get_lost_localities();
+        std::lock_guard<hpx::spinlock> l(lost.mtx);
+        lost.final_ids.clear();
+        has_final_loss.store(false, std::memory_order_relaxed);
+        abandon_new_calls.store(false, std::memory_order_relaxed);
+    }
 
     void locality_lost(std::uint32_t const locality_id)
     {

@@ -14,7 +14,7 @@
 // and manages their ids) and launches this executable a second time as a
 // worker locality connecting to it. One object is migrated to the worker, and
 // two calls that don't return are made there: an action on the object, and an
-// action colocated with it. Another object stays on the console, an action
+// action colocated with it. Another object moves back to the console, an action
 // that waits until it is told to return is invoked on it. The worker is
 // killed and force-disconnected then. The calls to the worker have to fail
 // with locality_was_disconnected, the call to the object on the console has
@@ -238,6 +238,9 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
 
     hpx::id_type const local =
         hpx::new_<test_server>(here, 43).get();    // NOLINT
+    HPX_TEST(
+        hpx::components::migrate<test_server>(local, target).get() == local);
+    HPX_TEST(hpx::components::migrate<test_server>(local, here).get() == local);
 
     // the calls waiting for the worker, and one waiting for this locality
     hpx::future<int> called = hpx::async<block_action>(remote);
@@ -255,6 +258,30 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
     // lose the worker
     worker.terminate(hpx::launch::sync);
     HPX_TEST_EQ(hpx::force_disconnect(target), 0);
+
+    // Register after the final sweep. Suppress the send so that neither a
+    // write error nor an action reply can complete the promise for us.
+    hpx::detail::colocated_promise<int, int> late;
+    auto late_result = late.get_future();
+    auto const reply = late.get_id();
+    late.send(remote.get_gid(), [] {});
+    bool const ready =
+        late_result.wait_for(step_timeout) == hpx::future_status::ready;
+    HPX_TEST(ready);
+    if (ready)
+        HPX_TEST_EQ(
+            get_error(late_result), hpx::error::locality_was_disconnected);
+    else
+        hpx::set_lco_value(reply, 0);
+
+    // A call registered just as late can still receive a normal result
+    // when its object lives on the surviving locality.
+    hpx::detail::colocated_promise<int, int> survivor;
+    auto surviving_result = survivor.get_future();
+    auto const surviving_reply = survivor.get_id();
+    survivor.send(local.get_gid(), [] {});
+    hpx::set_lco_value(surviving_reply, 43);
+    HPX_TEST_EQ(surviving_result.get(), 43);
 
     // the calls to the worker fail
     for (hpx::future<int>* f : {&called, &colocated})
