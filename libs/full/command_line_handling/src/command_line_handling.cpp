@@ -243,9 +243,10 @@ namespace hpx::util {
                 detail::get_number_of_default_cores(env, use_process_mask);
             std::size_t const batch_threads = env.retrieve_number_of_threads();
 
-            auto threads_str = cfgmap.get_value<std::string>("hpx.os_threads",
-                rtcfg.get_entry(
-                    "hpx.os_threads", std::to_string(init_threads)));
+            auto threads_str =
+                hpx::local::detail::get_complete_entry(cfgmap, "hpx.os_threads",
+                    rtcfg.get_entry(
+                        "hpx.os_threads", std::to_string(init_threads)));
 
             std::size_t threads;
             if ("cores" == threads_str)
@@ -319,8 +320,8 @@ namespace hpx::util {
             }
 
             // make sure minimal requested number of threads is observed
-            auto min_os_threads = cfgmap.get_value<std::size_t>(
-                "hpx.force_min_os_threads", threads);
+            auto min_os_threads = hpx::local::detail::get_unsigned_entry(
+                cfgmap, "hpx.force_min_os_threads", threads);
 
             if (min_os_threads == 0)
             {

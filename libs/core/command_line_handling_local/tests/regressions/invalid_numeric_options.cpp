@@ -56,6 +56,13 @@ int main()
     test_rejected("--hpx:ini=hpx.os_threads=-1");
     test_rejected("--hpx:ini=hpx.cores=abc");
     test_rejected("--hpx:ini=hpx.cores=-1");
+    test_rejected("--hpx:ini=hpx.force_min_os_threads=abc");
+    test_rejected("--hpx:ini=hpx.force_min_os_threads=-1");
+
+    // text after the number is not ignored
+    test_rejected("--hpx:ini=hpx.os_threads=4 abc");
+    test_rejected("--hpx:ini=hpx.cores=1 abc");
+    test_rejected("--hpx:ini=hpx.force_min_os_threads=2 abc");
 
     return hpx::util::report_errors();
 }
