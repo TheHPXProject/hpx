@@ -483,7 +483,7 @@ namespace hpx::parcelset::policies::tcp {
           , connection_(HPX_MOVE(connection))
           , resolver_(io_service)
           , strand_(io_service.get_executor())
-          , retry_timer_(strand_)
+          , retry_timer_(io_service)
           , addresses_(loc.addresses())
           , port_(std::to_string(loc.port()))
           , preferred_(loc.addresses().size() > 1 ?
@@ -666,13 +666,13 @@ namespace hpx::parcelset::policies::tcp {
             {
                 retry_timer_.expires_after(
                     std::chrono::milliseconds(HPX_NETWORK_RETRIES_SLEEP));
-                retry_timer_.async_wait(
+                retry_timer_.async_wait(::asio::bind_executor(strand_,
                     [self = shared_from_this()](std::error_code const& ec) {
                         if (ec)
                             self->complete(ec);
                         else
                             self->connect();
-                    });
+                    }));
                 return;
             }
 
