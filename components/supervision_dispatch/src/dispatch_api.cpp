@@ -1062,6 +1062,12 @@ namespace {
     void fence_unresponsive_peer(
         hpx::id_type const& peer_locality, std::uint64_t const epoch)
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        auto const locality =
+            hpx::naming::get_locality_id_from_id(peer_locality);
+        auto const generation =
+            hpx::parcelset::detail::locality_generation(locality);
+#endif
         // Not waited for: an observer may be blocked in a callback that waits
         // for a call to this very peer, and only abandoning the calls below
         // releases it.
@@ -1105,7 +1111,7 @@ namespace {
         hpx::detail::try_catch_exception_ptr(
             [&]() {
                 hpx::parcelset::detail::locality_lost(
-                    hpx::naming::get_locality_id_from_id(peer_locality), epoch);
+                    locality, epoch, generation);
             },
             [&](std::exception_ptr const& e) { failure = e; });
 #endif

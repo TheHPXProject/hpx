@@ -439,8 +439,8 @@ namespace hpx::supervision {
     /// a target actor that has one or more registered observers (see
     /// \ref hpx::supervision::register_observer). It is delivered synchronously
     /// to local observers within the publishing call, except for delivery queued
-    /// behind a registry fence. Remote observers are notified via a
-    /// dedicated parcel to remote observers.
+    /// behind a registry fence or an outstanding background delivery.
+    /// Remote observers are notified via a dedicated parcel.
     ///
     /// \note Instances are serializable so that they may be transmitted to
     ///       remote observers across localities.
@@ -495,7 +495,8 @@ namespace hpx::supervision {
     ///       target: it is logged (see \a register_observer()).
     /// \note The callback must not block indefinitely; local observers are
     ///       invoked synchronously from within the call that publishes the
-    ///       event unless delivery is queued behind a registry fence.
+    ///       event unless delivery is queued behind a registry fence or an
+    ///       outstanding background delivery.
     HPX_CXX_EXPORT using lifecycle_callback =
         std::function<bool(lifecycle_event_notification const&)>;
 #endif

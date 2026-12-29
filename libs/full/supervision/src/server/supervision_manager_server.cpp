@@ -2099,7 +2099,8 @@ namespace hpx::supervision::server {
                 if (owner != registry_owners_.end())
                 {
                     if (!owner->second.committed_epoch)
-                        registry_owners_.erase(owner); // only tentative joins
+                        registry_owners_.erase(
+                            owner);    // only tentative joins
                     else
                     {
                         owner->second.rollback_cleanup_epoch.reset();

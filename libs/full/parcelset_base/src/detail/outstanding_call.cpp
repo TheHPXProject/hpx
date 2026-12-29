@@ -628,10 +628,9 @@ namespace hpx::parcelset::detail {
         lost.ids.erase(locality_id);
         auto& latest = lost.rejoined_epochs[locality_id];
         ++latest.generation;
-        if (latest.epoch < epoch)
-        {
-            latest.epoch = epoch;
-        }
+        // Explicit removal allows a fresh shadow to start at zero. A fence
+        // from the previous shadow still carries its previous generation.
+        latest.epoch = epoch;
     }
 }    // namespace hpx::parcelset::detail
 
