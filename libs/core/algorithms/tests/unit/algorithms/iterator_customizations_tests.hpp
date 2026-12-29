@@ -361,7 +361,9 @@ namespace customizations {
             });
         test_elements<Tag>(
             [&](auto first, auto last, auto, auto*) {
-                hpx::stable_partition(policy, first, last, pred);
+                // the function call operator doesn't have to be const
+                hpx::stable_partition(policy, first, last,
+                    [pred](auto const& value) mutable { return pred(value); });
                 return count;
             },
             [&](auto* first, auto* last, auto*, auto*) {

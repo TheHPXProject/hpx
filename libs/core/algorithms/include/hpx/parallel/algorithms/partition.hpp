@@ -600,7 +600,8 @@ namespace hpx::parallel {
                 {
                     return execution::async_execute(policy.executor(),
                         [first, last, f = HPX_FORWARD(F, f),
-                            proj = HPX_FORWARD(Proj, proj)]() -> RandIter {
+                            proj =
+                                HPX_FORWARD(Proj, proj)]() mutable -> RandIter {
                             return hpx::detail::try_catch_exception_ptr(
                                 [&]() -> RandIter {
                                     // (std::stable_partition doesn't have to
