@@ -114,7 +114,7 @@ namespace hpx::parallel::util {
         Value* current = ptr;
         try
         {
-            for (/**/; first != last; ++first, ++current)
+            for (/**/; first != last; ++current, ++first)
             {
                 hpx::construct_at(current, std::ranges::iter_move(first));
             }

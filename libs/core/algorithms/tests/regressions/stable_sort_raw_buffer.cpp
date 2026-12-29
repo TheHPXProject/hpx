@@ -172,8 +172,9 @@ void test_throwing_move(ExPolicy&& policy)
 int hpx_main()
 {
     // Each half of the smaller size is sorted sequentially, without using the
-    // buffer. For the larger size the buffer is used for this as well.
-    for (std::size_t size : {100000, 200000})
+    // buffer. For the larger sizes the buffer is used for this as well. With an
+    // odd size the second half is smaller than the buffer.
+    for (std::size_t size : {100000, 200000, 200001})
     {
         test_tracked<tracked>(size);
         test_tracked<potentially_throwing_destructor>(size);
