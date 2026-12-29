@@ -613,34 +613,15 @@ namespace hpx::lcos::local {
         class channel_base;
 
         ///////////////////////////////////////////////////////////////////////
-        // Wait for the next element of a channel. Returns whether the channel
-        // was closed instead, which cancels the futures that still wait. Any
-        // other error stays in the future.
-        template <typename T>
-        bool closed_while_waiting(hpx::future<T> const& f)
+        // Returns whether e is the error that the futures still waiting for an
+        // element get when the channel is closed.
+        inline bool is_channel_closed_error(hpx::exception const& e) noexcept
         {
-            f.wait();
-            if (!f.has_exception())
-            {
-                return false;
-            }
-
-            try
-            {
-                std::rethrow_exception(f.get_exception_ptr());
-            }
-            catch (hpx::exception const& e)
-            {
-                // both ways to close a channel use one of these categories
-                std::error_category const& category = e.code().category();
-                return e.get_error() == hpx::error::future_cancelled &&
-                    (category == hpx::get_hpx_category() ||
-                        category == hpx::get_lightweight_hpx_category());
-            }
-            catch (...)
-            {
-                return false;
-            }
+            // both ways to close a channel use one of these categories
+            std::error_category const& category = e.code().category();
+            return e.get_error() == hpx::error::future_cancelled &&
+                (category == hpx::get_hpx_category() ||
+                    category == hpx::get_lightweight_hpx_category());
         }
     }    // namespace detail
 
@@ -680,10 +661,20 @@ namespace hpx::lcos::local {
         std::pair<T, bool> get_checked() const
         {
             hpx::future<T> f;
-            if (channel_->try_get(std::size_t(-1), &f) &&
-                !detail::closed_while_waiting(f))
+            if (channel_->try_get(std::size_t(-1), &f))
             {
-                return std::make_pair(f.get(), true);
+                try
+                {
+                    return std::make_pair(f.get(), true);
+                }
+                catch (hpx::exception const& e)
+                {
+                    // closing the channel while waiting ends the range
+                    if (!detail::is_channel_closed_error(e))
+                    {
+                        throw;
+                    }
+                }
             }
             return std::make_pair(T(), false);
         }
@@ -1049,11 +1040,21 @@ namespace hpx::lcos::local {
         bool get_checked()
         {
             hpx::future<util::unused_type> f;
-            if (channel_->try_get(std::size_t(-1), &f) &&
-                !detail::closed_while_waiting(f))
+            if (channel_->try_get(std::size_t(-1), &f))
             {
-                f.get();
-                return true;
+                try
+                {
+                    f.get();
+                    return true;
+                }
+                catch (hpx::exception const& e)
+                {
+                    // closing the channel while waiting ends the range
+                    if (!detail::is_channel_closed_error(e))
+                    {
+                        throw;
+                    }
+                }
             }
             return false;
         }
