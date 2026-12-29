@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -234,11 +236,13 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -315,13 +319,14 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of an element
                 // with its parent, or that of the loop the parts run (see
                 // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::is_heap,
                     parts_iteration_factor<
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
                         Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
                     task_size_argument_t<Iter, Proj>,
-                    task_size_argument_t<Iter, Proj>>(comp, first);
+                    task_size_argument_as_t<std::iter_value_t<Iter> const&,
+                        Proj>>(comp, first);
 
                 auto f1 = is_heap_iteration<policy_type, Iter,
                     std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,
@@ -451,13 +456,14 @@ namespace hpx::parallel {
                 // an iteration has the size of the comparison of an element
                 // with its parent, or that of the loop the parts run (see
                 // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<void,
+                auto const size = task_size_of_parts_iteration<ExPolicy, void,
                     iteration_factors::is_heap,
                     parts_iteration_factor<
                         sequential_is_heap_until_t<policy_kind_t<policy_type>>,
                         Iter, std::decay_t<Comp>, std::decay_t<Proj>>,
                     task_size_argument_t<Iter, Proj>,
-                    task_size_argument_t<Iter, Proj>>(comp, first);
+                    task_size_argument_as_t<std::iter_value_t<Iter> const&,
+                        Proj>>(comp, first);
                 auto f1 = is_heap_until_iteration<policy_type, Iter,
                     std::decay_t<Comp>, std::decay_t<Proj>>{tok, first,
                     HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj)};

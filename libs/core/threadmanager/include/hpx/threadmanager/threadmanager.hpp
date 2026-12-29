@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iosfwd>
 #include <memory>
@@ -32,6 +33,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -278,6 +280,8 @@ namespace hpx::threads {
         std::int64_t get_cumulative_thread_duration(bool reset) const;
         std::int64_t get_cumulative_thread_overhead(bool reset) const;
 #endif
+        std::int64_t get_num_stack_allocations(bool reset) const;
+        std::int64_t get_num_stack_cache_overflows(bool reset) const;
 #endif
 
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS

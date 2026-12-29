@@ -23,6 +23,19 @@
 #include <utility>
 #include <vector>
 
+// what the storage sends answers false for needs_preprocessing (one encode
+// pass for its parcels): numbers, blocks of bytes, ids without credits
+static_assert(
+    !hpx::traits::needs_preprocessing_v<hpx::components::server::stored_info>);
+static_assert(
+    !hpx::traits::needs_preprocessing_v<hpx::components::server::stored_data>);
+static_assert(!hpx::traits::needs_preprocessing_v<
+    hpx::components::server::renewed_credits>);
+static_assert(!hpx::traits::needs_preprocessing_v<
+    hpx::components::server::storage_checkpoint>);
+static_assert(!hpx::traits::needs_preprocessing_v<
+    std::vector<hpx::components::server::external_reference>>);
+
 ///////////////////////////////////////////////////////////////////////////////
 // Refers to other objects through its ids. The members in between have sizes
 // that keep the ids at odd offsets.
@@ -68,9 +81,7 @@ struct test_server
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & name_ & ids_;
-        // clang-format on
     }
 
     std::string name_;

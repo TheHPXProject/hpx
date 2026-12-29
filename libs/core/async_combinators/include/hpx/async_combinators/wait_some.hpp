@@ -372,6 +372,25 @@ namespace hpx {
                 new wait_some<Sequence>(HPX_FORWARD(Sequence, values), n),
                 false);
         }
+
+        // the number of futures an argument of wait_some holds
+        template <typename T>
+        std::size_t future_count(T const&) noexcept
+        {
+            return 1;
+        }
+
+        template <typename T>
+        std::size_t future_count(std::vector<T> const& values) noexcept
+        {
+            return values.size();
+        }
+
+        template <typename T, std::size_t N>
+        constexpr std::size_t future_count(std::array<T, N> const&) noexcept
+        {
+            return N;
+        }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -477,7 +496,18 @@ namespace hpx {
                 std::enable_if_t<hpx::traits::is_iterator_v<Iterator>>>
         bool operator()(std::size_t n, Iterator begin, Iterator end) const
         {
+            if (n == 0)
+            {
+                return false;
+            }
+
             auto values = traits::acquire_shared_state<Iterator>()(begin, end);
+            if (n > values.size())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "hpx::wait_some",
+                    "number of results to wait for is out of bounds");
+            }
+
             auto f = detail::get_wait_some_frame(HPX_MOVE(values), n);
 
             return (*f)();
@@ -528,7 +558,8 @@ namespace hpx {
                 return false;
             }
 
-            if (n > sizeof...(Ts))
+            // count the futures, a range argument holds any number of them
+            if (n > (detail::future_count(ts) + ... + 0))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                     "hpx::lcos::wait_some",
@@ -613,7 +644,18 @@ namespace hpx {
                 std::enable_if_t<hpx::traits::is_iterator_v<Iterator>>>
         void operator()(std::size_t n, Iterator begin, Iterator end) const
         {
+            if (n == 0)
+            {
+                return;
+            }
+
             auto values = traits::acquire_shared_state<Iterator>()(begin, end);
+            if (n > values.size())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "hpx::wait_some",
+                    "number of results to wait for is out of bounds");
+            }
+
             auto f = detail::get_wait_some_frame(values, n);
 
             if ((*f)())
@@ -667,8 +709,19 @@ namespace hpx {
                 std::enable_if_t<hpx::traits::is_iterator_v<Iterator>>>
         bool operator()(std::size_t n, Iterator begin, std::size_t count) const
         {
+            if (n == 0)
+            {
+                return false;
+            }
+
             auto values =
                 traits::acquire_shared_state<Iterator>()(begin, count);
+            if (n > values.size())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "hpx::wait_some",
+                    "number of results to wait for is out of bounds");
+            }
+
             auto f = detail::get_wait_some_frame(HPX_MOVE(values), n);
 
             return (*f)();
@@ -683,8 +736,19 @@ namespace hpx {
                 std::enable_if_t<hpx::traits::is_iterator_v<Iterator>>>
         void operator()(std::size_t n, Iterator begin, std::size_t count) const
         {
+            if (n == 0)
+            {
+                return;
+            }
+
             auto values =
                 traits::acquire_shared_state<Iterator>()(begin, count);
+            if (n > values.size())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "hpx::wait_some",
+                    "number of results to wait for is out of bounds");
+            }
+
             auto f = detail::get_wait_some_frame(values, n);
 
             if ((*f)())

@@ -13,6 +13,16 @@ include(HPX_PrintSummary)
 include(HPX_CXXModules)
 include(HPX_ConfigureIfChanged)
 
+# Keep the archive and its flags together so that CMake cannot separate them.
+function(hpx_add_whole_archive_link_option target archive)
+  string(
+    CONCAT whole_archive_option "$<HOST_LINK:SHELL:-Wl$<COMMA>--whole-archive "
+           "\"$<TARGET_FILE:$<TARGET_NAME:${archive}>>\" "
+           "-Wl$<COMMA>--no-whole-archive>"
+  )
+  target_link_options(${target} INTERFACE "${whole_archive_option}")
+endfunction()
+
 function(add_hpx_module libname modulename)
   # Retrieve arguments
   set(options CUDA CONFIG_FILES NO_CONFIG_IN_GENERATED_HEADERS)
@@ -656,6 +666,17 @@ function(add_hpx_module libname modulename)
     if(UNIX OR MINGW)
       if(APPLE)
         set(_module_target "-Wl,-all_load" "hpx_${modulename}")
+      elseif(
+        HPX_WITH_STATIC_LINKING
+        AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+             OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+             OR MINGW)
+      )
+        # CMake can move a module linked transitively out of a separate pair of
+        # --whole-archive flags. Keep the archive and flags together and load it
+        # before the ordinary library list at the final link step.
+        set(_module_target hpx_${modulename})
+        hpx_add_whole_archive_link_option(hpx_${libname} hpx_${modulename})
       else()
         # not apple, regular linux
         set(_module_target "-Wl,--whole-archive" "hpx_${modulename}"
@@ -693,6 +714,24 @@ function(add_hpx_module libname modulename)
   else()
     target_link_libraries(hpx_${libname} PUBLIC hpx_${modulename})
     target_link_libraries(hpx_${libname} PRIVATE ${${modulename}_OBJECTS})
+
+    if(HPX_WITH_STATIC_LINKING
+       AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+            OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+            OR MINGW)
+    )
+      # Object modules are members of the aggregate static library. Retain the
+      # entire aggregate at the final link step, once for each library.
+      get_property(
+        whole_archive
+        TARGET hpx_${libname}
+        PROPERTY HPX_WHOLE_ARCHIVE
+      )
+      if(NOT whole_archive)
+        hpx_add_whole_archive_link_option(hpx_${libname} hpx_${libname})
+        set_property(TARGET hpx_${libname} PROPERTY HPX_WHOLE_ARCHIVE ON)
+      endif()
+    endif()
   endif()
 
   set(_hpx_prev_scan "${CMAKE_CXX_SCAN_FOR_MODULES}")

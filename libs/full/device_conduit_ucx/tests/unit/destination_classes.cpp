@@ -25,6 +25,7 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/program_options.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -59,6 +60,34 @@ std::pair<std::uint64_t, std::uint64_t> conduit_chunks()
     return {s.chunks_sent, s.chunks_received};
 }
 HPX_PLAIN_ACTION(conduit_chunks)
+
+// waits (at most 10 s) until the conduit's sends from this locality to 'peer'
+// have completed. A send is counted in its completion, which runs deferred
+// and may run after the call that started it has returned; the peer counts
+// the chunk when it arrives, before the message runs. The test runs on two
+// localities, so every chunk sent here is received there (see host_chunks).
+bool sends_completed(hpx::id_type const& peer)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (conduit_chunks().first != conduit_chunks_action()(peer).second)
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+HPX_PLAIN_ACTION(sends_completed)
+
+// the sends of both localities have completed
+bool all_sends_completed(hpx::id_type const& peer)
+{
+    return sends_completed(peer) &&
+        sends_completed_action()(peer, hpx::find_here());
+}
 
 std::uint64_t node_identity()
 {
@@ -104,7 +133,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::uint64_t const here = hpx::parcelset::this_node_identity();
     HPX_TEST_NEQ(here, std::uint64_t(0));
 
-    for (hpx::id_type const& id : hpx::find_remote_localities())
+    // two localities (see sends_completed)
+    std::vector<hpx::id_type> const remotes = hpx::find_remote_localities();
+    HPX_TEST_EQ(remotes.size(), std::size_t(1));
+    for (hpx::id_type const& id : remotes)
     {
         // on one node, the same identity
         HPX_TEST_EQ(node_identity_action()(id), here);
@@ -118,13 +150,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
         }
 
         // above the plain threshold, below the one for the same node:
-        // through the parcelport
+        // through the parcelport (the sends of the checks above counted
+        // first)
         {
+            HPX_TEST(all_sends_completed(id));
             auto const before = conduit_chunks();
+            auto const remote_before = conduit_chunks_action()(id);
             std::size_t const count = 4 * threshold / sizeof(int);
             HPX_TEST(echo_action()(id, pattern(count, 3), count, 3) ==
                 pattern(count, 4));
+            HPX_TEST(all_sends_completed(id));
             HPX_TEST(conduit_chunks() == before);
+            HPX_TEST(conduit_chunks_action()(id) == remote_before);
         }
 
         // a large argument and result: through the conduit only if the
@@ -134,6 +171,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::size_t const count = (std::size_t(4) << 20) / sizeof(int);
         HPX_TEST(echo_action()(id, pattern(count, 1), count, 1) ==
             pattern(count, 2));
+        HPX_TEST(all_sends_completed(id));
         auto const after = conduit_chunks();
         auto const remote_after = conduit_chunks_action()(id);
 

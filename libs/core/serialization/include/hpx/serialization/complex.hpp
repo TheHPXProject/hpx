@@ -8,9 +8,11 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/serialization/detail/to_size.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 #include <hpx/serialization/traits/is_bitwise_serializable.hpp>
 #include <hpx/serialization/traits/is_not_bitwise_serializable.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <complex>
@@ -33,6 +35,13 @@ namespace hpx::serialization {
     {
         ar << c.real() << c.imag();
     }
+
+    namespace detail {
+
+        template <typename T>
+        inline constexpr bool needs_full_size_v<std::complex<T>> =
+            needs_full_size_v<T>;
+    }    // namespace detail
 }    // namespace hpx::serialization
 
 namespace hpx::traits {
@@ -47,6 +56,15 @@ namespace hpx::traits {
     struct is_not_bitwise_serializable<std::complex<T>>
       : std::integral_constant<bool,
             !is_bitwise_serializable_v<std::complex<T>>>
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::traits {
+
+    template <typename T>
+    struct needs_preprocessing<std::complex<T>>
+      : std::bool_constant<needs_preprocessing_v<T>>
     {
     };
 }    // namespace hpx::traits

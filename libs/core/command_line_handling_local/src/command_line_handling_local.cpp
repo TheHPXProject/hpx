@@ -388,6 +388,13 @@ namespace hpx::local::detail {
             }
         }
 
+        if (num_cores == 0)
+        {
+            throw hpx::detail::command_line_error(
+                "Number of cores (--hpx:cores or hpx.cores) must be greater "
+                "than 0");
+        }
+
         return num_cores;
     }
 

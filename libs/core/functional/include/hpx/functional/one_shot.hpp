@@ -11,6 +11,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -129,7 +130,7 @@ namespace hpx::util {
             [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
                 const noexcept
             {
-                return traits::get_task_time<F>::call(_f);
+                return traits::get_task_timing<F>::call(_f).time;
             }
 
             template <threads::thread_stacksize Default =
@@ -209,13 +210,16 @@ namespace hpx::traits {
         }
     };
 
+    // the size and the run time, nothing about the bytes of the function
     template <typename F>
-    struct get_task_time<util::detail::one_shot_wrapper<F>>
+    struct get_task_timing<util::detail::one_shot_wrapper<F>>
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
             util::detail::one_shot_wrapper<F> const& f) noexcept
         {
-            return f.get_task_time();
+            return threads::task_size_and_time{
+                get_task_size<util::detail::one_shot_wrapper<F>>::call(f),
+                f.get_task_time()};
         }
     };
 
@@ -243,3 +247,12 @@ namespace hpx::serialization {
         one_shot_wrapper.serialize(ar, version);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <typename F>
+    struct needs_preprocessing<hpx::util::detail::one_shot_wrapper<F>>
+      : std::bool_constant<needs_preprocessing_v<F>>
+    {
+    };
+}    // namespace hpx::traits

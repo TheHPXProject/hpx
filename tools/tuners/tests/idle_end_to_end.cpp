@@ -298,6 +298,19 @@ int main()
                  "local-priority-fifo:static --output " +
             in_quotes(no_tuner)) != 0);
 
+    std::string const none_tuner = directory + "/idle_e2e_none_tuner.ini";
+    steps.add("12: none as the tuned scheduler's tuner, refused",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-priority-tuned-fifo:none --output " +
+            in_quotes(none_tuner)) != 0);
+
+    std::string const legacy_none = directory + "/idle_e2e_legacy_none.ini";
+    write_file(legacy_none,
+        "[hpx.idle_tuning.local-priority-tuned-fifo.none]\n"
+        "max_idle_backoff_time = 3000\n");
+    steps.add("13: a legacy none row for the tuned scheduler, not checked",
+        run_check(legacy_none) == 0);
+
     steps.summarize();
     return hpx::util::report_errors();
 }

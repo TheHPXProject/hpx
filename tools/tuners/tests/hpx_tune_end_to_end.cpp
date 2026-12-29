@@ -103,10 +103,10 @@ namespace {
         hpx::chrono::steady_duration measure_iteration(
             Executor&& exec, F&& f, std::size_t const count) const
         {
-            record->bytes =
-                hpx::traits::get_task_bytes<std::decay_t<F>>::call(f);
-            record->footprint =
-                hpx::traits::get_task_footprint<std::decay_t<F>>::call(f);
+            auto const timing =
+                hpx::traits::get_task_timing<std::decay_t<F>>::call(f);
+            record->bytes = timing.bytes;
+            record->footprint = timing.footprint;
             auto const time = tscs.measure_iteration(exec, f, count);
             record->iteration_ps = time.as_picoseconds().count();
             return time;

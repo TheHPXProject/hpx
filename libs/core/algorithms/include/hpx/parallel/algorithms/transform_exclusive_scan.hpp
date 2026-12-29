@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -194,12 +196,14 @@ namespace hpx {
 #include <hpx/parallel/util/scan_partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel {
 
@@ -271,11 +275,11 @@ namespace hpx::parallel {
                 // of an element read and written, one of step 3 that of op
                 // called with the result so far and an element of dest, which
                 // it updates
-                auto const size1 = task_size_of_iteration_into<FwdIter2,
-                    task_size_argument_t<FwdIter1>>(
+                auto const size1 = task_size_of_iteration_into<ExPolicy,
+                    FwdIter2, task_size_argument_t<FwdIter1>>(
                     conv, dest, first, count != 0);
-                auto const size3 = task_size_of_iteration_updating<T const&,
-                    task_size_argument_t<FwdIter2>>(op, dest);
+                auto const size3 = task_size_of_iteration_updating<ExPolicy,
+                    T const&, task_size_argument_t<FwdIter2>>(op, dest);
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, conv](zip_iterator part_begin,

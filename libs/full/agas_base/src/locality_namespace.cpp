@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2011-2024 Hartmut Kaiser
+//  Copyright (c) 2011-2026 Hartmut Kaiser
 //  Copyright (c) 2016 Thomas Heller
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -34,6 +34,14 @@ HPX_REGISTER_ACTION_ID(locality_namespace::allocate_action,
 HPX_REGISTER_ACTION_ID(locality_namespace::free_action,
     locality_namespace_free_action,
     hpx::actions::locality_namespace_free_action_id)
+
+HPX_REGISTER_ACTION_ID(locality_namespace::release_name_action,
+    locality_namespace_release_name_action,
+    hpx::actions::locality_namespace_release_name_action_id)
+
+HPX_REGISTER_ACTION_ID(locality_namespace::get_name_action,
+    locality_namespace_get_name_action,
+    hpx::actions::locality_namespace_get_name_action_id)
 
 HPX_REGISTER_ACTION_ID(locality_namespace::localities_action,
     locality_namespace_localities_action,

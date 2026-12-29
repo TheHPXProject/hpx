@@ -18,9 +18,12 @@
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -473,6 +476,74 @@ namespace hpx::parallel::detail {
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
+    // The last element of [first, last) for which f gives true, last if there
+    // is none. The search starts at the end where the iterators allow it.
+    HPX_CXX_CORE_EXPORT template <typename Iterator, typename Sentinel,
+        typename F>
+    constexpr Iterator sequential_find_last_helper(
+        Iterator first, Sentinel last, F&& f)
+    {
+        auto const end = detail::advance_to_sentinel(first, last);
+        if constexpr (std::bidirectional_iterator<Iterator>)
+        {
+            auto const rend = std::make_reverse_iterator(first);
+            auto const it =
+                std::find_if(std::make_reverse_iterator(end), rend, f);
+            return it != rend ? std::prev(it.base()) : end;
+        }
+        else
+        {
+            auto result = end;
+            for (auto it = first; it != end; ++it)
+            {
+                if (f(*it))
+                {
+                    result = it;
+                }
+            }
+            return result;
+        }
+    }
+
+    // One part of the parallel algorithms: the position of the last element f
+    // gives true for goes into the token, which keeps the last one of all
+    // parts. Nothing is searched if a later part has found a match already.
+    HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Token, typename F>
+    constexpr void sequential_find_last_part_helper(std::size_t base_idx,
+        FwdIter part_begin, std::size_t part_count, Token& tok, F&& f)
+    {
+        if (tok.was_cancelled(base_idx))
+        {
+            return;
+        }
+
+        std::size_t found = part_count;
+        if constexpr (std::bidirectional_iterator<FwdIter>)
+        {
+            auto const part_end = std::next(part_begin,
+                static_cast<std::iter_difference_t<FwdIter>>(part_count));
+            found = static_cast<std::size_t>(std::distance(part_begin,
+                sequential_find_last_helper(part_begin, part_end, f)));
+        }
+        else
+        {
+            // one pass over the part, not one more for its end
+            for (std::size_t i = 0; i != part_count; (void) ++part_begin, ++i)
+            {
+                if (f(*part_begin))
+                {
+                    found = i;
+                }
+            }
+        }
+
+        if (found != part_count)
+        {
+            tok.cancel(base_idx + found);
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     // find_last
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_find_last_t final
@@ -482,34 +553,12 @@ namespace hpx::parallel::detail {
         template <typename Iterator, typename Sentinel, typename T,
             typename Proj = hpx::identity>
         static constexpr Iterator invoke_default(
-            Iterator first, Sentinel last, T const& value, Proj&& proj = Proj())
+            Iterator first, Sentinel last, T const& val, Proj&& proj = Proj())
         {
-            auto u_last = detail::advance_to_sentinel(first, last);
-            if constexpr (std::bidirectional_iterator<Iterator>)
-            {
-                auto it = u_last;
-                while (it != first)
-                {
-                    --it;
-                    if (HPX_INVOKE(proj, *it) == value)
-                    {
-                        return it;
-                    }
-                }
-                return u_last;
-            }
-            else
-            {
-                auto result = u_last;
-                for (auto it = first; it != u_last; ++it)
-                {
-                    if (HPX_INVOKE(proj, *it) == value)
-                    {
-                        result = it;
-                    }
-                }
-                return result;
-            }
+            return sequential_find_last_helper(
+                first, last, [&](auto&& v) -> bool {
+                    return HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)) == val;
+                });
         }
 
         template <typename FwdIter, typename Token, typename T, typename Proj>
@@ -517,38 +566,24 @@ namespace hpx::parallel::detail {
             FwdIter part_begin, std::size_t part_count, Token& tok,
             T const& val, Proj&& proj)
         {
-            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&val, &proj, &tok](auto&& v, std::size_t i) -> void {
-                    if (HPX_INVOKE(proj, v) == val)
-                    {
-                        tok.cancel(i);
-                    }
+            sequential_find_last_part_helper(
+                base_idx, part_begin, part_count, tok, [&](auto&& v) -> bool {
+                    return HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)) == val;
                 });
         }
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_find_last_t<ExPolicy> sequential_find_last =
-        sequential_find_last_t<ExPolicy>{};
+    inline constexpr sequential_find_last_t<policy_kind_t<ExPolicy>>
+        sequential_find_last =
+            sequential_find_last_t<policy_kind_t<ExPolicy>>{};
 #else
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
-        typename Sentinel, typename T, typename Proj = hpx::identity>
-    constexpr Iterator sequential_find_last(
-        Iterator first, Sentinel last, T const& val, Proj&& proj = Proj())
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>
+    constexpr decltype(auto) sequential_find_last(Args&&... args)
     {
-        return sequential_find_last_t<ExPolicy>{}(
-            first, last, val, HPX_FORWARD(Proj, proj));
-    }
-
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
-        typename Token, typename T, typename Proj>
-    constexpr void sequential_find_last(std::size_t base_idx,
-        FwdIter part_begin, std::size_t part_count, Token& tok, T const& val,
-        Proj&& proj)
-    {
-        return sequential_find_last_t<ExPolicy>{}(base_idx, part_begin,
-            part_count, tok, val, HPX_FORWARD(Proj, proj));
+        return sequential_find_last_t<policy_kind_t<ExPolicy>>{}(
+            HPX_FORWARD(Args, args)...);
     }
 #endif
 
@@ -561,73 +596,41 @@ namespace hpx::parallel::detail {
     {
         template <typename Iterator, typename Sentinel, typename Pred,
             typename Proj = hpx::identity>
-        static inline constexpr Iterator invoke_default(
-            Iterator first, Sentinel last, Pred pred, Proj&& proj = Proj())
+        static constexpr Iterator invoke_default(
+            Iterator first, Sentinel last, Pred&& pred, Proj&& proj = Proj())
         {
-            auto u_last = detail::advance_to_sentinel(first, last);
-            if constexpr (std::bidirectional_iterator<Iterator>)
-            {
-                auto it = u_last;
-                while (it != first)
-                {
-                    --it;
-                    if (HPX_INVOKE(pred, HPX_INVOKE(proj, *it)))
-                    {
-                        return it;
-                    }
-                }
-                return u_last;
-            }
-            else
-            {
-                auto result = u_last;
-                for (auto it = first; it != u_last; ++it)
-                {
-                    if (HPX_INVOKE(pred, HPX_INVOKE(proj, *it)))
-                    {
-                        result = it;
-                    }
-                }
-                return result;
-            }
+            return sequential_find_last_helper(
+                first, last, [&](auto&& v) -> bool {
+                    return HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
+                });
         }
 
-        template <typename FwdIter, typename Token, typename F, typename Proj>
-        static inline constexpr void invoke_default(std::size_t base_idx,
-            FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
+        template <typename FwdIter, typename Token, typename Pred,
+            typename Proj>
+        static constexpr void invoke_default(std::size_t base_idx,
+            FwdIter part_begin, std::size_t part_count, Token& tok, Pred&& pred,
             Proj&& proj)
         {
-            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
-                    if (HPX_INVOKE(f, HPX_INVOKE(proj, v)))
-                    {
-                        tok.cancel(i);
-                    }
+            sequential_find_last_part_helper(
+                base_idx, part_begin, part_count, tok, [&](auto&& v) -> bool {
+                    return HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
                 });
         }
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_find_last_if_t<ExPolicy>
-        sequential_find_last_if = sequential_find_last_if_t<ExPolicy>{};
+    inline constexpr sequential_find_last_if_t<policy_kind_t<ExPolicy>>
+        sequential_find_last_if =
+            sequential_find_last_if_t<policy_kind_t<ExPolicy>>{};
 #else
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
-        typename Sentinel, typename Pred, typename Proj = hpx::identity>
-    inline constexpr Iterator sequential_find_last_if(
-        Iterator first, Sentinel last, Pred pred, Proj&& proj = Proj())
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>
+    constexpr decltype(auto) sequential_find_last_if(Args&&... args)
     {
-        return sequential_find_last_if_t<ExPolicy>{}(first, last, pred, proj);
-    }
-
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
-        typename Token, typename F, typename Proj>
-    inline constexpr void sequential_find_last_if(std::size_t base_idx,
-        FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
-        Proj&& proj)
-    {
-        return sequential_find_last_if_t<ExPolicy>{}(base_idx, part_begin,
-            part_count, tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
+        return sequential_find_last_if_t<policy_kind_t<ExPolicy>>{}(
+            HPX_FORWARD(Args, args)...);
     }
 #endif
 
@@ -640,74 +643,41 @@ namespace hpx::parallel::detail {
     {
         template <typename Iterator, typename Sentinel, typename Pred,
             typename Proj = hpx::identity>
-        static inline constexpr Iterator invoke_default(
-            Iterator first, Sentinel last, Pred pred, Proj&& proj = Proj())
+        static constexpr Iterator invoke_default(
+            Iterator first, Sentinel last, Pred&& pred, Proj&& proj = Proj())
         {
-            auto u_last = detail::advance_to_sentinel(first, last);
-            if constexpr (std::bidirectional_iterator<Iterator>)
-            {
-                auto it = u_last;
-                while (it != first)
-                {
-                    --it;
-                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *it)))
-                    {
-                        return it;
-                    }
-                }
-                return u_last;
-            }
-            else
-            {
-                auto result = u_last;
-                for (auto it = first; it != u_last; ++it)
-                {
-                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *it)))
-                    {
-                        result = it;
-                    }
-                }
-                return result;
-            }
+            return sequential_find_last_helper(
+                first, last, [&](auto&& v) -> bool {
+                    return !HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
+                });
         }
 
-        template <typename FwdIter, typename Token, typename F, typename Proj>
-        static inline constexpr void invoke_default(std::size_t base_idx,
-            FwdIter part_begin, std::size_t part_count, Token& tok, F&& f,
+        template <typename FwdIter, typename Token, typename Pred,
+            typename Proj>
+        static constexpr void invoke_default(std::size_t base_idx,
+            FwdIter part_begin, std::size_t part_count, Token& tok, Pred&& pred,
             Proj&& proj)
         {
-            util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
-                    if (!HPX_INVOKE(f, HPX_INVOKE(proj, v)))
-                    {
-                        tok.cancel(i);
-                    }
+            sequential_find_last_part_helper(
+                base_idx, part_begin, part_count, tok, [&](auto&& v) -> bool {
+                    return !HPX_INVOKE(
+                        pred, HPX_INVOKE(proj, HPX_FORWARD(decltype(v), v)));
                 });
         }
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_find_last_if_not_t<ExPolicy>
-        sequential_find_last_if_not = sequential_find_last_if_not_t<ExPolicy>{};
+    inline constexpr sequential_find_last_if_not_t<policy_kind_t<ExPolicy>>
+        sequential_find_last_if_not =
+            sequential_find_last_if_not_t<policy_kind_t<ExPolicy>>{};
 #else
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
-        typename Sentinel, typename Pred, typename Proj = hpx::identity>
-    inline constexpr Iterator sequential_find_last_if_not(
-        Iterator first, Sentinel last, Pred pred, Proj&& proj = Proj())
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>
+    constexpr decltype(auto) sequential_find_last_if_not(Args&&... args)
     {
-        return sequential_find_last_if_not_t<ExPolicy>{}(
-            first, last, pred, proj);
-    }
-
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
-        typename Token, typename F, typename Proj>
-    inline constexpr void sequential_find_last_if_not(std::size_t base_idx,
-        FwdIter part_begin, std::size_t part_count, Token& tok, F&& op,
-        Proj&& proj)
-    {
-        return sequential_find_last_if_not_t<ExPolicy>{}(base_idx, part_begin,
-            part_count, tok, HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        return sequential_find_last_if_not_t<policy_kind_t<ExPolicy>>{}(
+            HPX_FORWARD(Args, args)...);
     }
 #endif
 }    // namespace hpx::parallel::detail

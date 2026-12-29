@@ -42,6 +42,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/lexicographical_compare.hpp
     hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
+    hpx/parallel/algorithms/detail/output_position.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
     hpx/parallel/algorithms/detail/partition_copy.hpp
     hpx/parallel/algorithms/detail/pdq_block_sort.hpp
@@ -50,7 +51,9 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/policy_kind.hpp
     hpx/parallel/algorithms/detail/reduce.hpp
     hpx/parallel/algorithms/detail/reduce_deterministic.hpp
+    hpx/parallel/algorithms/detail/remove.hpp
     hpx/parallel/algorithms/detail/replace.hpp
+    hpx/parallel/algorithms/detail/reverse.hpp
     hpx/parallel/algorithms/detail/rfa.hpp
     hpx/parallel/algorithms/detail/rotate.hpp
     hpx/parallel/algorithms/detail/sample_sort.hpp
@@ -58,6 +61,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
+    hpx/parallel/algorithms/detail/swap_ranges.hpp
     hpx/parallel/algorithms/detail/tag_dispatch.hpp
     hpx/parallel/algorithms/detail/task_size_argument.hpp
     hpx/parallel/algorithms/detail/transfer.hpp
@@ -267,6 +271,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/find.hpp
       hpx/parallel/datapar/generate.hpp
       hpx/parallel/datapar/handle_local_exceptions.hpp
+      hpx/parallel/datapar/iota.hpp
       hpx/parallel/datapar/is_heap.hpp
       hpx/parallel/datapar/is_partitioned.hpp
       hpx/parallel/datapar/is_sorted.hpp
@@ -281,10 +286,13 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/partition_copy.hpp
       hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
+      hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
+      hpx/parallel/datapar/reverse.hpp
       hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
+      hpx/parallel/datapar/swap_ranges.hpp
       hpx/parallel/datapar/transfer.hpp
       hpx/parallel/datapar/transform.hpp
       hpx/parallel/datapar/transform_loop.hpp

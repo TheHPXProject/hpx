@@ -107,7 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@v4.5.1
+      - uses: lukka/get-cmake@v4.5.2
         if: inputs.get-cmake
 
       - uses: ./.github/actions/setup-vcpkg
@@ -163,6 +163,9 @@ jobs:
           for file in ${{ inputs.exclude-regex-files }}; do
             filter_args+=(--exclude-regex "$GITHUB_WORKSPACE/${file}")
           done
+          # The tests and targets of the shards go to files in the build
+          # archive: the outputs of a job must not be larger than 1 MB.
+          filter_args+=(--shard-dir test_shards)
           # the Windows runners have no python3
           python=$(command -v python3 || command -v python)
           ctest -N | "$python" ../.github/ci-scripts/generate_test_matrix.py \
@@ -192,7 +195,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@v4.5.1
+      - uses: lukka/get-cmake@v4.5.2
         if: inputs.get-cmake
 
       - uses: ./.github/actions/setup-vcpkg
@@ -257,7 +260,7 @@ jobs:
       # .github
       - uses: actions/checkout@v7
 
-      - uses: lukka/get-cmake@v4.5.1
+      - uses: lukka/get-cmake@v4.5.2
         if: inputs.get-cmake
 
       - uses: ./.github/actions/setup-vcpkg
@@ -291,8 +294,7 @@ jobs:
       - uses: ./.github/actions/hpx-build-and-test
         with:
           build-artifact-name: ${{ inputs.artifact-prefix }}-${{ github.sha }}
-          build-targets: ${{ matrix.targets }}
+          shard: ${{ matrix.id }}
           build-jobs: ${{ inputs.test-build-jobs }}
-          ctest-regex: ${{ matrix.tests }}
           ctest-timeout: ${{ inputs.ctest-timeout }}
           artifact-job-name: ${{ matrix.name }}

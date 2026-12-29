@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -18,8 +19,128 @@
 #include "small_big_object.hpp"
 
 ///////////////////////////////////////////////////////////////////////////////
+// hpx::any_cast<T> of a const or an rvalue any returns a T, as std::any_cast
+// does, not a reference into the any
+namespace {
+
+    std::string const long_text(100, 'x');
+
+    hpx::any_nonser make_any()
+    {
+        return hpx::any_nonser(long_text);
+    }
+
+    // counts how often it is copy or move constructed
+    struct counted
+    {
+        static inline int copies = 0;
+        static inline int moves = 0;
+
+        counted() = default;
+        counted(counted const&)
+        {
+            ++copies;
+        }
+        counted(counted&&) noexcept
+        {
+            ++moves;
+        }
+        counted& operator=(counted const&) = default;
+        counted& operator=(counted&&) = default;
+        ~counted() = default;
+    };
+
+    void test_any_cast_returns_value()
+    {
+        // the result outlives the temporary any (it used to dangle)
+        {
+            auto const& s = hpx::any_cast<std::string>(make_any());
+            HPX_TEST_EQ(s, long_text);
+        }
+
+        // the result doesn't change with the any
+        {
+            hpx::any_nonser a(long_text);
+            hpx::any_nonser const& ca = a;
+            auto const& s = hpx::any_cast<std::string>(ca);
+            a = hpx::any_nonser(42);
+            HPX_TEST_EQ(s, long_text);
+        }
+
+        // a reference to const still refers to the value in the any
+        {
+            hpx::any_nonser const a(long_text);
+            std::string const& s = hpx::any_cast<std::string const&>(a);
+            HPX_TEST_EQ(&s, hpx::any_cast<std::string>(&a));
+        }
+
+        // an rvalue any is moved from, not copied
+        {
+            hpx::any_nonser a(counted{});
+            counted::copies = 0;
+            counted::moves = 0;
+            counted c = hpx::any_cast<counted>(std::move(a));
+            HPX_TEST_EQ(counted::copies, 0);
+            HPX_TEST_EQ(counted::moves, 1);
+
+            counted const& cc = hpx::any_cast<counted const&>(a);
+            HPX_TEST_EQ(counted::copies, 0);
+            HPX_TEST_EQ(counted::moves, 1);
+            (void) c;
+            (void) cc;
+        }
+
+        {
+            hpx::any_nonser a(long_text);
+            std::string s = hpx::any_cast<std::string>(std::move(a));
+            HPX_TEST_EQ(s, long_text);
+            HPX_TEST(a.has_value());    // NOLINT
+        }
+
+        // a move-only value can be taken out of a unique any
+        {
+            hpx::unique_any_nonser a(std::make_unique<int>(42));
+            auto p = hpx::any_cast<std::unique_ptr<int>>(std::move(a));
+            HPX_TEST(p != nullptr);
+            HPX_TEST_EQ(*p, 42);
+            HPX_TEST(a.has_value());    // NOLINT
+            HPX_TEST(hpx::any_cast<std::unique_ptr<int>>(&a)->get() == nullptr);
+        }
+
+        // a wrong type throws
+        {
+            hpx::any_nonser const a(42);
+            bool caught = false;
+            try
+            {
+                [[maybe_unused]] auto s = hpx::any_cast<std::string>(a);
+            }
+            catch (hpx::bad_any_cast const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+
+            caught = false;
+            try
+            {
+                [[maybe_unused]] auto s =
+                    hpx::any_cast<std::string>(hpx::any_nonser(42));
+            }
+            catch (hpx::bad_any_cast const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+        }
+    }
+}    // namespace
+
+///////////////////////////////////////////////////////////////////////////////
 int main()
 {
+    test_any_cast_returns_value();
+
     {
         hpx::util::streamable_any_nonser any1(big_object(30, 40));
         std::stringstream buffer;

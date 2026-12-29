@@ -1,5 +1,5 @@
 //  Copyright (C) 2019-2022 T. Zachary Laine
-//  Copyright (c) 2023 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -642,6 +643,80 @@ void std_flat_set_comparisons()
     HPX_TEST_LTE(map_123, map_123);
 }
 
+void std_flat_set_deduplication_and_heterogeneous_find()
+{
+    using fset_t = hpx::detail::flat_set<std::string>;
+
+    // container, range, and initializer_list ctors deduplicate equivalent keys
+    {
+        std::vector<std::string> const dup_vec = {"b", "a", "b", "c", "a"};
+        fset_t s1(dup_vec);
+        HPX_TEST_EQ(s1.size(), 3u);
+        HPX_TEST_EQ(s1.erase("b"), 1u);
+        HPX_TEST(!s1.contains("b"));
+
+        fset_t s2(dup_vec, dup_vec.get_allocator());
+        HPX_TEST_EQ(s2.size(), 3u);
+
+        fset_t s3 = {"b", "a", "b", "c", "a"};
+        HPX_TEST_EQ(s3, s2);
+    }
+
+    // range insert and sorted_unique insert into non-empty flat_set deduplicate
+    {
+        fset_t s = {"a", "c"};
+        s.insert({"b", "a", "b", "d", "c"});
+        std::vector<std::string> const expected = {"a", "b", "c", "d"};
+        HPX_TEST_EQ(s.size(), 4u);
+        HPX_TEST(
+            std::equal(s.begin(), s.end(), expected.begin(), expected.end()));
+
+        s.insert(hpx::detail::sorted_unique, {"b", "d", "e"});
+        std::vector<std::string> const expected2 = {"a", "b", "c", "d", "e"};
+        HPX_TEST_EQ(s.size(), 5u);
+        HPX_TEST(
+            std::equal(s.begin(), s.end(), expected2.begin(), expected2.end()));
+    }
+
+    // custom comparator without operator== preserves first equivalent element
+    {
+        struct tagged_key
+        {
+            int key;
+            int tag;
+        };
+        struct cmp_by_key
+        {
+            bool operator()(
+                tagged_key const& lhs, tagged_key const& rhs) const noexcept
+            {
+                return lhs.key < rhs.key;
+            }
+        };
+
+        hpx::detail::flat_set<tagged_key, cmp_by_key> s;
+        std::vector<tagged_key> const batch1 = {{2, 20}, {1, 10}, {2, 99}};
+        s.insert(batch1.begin(), batch1.end());
+        HPX_TEST_EQ(s.size(), 2u);
+        HPX_TEST_EQ((s.begin() + 1)->tag, 20);
+
+        std::vector<tagged_key> const batch2 = {{2, 77}, {3, 30}};
+        s.insert(batch2.begin(), batch2.end());
+        HPX_TEST_EQ(s.size(), 3u);
+        HPX_TEST_EQ((s.begin() + 1)->tag, 20);
+    }
+
+    // const heterogeneous find returns const_iterator
+    {
+        hpx::detail::flat_set<std::string, std::less<>> const cs = {
+            "alpha", "beta", "gamma"};
+        auto const it = cs.find(std::string_view("beta"));
+        HPX_TEST(it != cs.end());
+        HPX_TEST_EQ(*it, std::string("beta"));
+        HPX_TEST(cs.find(std::string_view("missing")) == cs.end());
+    }
+}
+
 int main()
 {
     test_std_flat_set_iterator();
@@ -653,6 +728,7 @@ int main()
     std_flat_set_count_contains();
     std_flat_set_equal_range();
     std_flat_set_comparisons();
+    std_flat_set_deduplication_and_heterogeneous_find();
 
     return hpx::util::report_errors();
 }

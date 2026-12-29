@@ -291,6 +291,18 @@ namespace hpx::components {
             return true;
         }
 
+        // The state of this instance. Holding it keeps another instance from
+        // being given the same state, also one that is created at the same
+        // address once this one is gone. This tells whether an address still
+        // refers to this instance (see server::detail::
+        // discard_uncommitted_migration).
+        [[nodiscard]] hpx::intrusive_ptr<
+            detail::migration_support_data<Mutex>> const&
+        migration_data() const noexcept
+        {
+            return data_;
+        }
+
         [[nodiscard]] std::uint32_t pin_count() const noexcept
         {
             auto const data = data_;    // keep alive

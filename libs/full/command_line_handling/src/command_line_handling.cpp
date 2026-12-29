@@ -39,6 +39,8 @@
 #include <hpx/command_line_handling/command_line_handling.hpp>
 #include <hpx/command_line_handling/parse_command_line.hpp>
 
+#include <asio/ip/address.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -47,6 +49,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -55,6 +58,25 @@
 namespace hpx::util {
 
     namespace detail {
+
+#if defined(HPX_HAVE_NETWORKING)
+        ///////////////////////////////////////////////////////////////////////
+        // Whether all entries of an address list are loopback IP addresses or
+        // "localhost" (the entries aren't mapped to IP addresses yet).
+        bool is_loopback_address_list(std::string const& addresses)
+        {
+            std::vector<std::string> const entries =
+                util::split_address_list(addresses);
+            return !entries.empty() &&
+                std::ranges::all_of(entries, [](std::string const& entry) {
+                    std::error_code ec;
+                    ::asio::ip::address const address =
+                        ::asio::ip::make_address(entry, ec);
+                    return entry == "localhost" ||
+                        (!ec && address.is_loopback());
+                });
+        }
+#endif
 
         ///////////////////////////////////////////////////////////////////////
         std::string runtime_configuration_string(
@@ -706,9 +728,21 @@ namespace hpx::util {
                 }
             }
 
+            // A connecting locality needs an address that the other
+            // localities can reach. Keep 127.0.0.1 if AGAS is reached on a
+            // loopback address (this locality runs on its machine then, whose
+            // host name doesn't have to resolve), unless this locality uses
+            // the port of AGAS, as one started by hand with the default
+            // settings does (at 127.0.0.1 that port is taken by the locality
+            // running AGAS), or the addresses are mapped by --hpx:ifsuffix,
+            // --hpx:ifprefix or --hpx:iftransform.
+            bool const keep_loopback =
+                detail::is_loopback_address_list(agas_host) &&
+                hpx_port != agas_port && !vm.count("hpx:ifsuffix") &&
+                !vm.count("hpx:ifprefix") && !vm.count("hpx:iftransform");
             if ((vm.count("hpx:connect") ||
                     rtcfg_.mode_ == hpx::runtime_mode::connect) &&
-                hpx_host == "127.0.0.1")
+                hpx_host == "127.0.0.1" && !keep_loopback)
             {
                 hpx_host = hpx::util::resolve_public_ip_address();
             }

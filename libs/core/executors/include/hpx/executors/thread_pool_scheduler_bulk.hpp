@@ -868,6 +868,12 @@ namespace hpx::execution::experimental::detail {
             work.chunks_remaining().store(
                 num_chunks + 1, std::memory_order_relaxed);
 
+            // Storing predecessor values can throw. Do it while the
+            // operation state still owns the only reference to work.
+            op_state->ts.template emplace<
+                typename OperationState::template stored_value_tuple<Ts...>>(
+                HPX_FORWARD(Ts, ts)...);
+
             // One reference for the operation state and one for the task of
             // each worker thread, this one included. The tasks adopt them, so
             // that spawning a task doesn't touch the counters while the
@@ -876,10 +882,6 @@ namespace hpx::execution::experimental::detail {
 
             HPX_ASSERT(hpx::threads::count(op_state->pu_mask) ==
                 op_state->num_worker_threads);
-
-            // Store sent values in the operation state
-            op_state->ts.template emplace<hpx::tuple<Ts...>>(
-                HPX_FORWARD(Ts, ts)...);
 
             // thread placement
             hpx::threads::thread_schedule_hint const hint =
@@ -1294,11 +1296,16 @@ namespace hpx::execution::experimental::detail {
             HPX_NO_UNIQUE_ADDRESS std::decay_t<Shape> shape;
             HPX_NO_UNIQUE_ADDRESS std::decay_t<F> f;
 
+            template <typename... Ts>
+            using stored_value_tuple =
+                hpx::tuple<std::conditional_t<std::is_lvalue_reference_v<Ts>,
+                    Ts, std::decay_t<Ts>>...>;
+
             // the environment the predecessor sees: bulk_receiver forwards
             // the one of the receiver
             using value_types = value_types_of_t<Sender,
                 hpx::execution::experimental::env_of_t<std::decay_t<Receiver>>,
-                decayed_tuple, hpx::variant>;
+                stored_value_tuple, hpx::variant>;
             hpx::util::detail::prepend_t<value_types, hpx::monostate> ts;
             std::atomic<bool> bad_alloc_thrown{false};
             hpx::exception_list exceptions;
@@ -1325,12 +1332,20 @@ namespace hpx::execution::experimental::detail {
 
             void start() & noexcept
             {
-                auto stop_token =
-                    stdexec::get_stop_token(stdexec::get_env(receiver));
-                if (stop_token.stop_requested())
+                // Only stop when the predecessor advertises stopped
+                // completion. Otherwise the surrounding sender's operation
+                // state may not have storage for that completion.
+                if constexpr (stdexec::sends_stopped<Sender,
+                                  hpx::execution::experimental::env_of_t<
+                                      std::decay_t<Receiver>>>)
                 {
-                    stdexec::set_stopped(HPX_MOVE(receiver));
-                    return;
+                    auto stop_token =
+                        stdexec::get_stop_token(stdexec::get_env(receiver));
+                    if (stop_token.stop_requested())
+                    {
+                        stdexec::set_stopped(HPX_MOVE(receiver));
+                        return;
+                    }
                 }
                 hpx::execution::experimental::start(op_state);
             }

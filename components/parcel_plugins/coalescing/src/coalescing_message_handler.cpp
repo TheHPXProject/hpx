@@ -18,6 +18,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -33,6 +34,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -189,7 +191,21 @@ namespace hpx::plugins::parcel {
     }
 
     void coalescing_message_handler::put_parcel(parcelset::locality const& dest,
-        parcelset::parcel p, write_handler_type f)
+        parcelset::parcel p, write_handler_type f) noexcept
+    {
+        // Doesn't throw (see parcelset::policies::message_handler): an error
+        // before the parcel is in the buffer, or handed to the parcelport,
+        // goes to f. Once it is, f is empty and nothing is called here.
+        hpx::detail::try_catch_exception_ptr(
+            [&] { put_parcel_impl(dest, p, f); },
+            [&](std::exception_ptr const& ep) {
+                parcelset::detail::complete_with_error(p, f, ep);
+            });
+    }
+
+    void coalescing_message_handler::put_parcel_impl(
+        parcelset::locality const& dest, parcelset::parcel& p,
+        write_handler_type& f)
     {
         std::unique_lock<mutex_type> l(mtx_);
         ++num_parcels_;
@@ -222,7 +238,7 @@ namespace hpx::plugins::parcel {
         }
 
         detail::message_buffer::message_buffer_append_state const s =
-            buffer_.append(dest, HPX_MOVE(p), HPX_MOVE(f));
+            buffer_.append(dest, p, f);
 
         switch (s)
         {
@@ -232,7 +248,27 @@ namespace hpx::plugins::parcel {
             // start deadline timer to flush buffer
             {
                 l.unlock();
-                [[maybe_unused]] bool started = timer_.start(interval);
+
+                // The parcel is in the buffer and will be sent. If the timer
+                // doesn't start (it is too late during shutdown to register
+                // its termination), the buffer is sent right away.
+                bool const started = hpx::detail::try_catch_exception_ptr(
+                    [&]() { return timer_.start(interval); },
+                    [&](std::exception_ptr const& e) {
+                        LPT_(warning).format(
+                            "coalescing_message_handler::put_parcel: the "
+                            "flush timer couldn't be started, flushing "
+                            "now: {}",
+                            hpx::get_error_what(e));
+                        return false;
+                    });
+
+                if (!started && !timer_.is_started())
+                {
+                    flush(
+                        parcelset::policies::message_handler::flush_mode_timer,
+                        false);
+                }
             }
             break;
 
@@ -246,10 +282,9 @@ namespace hpx::plugins::parcel {
         case detail::message_buffer::message_buffer_append_state::
             singleton_buffer:
         default:
-            l.unlock();
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "coalescing_message_handler::put_parcel",
-                "unexpected return value from message_buffer::append");
+            // append doesn't return anything else
+            HPX_ASSERT(false);
+            break;
         }
     }
 

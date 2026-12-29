@@ -366,6 +366,27 @@ namespace hpx::agas {
             naming::gid_type& prefix, std::uint32_t num_threads,
             bool is_connecting, error_code& ec = throws);
 
+        /// \brief Give a registered locality an explicit name (see the
+        ///        configuration setting hpx.locality_name).
+        ///
+        /// Called on the root locality only, while the locality registers.
+        /// Returns false if another locality has the name already.
+        bool assign_locality_name(
+            naming::gid_type const& locality, std::string const& name);
+
+        /// \brief Release the explicit name of the given locality, so that
+        ///        another one can take it.
+        ///
+        /// Called for a locality that is found lost: one that disconnects
+        /// releases its name when it is unregistered. Doesn't wait for the
+        /// root locality, which does nothing if the name is gone already.
+        void release_locality_name(std::uint32_t locality_id) noexcept;
+
+        /// \brief Return the explicit name of the given locality, or an empty
+        ///        string if it has none.
+        std::string get_locality_name(
+            naming::gid_type const& locality, error_code& ec = throws);
+
         /// \brief Resolve a locality to its prefix.
         ///
         /// \returns Returns the endpoints of the locality, or nullptr if it
@@ -1081,7 +1102,8 @@ namespace hpx::agas {
         ///
         /// \note             The route operation is asynchronous, thus it returns
         ///                   before the parcel has been delivered to its
-        ///                   destination.
+        ///                   destination. Once it has taken the handler, a
+        ///                   failure goes to the handler, it isn't thrown.
         void route(parcelset::parcel p,
             hpx::function<void(
                 std::error_code const&, parcelset::parcel const&)>&&,
@@ -1371,7 +1393,8 @@ namespace hpx::agas {
         /// Record the current LVA of an object which is resident again.
         ///
         /// \p f, if not empty, is called while the migration state is
-        /// locked: it must not suspend.
+        /// locked: it must not suspend, other than by yielding while it
+        /// waits for a lock of the object (as in mark_as_migrated).
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 

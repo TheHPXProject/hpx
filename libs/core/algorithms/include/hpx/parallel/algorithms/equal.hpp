@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -466,12 +468,14 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -519,6 +523,22 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1,
                 Proj2&& proj2)
             {
+                // As in parallel() below: when both sentinels are sized,
+                // the lengths can be determined in O(1) and different
+                // lengths mean no element is examined at all. This also
+                // covers seq(task)/unseq(task) sender policies, which
+                // dispatch here rather than to parallel(). For unsized
+                // sentinels, determining the lengths would walk the
+                // ranges, so keep the scalar loop below.
+                if constexpr (std::sized_sentinel_for<Sent1, Iter1> &&
+                    std::sized_sentinel_for<Sent2, Iter2>)
+                {
+                    if (last1 - first1 != last2 - first2)
+                    {
+                        return false;
+                    }
+                }
+
                 return sequential_equal_binary<std::decay_t<ExPolicy>>(first1,
                     last1, first2, last2, HPX_FORWARD(F, f),
                     HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
@@ -587,18 +607,24 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element of each range
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<Iter1, Proj1>,
-                        task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter1, Proj1>,
+                    task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
                 auto f1 = equal_binary_iteration<policy_type, std::decay_t<F>,
                     std::decay_t<Proj1>, std::decay_t<Proj2>>{tok,
                     HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
                     HPX_FORWARD(Proj2, proj2)};
 
+                // Scheduler policies cannot return early above, so do not
+                // partition (and thus read) any elements when the ranges have
+                // different lengths; the reduction below returns false.
+                auto const partition_count =
+                    different_lengths ? difference_type1(0) : count1;
+
                 return util::partitioner<policy_type, bool,
                     intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
                                                      policy),
-                    zip_iterator(first1, first2), count1,
+                    zip_iterator(first1, first2), partition_count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     [different_lengths](auto&& results) -> bool {
                         if constexpr (has_scheduler_executor)
@@ -695,9 +721,9 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element of each range
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<FwdIter1>,
-                        task_size_argument_t<FwdIter2>>(f, first1, first2);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter1>,
+                    task_size_argument_t<FwdIter2>>(f, first1, first2);
                 auto f1 = equal_iteration<policy_type, std::decay_t<F>>{f, tok};
 
                 return util::partitioner<policy_type, bool,

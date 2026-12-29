@@ -8,10 +8,12 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
+#endif
 
 namespace hpx::parallel::util {
 

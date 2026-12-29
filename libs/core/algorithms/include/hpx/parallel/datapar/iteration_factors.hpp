@@ -11,7 +11,9 @@
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <ratio>
+#endif
 
 // The factors of the datapar kernels the algorithms' parts take instead of
 // their element-wise loops where the backend has fast pack operations (see
@@ -34,6 +36,10 @@ namespace hpx::experimental::iteration_factors {
     // 7/2: the adjacent_find kernel compares a pack with the pack one element
     // after it, an unaligned load, and tests the mask.
     HPX_CXX_CORE_EXPORT using adjacent_find_kernel = std::ratio<7, 2>;
+
+    // 3: the is_sorted (is_sorted_until) kernel compares a pack with the pack
+    // one element after it, an unaligned load, and tests the mask.
+    HPX_CXX_CORE_EXPORT using is_sorted_kernel = std::ratio<3>;
 
     // 11/2: the is_heap kernel compares a pack of children with their
     // parents, loaded as one pack and each doubled by interleaving it with

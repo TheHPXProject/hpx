@@ -26,8 +26,13 @@
 #include <vector>
 
 // Both sides use this failure detection timeout, as the worker's heartbeat
-// depends on it. Short, so that a crashed worker is fenced quickly.
-inline constexpr std::chrono::milliseconds test_poll_timeout{2000};
+// depends on it. Short, so that a crashed worker is fenced quickly, but not
+// too short: a locality fences a peer whose state didn't change for about two
+// of these, and a worker that fences locality 0 ends itself (exit code 69).
+// Loaded CI machines stall a whole process for several seconds now and then,
+// with 2 s a stall of locality 0 of 4 s was enough to make a worker end
+// itself.
+inline constexpr std::chrono::milliseconds test_poll_timeout{5000};
 
 // Set by the actions below, polled by the worker's hpx_main.
 inline std::atomic<bool> start_requested(false);
@@ -68,9 +73,9 @@ inline std::vector<std::uint32_t> worker_peers()
 }
 HPX_PLAIN_ACTION(worker_peers, worker_peers_action)
 
-// Ends the process without telling anybody, and without running any code in
-// it, like a real crash would.
-inline void crash()
+// Ends the process with the given exit code without telling anybody, and
+// without running any code in it.
+inline void end_process(int const exit_code)
 {
 #if defined(HPX_WINDOWS)
     // std::_Exit ends in ExitProcess on Windows, which still runs the
@@ -79,9 +84,16 @@ inline void crash()
     // They may suspend it, and nothing would resume it anymore.
     // TerminateProcess ends the process at once, as std::_Exit does on POSIX
     // systems.
-    ::TerminateProcess(::GetCurrentProcess(), 0);
+    ::TerminateProcess(
+        ::GetCurrentProcess(), static_cast<unsigned int>(exit_code));
 #else
-    std::_Exit(0);
+    std::_Exit(exit_code);
 #endif
+}
+
+// Ends the process like a real crash would.
+inline void crash()
+{
+    end_process(0);
 }
 HPX_PLAIN_ACTION(crash, crash_action)

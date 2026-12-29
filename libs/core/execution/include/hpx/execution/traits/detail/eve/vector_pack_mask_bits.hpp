@@ -24,13 +24,13 @@ namespace hpx::parallel::traits {
 
     namespace detail {
 
-        // Whether eve::top_bits of the mask type holds one bit per lane in
-        // one integer, so that it is the bits of the lanes (one instruction
-        // on most targets, see eve::top_bits::is_cheap).
+        // Whether eve::top_bits of the mask type holds one bit per lane and
+        // fits into 64 bits, so that its as_int() is the bits of the lanes
+        // (one instruction on most targets, see eve::top_bits::is_cheap). Its
+        // storage need not be an integer: with AVX-512 it is the k register.
         template <typename Mask>
         inline constexpr bool eve_top_bits_are_lanes_v =
             eve::top_bits<Mask>::bits_per_element == 1 &&
-            std::is_integral_v<typename eve::top_bits<Mask>::storage_type> &&
             eve::top_bits<Mask>::static_bits_size <= 64;
 
         // the element type and the number of lanes of a mask
@@ -64,6 +64,29 @@ namespace hpx::parallel::traits {
                 bits |= static_cast<std::uint64_t>(msk.get(i)) << i;
             }
             return bits;
+        }
+    }
+
+    // The mask narrowed to one byte per lane, which takes a few instructions
+    // whatever the element type.
+    HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(eve::logical_simd_value<Mask>)
+    HPX_HOST_DEVICE HPX_FORCEINLINE void vector_pack_mask_store_bools(
+        Mask const& msk, bool* flags) noexcept
+    {
+        if constexpr (sizeof(bool) == 1)
+        {
+            using bytes =
+                eve::wide<std::uint8_t, detail::eve_mask_traits<Mask>::lanes>;
+            auto const narrow =
+                eve::convert(msk, eve::as<eve::logical<std::uint8_t>>());
+            eve::store(eve::if_else(narrow, bytes(1), bytes(0)),
+                reinterpret_cast<std::uint8_t*>(flags));
+        }
+        else
+        {
+            detail::store_bits_as_bools<Mask::size()>(
+                vector_pack_mask_to_bits(msk), flags);
         }
     }
 

@@ -64,6 +64,29 @@ namespace hpx::components::server {
     private:
         using plugin_map_mutex_type = hpx::spinlock;
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Watches a locality for being lost while a named object is created
+        // (see create_named_component and create_named_component_at_home)
+        struct locality_watch;
+
+        // A named object created here whose id its home hasn't bound yet
+        // (see create_named_component)
+        struct pending_named_component;
+
+        static std::shared_ptr<pending_named_component> start_named_component(
+            naming::gid_type const& id);
+        static naming::address add_named_component(
+            std::shared_ptr<pending_named_component> const& pending,
+            naming::address const& addr);
+        static void abort_named_component(
+            std::shared_ptr<pending_named_component> const& pending) noexcept;
+
+        static std::shared_ptr<locality_watch> watch_locality(
+            hpx::id_type const& locality);
+        [[nodiscard]] static bool was_lost(
+            std::shared_ptr<locality_watch> const& watch);
+#endif
+
         struct plugin_factory
         {
             plugin_factory(
@@ -180,16 +203,45 @@ namespace hpx::components::server {
         /// has the object created on \a target and binds the id here (see
         /// components::create_named_async). Used when the locality creating
         /// the object is not the one that should manage its name.
+        ///
+        /// \a caller is the locality the object is created for: it gets the
+        /// object's id, which owns the object from then on.
         template <typename Component, typename... Ts>
         hpx::future<hpx::id_type> create_named_component_at_home(
-            hpx::id_type const& target, Ts... vs);
+            hpx::id_type const& target, hpx::id_type const& caller, Ts... vs);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        /// \brief Tells whether the home of a named object created here has
+        ///        bound its id
+        ///
+        /// Until then the object is pending: it is deleted if its home is
+        /// lost, as nobody could reach or release it otherwise. If \a bound is
+        /// false, the home gives up the object: it is deleted if it is still
+        /// pending, otherwise nothing happens. Returns whether the object was
+        /// pending and is kept. If not, the home has to unbind the id again.
+        bool confirm_named_component(naming::gid_type const& id, bool bound);
+#endif
 
         /// \brief Gracefully shutdown this runtime system instance
         void shutdown(double timeout, hpx::id_type const& respond_to,
             bool force_disconnect);
 
         /// \brief Gracefully shutdown runtime system instances on all localities
-        void shutdown_all(double timeout);
+        ///
+        /// \param after_error [in] hpx_main has thrown on some locality (see
+        ///        runtime::finalize_after_error()): shut down without waiting
+        ///        for the application's work to end, see
+        ///        shutdown_all_after_error().
+        void shutdown_all(double timeout, bool after_error);
+
+        /// \brief Action: abort the suspended threads of this locality and
+        ///        wait for its threads to end, after the application has
+        ///        failed (see shutdown_all_after_error())
+        ///
+        /// \param requested_by [in] The id of the requesting locality, only
+        ///        a request of the root locality is accepted.
+        void abort_suspended_threads(
+            double timeout, std::uint32_t requested_by);
 
         /// \brief Shutdown this runtime system instance
         [[noreturn]] void terminate(hpx::id_type const& respond_to);
@@ -226,7 +278,14 @@ namespace hpx::components::server {
         /// by another one waits for it to finish instead of running it
         /// again, so that it never continues tearing down the runtime
         /// underneath callbacks that still run.
-        void call_shutdown_functions(bool pre_shutdown);
+        ///
+        /// \param after_error_requested_by [in] The id of the root locality
+        ///        if the application has failed (see
+        ///        shutdown_all_after_error()), naming::invalid_locality_id
+        ///        otherwise.
+        void call_shutdown_functions(bool pre_shutdown,
+            std::uint32_t after_error_requested_by =
+                naming::invalid_locality_id);
 
         /// \brief Force a garbage collection operation in the AGAS layer.
         void garbage_collect();
@@ -261,6 +320,7 @@ namespace hpx::components::server {
         // initiator can grow that limit for its next probe.
         void dijkstra_termination(std::uint32_t initiating_locality_id,
             std::uint64_t probe, std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::int64_t send_timeout_ms, bool dijkstra_token,
             bool send_timed_out);
 #endif
@@ -274,6 +334,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, call_shutdown_functions)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, shutdown)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, shutdown_all)
+        HPX_DEFINE_COMPONENT_ACTION(runtime_support, abort_suspended_threads)
         HPX_DEFINE_COMPONENT_ACTION(
             runtime_support, terminate_act, terminate_action)
         HPX_DEFINE_COMPONENT_ACTION(
@@ -493,6 +554,7 @@ namespace hpx::components::server {
             std::uint32_t target_locality_id,
             std::uint32_t initiating_locality_id, std::uint64_t probe,
             std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint64_t> observations,
             std::chrono::milliseconds send_timeout, bool dijkstra_token,
             bool send_timed_out);
 
@@ -513,6 +575,43 @@ namespace hpx::components::server {
 
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
+
+        // The shutdown after an error (see shutdown_all_after_error()), as
+        // far as this locality knows it. Guarded by error_shutdown_mtx_,
+        // which is held while threads are aborted (that doesn't suspend), so
+        // that no early abort round runs once the shutdown functions have
+        // started.
+        struct error_shutdown_state
+        {
+            bool failed = false;     // the application has failed
+            bool aborted = false;    // suspended threads have been aborted
+            bool shutdown_functions_started = false;
+        };
+
+        hpx::spinlock error_shutdown_mtx_;
+        error_shutdown_state error_shutdown_;
+
+        // Record the failure of the application, if \a requested_by is the
+        // root locality (otherwise ignore it and return false).
+        bool enter_error_shutdown(std::uint32_t requested_by);
+        bool application_failed();
+
+        // The steps of shutdown_all() after an error.
+        void shutdown_all_after_error(
+            double timeout, bool shutdown_functions_done);
+        void shutdown_other_localities(double timeout);
+
+        // Abort the suspended threads of this locality in rounds until all
+        // threads have ended or the deadline (if \a use_timeout) has passed,
+        // at least once. \a before_shutdown_functions: only as long as the
+        // shutdown functions haven't started on this locality.
+        void abort_suspended_threads_until(bool use_timeout,
+            std::chrono::steady_clock::time_point deadline,
+            bool before_shutdown_functions);
+        void abort_suspended_threads_and_wait(double timeout);
+        bool abort_suspended_threads_once(bool before_shutdown_functions);
+        void flush_agas_reference_counts(
+            std::chrono::steady_clock::duration limit);
 
 #if defined(HPX_HAVE_NETWORKING)
         using dijkstra_mtx_type = hpx::spinlock;
@@ -537,6 +636,13 @@ namespace hpx::components::server {
         // waiting for the token. Guarded by dijkstra_mtx_, together with the
         // promise the token fulfills (dijkstra_token_arrived_).
         std::uint64_t dijkstra_awaited_probe_ = 0;
+
+        // On the initiator, observations from the last accepted return. On
+        // workers, the generation advanced when a token samples black.
+        // Guarded by dijkstra_mtx_.
+        std::vector<std::uint32_t> dijkstra_confirmed_ring_;
+        std::vector<std::uint64_t> dijkstra_confirmed_activity_;
+        detail::dijkstra_worker_activity dijkstra_worker_activity_;
 
         // On the other localities: the highest probe number whose token this
         // locality has forwarded. A token whose probe number is not higher is
@@ -731,195 +837,19 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        // A migrated object is created on its new locality before the
-        // locality managing its id (the AGAS home of the id) has rebound the
-        // id to it. The migration may still fail after the new instance was
-        // created: if the old locality is lost before it has reported the
-        // success, or if it has given up on this locality (e.g. because it
-        // was disconnected from it). The new instance is not reachable then,
-        // as the id was never bound to it, and it has to be destroyed.
-        //
-        // This asks the AGAS home of the id where the object lives once the
-        // migration is over: the resolution of the id is held back there
-        // until the migration has ended (see primary_namespace::
-        // begin_migration). If the id is bound to the new instance, the
-        // migration was committed and nothing is to be done. If it is bound
-        // to another address, the migration was abandoned and the new
-        // instance is destroyed, but only if it is still here under this
-        // address (it may have been migrated away or destroyed meanwhile if
-        // the answer was delayed). If the id can't be resolved (it was
-        // released, or the AGAS home is gone), the new instance is left
-        // alone.
-        HPX_CXX_EXPORT template <typename Component>
-        void discard_uncommitted_migration(
-            naming::gid_type const& gid, naming::address const& addr)
-        {
-            naming::address current;
-            try
-            {
-                current = agas::resolve(launch::sync,
-                    hpx::id_type(
-                        gid, hpx::id_type::management_type::unmanaged));
-            }
-            catch (...)
-            {
-                return;    // leave the new instance alone
-            }
-
-            if (!current ||
-                (current.locality_ == addr.locality_ &&
-                    current.address_ == addr.address_))
-            {
-                return;    // the migration was committed
-            }
-
-            // The migration was abandoned. Mark the new instance as migrated
-            // (it doesn't release its id when it is destroyed then), as long
-            // as it is still here under the same address. Parcels which reach
-            // this locality for the object are forwarded from then on (to
-            // wherever the id is bound to).
-            //
-            // Both is done in one step, while the AGAS lock is held: the object
-            // may be migrated to this locality again at any time. The instance
-            // created by that migration must not be marked instead of this one,
-            // all parcels for the object would be sent around forever.
-            auto* p = get_lva<Component>::call(addr.address_);
-            bool const discard =
-                agas::mark_as_migrated(gid, addr.address_, [p]() -> bool {
-                    // Nothing should be running on the new instance, it was
-                    // not reachable. Leave it alone if something does.
-                    if (p->pin_count() != 0)
-                    {
-                        return false;
-                    }
-                    p->mark_as_migrated();
-                    return true;
-                });
-
-            if (!discard)
-            {
-                return;
-            }
-
-            LRT_(warning).format("discarding the new instance of component {} "
-                                 "on locality {}, its migration was abandoned",
-                gid, find_here());
-
-            components::deleter(addr.type_)(gid, addr);
-        }
-    }    // namespace detail
-
-    ///////////////////////////////////////////////////////////////////////////
     // This is executed on the locality the object is migrated to (step 3b of
     // the migration, see migrate_component.hpp). It creates the new instance
-    // and returns its address. The id is not rebound to it here: the locality
-    // managing the id does that once it has learnt about the success, which
-    // commits the migration.
+    // and returns its address (see create_migrated_here). The id is not
+    // rebound to it here: the locality managing the id does that once it has
+    // learnt about the success, which commits the migration.
     template <typename Component>
     naming::address runtime_support::migrate_component_to_here(
         std::shared_ptr<Component> const& p, hpx::id_type to_migrate)
     {
-        components::component_type const type =
-            components::get_component_type<typename Component::wrapped_type>();
-
-        // create a local instance by copying the bits, the id is assigned to
-        // it but not rebound in AGAS
-        naming::gid_type migrated_id = to_migrate.get_gid();
-
-        using wrapping_type = Component::wrapping_type;
-        typename wrapping_type::derived_type* new_instance = nullptr;
-
-        naming::gid_type id = create_migrated<wrapping_type>(
-            migrated_id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(*p));
-
-        // sanity checks
-        if (!id || new_instance == nullptr)
-        {
-            // we should not get here (id should not be invalid)
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "runtime_support::migrate_component_to_here",
-                "could not create copy of given component");
-        }
-        if (id != migrated_id)
-        {
-            // we should not get here either (the ids should be the same)
-            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                "runtime_support::migrate_component_to_here",
-                "could not create copy of given component (the new id is "
-                "different from the original id)");
-        }
-
-        LRT_(info).format(
-            "successfully migrated component {} of type: {} to locality: {}",
-            id, components::get_component_type_name(type), find_here());
-
-        naming::address const addr = new_instance->get_current_address();
-
-        // Destroy the new instance if the migration is not committed (see
-        // above). This waits for the end of the migration, so it runs on a
-        // thread of its own. The id keeps its internal bits, AGAS holds back
-        // the resolution of migratable ids only.
-        naming::gid_type unmanaged_id = id;
-        naming::detail::strip_credits_from_gid(unmanaged_id);
-        auto discard = [unmanaged_id, addr]() {
-            detail::discard_uncommitted_migration<
-                typename wrapping_type::derived_type>(unmanaged_id, addr);
-        };
-
-        // At this point the object has been fully migrated. Record its current
-        // LVA so parcels resolved before an earlier migration can be rejected.
-        // No parcels reach the new instance before the migration is committed,
-        // as the id is still bound to the old instance until then.
-        //
-        // The cleanup above is started only after this, also if it fails: the
-        // migration may have been ended already (if the old locality was
-        // lost), the cleanup would delete the new instance right away, while
-        // it is still used here. It also has to see the LVA recorded here, so
-        // that marking the instance as migrated is not undone by this.
-        std::exception_ptr error;
-        try
-        {
-            // Inform the newly created component that it has been migrated.
-            // It isn't reachable through its id yet (see above), and AGAS
-            // holds no lock here, so on_migrated() may suspend, and it may
-            // throw: the migration fails then, and the new instance is
-            // discarded.
-            new_instance->on_migrated();
-        }
-        catch (...)
-        {
-            error = std::current_exception();
-        }
-
-        // The LVA is recorded also if on_migrated() threw: if this locality
-        // hosted the object before, AGAS may still record it as migrated
-        // from here, and the cleanup would then take the new instance for
-        // one that was migrated away and leave it alone (see
-        // discard_uncommitted_migration).
-        try
-        {
-            agas::unmark_as_migrated(id, addr.address_, {});
-        }
-        catch (...)
-        {
-            if (!error)
-            {
-                error = std::current_exception();
-            }
-        }
-
-        hpx::post(HPX_MOVE(discard));
-        if (error)
-        {
-            std::rethrow_exception(error);
-        }
-
         // The credits of to_migrate are given back once it goes out of
         // scope: unlike before, the id is not returned to the caller anymore
         // (which used to take over the credits).
-        return addr;
+        return create_migrated_here(p, to_migrate.get_gid());
     }
 
     // This is executed on the locality a named_target_distribution_policy
@@ -956,10 +886,27 @@ namespace hpx::components::server {
         using wrapping_type = Component::wrapping_type;
         typename wrapping_type::derived_type* new_instance = nullptr;
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // Keep the object pending until its home has bound its id: if the
+        // home is lost before, nobody else could delete it.
+        auto const pending = start_named_component(id);
+        naming::gid_type created;
+        try
+        {
+            created = create_migrated<wrapping_type>(
+                id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(vs)...);
+        }
+        catch (...)
+        {
+            abort_named_component(pending);
+            throw;
+        }
+#else
         // Note, Ts can't be (non-const) references, and parameters are moved
         // to allow for move-only constructor argument types.
         naming::gid_type const created = create_migrated<wrapping_type>(
             id, reinterpret_cast<void**>(&new_instance), HPX_MOVE(vs)...);
+#endif
 
         // create_migrated either returns the given id or throws
         HPX_ASSERT(created == id && new_instance != nullptr);
@@ -973,7 +920,12 @@ namespace hpx::components::server {
                 typename Component::wrapped_type>()),
             naming::get_locality_id_from_gid(id));
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        return add_named_component(
+            pending, new_instance->get_current_address());
+#else
         return new_instance->get_current_address();
+#endif
     }
 #endif
 
@@ -984,7 +936,7 @@ namespace hpx::components::server {
 #if defined(HPX_COMPUTE_DEVICE_CODE)
     template <typename Component, typename... Ts>
     hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
-        hpx::id_type const&, Ts...)
+        hpx::id_type const&, hpx::id_type const&, Ts...)
     {
         HPX_ASSERT(false);
         return {};
@@ -992,13 +944,38 @@ namespace hpx::components::server {
 #else
     template <typename Component, typename... Ts>
     hpx::future<hpx::id_type> runtime_support::create_named_component_at_home(
-        hpx::id_type const& target, Ts... vs)
+        hpx::id_type const& target, hpx::id_type const& caller, Ts... vs)
     {
         // The returned future is sent back to the caller once it is ready,
         // together with the credits of the new id: the caller's id_type then
         // owns the object, this locality keeps none of its references.
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // If the caller is lost before it gets the id, nobody would release
+        // the object: drop the id here instead, which deletes the object.
+        auto watch = watch_locality(caller);
+        return components::create_named_async<Component>(
+            target, HPX_MOVE(vs)...)
+            .then(hpx::launch::sync,
+                [watch = HPX_MOVE(watch)](
+                    hpx::future<hpx::id_type>&& f) -> hpx::id_type {
+                    bool const lost = was_lost(watch);
+                    hpx::id_type id = f.get();
+                    if (lost)
+                    {
+                        id = hpx::invalid_id;
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::locality_was_disconnected,
+                            "runtime_support::create_named_component_at_home",
+                            "the locality the object was created for was "
+                            "lost");
+                    }
+                    return id;
+                });
+#else
+        HPX_UNUSED(caller);
         return components::create_named_async<Component>(
             target, HPX_MOVE(vs)...);
+#endif
     }
 #endif
 }    // namespace hpx::components::server
@@ -1015,6 +992,8 @@ HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::shutdown_action)
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::shutdown_all_action)
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::components::server::runtime_support::abort_suspended_threads_action)
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::components::server::runtime_support::create_performance_counter_action)
 #if defined(HPX_HAVE_NETWORKING)
@@ -1036,6 +1015,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::shutdown_all_action,
     shutdown_all_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::runtime_support::abort_suspended_threads_action,
+    abort_suspended_threads_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::terminate_action,
     terminate_action)
@@ -1173,11 +1155,25 @@ namespace hpx::components::server {
     HPX_CXX_EXPORT template <typename Component, typename... Ts>
     struct create_named_component_at_home_action
       : ::hpx::actions::action<hpx::future<hpx::id_type> (runtime_support::*)(
-                                   hpx::id_type const&, Ts...),
+                                   hpx::id_type const&, hpx::id_type const&,
+                                   Ts...),
             &runtime_support::create_named_component_at_home<Component, Ts...>,
             create_named_component_at_home_action<Component, Ts...>>
     {
     };
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    // Tells the target of a named_target_distribution_policy whether the home
+    // has bound the id of the object (see confirm_named_component)
+    HPX_CXX_EXPORT template <typename Component>
+    struct confirm_named_component_action
+      : ::hpx::actions::action<bool (runtime_support::*)(
+                                   naming::gid_type const&, bool),
+            &runtime_support::confirm_named_component,
+            confirm_named_component_action<Component>>
+    {
+    };
+#endif
 }    // namespace hpx::components::server
 
 ///////////////////////////////////////////////////////////////////////////

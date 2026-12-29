@@ -231,6 +231,20 @@ namespace hpx::threads::detail {
             return sched_->Scheduler::get_num_stolen_to_staged(num, reset);
         }
 #endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num, bool reset) override
+        {
+            return sched_->Scheduler::get_num_stack_allocations(num, reset);
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num, bool reset) override
+        {
+            return sched_->Scheduler::get_num_stack_cache_overflows(num, reset);
+        }
+#endif
         std::int64_t get_queue_length(
             std::size_t num_thread, bool /* reset */) override
         {
@@ -369,6 +383,10 @@ namespace hpx::threads::detail {
             std::int64_t reset_idle_rate_time_;
             std::int64_t reset_idle_rate_time_total_;
 
+            // the worker's idle rate; it keeps its last value while no time
+            // moves
+            threads::idle_rate_tracker idle_rate_;
+
 #if defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
             std::int64_t reset_creation_idle_rate_time_;
             std::int64_t reset_creation_idle_rate_time_total_;
@@ -385,19 +403,19 @@ namespace hpx::threads::detail {
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
             // overall counters for background work
-            std::int64_t background_duration_;
+            detail::single_writer_counter background_duration_;
             std::int64_t reset_background_duration_;
             std::int64_t reset_background_tfunc_times_;
             std::int64_t reset_background_overhead_;
 
             // counters for background work related to sending parcels
-            std::int64_t background_send_duration_;
+            detail::single_writer_counter background_send_duration_;
             std::int64_t reset_background_send_duration_;
             std::int64_t reset_background_send_tfunc_times_;
             std::int64_t reset_background_send_overhead_;
 
             // counters for background work related to receiving parcels
-            std::int64_t background_receive_duration_;
+            detail::single_writer_counter background_receive_duration_;
             std::int64_t reset_background_receive_duration_;
             std::int64_t reset_background_receive_tfunc_times_;
             std::int64_t reset_background_receive_overhead_;
@@ -414,6 +432,17 @@ namespace hpx::threads::detail {
         };
 
         std::vector<scheduling_counter_data> counter_data_;
+
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+        // the pool's idle rate (see avg_idle_rate_all); it keeps its last
+        // value while no time moves
+        threads::idle_rate_tracker idle_rate_all_;
+#endif
+
+        // Any thread may query and reset the counters. A counter has to be read
+        // together with its reset value, otherwise two concurrent resets report
+        // the same work twice or a negative value.
+        mutable std::mutex reset_values_mtx_;
 
         // support detail::manage_executor interface
         std::atomic<long> thread_count_;

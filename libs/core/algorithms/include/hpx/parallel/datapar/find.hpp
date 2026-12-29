@@ -27,11 +27,33 @@
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <bit>
+#include <concepts>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The first element of [first, last) for which f, called with packs,
+    // gives a true lane: with util::const_loop_find_n, which only reads the
+    // elements (a search mustn't write to the range another thread may read
+    // at the same time) and looks up the lane once, after the loop.
+    template <typename ExPolicy, typename Iterator, typename Sentinel,
+        typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iterator datapar_find_position(
+        Iterator first, Sentinel last, F&& f)
+    {
+        auto const count = hpx::parallel::detail::distance(first, last);
+        std::size_t const pos = util::const_loop_find_n<std::decay_t<ExPolicy>>(
+            first, static_cast<std::size_t>(count), HPX_FORWARD(F, f));
+        return std::next(
+            first, static_cast<std::iter_difference_t<Iterator>>(pos));
+    }
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
@@ -42,10 +64,9 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, T const& val, Proj proj)
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&val, &proj](auto const& curr) {
-                    auto msk = HPX_INVOKE(proj, *curr) == val;
-                    return hpx::parallel::traits::find_first_of(msk);
+            return datapar_find_position<ExPolicy>(
+                first, last, [&val, &proj](auto const& v) {
+                    return HPX_INVOKE(proj, v) == val;
                 });
         }
 
@@ -182,6 +203,85 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // The predicate the kernels call in place of pred where
+    // datapar_find_if_applies accepts the call: for a comparison bound to a
+    // value the one datapar_unary_pack_function gives, a predicate marked
+    // with hpx::simd_safe as it is (in a std::reference_wrapper it keeps
+    // referring to the caller's predicate, which needn't be copyable then).
+    template <typename T, typename Pred>
+    constexpr auto datapar_find_if_predicate(Pred const& pred)
+    {
+        using pred_type = std::unwrap_ref_decay_t<Pred>;
+        if constexpr (datapar_wrapped_bound_comparison<pred_type, T>())
+        {
+            pred_type const& p = pred;
+            return datapar_unary_pack_function<T>(p);
+        }
+        else
+        {
+            return pred;
+        }
+    }
+
+    // Whether find_if and find_if_not called with ExPolicy, one of the
+    // policies other than the vectorpack ones, on a range of Iter run the
+    // kernels below with datapar_kernel_policy_t<ExPolicy>, where the result
+    // can't differ from the element-wise loop: where the backend has fast
+    // pack operations (datapar_policy_takes_kernel_v), for contiguous,
+    // non-volatile ranges of value types the kernels load
+    // (datapar_kernel_value_type_v), an identity projection and a predicate
+    // known to give the same results for packs, a comparison bound to a value
+    // (inside any wrappers, called with packs as datapar_unary_pack_function
+    // gives it) or one marked with hpx::simd_safe, that gives the mask of a
+    // pack. Each element is tested on its own, so a lane gives the answer of
+    // the element-wise loop; the kernels stop at the first pack with a match.
+    // The predicate and the projection may come in a std::reference_wrapper
+    // (is_partitioned passes them so); a predicate marked with
+    // hpx::simd_safe is called as it is passed, so it must be copyable or
+    // come in a std::reference_wrapper. For these policies an admitted call
+    // must run the kernel: to_non_simd leaves them unchanged, so a fallback
+    // would select the same overload again.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
+    constexpr bool datapar_find_if_applies() noexcept
+    {
+        // (nested, the value type is named only for contiguous iterators)
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<
+                          std::decay_t<ExPolicy>> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
+            hpx::traits::is_contiguous_iterator_v<Iter>)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            using pred_type = std::unwrap_ref_decay_t<Pred>;
+            if constexpr (util::detail::iterator_datapar_compatible_v<Iter,
+                              traits::policy_datapar_backend_t<ExPolicy>> &&
+                datapar_kernel_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
+                datapar_identity_v<std::unwrap_ref_decay_t<Proj>> &&
+                (datapar_wrapped_bound_comparison<pred_type, value_type>() ||
+                    (hpx::traits::is_simd_safe_v<pred_type, value_type> &&
+                        std::copy_constructible<std::decay_t<Pred>>) ))
+            {
+                using pack =
+                    traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
+                        value_type>;
+                if constexpr (traits::is_vector_pack_v<pack>)
+                {
+                    using predicate =
+                        decltype(datapar_find_if_predicate<value_type>(
+                            std::declval<std::decay_t<Pred> const&>()));
+                    return requires(predicate& pred, pack const& v) {
+                        requires std::is_same_v<
+                            std::remove_cvref_t<decltype(pred(v))>,
+                            traits::vector_pack_mask_type_t<pack>>;
+                    };
+                }
+            }
+        }
+        return false;
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_find_if
     {
@@ -190,10 +290,9 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, Pred pred, Proj proj)
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&pred, &proj](auto const& curr) {
-                    auto msk = HPX_INVOKE(pred, HPX_INVOKE(proj, *curr));
-                    return hpx::parallel::traits::find_first_of(msk);
+            return datapar_find_position<ExPolicy>(
+                first, last, [&pred, &proj](auto const& v) {
+                    return HPX_INVOKE(pred, HPX_INVOKE(proj, v));
                 });
         }
 
@@ -238,14 +337,23 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
         typename Sentinel, typename Pred, typename Proj = hpx::identity>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::is_same_v<Iterator, Sentinel> &&
+                datapar_find_if_applies<ExPolicy, Iterator, Pred, Proj>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE Iterator hpx_invoke(
         sequential_find_if_t<ExPolicy>, Iterator first, Sentinel last,
         Pred pred, Proj proj = Proj())
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          Iterator,
-                          traits::policy_datapar_backend_t<ExPolicy>>::value)
+        if constexpr (datapar_find_if_applies<ExPolicy, Iterator, Pred, Proj>())
+        {
+            return datapar_find_if<datapar_kernel_policy_t<ExPolicy>>::call(
+                first, last,
+                datapar_find_if_predicate<std::iter_value_t<Iterator>>(pred),
+                hpx::identity{});
+        }
+        else if constexpr (
+            hpx::parallel::util::detail::iterator_datapar_compatible<Iterator,
+                traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_find_if<ExPolicy>::call(first, last, pred, proj);
         }
@@ -261,46 +369,53 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename Token, typename F, typename Proj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_find_if_t<ExPolicy>, FwdIter part_begin,
         std::size_t part_count, Token& tok, F&& op, Proj&& proj)
     {
-        return datapar_find_if<ExPolicy>::call(part_begin, part_count, tok,
-            HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        if constexpr (datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
+        {
+            return datapar_find_if<datapar_kernel_policy_t<ExPolicy>>::call(
+                part_begin, part_count, tok,
+                datapar_find_if_predicate<std::iter_value_t<FwdIter>>(op),
+                hpx::identity{});
+        }
+        else
+        {
+            return datapar_find_if<ExPolicy>::call(part_begin, part_count, tok,
+                HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        }
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename Token, typename F, typename Proj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_find_if_t<ExPolicy>, std::size_t base_idx,
         FwdIter part_begin, std::size_t part_count, Token& tok, F&& op,
         Proj&& proj)
     {
-        return datapar_find_if<ExPolicy>::call(base_idx, part_begin, part_count,
-            tok, HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
-    }
-
-    ///////////////////////////////////////////////////////////////////////////
-    // The first lane of r, a predicate's result for packs of type V, that is
-    // false (-1 if there is none), and whether all lanes are true. Results
-    // the backends' reductions don't take (see datapar_mask_result) are
-    // negated first, which converts them to bool.
-    template <typename V, typename R>
-    [[nodiscard]] HPX_HOST_DEVICE HPX_FORCEINLINE int datapar_find_first_false(
-        R const& r) noexcept
-    {
-        if constexpr (datapar_mask_result<R, V>)
+        if constexpr (datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
         {
-            return hpx::parallel::traits::find_first_not_of(r);
+            return datapar_find_if<datapar_kernel_policy_t<ExPolicy>>::call(
+                base_idx, part_begin, part_count, tok,
+                datapar_find_if_predicate<std::iter_value_t<FwdIter>>(op),
+                hpx::identity{});
         }
         else
         {
-            return hpx::parallel::traits::find_first_of(!r);
+            return datapar_find_if<ExPolicy>::call(base_idx, part_begin,
+                part_count, tok, HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
         }
     }
 
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether all lanes of r, a predicate's result for packs of type V, are
+    // true. Results the backends' reductions don't take (see
+    // datapar_mask_result) are negated first, which converts them to bool.
     template <typename V, typename R>
     [[nodiscard]] HPX_HOST_DEVICE HPX_FORCEINLINE bool datapar_all_true(
         R const& r) noexcept
@@ -323,13 +438,10 @@ namespace hpx::parallel::detail {
         static inline Iterator call(
             Iterator first, Sentinel last, Pred pred, Proj proj)
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&pred, &proj](auto const& curr) mutable {
-                    using pack_type =
-                        std::decay_t<decltype(HPX_INVOKE(proj, *curr))>;
-                    return datapar_find_first_false<pack_type>(
-                        HPX_INVOKE(pred, HPX_INVOKE(proj, *curr)));
-                });
+            return datapar_find_position<ExPolicy>(first, last,
+                util::detail::datapar_find_false{[&pred, &proj](auto const& v) {
+                    return HPX_INVOKE(pred, HPX_INVOKE(proj, v));
+                }});
         }
 
         template <typename FwdIter, typename Token, typename F, typename Proj>
@@ -364,10 +476,12 @@ namespace hpx::parallel::detail {
 
             // stops at the first element not satisfying f
             std::size_t const pos =
-                util::const_loop_find_n<std::decay_t<ExPolicy>>(
-                    part_begin, part_count, [&f, &proj](auto const& v) {
-                        return !(HPX_INVOKE(f, HPX_INVOKE(proj, v)));
-                    });
+                util::const_loop_find_n<std::decay_t<ExPolicy>>(part_begin,
+                    part_count,
+                    util::detail::datapar_find_false{
+                        [&f, &proj](auto const& v) {
+                            return HPX_INVOKE(f, HPX_INVOKE(proj, v));
+                        }});
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
         }
@@ -375,14 +489,23 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
         typename Sentinel, typename Pred, typename Proj = hpx::identity>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::is_same_v<Iterator, Sentinel> &&
+                datapar_find_if_applies<ExPolicy, Iterator, Pred, Proj>()))
     HPX_HOST_DEVICE HPX_FORCEINLINE Iterator hpx_invoke(
         sequential_find_if_not_t<ExPolicy>, Iterator first, Sentinel last,
         Pred pred, Proj proj = Proj())
     {
-        if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          Iterator,
-                          traits::policy_datapar_backend_t<ExPolicy>>::value)
+        if constexpr (datapar_find_if_applies<ExPolicy, Iterator, Pred, Proj>())
+        {
+            return datapar_find_if_not<datapar_kernel_policy_t<ExPolicy>>::call(
+                first, last,
+                datapar_find_if_predicate<std::iter_value_t<Iterator>>(pred),
+                hpx::identity{});
+        }
+        else if constexpr (
+            hpx::parallel::util::detail::iterator_datapar_compatible<Iterator,
+                traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_find_if_not<ExPolicy>::call(first, last, pred, proj);
         }
@@ -398,25 +521,47 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename Token, typename F, typename Proj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_find_if_not_t<ExPolicy>, FwdIter part_begin,
         std::size_t part_count, Token& tok, F&& op, Proj&& proj)
     {
-        return datapar_find_if_not<ExPolicy>::call(part_begin, part_count, tok,
-            HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        if constexpr (datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
+        {
+            return datapar_find_if_not<datapar_kernel_policy_t<ExPolicy>>::call(
+                part_begin, part_count, tok,
+                datapar_find_if_predicate<std::iter_value_t<FwdIter>>(op),
+                hpx::identity{});
+        }
+        else
+        {
+            return datapar_find_if_not<ExPolicy>::call(part_begin, part_count,
+                tok, HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        }
     }
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
         typename Token, typename F, typename Proj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
     HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
         sequential_find_if_not_t<ExPolicy>, std::size_t base_idx,
         FwdIter part_begin, std::size_t part_count, Token& tok, F&& op,
         Proj&& proj)
     {
-        return datapar_find_if_not<ExPolicy>::call(base_idx, part_begin,
-            part_count, tok, HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        if constexpr (datapar_find_if_applies<ExPolicy, FwdIter, F, Proj>())
+        {
+            return datapar_find_if_not<datapar_kernel_policy_t<ExPolicy>>::call(
+                base_idx, part_begin, part_count, tok,
+                datapar_find_if_predicate<std::iter_value_t<FwdIter>>(op),
+                hpx::identity{});
+        }
+        else
+        {
+            return datapar_find_if_not<ExPolicy>::call(base_idx, part_begin,
+                part_count, tok, HPX_FORWARD(F, op), HPX_FORWARD(Proj, proj));
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1068,6 +1213,307 @@ namespace hpx::parallel::detail {
                 s_last, base_idx, part_size, tok, HPX_FORWARD(Pred, op),
                 HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
         }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // find_last, find_last_if and find_last_if_not
+
+    // The packs of elements of Iter the kernel runs with for ExPolicy.
+    template <typename ExPolicy, typename Iter>
+    using datapar_find_last_pack_t =
+        traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
+            std::iter_value_t<Iter>>;
+
+    // Whether the kernel can run with ExPolicy on a range of Iter: for
+    // contiguous, non-volatile ranges of value types the backend puts into
+    // packs of 2 to 64 lanes (the last lane is found in the bits of the mask).
+    template <typename ExPolicy, typename Iter>
+    constexpr bool datapar_find_last_range_applies() noexcept
+    {
+        // (nested, the value type is named only for contiguous iterators)
+        if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
+            hpx::traits::is_contiguous_iterator_v<Iter>)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<
+                              std::iter_reference_t<Iter>>> &&
+                datapar_kernel_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    traits::policy_datapar_backend_t<ExPolicy>>)
+            {
+                using pack = datapar_find_last_pack_t<ExPolicy, Iter>;
+                if constexpr (traits::is_vector_pack_v<pack>)
+                {
+                    return traits::vector_pack_size_v<pack> > 1 &&
+                        traits::vector_pack_size_v<pack> <= 64;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Whether find_last compares packs with a value of type T: an arithmetic
+    // one that the comparison with an element converts to the element type,
+    // without projection (see datapar_find_applies).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename T,
+        typename Proj>
+    constexpr bool datapar_find_last_applies() noexcept
+    {
+        if constexpr (datapar_find_last_range_applies<ExPolicy, Iter>())
+        {
+            using value_type = std::iter_value_t<Iter>;
+            using U = std::remove_cvref_t<T>;
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<T>> &&
+                std::is_arithmetic_v<U> && datapar_identity_v<Proj>)
+            {
+                return std::is_same_v<std::common_type_t<value_type, U>,
+                    value_type>;
+            }
+        }
+        return false;
+    }
+
+    // The predicate the kernel calls (see datapar_find_if_predicate), which
+    // compares packs for a comparison bound to a value if the elements reach
+    // the predicate unchanged.
+    template <typename T, typename Proj, typename Pred>
+    constexpr decltype(auto) datapar_find_last_predicate(Pred const& pred)
+    {
+        if constexpr (datapar_identity_v<Proj>)
+        {
+            return datapar_find_if_predicate<T>(pred);
+        }
+        else
+        {
+            return Pred(pred);
+        }
+    }
+
+    // Whether find_last_if and find_last_if_not run the kernel: for the
+    // vectorpack policies with all predicates that give the mask of a pack, for
+    // the others as datapar_find_if_applies says.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
+    constexpr bool datapar_find_last_if_applies() noexcept
+    {
+        if constexpr (datapar_find_last_range_applies<ExPolicy, Iter>())
+        {
+            if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+            {
+                return datapar_find_if_applies<ExPolicy, Iter, Pred, Proj>();
+            }
+            else if constexpr (std::copy_constructible<Pred> &&
+                std::copy_constructible<Proj>)
+            {
+                using pack = datapar_find_last_pack_t<ExPolicy, Iter>;
+                using predicate =
+                    std::decay_t<decltype(datapar_find_last_predicate<
+                        std::iter_value_t<Iter>, Proj>(
+                        std::declval<Pred const&>()))>;
+                return requires(predicate& pred,
+                    datapar_kernel_projection_t<Proj>& proj, pack const& v) {
+                    requires std::is_same_v<
+                        std::remove_cvref_t<decltype(HPX_INVOKE(
+                            pred, HPX_INVOKE(proj, v)))>,
+                        traits::vector_pack_mask_type_t<pack>>;
+                };
+            }
+        }
+        return false;
+    }
+
+    // The position of the last element of [first, first + count) for which f
+    // gives true, count if there is none. f gets packs, starting with the last
+    // one, then the elements in front of them one by one. The elements are only
+    // read.
+    template <typename Pack, typename T, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE std::size_t datapar_find_last_n(
+        T* first, std::size_t const count, F&& f)
+    {
+        constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
+
+        std::size_t pos = count;
+        for (/**/; pos >= lanes; pos -= lanes)
+        {
+            T* it = first + (pos - lanes);
+            auto const found = f(traits::vector_pack_load<Pack,
+                std::remove_const_t<T>>::unaligned(it));
+            if (HPX_UNLIKELY(traits::any_of(found)))
+            {
+                // the highest bit that is set is the last lane
+                return pos - lanes +
+                    static_cast<std::size_t>(std::bit_width(
+                        traits::vector_pack_mask_to_bits(found))) -
+                    1;
+            }
+        }
+
+        while (pos != 0)
+        {
+            --pos;
+            if (f(first[pos]))
+            {
+                return pos;
+            }
+        }
+        return count;
+    }
+
+    // f is called with the elements of [first, last), the position found is
+    // returned as an iterator.
+    template <typename ExPolicy, typename Iterator, typename Sentinel,
+        typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iterator datapar_find_last(
+        Iterator first, Sentinel last, F&& f)
+    {
+        std::size_t const pos =
+            datapar_find_last_n<datapar_find_last_pack_t<ExPolicy, Iterator>>(
+                std::to_address(first), static_cast<std::size_t>(last - first),
+                f);
+        return std::next(
+            first, static_cast<std::iter_difference_t<Iterator>>(pos));
+    }
+
+    // The same for a part of the parallel algorithms, the position goes into
+    // the token.
+    template <typename ExPolicy, typename FwdIter, typename Token, typename F>
+    HPX_HOST_DEVICE HPX_FORCEINLINE void datapar_find_last_part(
+        std::size_t const base_idx, FwdIter part_begin,
+        std::size_t const part_count, Token& tok, F&& f)
+    {
+        // a later part has found a match already
+        if (tok.was_cancelled(base_idx))
+            return;
+
+        std::size_t const pos =
+            datapar_find_last_n<datapar_find_last_pack_t<ExPolicy, FwdIter>>(
+                std::to_address(part_begin), part_count, f);
+        if (pos != part_count)
+            tok.cancel(base_idx + pos);
+    }
+
+    // What the kernels call with the packs and the elements: whether they are
+    // equal to a value, or whether a predicate gives Expected for them.
+    template <typename Iter, typename T>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto datapar_find_last_equal(
+        T const& val)
+    {
+        return [value = static_cast<std::iter_value_t<Iter>>(val)](
+                   auto const& v) { return v == value; };
+    }
+
+    template <bool Expected, typename Iter, typename Pred, typename Proj>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto datapar_find_last_test(
+        Pred const& pred, Proj const& proj)
+    {
+        return [p = datapar_find_last_predicate<std::iter_value_t<Iter>, Proj>(
+                    pred),
+                   q = datapar_kernel_projection_t<Proj>(
+                       hpx::traits::identity_projection_for(proj))](
+                   auto const& v) mutable {
+            if constexpr (Expected)
+            {
+                return HPX_INVOKE(p, HPX_INVOKE(q, v));
+            }
+            else
+            {
+                return !HPX_INVOKE(p, HPX_INVOKE(q, v));
+            }
+        };
+    }
+
+    // All policies take the kernel where it applies, and otherwise search
+    // element by element.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
+        typename Sentinel, typename T, typename Proj = hpx::identity>
+        requires(std::sized_sentinel_for<Sentinel, Iterator> &&
+            datapar_find_last_applies<ExPolicy, Iterator, T,
+                std::decay_t<Proj>>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iterator hpx_invoke(
+        sequential_find_last_t<ExPolicy>, Iterator first, Sentinel last,
+        T const& val, Proj&& = Proj())
+    {
+        return datapar_find_last<ExPolicy>(
+            first, last, datapar_find_last_equal<Iterator>(val));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+        typename Token, typename T, typename Proj>
+        requires(datapar_find_last_applies<ExPolicy, FwdIter, T,
+            std::decay_t<Proj>>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
+        sequential_find_last_t<ExPolicy>, std::size_t base_idx,
+        FwdIter part_begin, std::size_t part_count, Token& tok, T const& val,
+        Proj&&)
+    {
+        datapar_find_last_part<ExPolicy>(base_idx, part_begin, part_count, tok,
+            datapar_find_last_equal<FwdIter>(val));
+    }
+
+    // (see parts_iteration_factor of sequential_find_t)
+    template <typename ExPolicy, typename Iter, typename T, typename Proj>
+        requires(datapar_find_last_applies<ExPolicy, Iter, T, Proj>())
+    struct parts_iteration_factor<sequential_find_last_t<ExPolicy>, Iter, T,
+        Proj>
+    {
+        using factor = iteration_factors::find_kernel;
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
+        typename Sentinel, typename Pred, typename Proj = hpx::identity>
+        requires(std::sized_sentinel_for<Sentinel, Iterator> &&
+            datapar_find_last_if_applies<ExPolicy, Iterator, std::decay_t<Pred>,
+                std::decay_t<Proj>>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iterator hpx_invoke(
+        sequential_find_last_if_t<ExPolicy>, Iterator first, Sentinel last,
+        Pred&& pred, Proj&& proj = Proj())
+    {
+        return datapar_find_last<ExPolicy>(first, last,
+            datapar_find_last_test<true, Iterator, std::decay_t<Pred>,
+                std::decay_t<Proj>>(pred, proj));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+        typename Token, typename Pred, typename Proj>
+        requires(datapar_find_last_if_applies<ExPolicy, FwdIter,
+            std::decay_t<Pred>, std::decay_t<Proj>>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
+        sequential_find_last_if_t<ExPolicy>, std::size_t base_idx,
+        FwdIter part_begin, std::size_t part_count, Token& tok, Pred&& pred,
+        Proj&& proj)
+    {
+        datapar_find_last_part<ExPolicy>(base_idx, part_begin, part_count, tok,
+            datapar_find_last_test<true, FwdIter, std::decay_t<Pred>,
+                std::decay_t<Proj>>(pred, proj));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,
+        typename Sentinel, typename Pred, typename Proj = hpx::identity>
+        requires(std::sized_sentinel_for<Sentinel, Iterator> &&
+            datapar_find_last_if_applies<ExPolicy, Iterator, std::decay_t<Pred>,
+                std::decay_t<Proj>>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE Iterator hpx_invoke(
+        sequential_find_last_if_not_t<ExPolicy>, Iterator first, Sentinel last,
+        Pred&& pred, Proj&& proj = Proj())
+    {
+        return datapar_find_last<ExPolicy>(first, last,
+            datapar_find_last_test<false, Iterator, std::decay_t<Pred>,
+                std::decay_t<Proj>>(pred, proj));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+        typename Token, typename Pred, typename Proj>
+        requires(datapar_find_last_if_applies<ExPolicy, FwdIter,
+            std::decay_t<Pred>, std::decay_t<Proj>>())
+    HPX_HOST_DEVICE HPX_FORCEINLINE void hpx_invoke(
+        sequential_find_last_if_not_t<ExPolicy>, std::size_t base_idx,
+        FwdIter part_begin, std::size_t part_count, Token& tok, Pred&& pred,
+        Proj&& proj)
+    {
+        datapar_find_last_part<ExPolicy>(base_idx, part_begin, part_count, tok,
+            datapar_find_last_test<false, FwdIter, std::decay_t<Pred>,
+                std::decay_t<Proj>>(pred, proj));
     }
 }    // namespace hpx::parallel::detail
 

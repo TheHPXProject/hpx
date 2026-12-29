@@ -13,6 +13,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(runtime_components_headers
     hpx/runtime_components/components_fwd.hpp
     hpx/runtime_components/component_factory.hpp
+    hpx/runtime_components/component_registrar.hpp
     hpx/runtime_components/component_registry.hpp
     hpx/runtime_components/console_error_sink.hpp
     hpx/runtime_components/console_logging.hpp
@@ -24,6 +25,7 @@ set(runtime_components_headers
     hpx/runtime_components/server/console_error_sink.hpp
     hpx/runtime_components/server/console_error_sink_singleton.hpp
     hpx/runtime_components/server/console_logging.hpp
+    hpx/runtime_components/server/create_migrated_here.hpp
     hpx/runtime_components/server/save_component.hpp
 )
 

@@ -23,7 +23,7 @@ namespace hpx::util {
     HPX_CXX_CORE_EXPORT enum class commandline_error_mode : std::uint8_t {
         return_on_error = 1,
         rethrow_on_error = 2,
-        allow_unregistered = 3,
+        allow_unregistered = 4,
         ignore_aliases = 0x40,
         report_missing_config_file = 0x80
     };
@@ -94,8 +94,9 @@ namespace hpx::local::detail {
             util::commandline_error_mode mode);
 
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
-    read_config_file_options(
-        std::string const& filename, util::commandline_error_mode error_mode);
+    read_config_file_options(std::string const& filename,
+        hpx::program_options::options_description const& desc,
+        util::commandline_error_mode error_mode);
 
     HPX_CXX_CORE_EXPORT enum class options_type {
         commandline_options,

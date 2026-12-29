@@ -8,9 +8,11 @@
 
 #include <hpx/config.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <ratio>
 #include <type_traits>
+#endif
 
 // The factors of the iterations of the algorithms: what an iteration takes on
 // one core over the run time of the bytes of the elements it reads and writes
@@ -43,18 +45,30 @@ namespace hpx::experimental::iteration_factors {
     // loop takes two and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT using count = std::ratio<5, 2>;
 
-    // 9/2: find and find_last compare each element with the value and stop
-    // at the first match. The branch is not taken until the match, so it
-    // predicts well, but a comparison and a branch per element keep the loop
-    // from streaming its elements as copy does: it takes four and a half
-    // times as long as its bytes.
+    // 9/2: find compares each element with the value and stops at the first
+    // match. The branch is not taken until the match, so it predicts well, but
+    // a comparison and a branch per element keep the loop from streaming its
+    // elements as copy does: it takes four and a half times as long as its
+    // bytes.
     HPX_CXX_CORE_EXPORT using find = std::ratio<9, 2>;
+
+    // 7/2: find_last compares each element with the value as find does, from
+    // the last one on: its loop takes three and a half times as long as its
+    // bytes.
+    HPX_CXX_CORE_EXPORT using find_last = std::ratio<7, 2>;
 
     // 11/2: adjacent_find compares each element with the next one and stops at
     // the first pair that matches. As for find, the branch is not taken until
     // the match and predicts well, and each element is loaded for two
     // comparisons: the loop takes five and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT using adjacent_find = std::ratio<11, 2>;
+
+    // 11/2: is_partitioned calls the predicate for each element and stops at
+    // the first element it holds for after one it doesn't hold for. As for
+    // find, the branch that ends the loop is not taken until then and predicts
+    // well, and each result is compared with the part the loop is in: the
+    // loop takes five and a half times as long as its bytes.
+    HPX_CXX_CORE_EXPORT using is_partitioned = std::ratio<11, 2>;
 
     // 13/2: is_heap (is_heap_until) compares each element with its parent. The
     // parent is at half the element's position, so the loop reads two
@@ -87,11 +101,12 @@ namespace hpx::experimental::iteration_factors {
         std::conditional_t<std::is_floating_point_v<T>, std::ratio<9, 2>,
             memory_bound>;
 
-    // 14: remove (remove_if) compares each element and moves it only if it
+    // 11: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,
-    // and the position of the next write depends on it: the loop takes fourteen
-    // times as long as its bytes.
-    HPX_CXX_CORE_EXPORT using remove = std::ratio<14>;
+    // and the position of the next write depends on it: the loop takes eleven
+    // times as long as its bytes, element by element and with packs. (It takes
+    // about three times as long if nothing is removed.)
+    HPX_CXX_CORE_EXPORT using remove = std::ratio<11>;
 
     // 19/2: unique (unique_copy) compares each element with the last one
     // kept and keeps it if they differ. As for remove, the branch on the

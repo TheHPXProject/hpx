@@ -12,12 +12,14 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -630,5 +632,35 @@ void test_equal_binary_edge_cases_sender(
         bool result = hpx::get<0>(snd_result.value());
 
         HPX_TEST(!result);
+    }
+
+    {
+        // first range longer than second, matching prefix in a separate
+        // range: unsized sequential ranges may compare the matching
+        // prefix, but must not read past the end of the second range
+        std::vector<int> c3{0, 1};
+        std::atomic<int> comparisons{0};
+        auto counting_equal = [&comparisons](int a, int b) {
+            comparisons.fetch_add(1, std::memory_order_relaxed);
+            return a == b;
+        };
+
+        auto snd_result = tt::sync_wait(
+            ex::just(iterator(std::begin(c1)), iterator(std::end(c1)),
+                std::begin(c3), std::end(c3), counting_equal) |
+            hpx::equal(policy));
+
+        bool result = hpx::get<0>(snd_result.value());
+
+        HPX_TEST(!result);
+        if constexpr (!hpx::is_sequenced_execution_policy_v<ExPolicy> ||
+            std::is_same_v<IteratorTag, std::random_access_iterator_tag>)
+        {
+            HPX_TEST_EQ(comparisons.load(std::memory_order_relaxed), 0);
+        }
+        else
+        {
+            HPX_TEST_LTE(comparisons.load(std::memory_order_relaxed), 2);
+        }
     }
 }

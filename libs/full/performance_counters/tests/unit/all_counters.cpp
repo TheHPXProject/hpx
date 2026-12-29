@@ -51,6 +51,8 @@ char const* const locality_pool_thread_counter_names[] =
     "/threads/time/cumulative",
     "/threads/time/cumulative-overhead",
 #endif
+    "/threads/count/stack-allocations",
+    "/threads/count/stack-cache-overflows",
 #endif
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS
     "/threads/count/pending-misses",

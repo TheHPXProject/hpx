@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -153,12 +155,14 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -298,6 +302,10 @@ namespace hpx::parallel {
                                 return last_iter;
                             }
 
+                            // the loop narrows down last_iter, return the
+                            // end of the input range
+                            RandomIt return_last = last_iter;
+
                             // a range of one element is already in place,
                             // and pivot9 needs at least two
                             while (last_iter - begin > 1)
@@ -340,7 +348,7 @@ namespace hpx::parallel {
                                 }
                             }
 
-                            return last_iter;
+                            return return_last;
                         });
                 }
                 else

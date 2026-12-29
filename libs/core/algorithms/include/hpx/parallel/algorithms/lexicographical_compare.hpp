@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -181,11 +183,13 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -282,7 +286,7 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the comparison of two elements
                 // (it makes two, one in each order)
-                auto const size = task_size_of_iteration<
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
                     pred, first1, first2);

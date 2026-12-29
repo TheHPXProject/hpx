@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -61,19 +62,54 @@ namespace hpx::components::server {
         bool is_locality = false;
 
         // This is the locality of the console: it is translated to the
-        // console of the restoring application.
+        // console of the restoring application, unless another locality has
+        // its explicit name there (see locality_name).
         bool is_console = false;
+
+        // The explicit name of the locality (hpx.locality_name), empty if it
+        // had none. It is translated to the locality with that name in the
+        // restoring application, unless bind_restored is given a translation.
+        std::string locality_name = {};
     };
+
+    // What the reference stands for, for error messages, e.g. "the locality
+    // named 'model', no locality has that name now"
+    HPX_MIGRATE_TO_STORAGE_EXPORT std::string describe(
+        external_reference const& e);
 
     struct storage_checkpoint
     {
         // Has to change with every change of the format
-        static constexpr std::uint32_t current_version = 1;
+        static constexpr std::uint32_t current_version = 2;
 
         std::uint32_t version = current_version;
         std::vector<saved_component> components;
         std::vector<external_reference> external;
     };
+}    // namespace hpx::components::server
+
+namespace hpx::traits {
+
+    // Both element types are saved member by member and answer false (ids
+    // without credits, strings, a block of bytes, numbers); they are complete
+    // here, unlike the elements the vector's own answer has to allow for.
+    // This makes storage_checkpoint answer false as well.
+    template <typename Allocator>
+    struct needs_preprocessing<
+        std::vector<hpx::components::server::saved_component, Allocator>>
+      : std::false_type
+    {
+    };
+
+    template <typename Allocator>
+    struct needs_preprocessing<
+        std::vector<hpx::components::server::external_reference, Allocator>>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::components::server {
 
     // What the ids a checkpoint holds (the ids as they were when it was
     // taken) stand for after restoring it: bind_restored returns the new ids

@@ -327,6 +327,20 @@ used CMake options.
    users. ``fixed_size_simd<N>`` isn't limited by the instruction set: its packs may be wider than
    a register.
 
+.. option:: HPX_WITH_JCC_ERRATUM_MITIGATION
+
+   Work around the Intel JCC erratum (default ``OFF``, x86 only). With the microcode update for
+   it, processors derived from Skylake (Skylake to Cascade Lake, Comet Lake) don't keep a 32-byte
+   block of code in the decoded instruction cache if a jump crosses its end or ends on it. A loop
+   with such a jump runs from the legacy decoders, which can make it much slower, so the speed of
+   tight loops then depends on where the compiler happens to place their jumps. The option pads
+   the jumps off these boundaries: ``-Wa,-mbranches-within-32B-boundaries`` with GCC (binutils
+   2.34 or later), ``-mbranches-within-32B-boundaries`` with Clang, ``/QIntel-jcc-erratum`` with
+   MSVC. If the compiler doesn't take the flag, configuring warns and builds without it. The
+   flag is public: most of |hpx|'s code (its algorithms, for instance) is compiled as part of the
+   applications, so targets linking to |hpx| are compiled with it as well. The padding makes the
+   code a little larger; other processors don't gain from it.
+
 .. option:: HPX_WITH_EXAMPLES
 
    Build examples.

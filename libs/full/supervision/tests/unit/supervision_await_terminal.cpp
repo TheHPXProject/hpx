@@ -297,7 +297,7 @@ void test_await_terminal_explicit_timeout_overrides_default(
 }
 
 // Regression test pinning down the invariant that "check-then-register" in
-// await_terminal() and "epoch bump + drain" in apply_new_epoch_locked() are
+// await_terminal() and "epoch bump + drain" in apply_event() are
 // serialized on the same mtx_: a batch of waiters concurrently registered
 // against a not-yet-reached epoch must be deterministically resolved once
 // that epoch's terminal event is published, regardless of lock-timing
@@ -353,7 +353,7 @@ void test_await_terminal_concurrent_epoch_bump_resolves_waiters(
 
 // Companion to the above: waiters registered against an epoch that is then
 // skipped entirely (the target jumps straight from epoch 0 to epoch 2) must
-// be invalidated via drain_stale_waiters_locked() with the explicit
+// be invalidated via drain_waiters_locked() with the explicit
 // "epoch advanced beyond the requested epoch" exception, rather than being
 // left pending or resolved with the wrong state.
 void test_await_terminal_concurrent_epoch_skip_invalidates_waiters(

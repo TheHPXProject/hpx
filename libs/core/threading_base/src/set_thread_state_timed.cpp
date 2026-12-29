@@ -286,7 +286,9 @@ namespace hpx::threads::detail {
 #ifdef HPX_HAVE_MODULE_LIKWID
             hpx::likwid::suspend_region region;
 #endif
+#if defined(HPX_HAVE_TRACING)
             hpx::tracing::fiber_suspend_region tracy_suspend("timer_wait");
+#endif
 
             // Mirror the suspend/resume message pair from
             // execution_agent.cpp and thread_helpers.cpp so the profiler

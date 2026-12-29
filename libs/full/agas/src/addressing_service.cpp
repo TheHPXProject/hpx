@@ -32,6 +32,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/naming.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/agas/addressing_service.hpp>
@@ -167,7 +168,8 @@ namespace hpx::agas {
     {
         component_ns_.reset(new detail::bootstrap_component_namespace);
         locality_ns_.reset(new detail::bootstrap_locality_namespace(
-            static_cast<server::primary_namespace*>(primary_ns_.ptr())));
+            static_cast<server::primary_namespace*>(primary_ns_.ptr()),
+            &symbol_ns_.get_service()));
 
         constexpr naming::gid_type here =
             naming::get_gid_from_locality_id(agas::booststrap_prefix);
@@ -185,6 +187,18 @@ namespace hpx::agas {
         if (is_console())
         {
             register_name("/0/locality#console", here);
+        }
+
+        // The explicit name of this locality, if it was given one: the other
+        // localities get theirs when they register (see register_worker)
+        if (std::string const name = rtcfg.get_entry("hpx.locality_name", "");
+            !name.empty() && !assign_locality_name(here, name))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                "addressing_service::launch_bootstrap",
+                "the name '{}' (hpx.locality_name) can't be given to the root "
+                "locality, it is taken already",
+                name);
         }
     }
 
@@ -238,16 +252,34 @@ namespace hpx::agas {
                 resolved_locality_state const state = is_connecting ?
                     resolved_locality_state::connecting :
                     resolved_locality_state::connected;
-                auto const [it, inserted] = resolved_localities_.emplace(prefix,
-                    resolved_locality{HPX_MOVE(shared_endpoints), state});
+                auto const [it, inserted] = resolved_localities_.emplace(
+                    prefix, resolved_locality{shared_endpoints, state});
 
                 if (!inserted)
                 {
-                    l.unlock();
-                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                        "addressing_service::register_locality",
-                        "locality insertion failed because of a duplicate");
-                    return false;
+                    // The locality is found in the locality namespace as
+                    // soon as allocate() has returned (for instance by
+                    // find_remote_localities()). A parcel sent to it from
+                    // here in between resolves it, which caches its
+                    // endpoints before they are inserted here. Its id was
+                    // never given out before (see
+                    // locality_namespace::allocate), so such an entry
+                    // describes this locality and takes the state it is
+                    // registered with. An entry with other endpoints is a
+                    // duplicate.
+                    resolved_locality& entry = it->second;
+                    if (entry.endpoints && !entry.endpoints->empty() &&
+                        *entry.endpoints != *shared_endpoints)
+                    {
+                        l.unlock();
+                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                            "addressing_service::register_locality",
+                            "locality insertion failed because of a "
+                            "duplicate");
+                        return false;
+                    }
+                    entry.endpoints = HPX_MOVE(shared_endpoints);
+                    entry.state = state;
                 }
             }
 
@@ -257,6 +289,64 @@ namespace hpx::agas {
         {
             HPX_RETHROWS_IF(ec, e, "addressing_service::register_locality");
             return false;
+        }
+    }
+
+    bool addressing_service::assign_locality_name(
+        naming::gid_type const& locality, std::string const& name)
+    {
+        server::locality_namespace* const service = locality_ns_->get_service();
+        if (service == nullptr)
+        {
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "addressing_service::assign_locality_name",
+                "a locality can be given a name on the root locality only");
+        }
+        return service->assign_name(locality, name);
+    }
+
+    void addressing_service::release_locality_name(
+        std::uint32_t const locality_id) noexcept
+    {
+        naming::gid_type const locality =
+            naming::get_gid_from_locality_id(locality_id);
+        try
+        {
+            if (server::locality_namespace* const service =
+                    locality_ns_->get_service())
+            {
+                service->release_name(locality);
+                return;
+            }
+
+            // This runs where the loss is noticed, which may not be an HPX
+            // thread: the root locality is told, without waiting for it.
+            hpx::post(server::locality_namespace::release_name_action(),
+                locality_ns_->gid(), locality);
+        }
+        // NOLINTNEXTLINE(bugprone-empty-catch)
+        catch (...)
+        {
+            // The root locality may be gone itself, the name goes with it.
+        }
+    }
+
+    std::string addressing_service::get_locality_name(
+        naming::gid_type const& locality, error_code& ec)
+    {
+        try
+        {
+            std::string name = locality_ns_->get_name(locality);
+            if (&ec != &throws)
+            {
+                ec = make_success_code();
+            }
+            return name;
+        }
+        catch (hpx::exception const& e)
+        {
+            HPX_RETHROWS_IF(ec, e, "addressing_service::get_locality_name");
+            return {};
         }
     }
 
@@ -1503,20 +1593,17 @@ namespace hpx::agas {
     {
         if (HPX_UNLIKELY(nullptr == threads::get_self_ptr()))
         {
-            // reschedule this call as an HPX thread
-            void (addressing_service::*route_ptr)(parcelset::parcel,
-                hpx::function<void(
-                    std::error_code const&, parcelset::parcel const&)>&&,
-                threads::thread_priority) = &addressing_service::route;
-
-            threads::thread_init_data data(
-                threads::make_thread_function_nullary(
-                    route_ptr, this, HPX_MOVE(p), HPX_MOVE(f), local_priority),
-                "addressing_service::route", threads::thread_priority::normal,
-                threads::thread_schedule_hint(),
-                threads::thread_stacksize::default_,
-                threads::thread_schedule_state::pending, true);
-            threads::register_thread(data);
+            // Reschedule this call as an HPX thread. If that fails, f gets the
+            // error: the caller can't do that anymore, it gave f away.
+            parcelset::reschedule_send(
+                "addressing_service::route", HPX_MOVE(p), HPX_MOVE(f),
+                [this, local_priority](
+                    parcelset::parcel&& p, parcelset::write_handler_type&& f) {
+                    // a copy: if routing throws, f gets the error and p
+                    route(parcelset::parcel(p), HPX_MOVE(f), local_priority);
+                },
+                threads::thread_priority::normal,
+                threads::thread_stacksize::default_);
             return;
         }
 
@@ -2931,7 +3018,13 @@ namespace hpx::agas {
 
         naming::gid_type const gid(naming::detail::get_stripped_gid(gid_));
 
+        // As in mark_as_migrated, the AGAS lock is acquired before the lock
+        // of the object (by the function, see migration_support). Taking the
+        // object's lock may yield the thread while another one holds it
+        // (hpx::spinlock backs off this way), which builds verifying locks
+        // would take for a suspension with the AGAS lock held.
         std::unique_lock<mutex_type> lock(migrated_objects_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&lock);
 
         // Keep the current LVA so that parcels resolved before an earlier
         // migration can be rejected after the component returns.

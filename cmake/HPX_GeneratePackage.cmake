@@ -84,6 +84,9 @@ get_property(
 )
 
 # Install dir
+get_property(
+  HPX_TRACY_TARGET_EXPORTED GLOBAL PROPERTY HPX_TRACY_TARGET_EXPORTED
+)
 set(HPX_CONFIG_IS_INSTALL ON)
 configure_file(
   ${CMAKE_CURRENT_LIST_DIR}/templates/${HPX_PACKAGE_NAME}Config.cmake.in

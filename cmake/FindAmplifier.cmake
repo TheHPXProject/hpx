@@ -30,6 +30,7 @@ if(NOT TARGET Amplifier::amplifier)
   set(Amplifier_LIBRARIES ${Amplifier_LIBRARY})
   set(Amplifier_INCLUDE_DIRS ${Amplifier_INCLUDE_DIR})
 
+  include(FindPackageHandleStandardArgs)
   find_package_handle_standard_args(
     Amplifier DEFAULT_MSG Amplifier_LIBRARY Amplifier_INCLUDE_DIR
   )

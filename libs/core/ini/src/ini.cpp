@@ -117,12 +117,17 @@ namespace hpx::util {
             parent_name_ = rhs.get_parent_name();
             name_ = rhs.get_name();
 
-            entry_map const& e = rhs.get_entries();
+            // copied first: rhs may be one of the sections removed below
+            entry_map const e = rhs.get_entries();
+            section_map s = rhs.get_sections();
+
+            entries_.clear();
+            sections_.clear();
+
             auto const end = e.end();
             for (auto i = e.begin(); i != end; ++i)
                 add_entry(l, i->first, i->first, i->second);
 
-            section_map s = rhs.get_sections();
             auto const send = s.end();
             for (auto si = s.begin(); si != send; ++si)
                 add_section(l, si->first, si->second, get_root());
@@ -908,7 +913,7 @@ namespace hpx::util {
             if ('[' == value[p + 1])
                 p = expand_bracket(l, value, p);
             else if ('{' == value[p + 1])
-                expand_brace(l, value, p);
+                p = expand_brace(l, value, p);
             p = value.find_first_of('$', p + 1);
         }
     }
@@ -943,8 +948,9 @@ namespace hpx::util {
         return begin;
     }
 
-    void section::expand_brace(std::unique_lock<mutex_type>& l,
-        std::string& value, std::string::size_type begin) const
+    std::string::size_type section::expand_brace(
+        std::unique_lock<mutex_type>& l, std::string& value,
+        std::string::size_type begin) const
     {
         // expand all keys embedded inside this key
         expand(l, value, begin);
@@ -955,20 +961,27 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            // an environment value is literal text: escape it like the value
+            // of a referenced entry, so that it is not expanded a second time
+            std::string inserted;
             if (colon == std::string::npos)
             {
                 char const* env = std::getenv(to_expand.c_str());
-                value = detail::replace_substr(
-                    value, begin, end - begin + 1, nullptr != env ? env : "");
+                if (nullptr != env)
+                    inserted = escape_expansions(env);
             }
             else
             {
-                char* env = std::getenv(to_expand.substr(0, colon).c_str());
-                value = detail::replace_substr(value, begin, end - begin + 1,
-                    nullptr != env ? std::string(env) :
-                                     to_expand.substr(colon + 1));
+                char const* env =
+                    std::getenv(to_expand.substr(0, colon).c_str());
+                inserted = nullptr != env ? escape_expansions(env) :
+                                            to_expand.substr(colon + 1);
             }
+            value =
+                detail::replace_substr(value, begin, end - begin + 1, inserted);
+            return inserted.empty() ? begin : begin + inserted.size() - 1;
         }
+        return begin;
     }
 
     std::string section::expand(
@@ -1004,7 +1017,7 @@ namespace hpx::util {
             if ('[' == value[p + 1])
                 p = expand_bracket_only(l, value, p, expand_this);
             else if ('{' == value[p + 1])
-                expand_brace_only(l, value, p, expand_this);
+                p = expand_brace_only(l, value, p, expand_this);
             p = value.find_first_of('$', p + 1);
         }
     }
@@ -1042,9 +1055,9 @@ namespace hpx::util {
         return begin;
     }
 
-    void section::expand_brace_only(std::unique_lock<mutex_type>& l,
-        std::string& value, std::string::size_type begin,
-        std::string const& expand_this) const
+    std::string::size_type section::expand_brace_only(
+        std::unique_lock<mutex_type>& l, std::string& value,
+        std::string::size_type begin, std::string const& expand_this) const
     {
         // expand all keys embedded inside this key
         expand_only(l, value, begin, expand_this);
@@ -1055,20 +1068,26 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            // escape an environment value as in expand_brace (see there)
+            std::string inserted;
             if (colon == std::string::npos)
             {
                 char const* env = std::getenv(to_expand.c_str());
-                value = detail::replace_substr(
-                    value, begin, end - begin + 1, nullptr != env ? env : "");
+                if (nullptr != env)
+                    inserted = escape_expansions(env);
             }
             else
             {
-                char* env = std::getenv(to_expand.substr(0, colon).c_str());
-                value = detail::replace_substr(value, begin, end - begin + 1,
-                    nullptr != env ? std::string(env) :
-                                     to_expand.substr(colon + 1));
+                char const* env =
+                    std::getenv(to_expand.substr(0, colon).c_str());
+                inserted = nullptr != env ? escape_expansions(env) :
+                                            to_expand.substr(colon + 1);
             }
+            value =
+                detail::replace_substr(value, begin, end - begin + 1, inserted);
+            return inserted.empty() ? begin : begin + inserted.size() - 1;
         }
+        return begin;
     }
 
     std::string section::expand_only(std::unique_lock<mutex_type>& l,
