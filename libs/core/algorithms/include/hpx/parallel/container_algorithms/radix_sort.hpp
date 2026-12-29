@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx::ranges {
@@ -214,10 +216,12 @@ namespace hpx::ranges {
 #include <hpx/parallel/algorithms/radix_sort.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 

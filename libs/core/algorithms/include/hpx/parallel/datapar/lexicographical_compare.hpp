@@ -26,13 +26,40 @@
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether pred holds for the elements (or packs) of two zipped ranges in
+    // one of both orders, each after its projection (a type of its own to be
+    // inlined always, see datapar_zip_differs).
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename Proj1, typename Proj2>
+    struct datapar_zip_decides
+    {
+        Pred& pred;
+        Proj1& proj1;
+        Proj2& proj2;
+
+        template <typename Tuple>
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            Tuple const& t) const
+        {
+            auto const& a = HPX_INVOKE(proj1, hpx::get<0>(t));
+            auto const& b = HPX_INVOKE(proj2, hpx::get<1>(t));
+            return HPX_INVOKE(pred, a, b) || HPX_INVOKE(pred, b, a);
+        }
+    };
+
+    template <typename Pred, typename Proj1, typename Proj2>
+    datapar_zip_decides(Pred&, Proj1&, Proj2&)
+        -> datapar_zip_decides<Pred, Proj1, Proj2>;
 
     ///////////////////////////////////////////////////////////////////////////
     // The kernel compares the elements of both ranges in both orders,
@@ -56,11 +83,7 @@ namespace hpx::parallel::detail {
             ZipIterator it, std::size_t part_count, Token& tok, Pred&& pred,
             Proj1&& proj1, Proj2&& proj2)
         {
-            auto decides = [&pred, &proj1, &proj2](auto const& t) {
-                auto const& a = hpx::invoke(proj1, hpx::get<0>(t));
-                auto const& b = hpx::invoke(proj2, hpx::get<1>(t));
-                return hpx::invoke(pred, a, b) || hpx::invoke(pred, b, a);
-            };
+            datapar_zip_decides const decides{pred, proj1, proj2};
 
             for (std::size_t done = 0; done != part_count; /* */)
             {
@@ -96,11 +119,7 @@ namespace hpx::parallel::detail {
 
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
                 hpx::util::zip_iterator(first1, first2), count,
-                [&pred, &proj1, &proj2](auto const& t) {
-                    auto const& a = hpx::invoke(proj1, hpx::get<0>(t));
-                    auto const& b = hpx::invoke(proj2, hpx::get<1>(t));
-                    return hpx::invoke(pred, a, b) || hpx::invoke(pred, b, a);
-                });
+                datapar_zip_decides{pred, proj1, proj2});
             if (pos != count)
             {
                 std::advance(first1, pos);

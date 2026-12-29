@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -375,6 +377,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/minmax.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -383,12 +386,14 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ratio>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -525,7 +530,11 @@ namespace hpx::parallel {
                     task_size_argument_as_t<
                         min_max_element_type<FwdIter, Proj>&, Proj>,
                     task_size_argument_as_t<
-                        min_max_element_type<FwdIter, Proj>&, Proj>>(f, first);
+                        min_max_element_type<FwdIter, Proj>&, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_min_element_t<policy_kind_t<ExPolicy>>,
+                        FwdIter, F, Proj>,
+                    f, first);
                 auto f1 = min_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
@@ -687,7 +696,11 @@ namespace hpx::parallel {
                     task_size_argument_as_t<
                         min_max_element_type<FwdIter, Proj>&, Proj>,
                     task_size_argument_as_t<
-                        min_max_element_type<FwdIter, Proj>&, Proj>>(f, first);
+                        min_max_element_type<FwdIter, Proj>&, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_max_element_t<policy_kind_t<ExPolicy>>,
+                        FwdIter, F, Proj>,
+                    f, first);
                 auto f1 = max_element_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 
@@ -869,18 +882,16 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the comparison of copies of
-                // two elements (see iteration_factors::minmax_element), or
-                // that of the loop the parts run (see
-                // parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<ExPolicy, void,
-                    iteration_factors::minmax_element,
-                    parts_iteration_factor<
-                        sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
-                        FwdIter, std::decay_t<F>, std::decay_t<Proj>>,
+                // two elements
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_as_t<
                         min_max_element_type<FwdIter, Proj>&, Proj>,
                     task_size_argument_as_t<
-                        min_max_element_type<FwdIter, Proj>&, Proj>>(f, first);
+                        min_max_element_type<FwdIter, Proj>&, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_minmax_element_t<policy_kind_t<ExPolicy>>,
+                        FwdIter, F, Proj>,
+                    f, first);
                 auto f1 = minmax_element_iteration<std::decay_t<ExPolicy>,
                     FwdIter, std::decay_t<F>, std::decay_t<Proj>>{f, proj};
 

@@ -24,6 +24,7 @@ if(HPX_WITH_DATAPAR)
       count_kernel_datapar
       countif_datapar
       counting_iterator_packs_datapar
+      destroy_datapar
       equal_binary_datapar
       equal_datapar
       equal_mismatch_kernel_datapar
@@ -32,10 +33,12 @@ if(HPX_WITH_DATAPAR)
       algorithms_backend_datapar
       loops_backend_datapar
       policy_datapar_backend_datapar
+      iteration_cost_backend_datapar
       filln_datapar
       find_datapar
       find_if_kernel_datapar
       find_kernel_datapar
+      find_last_datapar
       findend_datapar
       findfirstof_datapar
       findif_datapar

@@ -592,14 +592,14 @@ namespace {
     }
 
     // A core costs a scan more than it costs other loops
-    // (iteration_factors::scan_core_cost): with a cost of a core of the
+    // (iteration_factors::scan_chain): with a cost of a core of the
     // executor as large as that, 12000 iterations of 1 ns get the square root
     // of 17 cores in any other loop, and of half of that in a scan.
     void test_scan_core_cost()
     {
         namespace ex = hpx::execution::experimental;
         ex::detail::set_core_cost(
-            hpx::experimental::iteration_factors::scan_core_cost);
+            hpx::experimental::iteration_factors::scan_chain.core_cost);
 
         constexpr std::size_t size = 12000;
         std::vector<double> a(size, 1.0), c(size, 0.0);
@@ -629,7 +629,8 @@ namespace {
         // for_loop
         hpx::threads::task_size_and_time timing{
             hpx::threads::task_size::nano, picoseconds(1000)};
-        timing.core_cost = hpx::experimental::iteration_factors::scan_core_cost;
+        timing.core_cost =
+            hpx::experimental::iteration_factors::scan_chain.core_cost;
 
         recorded body;
         auto body_policy = recording_policy(body);

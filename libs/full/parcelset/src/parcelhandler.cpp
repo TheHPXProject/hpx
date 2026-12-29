@@ -32,6 +32,7 @@
 #include <hpx/modules/util.hpp>
 
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/plugin_factories.hpp>
@@ -378,17 +379,14 @@ namespace hpx::parcelset {
         // being done or the runtime from starting.
         for (auto& f : held_work)
         {
-            try
-            {
-                f();
-            }
-            catch (...)
-            {
-                if (!hpx::is_stopped_or_shutting_down())
-                {
-                    hpx::report_error(std::current_exception());
-                }
-            }
+            // (reporting may suspend this thread)
+            hpx::detail::try_catch_exception_ptr([&] { f(); },
+                [](std::exception_ptr const& ep) {
+                    if (!hpx::is_stopped_or_shutting_down())
+                    {
+                        hpx::report_error(ep);
+                    }
+                });
         }
     }
 
@@ -1058,6 +1056,99 @@ namespace hpx::parcelset {
             detail::locality_suspected(id);
         }
 #endif
+    }
+
+    void parcelhandler::resend_parcels(parcelport& from,
+        std::vector<parcel>&& parcels,
+        std::vector<write_handler_type>&& handlers,
+        std::error_code const& ec) noexcept
+    {
+        HPX_ASSERT(parcels.size() == handlers.size());
+        if (parcels.empty())
+        {
+            return;
+        }
+
+        auto const is_gone = [this, id = parcels[0].destination_locality_id()] {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // nobody waits for the results of a fenced locality anymore, and
+            // connecting to a dead one may take long
+            if (detail::was_locality_lost(id))
+            {
+                return true;
+            }
+#endif
+            return locality_was_disconnected(id);
+        };
+
+        if (is_gone() || hpx::is_stopped() ||
+            !hpx::threads::threadmanager_is(hpx::state::running))
+        {
+            detail::complete_with_error(parcels, handlers, ec);
+            return;
+        }
+
+        // On a thread of its own: the parcelport may call this while it
+        // progresses its transport, and finding the endpoints of the locality
+        // may ask AGAS.
+        reschedule_send(
+            "parcelhandler::resend_parcels", HPX_MOVE(parcels),
+            HPX_MOVE(handlers),
+            [this, &from, ec, is_gone](std::vector<parcel>&& parcels,
+                std::vector<write_handler_type>&& handlers) {
+                destination_ptr destination;
+                hpx::detail::try_catch_exception_ptr(
+                    [&] {
+                        // the parcelport may not have told yet that it has
+                        // lost the locality: the choice kept is forgotten
+                        reachability_changed(from);
+                        destination = find_appropriate_destination(
+                            parcels[0].addr().locality_);
+                    },
+                    [](std::exception_ptr const& ep) {
+                        // no other parcelport reaches the locality
+                        LPT_(info).format("parcelhandler::resend_parcels: {}",
+                            hpx::get_error_what(ep));
+                    });
+
+                // it may have been fenced while this thread was waiting
+                if (!destination || destination->first.get() == &from ||
+                    is_gone())
+                {
+                    detail::complete_with_error(parcels, handlers, ec);
+                    return;
+                }
+
+                LPT_(info).format(
+                    "parcelhandler::resend_parcels: sending {} parcel(s) "
+                    "queued by {} through {}",
+                    parcels.size(), from.type(), destination->first->type());
+
+                // The other parcelport preprocesses the parcels again, for
+                // its own way of sending them. What the first one prepared is
+                // given back: the credits split for the ids in the parcels,
+                // and the host copies of device memory.
+                for (parcel const& p : parcels)
+                {
+                    serialization::detail::preprocess_gid_types::return_credits(
+                        p.move_split_gids());
+                    p.set_keep_alive({});
+                }
+
+                // Inform termination detection, as for any message sent: it
+                // sees the parcels in the queue of a parcelport only, and may
+                // have looked while they were in none.
+                if (!std::ranges::all_of(
+                        parcels, &parcel::does_termination_detection))
+                {
+                    hpx::detail::dijkstra_make_black();
+                }
+
+                destination->first->put_parcels(
+                    destination->second, HPX_MOVE(parcels), HPX_MOVE(handlers));
+            },
+            threads::thread_priority::normal,
+            threads::thread_stacksize::medium);
     }
 
     parcelhandler::destination_ptr parcelhandler::find_appropriate_destination(

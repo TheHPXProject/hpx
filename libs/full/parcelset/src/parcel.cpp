@@ -553,6 +553,13 @@ namespace hpx::parcelset::detail {
                 data_.addr_.type_, comptype, *this);
         }
 
+        // The destination may be of a type derived from the one the action
+        // was defined for: report its actual type, if it is known.
+        if (data_.addr_.type_ !=
+            to_int(components::component_enum_type::invalid))
+        {
+            return std::make_pair(lva, data_.addr_.type_);
+        }
         return std::make_pair(lva, comptype);
     }
 

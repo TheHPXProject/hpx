@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -183,6 +185,7 @@ namespace hpx {
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/scan.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -194,12 +197,14 @@ namespace hpx {
 #include <hpx/parallel/util/scan_partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel {
 
@@ -273,9 +278,17 @@ namespace hpx::parallel {
                 // it updates
                 auto const size1 = task_size_of_iteration_into<ExPolicy,
                     FwdIter2, task_size_argument_t<FwdIter1>>(
+                    parts_iteration_cost_v<
+                        sequential_transform_exclusive_scan_n_t<
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op, Conv>,
                     conv, dest, first, count != 0);
                 auto const size3 = task_size_of_iteration_updating<ExPolicy,
-                    T const&, task_size_argument_t<FwdIter2>>(op, dest);
+                    T const&, task_size_argument_t<FwdIter2>>(
+                    parts_iteration_cost_v<
+                        sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter2, Op>,
+                    op, dest);
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, conv](zip_iterator part_begin,

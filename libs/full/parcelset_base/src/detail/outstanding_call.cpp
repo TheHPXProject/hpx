@@ -341,15 +341,12 @@ namespace hpx::parcelset::detail {
         // Completing a call may run continuations inline, which may wait for
         // another one of these calls: none of them may hold up the others, or
         // the caller.
-        try
-        {
-            hpx::post(complete);
-        }
-        catch (...)
-        {
-            // no thread could be created
-            complete();
-        }
+        hpx::detail::try_catch_exception_ptr([&] { hpx::post(complete); },
+            [&](std::exception_ptr const&) {
+                // no thread could be created (not in a catch block, as this
+                // may suspend)
+                complete();
+            });
     }
 
     void outstanding_call::abandon_object_call(outstanding_call* call,
@@ -372,41 +369,41 @@ namespace hpx::parcelset::detail {
         // locality are completed below; each of them is kept alive by a
         // reference of its own until it has been looked at.
         std::vector<outstanding_call*> object_calls;
-        try
-        {
-            call_lists::for_each_entry([&](auto& list) {
-                std::lock_guard<hpx::spinlock> l(list.mtx);
-                for (outstanding_call* call = list.data; call != nullptr;
-                    call = call->next_)
-                {
-                    if (call->object_)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                call_lists::for_each_entry([&](auto& list) {
+                    std::lock_guard<hpx::spinlock> l(list.mtx);
+                    for (outstanding_call* call = list.data; call != nullptr;
+                        call = call->next_)
                     {
-                        // the reference is taken only once the call is
-                        // listed, so that a failed push_back leaves none
-                        object_calls.push_back(call);
-                        call->add_call_reference();
+                        if (call->object_)
+                        {
+                            // the reference is taken only once the call is
+                            // listed, so that a failed push_back leaves none
+                            object_calls.push_back(call);
+                            call->add_call_reference();
+                        }
                     }
+                });
+            },
+            [&](std::exception_ptr const& ep) {
+                // Listing the calls needs memory, which may run out: the
+                // references taken so far are released (the calls stay in
+                // their lists), the calls bound to the lost locality are
+                // completed still, and the failure is reported. The calls to
+                // objects that can migrate are left to complete as usual
+                // then.
+                for (outstanding_call* const call : object_calls)
+                {
+                    call->release_call_reference();
                 }
+                outstanding_call::abandon(
+                    [locality_id](outstanding_call const* call) {
+                        return call->locality_id_ == locality_id;
+                    },
+                    &make_abandoned_exception);
+                std::rethrow_exception(ep);
             });
-        }
-        catch (...)
-        {
-            // Listing the calls needs memory, which may run out: the
-            // references taken so far are released (the calls stay in their
-            // lists), the calls bound to the lost locality are completed
-            // still, and the failure is reported. The calls to objects that
-            // can migrate are left to complete as usual then.
-            for (outstanding_call* const call : object_calls)
-            {
-                call->release_call_reference();
-            }
-            outstanding_call::abandon(
-                [locality_id](outstanding_call const* call) {
-                    return call->locality_id_ == locality_id;
-                },
-                &make_abandoned_exception);
-            throw;
-        }
 
         // The calls bound to the lost locality are completed right away.
         outstanding_call::abandon(
@@ -438,20 +435,21 @@ namespace hpx::parcelset::detail {
         // migration to end), each call is looked at by a thread of its own.
         for (outstanding_call* const call : object_calls)
         {
-            try
-            {
-                hpx::post([call, locality_id, e]() {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    hpx::post([call, locality_id, e]() {
+                        outstanding_call::abandon_object_call(
+                            call, locality_id, e);
+                    });
+                },
+                [&](std::exception_ptr const&) {
+                    // No thread could be created, look at the call right here
+                    // instead (the lookup may make this wait, which it mustn't
+                    // in a catch block). If the object lives on the lost
+                    // locality, no result can arrive anymore, the call has to
+                    // be completed. This releases the reference.
                     outstanding_call::abandon_object_call(call, locality_id, e);
                 });
-            }
-            catch (...)
-            {
-                // No thread could be created, look at the call right here
-                // instead (the lookup may make this wait). If the object
-                // lives on the lost locality, no result can arrive anymore,
-                // the call has to be completed. This releases the reference.
-                outstanding_call::abandon_object_call(call, locality_id, e);
-            }
         }
     }
 

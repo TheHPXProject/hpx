@@ -24,11 +24,13 @@
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -44,10 +46,9 @@ namespace hpx::parallel::detail {
                 return;
 
             // stops at the first mismatch
-            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
-                it, part_count, [&f](auto const& t) {
-                    return !(hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t)));
-                });
+            std::size_t const pos =
+                util::const_loop_find_n<ExPolicy>(it, part_count,
+                    datapar_zip_differs{f, hpx::identity_v, hpx::identity_v});
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
         }
@@ -145,10 +146,7 @@ namespace hpx::parallel::detail {
 
             // stops at the first mismatch
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
-                it, part_count, [&f, &proj1, &proj2](auto const& t) {
-                    return !(hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
-                        hpx::invoke(proj2, hpx::get<1>(t))));
-                });
+                it, part_count, datapar_zip_differs{f, proj1, proj2});
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
         }

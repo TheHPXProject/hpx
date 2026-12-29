@@ -16,7 +16,9 @@
 #include <hpx/latch.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/thread.hpp>
 
 #include <algorithm>
@@ -25,11 +27,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
+#include <istream>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -641,6 +646,268 @@ void test_static_large_range()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A shape whose iterators have no random access and count their steps
+struct counting_steps_shape
+{
+    struct iterator
+    {
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = std::size_t;
+        using difference_type = std::ptrdiff_t;
+        using pointer = std::size_t const*;
+        using reference = std::size_t const&;
+
+        reference operator*() const
+        {
+            return value;
+        }
+        iterator& operator++()
+        {
+            ++value;
+            ++*steps;
+            return *this;
+        }
+        iterator operator++(int)
+        {
+            iterator const it = *this;
+            ++*this;
+            return it;
+        }
+        bool operator==(iterator const& rhs) const
+        {
+            return value == rhs.value;
+        }
+
+        std::size_t value = 0;
+        std::atomic<std::size_t>* steps = nullptr;
+    };
+
+    using const_iterator = iterator;
+    using value_type = std::size_t;
+
+    iterator begin() const
+    {
+        return {0, steps};
+    }
+    iterator end() const
+    {
+        return {count, steps};
+    }
+    std::size_t size() const
+    {
+        return count;
+    }
+
+    std::size_t count;
+    std::atomic<std::size_t>* steps;
+};
+
+///////////////////////////////////////////////////////////////////////////////
+// The placement modes say which indices each share gets, neighboring ones
+// (depth-first, the default) or every n-th one of n shares (breadth-first),
+// and whether it starts with the last one. is_static: each share runs its own
+// indices only.
+template <typename Executor>
+void test_placement_modes(Executor const& exec, bool const is_static)
+{
+    using hpx::threads::thread_placement_hint;
+    namespace ex = hpx::execution::experimental;
+
+    for (auto const mode :
+        {thread_placement_hint::none, thread_placement_hint::depth_first,
+            thread_placement_hint::breadth_first,
+            thread_placement_hint::depth_first_reverse,
+            thread_placement_hint::breadth_first_reverse})
+    {
+        bool const reverse =
+            mode == thread_placement_hint::depth_first_reverse ||
+            mode == thread_placement_hint::breadth_first_reverse;
+        bool const breadth_first =
+            mode == thread_placement_hint::breadth_first ||
+            mode == thread_placement_hint::breadth_first_reverse;
+
+        hpx::threads::thread_schedule_hint hint;
+        hint.placement_mode(mode);
+        auto const hinted = ex::with_hint(exec, hint);
+        std::size_t const cores = ex::processing_units_count(hinted);
+
+        for (std::size_t const size : {std::size_t(1), std::size_t(2), cores,
+                 cores + 1, std::size_t(1000), std::size_t(1003)})
+        {
+            std::vector<std::size_t> indices(size);
+            std::iota(indices.begin(), indices.end(), std::size_t(0));
+
+            // on one core all indices are those of one share
+            std::vector<std::size_t> order;
+            hpx::parallel::execution::bulk_sync_execute(
+                ex::with_processing_units_count(hinted, 1),
+                [&](std::size_t const i) { order.push_back(i); }, indices);
+            HPX_TEST_EQ(order.size(), size);
+            HPX_TEST(reverse ? std::equal(order.begin(), order.end(),
+                                   indices.rbegin(), indices.rend()) :
+                               order == indices);
+
+            // on all cores each index runs once, its result is in its place
+            std::vector<std::atomic<int>> calls(size);
+            std::vector<std::vector<std::size_t>> run_by(
+                hpx::get_num_worker_threads());
+            auto const results = hpx::parallel::execution::bulk_sync_execute(
+                hinted,
+                [&](std::size_t const i) {
+                    ++calls[i];
+                    run_by[hpx::get_worker_thread_num()].push_back(i);
+                    return i;
+                },
+                indices);
+            HPX_TEST(results == indices);
+            HPX_TEST(std::all_of(calls.begin(), calls.end(),
+                [](std::atomic<int> const& n) { return n.load() == 1; }));
+
+            // bool results of neighboring indices, from different threads
+            auto const is_third = [](std::size_t const i) {
+                return i % 3 == 0;
+            };
+            std::vector<bool> const flags =
+                hpx::parallel::execution::bulk_sync_execute(
+                    hinted, is_third, indices);
+            HPX_TEST_EQ(flags.size(), size);
+            HPX_TEST(std::equal(indices.begin(), indices.end(), flags.begin(),
+                flags.end(), [&](std::size_t const i, bool const flag) {
+                    return is_third(i) == flag;
+                }));
+
+            // the number of steps through a shape is linear in its size
+            std::atomic<std::size_t> steps{0};
+            auto const from_steps = hpx::parallel::execution::bulk_sync_execute(
+                hinted, [](std::size_t const i) { return i; },
+                counting_steps_shape{size, &steps});
+            HPX_TEST(from_steps == indices);
+            HPX_TEST_LTE(steps.load(), 3 * size);
+
+            // each index also runs once if each one has a task of its own
+            hpx::threads::thread_schedule_hint independent = hint;
+            independent.sharing_mode(
+                hpx::threads::thread_sharing_hint::do_not_combine_tasks);
+            std::vector<std::atomic<int>> independent_calls(size);
+            hpx::parallel::execution::bulk_sync_execute(
+                ex::with_hint(exec, independent),
+                [&](std::size_t const i) { ++independent_calls[i]; }, indices);
+            HPX_TEST(
+                std::all_of(independent_calls.begin(), independent_calls.end(),
+                    [](std::atomic<int> const& n) { return n.load() == 1; }));
+
+            // the indices of each share, in the order they ran in
+            if (!is_static)
+            {
+                continue;
+            }
+
+            // The breadth-first modes deal the indices out in turn if all
+            // shares run on one NUMA node, otherwise they are depth-first.
+            auto const numa_node = [](std::size_t const worker) {
+                return hpx::threads::get_topology().get_numa_node_number(
+                    hpx::resource::get_partitioner().get_pu_num(worker));
+            };
+            std::vector<std::size_t> nodes;
+            for (std::size_t w = 0; w != run_by.size(); ++w)
+            {
+                if (!run_by[w].empty())
+                {
+                    nodes.push_back(numa_node(w));
+                }
+            }
+            std::size_t const shares = (std::min) (cores, size);
+            HPX_TEST_EQ(nodes.size(), shares);
+            bool const one_node = std::adjacent_find(nodes.begin(), nodes.end(),
+                                      std::not_equal_to<>()) == nodes.end();
+            std::size_t const step = breadth_first && one_node ? shares : 1;
+            for (std::vector<std::size_t>& run : run_by)
+            {
+                if (reverse)
+                {
+                    std::reverse(run.begin(), run.end());
+                }
+                HPX_TEST(std::adjacent_find(run.begin(), run.end(),
+                             [step](std::size_t a, std::size_t b) {
+                                 return b != a + step;
+                             }) == run.end());
+                if (step != 1 && !run.empty())
+                {
+                    HPX_TEST_LT(run.front(), shares);
+                }
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// A shape that can be read only once: on one core its elements are read in
+// their order, one before each call, whatever the placement mode is.
+template <typename Iter>
+struct stream_shape
+{
+    using iterator = Iter;
+    using const_iterator = Iter;
+    using value_type = typename std::iterator_traits<Iter>::value_type;
+
+    iterator begin() const
+    {
+        return iterator(*stream);
+    }
+    iterator end() const
+    {
+        return {};
+    }
+    std::size_t size() const
+    {
+        return count;
+    }
+
+    std::istream* stream;
+    std::size_t count;
+};
+
+template <typename Executor>
+void test_single_pass_shapes(Executor const& exec)
+{
+    using hpx::threads::thread_placement_hint;
+    namespace ex = hpx::execution::experimental;
+
+    for (auto const mode : {thread_placement_hint::none,
+             thread_placement_hint::breadth_first_reverse})
+    {
+        hpx::threads::thread_schedule_hint hint;
+        hint.placement_mode(mode);
+        auto const one_core =
+            ex::with_processing_units_count(ex::with_hint(exec, hint), 1);
+
+        std::istringstream numbers("10 20 30 40 50");
+        std::vector<int> const values =
+            hpx::parallel::execution::bulk_sync_execute(
+                one_core, [](int const i) { return i; },
+                stream_shape<std::istream_iterator<int>>{&numbers, 5});
+        HPX_TEST(values == std::vector<int>({10, 20, 30, 40, 50}));
+
+        std::istringstream text("abc");
+        std::vector<char> const characters =
+            hpx::parallel::execution::bulk_sync_execute(
+                one_core, [](char const c) { return c; },
+                stream_shape<std::istreambuf_iterator<char>>{&text, 3});
+        HPX_TEST(characters == std::vector<char>({'a', 'b', 'c'}));
+
+        // the elements after the one whose call throws are not read
+        std::istringstream rest("1 2 3");
+        HPX_TEST_THROW(hpx::parallel::execution::bulk_sync_execute(
+                           one_core, [](int) { throw std::runtime_error(""); },
+                           stream_shape<std::istream_iterator<int>>{&rest, 3}),
+            std::runtime_error);
+        int next = 0;
+        rest >> next;
+        HPX_TEST_EQ(next, 2);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 void test_get_scheduler()
 {
     namespace ex = hpx::execution::experimental;
@@ -860,6 +1127,19 @@ void test_external_caller(
             {
                 hpx::parallel::execution::bulk_sync_execute(
                     exec, [&](int) { ++count; }, v);
+            }
+
+            // empty regions do nothing, with any placement mode
+            for (auto const mode :
+                {hpx::threads::thread_placement_hint::none,
+                    hpx::threads::thread_placement_hint::breadth_first,
+                    hpx::threads::thread_placement_hint::breadth_first_reverse})
+            {
+                hpx::threads::thread_schedule_hint hint;
+                hint.placement_mode(mode);
+                hpx::parallel::execution::bulk_sync_execute(
+                    hpx::execution::experimental::with_hint(exec, hint),
+                    [&](int) { ++count; }, std::vector<int>{});
             }
         }
 
@@ -1466,6 +1746,9 @@ int hpx_main()
     test_min_chunk_time();
 
     test_static_large_range();
+    test_placement_modes(
+        hpx::execution::experimental::shared_suspending_fork_join_executor(),
+        false);
 
     for (auto const schedule : {
              suspending_fork_join_executor::loop_schedule::static_,
@@ -1477,6 +1760,14 @@ int hpx_main()
         test_external_caller(schedule);
         test_concurrent_regions(schedule);
         test_regions_across_slot_words(schedule);
+
+        test_single_pass_shapes(
+            suspending_fork_join_executor(hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_, schedule));
+        test_placement_modes(
+            suspending_fork_join_executor(hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_, schedule),
+            schedule == suspending_fork_join_executor::loop_schedule::static_);
     }
 
     test_nested_use();

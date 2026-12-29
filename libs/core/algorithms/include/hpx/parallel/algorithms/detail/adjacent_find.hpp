@@ -9,11 +9,14 @@
 #include <hpx/config.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -57,6 +60,14 @@ namespace hpx::parallel::detail {
                         tok.cancel(i);
                 });
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_adjacent_find_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::adjacent_find;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

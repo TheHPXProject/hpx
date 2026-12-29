@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -313,6 +315,7 @@ namespace hpx {
 #include <hpx/modules/concepts.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
 #include <hpx/modules/execution.hpp>
@@ -335,14 +338,16 @@ namespace hpx {
 #include <hpx/parallel/util/transfer.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel {
 
@@ -367,16 +372,20 @@ namespace hpx::parallel {
         };
 
         // The loop body of copy and copy_n with the size of copying an
-        // element from InIter to OutIter (see get_transfer_task_size).
+        // element from InIter to OutIter (see get_transfer_task_size), unless
+        // the cost of the loop gives its time (see parts_iteration_cost).
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
             typename OutIter>
         auto sized_copy_iteration()
         {
             return hpx::threads::detail::with_task_size(
                 copy_iteration<ExPolicy>(),
-                util::detail::get_transfer_task_size<
-                    util::detail::pointer_category_t<InIter, OutIter>, InIter,
-                    OutIter>());
+                task_size_with_cost(parts_iteration_cost_v<
+                                        util::copy_n_t<policy_kind_t<ExPolicy>>,
+                                        InIter, OutIter>,
+                    util::detail::get_transfer_task_size<
+                        util::detail::pointer_category_t<InIter, OutIter>,
+                        InIter, OutIter>()));
         }
 
         HPX_CXX_CORE_EXPORT template <typename IterPair>
@@ -610,7 +619,11 @@ namespace hpx::parallel {
                 // an iteration of step 1 has the size of the predicate called
                 // with an element, step 3 only copies the selected elements
                 auto const size1 = task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter1, Proj>>(pred, first);
+                    task_size_argument_t<FwdIter1, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_copy_if_t<policy_kind_t<ExPolicy>>, FwdIter1,
+                        Pred, Proj>,
+                    pred, first);
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](
                               zip_iterator part_begin, std::size_t part_size,

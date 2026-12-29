@@ -7,7 +7,7 @@
 add_hpx_module(
   full second
   HEADERS hpx/second/call.hpp
-  SOURCES call.cpp
+  SOURCES call.cpp registration.cpp
   MODULE_DEPENDENCIES hpx_first
   GLOBAL_HEADER_GEN OFF
 )

@@ -344,11 +344,11 @@ namespace hpx::parcelset::policies::mailbox {
 
         // A destination whose run is over (see membership::reachable), or
         // whose rank a later run has taken, isn't connected to anymore: the
-        // parcels queued for it complete with locality_was_disconnected
-        // (parcelport_impl::get_connection_and_send_parcels does that with
-        // the error), instead of going into a connection whose message fails
-        // at its first step. A rank outside the job is a bad_parameter
-        // (sender::create_connection).
+        // parcels queued for it go through another parcelport or complete with
+        // locality_was_disconnected (parcelport_impl::
+        // get_connection_and_send_parcels does that with the error), instead
+        // of going into a connection whose message fails at its first step. A
+        // rank outside the job is a bad_parameter (sender::create_connection).
         std::shared_ptr<sender_connection<Policy>> create_connection(
             parcelset::locality const& l, error_code& ec)
         {
@@ -364,6 +364,16 @@ namespace hpx::parcelset::policies::mailbox {
             return connection;
         }
 
+        // The parcels queued for a run that isn't reached anymore are sent
+        // through another parcelport (see parcelport_impl::is_link_lost_impl):
+        // its locality may still live, e.g. if it stood still for so long that
+        // it was taken for dead.
+        bool is_link_lost(parcelset::locality const& l) const noexcept
+        {
+            return !reaches_run(
+                mailboxes_.get_membership(), l.template get<locality_type>());
+        }
+
         // The run of peer pe is over (its heartbeat has stopped, a new run of
         // it has greeted this one, or HPX has disconnected it), and the peer
         // was started over (see peer_reset.hpp). The parcels still queued
@@ -371,8 +381,9 @@ namespace hpx::parcelset::policies::mailbox {
         // completes them if HPX doesn't learn that the locality is gone (e.g.
         // it ended while this one was still sending to it), and they keep
         // the parcelport from stopping (parcelport_impl::flush_parcels).
-        // They complete with locality_was_disconnected, as when HPX
-        // disconnects a locality (see remove_from_connection_cache). Parcels
+        // They go through another parcelport if one reaches the locality, or
+        // complete with locality_was_disconnected, as when HPX disconnects
+        // a locality (see remove_from_connection_cache). Parcels
         // to it that are put later take another parcelport: it isn't a
         // member anymore (see can_connect).
         //
