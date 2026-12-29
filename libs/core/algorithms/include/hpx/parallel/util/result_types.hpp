@@ -185,7 +185,7 @@ namespace hpx::parallel::util {
         HPX_CXX_CORE_EXPORT struct get_first_element
         {
             template <typename T>
-            auto operator()(T&& val) const
+            decltype(auto) operator()(T&& val) const
             {
                 return hpx::parallel::util::get_first_element(
                     HPX_FORWARD(T, val));
@@ -221,7 +221,7 @@ namespace hpx::parallel::util {
         HPX_CXX_CORE_EXPORT struct get_second_element
         {
             template <typename T>
-            auto operator()(T&& val) const
+            decltype(auto) operator()(T&& val) const
             {
                 return hpx::parallel::util::get_second_element(
                     HPX_FORWARD(T, val));
