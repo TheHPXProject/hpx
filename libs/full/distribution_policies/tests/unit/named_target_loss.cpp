@@ -249,7 +249,6 @@ void test_committed_component(
 hpx::id_type make_id()
 {
     hpx::naming::gid_type id = hpx::detail::get_next_id();
-    hpx::naming::detail::set_dont_store_in_cache(id);
     hpx::naming::detail::set_is_migratable(id);
     hpx::naming::detail::strip_credits_from_gid(id);
     return hpx::id_type(id, hpx::id_type::management_type::unmanaged);

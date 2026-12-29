@@ -1355,21 +1355,19 @@ namespace hpx::agas {
             return false;
         }
 
-        // force routing if target object was migrated
+        // The target object may have been migrated away from here
+        bool migrated_away = false;
         if (naming::detail::is_migratable(id))
         {
             std::lock_guard<mutex_type> lock(migrated_objects_mtx_);
-            if (was_object_migrated_locked(id))
-            {
-                if (&ec != &throws)
-                    ec = make_success_code();
-                return false;
-            }
+            migrated_away = was_object_migrated_locked(id);
         }
 
-        // first look up the requested item in the cache
+        // first look up the requested item in the cache, force routing if it
+        // refers to where the target object was on this locality
         gva g;
-        if (naming::gid_type idbase; get_cache_entry(id, g, idbase, ec))
+        if (naming::gid_type idbase; get_cache_entry(id, g, idbase, ec) &&
+            !(migrated_away && g.prefix == get_local_locality()))
         {
             addr.locality_ = g.prefix;
             addr.type_ = g.type;

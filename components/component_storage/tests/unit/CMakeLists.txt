@@ -13,6 +13,7 @@ set(tests
     restore_storage_new_process
     save_storage
     storage_client
+    stored_component_cached_address
     stored_info
     stored_policy
 )
@@ -32,6 +33,9 @@ set(restore_storage_new_process_PARAMETERS
 
 set(save_storage_FLAGS DEPENDENCIES component_storage_component)
 set(storage_client_FLAGS DEPENDENCIES component_storage_component)
+set(stored_component_cached_address_FLAGS DEPENDENCIES
+                                          component_storage_component
+)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
 set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
 set(lost_store_answer_FLAGS DEPENDENCIES component_storage_component)
@@ -55,6 +59,9 @@ set(restore_storage_PARAMETERS LOCALITIES 2)
 
 # Creates storages on both localities
 set(storage_client_PARAMETERS LOCALITIES 2)
+
+# The storage is not on the locality the objects are created on
+set(stored_component_cached_address_PARAMETERS LOCALITIES 2)
 
 # Uses a storage on each locality
 set(stored_info_PARAMETERS LOCALITIES 2)

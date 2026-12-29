@@ -128,9 +128,10 @@ namespace hpx::components {
                 static_cast<this_component_type const&>(*this)
                     .get_current_address(),
                 [](naming::gid_type gid) -> naming::gid_type {
-                    // we don't store migrating objects in the AGAS cache
-                    naming::detail::set_dont_store_in_cache(gid);
-                    // also mark gid as migratable
+                    // Mark gid as migratable. Its address is stored in the AGAS
+                    // cache like any other: a locality receiving a parcel
+                    // sent to an outdated address routes it to where the
+                    // object lives now.
                     naming::detail::set_is_migratable(gid);
                     return gid;
                 });

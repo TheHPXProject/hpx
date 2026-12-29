@@ -414,6 +414,7 @@ void test_forwarded_calls(hpx::id_type const& caller, int const data)
     // hpx::named_target is the locality making the policy).
     hpx::id_type const object =
         hpx::new_<test_server>(hpx::named_target(victim_locality), data).get();
+    hpx::naming::detail::set_dont_store_in_cache(object);
     HPX_TEST_EQ(hpx::async<get_data_action>(object).get(), data);
 
     // the object whose last reference is dropped once the victim is gone
@@ -425,7 +426,8 @@ void test_forwarded_calls(hpx::id_type const& caller, int const data)
     hpx::sync<hold_reference_action>(caller, dropped);
 
     // The caller has called the object before: its calls go through the
-    // console all the same, it doesn't learn where the object lives.
+    // console all the same. The address isn't cached for this id, so the
+    // caller doesn't learn where the object lives.
     HPX_TEST_EQ(hpx::sync<call_object_action>(caller, object), data);
 
     // A call from the caller that is in flight at the kill: wait until it

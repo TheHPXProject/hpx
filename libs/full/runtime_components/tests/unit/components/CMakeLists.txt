@@ -70,10 +70,14 @@ set(tests ${tests} migrate_commit_invalid_binding)
 
 # These tests need a second locality, which exists with networking only.
 if(HPX_WITH_NETWORKING)
-  set(tests ${tests} migrate_component_concurrently migrate_component_refused
-            post_while_migrating
+  set(tests
+      ${tests} migrate_component_cached_address migrate_component_concurrently
+      migrate_component_refused post_while_migrating
   )
 
+  set(migrate_component_cached_address_PARAMETERS LOCALITIES 2
+                                                  THREADS_PER_LOCALITY 2
+  )
   set(migrate_component_concurrently_PARAMETERS LOCALITIES 2
                                                 THREADS_PER_LOCALITY 2
   )
@@ -183,6 +187,16 @@ if(HPX_WITH_SUPERVISION
       ${migrate_component_lost_target_FLAGS}
   )
   set(migrate_component_lost_source_PARAMETERS
+      ${migrate_component_lost_target_PARAMETERS}
+  )
+
+  # Calls to an object that has left a locality before that one was removed
+  set(tests ${tests} migrate_component_departed_locality)
+
+  set(migrate_component_departed_locality_FLAGS
+      ${migrate_component_lost_target_FLAGS}
+  )
+  set(migrate_component_departed_locality_PARAMETERS
       ${migrate_component_lost_target_PARAMETERS}
   )
 

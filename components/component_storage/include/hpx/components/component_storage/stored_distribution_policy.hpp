@@ -251,7 +251,6 @@ namespace hpx::components {
             // and marked like the id of any migratable object (see
             // migration_support::get_base_gid).
             naming::gid_type id = hpx::detail::get_next_id();
-            naming::detail::set_dont_store_in_cache(id);
             naming::detail::set_is_migratable(id);
 
             // The storage gets the id without credits: it doesn't own a

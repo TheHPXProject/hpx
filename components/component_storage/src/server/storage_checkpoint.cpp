@@ -356,7 +356,6 @@ namespace hpx::components::server {
             // ids.
             naming::gid_type migratable = gid;
             naming::detail::set_is_migratable(migratable);
-            naming::detail::set_dont_store_in_cache(migratable);
 
             hpx::id_type const host = agas::get_colocation_id(launch::sync,
                 hpx::id_type(
