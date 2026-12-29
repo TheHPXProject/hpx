@@ -177,6 +177,7 @@ The |hpx| configuration section
    cores = all
    localities = 1
    locality_name = ${HPX_LOCALITY_NAME}
+   startup_timeout = ${HPX_STARTUP_TIMEOUT:-1.0}
    program_name =
    cmd_line =
    lock_detection = ${HPX_LOCK_DETECTION:0}
@@ -252,6 +253,19 @@ The |hpx| configuration section
        again once its locality has disconnected or is found lost. Defaults to
        the value of the environment variable ``HPX_LOCALITY_NAME``, no name if
        that isn't set.
+   * * ``hpx.startup_timeout``
+     * How long a locality that connects to a running application may take to
+       start, in seconds. If it isn't running by then, for instance because
+       locality 0 was lost meanwhile, a message is written to ``stderr`` and
+       the process ends with exit code ``70``, without shutting down the
+       runtime. The time includes the startup functions, but not
+       ``hpx_main``. If the start fails otherwise, it includes the shutdown that
+       follows (with ``hpx::start``, until ``hpx::stop`` has returned). If the
+       locality has registered already, the application still counts it, and
+       doesn't end until it is removed with ``hpx::force_disconnect``, as any
+       other lost locality. Other localities aren't limited. Defaults to the
+       value of the environment variable ``HPX_STARTUP_TIMEOUT``, or to ``-1.0``
+       (no limit) if that isn't set.
    * * ``hpx.program_name``
      * This setting reflects the program name of the application instance.
        Initialized from the command line ``argv[0]``.
