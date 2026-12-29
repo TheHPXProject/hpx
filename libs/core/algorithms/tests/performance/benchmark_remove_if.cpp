@@ -110,29 +110,21 @@ void run_benchmark(std::size_t vector_size, int test_count,
 
     auto org_first = std::begin(org_v);
     auto org_last = std::end(org_v);
+    auto const restore_input = [&] {
+        hpx::copy(par, org_first, org_last, first);
+    };
 
     hpx::util::perftests_report(
         "hpx::remove_if", "seq", test_count,
-        [&] { hpx::remove_if(seq, first, last, pred); },
-        [&]() {
-            // Restore [first, last) with original data.
-            hpx::copy(hpx::execution::par, org_first, org_last, first);
-        });
+        [&] { hpx::remove_if(seq, first, last, pred); }, restore_input);
 
-    hpx::util::perftests_report("hpx::remove_if", "par", test_count, [&] {
-        // Restore [first, last) with original data.
-        hpx::copy(hpx::execution::par, org_first, org_last, first);
-
-        hpx::remove_if(par, first, last, pred);
-    });
+    hpx::util::perftests_report(
+        "hpx::remove_if", "par", test_count,
+        [&] { hpx::remove_if(par, first, last, pred); }, restore_input);
 
     hpx::util::perftests_report(
         "hpx::remove_if", "par_unseq", test_count,
-        [&] { hpx::remove_if(par_unseq, first, last, pred); },
-        [&]() {
-            // Restore [first, last) with original data.
-            hpx::copy(hpx::execution::par, org_first, org_last, first);
-        });
+        [&] { hpx::remove_if(par_unseq, first, last, pred); }, restore_input);
 
     hpx::util::perftests_print_times();
 }
