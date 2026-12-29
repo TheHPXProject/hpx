@@ -418,10 +418,10 @@ void test_unequal_explicit_layout(std::vector<hpx::id_type> const& localities)
 /// \param localities The localities used by the explicit partition layout.
 void test_adjacent_local_partitions(std::vector<hpx::id_type> const& localities)
 {
-    std::vector<std::size_t> const sizes{17, 19, 13, 23};
+    std::vector<std::size_t> const sizes{17, 12, 7, 13, 23};
     auto const second = localities[localities.size() > 1 ? 1 : 0];
     std::vector<hpx::id_type> const owners{
-        localities[0], localities[0], second, second};
+        localities[0], localities[0], localities[0], second, second};
     hpx::partitioned_vector<int> values(
         72, 0, hpx::explicit_container_layout(sizes, owners));
     initialize_values(

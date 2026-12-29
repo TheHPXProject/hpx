@@ -616,15 +616,21 @@ namespace hpx::parallel::detail {
             auto values =
                 segmented_fetch_values<LocalIter>::sequential(policy, block);
             util::compare_projected<Comp&, Proj&> pred(comp, proj);
-            std::size_t merged_size = run_ends.front();
-            for (std::size_t i = 1; i != run_ends.size(); ++i)
+            auto const run_count = run_ends.size();
+            auto const boundary = [&](std::size_t index) {
+                auto const offset = index == 0 ? 0 : run_ends[index - 1];
+                return values.begin() + static_cast<std::ptrdiff_t>(offset);
+            };
+            for (std::size_t width = 1; width < run_count; width *= 2)
             {
-                auto const next_size = run_ends[i];
-                hpx::inplace_merge(policy, values.begin(),
-                    values.begin() + static_cast<std::ptrdiff_t>(merged_size),
-                    values.begin() + static_cast<std::ptrdiff_t>(next_size),
-                    pred);
-                merged_size = next_size;
+                for (std::size_t first = 0; first + width < run_count;
+                    first += 2 * width)
+                {
+                    auto const mid = first + width;
+                    auto const last = (std::min) (mid + width, run_count);
+                    hpx::inplace_merge(policy, boundary(first), boundary(mid),
+                        boundary(last), pred);
+                }
             }
             segmented_store_values<LocalIter>::sequential(
                 policy, block, HPX_MOVE(values));
@@ -782,7 +788,8 @@ namespace hpx::parallel::detail {
                 auto const run_ends = segmented_sort_run_ends(block);
                 if (host == here)
                 {
-                    operation::sequential(policy, block, run_ends, comp, proj);
+                    operation().call2(
+                        policy, is_seq, block, run_ends, comp, proj);
                 }
                 else
                 {
@@ -1012,6 +1019,10 @@ namespace hpx::parallel::detail {
                 segmented_sort_merge_local_block_on_host<LocalIter>;
             auto const here = hpx::find_here();
             std::vector<hpx::future<bool>> pending;
+            if constexpr (!IsSeq::value)
+            {
+                pending.reserve(2);
+            }
             std::exception_ptr error;
             auto merge_run = [&](segmented_sort_block<LocalIter> const& run,
                                  std::size_t middle_offset) {

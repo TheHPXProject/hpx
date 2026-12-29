@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iostream>
+#include <limits>
 #include <numeric>
 #include <queue>
 #include <random>
@@ -239,6 +241,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     if (test_count == 0)
     {
         return hpx::finalize();
+    }
+
+    if (size > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
+    {
+        std::cerr << "vector_size exceeds the reversed input limit\n";
+        hpx::finalize();
+        return 1;
     }
 
     hpx::util::perftests_init(vm, "partitioned_vector_sort_performance");
