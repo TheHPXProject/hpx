@@ -21,8 +21,9 @@
 // builtin operation or comparison on builtin elements. Each is the time per
 // byte of the algorithm's loop over that of copy, measured on one core with
 // libs/core/algorithms/tests/performance/task_size_single_loop.cpp
-// (--per_element) for loops whose elements are in the caches (4 K to 64 K
-// doubles), where the overheads of a parallel loop weigh most against its work:
+// (--factors; tools/iteration_factors.py combines the outputs of several
+// machines) for loops whose elements are in the caches (4 K to 64 K doubles),
+// where the overheads of a parallel loop weigh most against its work:
 // each loop on par's executor through the path of a loop on one core, with
 // other values for each timed run so that the branch predictor doesn't learn
 // their outcomes. The geometric mean over three x86-64 and two Arm core types,
