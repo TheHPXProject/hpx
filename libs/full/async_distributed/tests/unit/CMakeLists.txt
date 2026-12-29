@@ -1,4 +1,4 @@
-# Copyright (c) 2007-2021 Hartmut Kaiser
+# Copyright (c) 2007-2026 Hartmut Kaiser
 # Copyright (c) 2011-2012 Bryce Adelstein-Lelbach
 #
 # SPDX-License-Identifier: BSL-1.0
@@ -30,6 +30,7 @@ set(tests
     post_remote_client
     remote_dataflow
     sync_remote
+    trigger_value_handed_on
 )
 
 set(async_continue_PARAMETERS LOCALITIES 2)
@@ -64,6 +65,8 @@ set(post_remote_client_PARAMETERS LOCALITIES 2)
 
 set(remote_dataflow_PARAMETERS THREADS_PER_LOCALITY 4)
 set(remote_dataflow_PARAMETERS LOCALITIES 2)
+
+set(trigger_value_handed_on_PARAMETERS LOCALITIES 2)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

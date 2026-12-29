@@ -47,7 +47,13 @@ namespace hpx::supervision {
         /// The actor/component has terminated abnormally.
         failed,
         /// The locality hosting the actor/component is becoming unavailable
-        /// (e.g. due to node failure or planned decommissioning).
+        /// (e.g. due to node failure or planned decommissioning). The
+        /// failure detection of the supervision dispatcher publishes it for a
+        /// peer locality that has missed two heartbeat intervals, or that a
+        /// parcelport has lost, as a suspicion before it fences the peer: the
+        /// peer's next heartbeat clears it again (\c running), a peer that
+        /// leaves normally ends with \c completed, a peer that stays silent is
+        /// fenced (\c failed).
         losing_locality,
     };
 
@@ -120,6 +126,13 @@ namespace hpx::supervision {
     /// \note           Publishing is not idempotent: publishing the same
     ///                 event twice creates two distinct records with
     ///                 different timestamps.
+    /// \note           The future doesn't wait for the observers of
+    ///                 \a target: they are notified in the background, in
+    ///                 the order the events were recorded, and a failed
+    ///                 delivery is logged. If \a locality is the calling
+    ///                 locality, the event is recorded before this returns.
+    ///                 Use the synchronous overload to wait for the
+    ///                 observers.
     /// \note           Events are immediately visible to observers on the
     ///                 same locality as \a target; remote observers become
     ///                 aware of the event within about 1-2 parcel
@@ -133,7 +146,16 @@ namespace hpx::supervision {
     ///        locality, blocking until the operation has completed.
     ///
     /// This is the synchronous equivalent of
-    /// \a publish_event(hpx::id_type const&, hpx::id_type const&, event).
+    /// \a publish_event(hpx::id_type const&, hpx::id_type const&, event),
+    /// except that it returns only once all observers of \a target were
+    /// notified.
+    ///
+    /// One exception: a non-terminal event published while events of
+    /// \a target published with the asynchronous \a publish_event() are
+    /// still being delivered (e.g. a locality that joins again while its
+    /// \c completed is on the way) is delivered after them, in the
+    /// background, and this function returns without waiting for its
+    /// observers.
     ///
     /// \param locality [in] The locality on which the supervision manager
     ///                 responsible for \a target is running.
@@ -211,7 +233,8 @@ namespace hpx::supervision {
     ///               terminal publication for that target is a no-op that
     ///               returns \c publish_result::already_terminal.
     /// \note         Local observers of \a target are notified
-    ///               synchronously as part of this call.
+    ///               synchronously as part of this call, with the exception
+    ///               described for the remote synchronous overload.
     /// \note         The futures returned from \a await_terminal() are made
     ///               ready on a separate HPX thread, possibly only after this
     ///               call has returned.
@@ -316,8 +339,9 @@ namespace hpx::supervision {
     /// \a event::completed and \a event::failed are terminal states and have no
     /// outgoing transitions. \a event::losing_locality is only reachable from
     /// \a event::started, \a event::running, or \a event::suspending, and may
-    /// only transition to \a failed. A missing prior event is represented as \a
-    /// event::unknown, from which the only valid transition is to \a
+    /// transition to \a failed, back to \a running (the suspicion was
+    /// cleared), or to \a completed. A missing prior event is represented as
+    /// \a event::unknown, from which the only valid transition is to \a
     /// event::started.
     HPX_CXX_EXPORT HPX_EXPORT bool is_valid_transition(
         event from, event to) noexcept;
@@ -521,6 +545,12 @@ namespace hpx::supervision {
     ///                 was killed), the observer is unregistered. Any other
     ///                 delivery failure, including an exception thrown by
     ///                 the callback itself, is logged.
+    /// \note           A terminal event published synchronously may overtake
+    ///                 earlier events of its epoch that are still being
+    ///                 delivered in the background; these are dropped then,
+    ///                 as are those of earlier epochs. A
+    ///                 callback already entered at that time may return after
+    ///                 the one for the terminal event.
     /// \note           A failed send is told apart from an exception thrown
     ///                 by the callback by the locality the error was raised
     ///                 on. A callback that rethrows a
@@ -534,8 +564,13 @@ namespace hpx::supervision {
     ///                 Registration does not wait for that: the callback may
     ///                 be invoked after the returned future became ready.
     ///                 It is invoked with the current state before it is
-    ///                 invoked for any event published later: when invoked
-    ///                 with the current state, it must not publish an event
+    ///                 invoked for any event published later, except for a
+    ///                 terminal event that fences \a target (failure
+    ///                 detection took it for lost), or that is published while
+    ///                 earlier events of \a target are still being delivered
+    ///                 in the background: such an event may come first, the
+    ///                 state is dropped then. When invoked with the current
+    ///                 state, it must not publish an event
     ///                 for \a target with \a publish_event(), which would
     ///                 wait for this invocation to return (use
     ///                 \a publish_event_no_notify()).

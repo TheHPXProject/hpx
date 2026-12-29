@@ -20,6 +20,7 @@
 /// \page hpx::supervision::testing::announce_for_testing
 /// \page hpx::supervision::testing::set_finalize_hook_for_testing
 /// \page hpx::supervision::testing::set_init_hook_for_testing
+/// \page hpx::supervision::testing::set_silence_probe_hook_for_testing
 /// \headerfile hpx/supervision_dispatch.hpp
 
 #pragma once
@@ -199,6 +200,18 @@ namespace hpx::supervision::testing {
     /// \param hook  The function to call, with no lock held.
     HPX_SUPERVISION_DISPATCH_EXPORT void set_finalize_hook_for_testing(
         hpx::function<void()> hook);
+
+    /// Installs \p hook to be called by failure detection on this locality
+    /// each time it checks whether a peer it waited for stayed silent, right
+    /// before it reads the state it mirrors for the peer, with the peer's
+    /// locality. The hook runs on the thread of the probe, and the probe
+    /// waits for it. Pass an empty function to remove the hook. Not part of
+    /// the public dispatch API - exists only so tests can make the peer's
+    /// state change right before such a check deterministically.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_silence_probe_hook_for_testing(
+        hpx::function<void(hpx::id_type const&)> hook);
 
     /// Installs \p hook to be called by init() on this locality after it
     /// registered the name of its registry, before it discovers and joins the

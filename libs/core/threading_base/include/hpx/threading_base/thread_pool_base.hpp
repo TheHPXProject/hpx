@@ -438,6 +438,19 @@ namespace hpx::threads {
             return 0;
         }
 #endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        virtual std::int64_t get_num_stack_allocations(
+            std::size_t /*thread_num*/, bool /*reset*/)
+        {
+            return 0;
+        }
+        virtual std::int64_t get_num_stack_cache_overflows(
+            std::size_t /*thread_num*/, bool /*reset*/)
+        {
+            return 0;
+        }
+#endif
         virtual std::int64_t get_thread_count(thread_schedule_state /*state*/,
             thread_priority /*priority*/, std::size_t /*num_thread*/,
             bool /*reset*/)

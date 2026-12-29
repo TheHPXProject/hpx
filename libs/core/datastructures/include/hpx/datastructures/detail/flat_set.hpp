@@ -1,5 +1,5 @@
 //  Copyright (C) 2019-2022 T. Zachary Laine
-//  Copyright (c) 2023 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <vector>
 #endif
 
@@ -73,26 +74,8 @@ namespace hpx::detail {
         using difference_type =
             typename std::iterator_traits<KeyIter>::difference_type;
         using reference = KeyRef;
-
-        struct arrow_proxy
-        {
-            constexpr reference* operator->() noexcept
-            {
-                return &value_;
-            }
-            constexpr reference const* operator->() const noexcept
-            {
-                return &value_;
-            }
-            explicit arrow_proxy(reference value) noexcept
-              : value_(HPX_MOVE(value))
-            {
-            }
-
-        private:
-            reference value_;
-        };
-        using pointer = arrow_proxy;
+        using pointer =
+            std::remove_reference_t<decltype(*std::declval<KeyIter>())>*;
 
         flat_set_iterator() = default;
         explicit flat_set_iterator(KeyIter key_it)
@@ -115,7 +98,7 @@ namespace hpx::detail {
         }
         constexpr pointer operator->() const noexcept
         {
-            return arrow_proxy(ref());
+            return std::addressof(ref());
         }
 
         constexpr auto& operator[](difference_type n) const noexcept
@@ -270,10 +253,11 @@ namespace hpx::detail {
             mutable_iterator first(c.begin());
             mutable_iterator last(c.end());
 #if USE_CONCEPTS
-            std::ranges::sort(first, last, key_comp());
+            std::ranges::stable_sort(first, last, key_comp());
 #else
-            std::sort(first, last, key_comp());
+            std::stable_sort(first, last, key_comp());
 #endif
+            deduplicate();
         }
         template <typename Alloc, typename Enable = uses<Alloc>>
         flat_set(key_container_type const& key_cont, Alloc const& a)
@@ -283,10 +267,11 @@ namespace hpx::detail {
             mutable_iterator first(c.begin());
             mutable_iterator last(c.end());
 #if USE_CONCEPTS
-            std::ranges::sort(first, last, key_comp());
+            std::ranges::stable_sort(first, last, key_comp());
 #else
-            std::sort(first, last, key_comp());
+            std::stable_sort(first, last, key_comp());
 #endif
+            deduplicate();
         }
         template <typename Container, typename Enable = container<Container>>
         explicit flat_set(
@@ -562,22 +547,23 @@ namespace hpx::detail {
             mutable_iterator inserted_first(c.begin() + prev_size);
             mutable_iterator inserted_last(c.end());
 #if USE_CONCEPTS
-            std::ranges::sort(inserted_first, inserted_last, key_comp());
+            std::ranges::stable_sort(inserted_first, inserted_last, key_comp());
 #else
-            std::sort(inserted_first, inserted_last, key_comp());
+            std::stable_sort(inserted_first, inserted_last, key_comp());
 #endif
 
-            if (!prev_size)
-                return;
-
-            mutable_iterator mutable_first(c.begin());
+            if (prev_size)
+            {
+                mutable_iterator mutable_first(c.begin());
 #if USE_CONCEPTS
-            std::ranges::inplace_merge(
-                mutable_first, inserted_first, inserted_last, key_comp());
+                std::ranges::inplace_merge(
+                    mutable_first, inserted_first, inserted_last, key_comp());
 #else
-            std::inplace_merge(
-                mutable_first, inserted_first, inserted_last, key_comp());
+                std::inplace_merge(
+                    mutable_first, inserted_first, inserted_last, key_comp());
 #endif
+            }
+            deduplicate();
         }
         template <typename InputIterator>
         void insert(sorted_unique_t, InputIterator first, InputIterator last)
@@ -602,6 +588,7 @@ namespace hpx::detail {
             std::inplace_merge(
                 mutable_first, inserted_first, inserted_last, key_comp());
 #endif
+            deduplicate();
         }
         void insert(std::initializer_list<value_type> il)
         {
@@ -692,7 +679,7 @@ namespace hpx::detail {
         const_iterator find(K const& x) const
         {
             auto it = key_find(x);
-            return iterator(it);
+            return const_iterator(it);
         }
         size_type count(key_type const& x) const
         {
@@ -875,6 +862,17 @@ namespace hpx::detail {
         using key_const_iter_t = typename KeyContainer::const_iterator;
 
         using mutable_iterator = flat_set_iterator<key_type&, key_iter_t>;
+
+        void deduplicate()
+        {
+            if (c.size() < 2)
+                return;
+
+            auto keys_equiv = [this](key_type const& lhs, key_type const& rhs) {
+                return !compare(lhs, rhs) && !compare(rhs, lhs);
+            };
+            c.erase(std::unique(c.begin(), c.end(), keys_equiv), c.end());
+        }
 
         template <typename K>
         key_iter_t key_lower_bound(K const& k)

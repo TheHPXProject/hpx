@@ -61,6 +61,20 @@ namespace hpx::supervision::server {
             {
                 return false;
             }
+
+            // drop an outdated event, see the header
+            auto const it = terminal_epochs_.find(notify.actor);
+            if (it != terminal_epochs_.end() &&
+                (notify.epoch < it->second ||
+                    (notify.epoch == it->second && !is_terminal(notify.event))))
+            {
+                return true;
+            }
+            if (is_terminal(notify.event))
+            {
+                terminal_epochs_.insert_or_assign(notify.actor, notify.epoch);
+            }
+
             ++in_flight_;
         }
 

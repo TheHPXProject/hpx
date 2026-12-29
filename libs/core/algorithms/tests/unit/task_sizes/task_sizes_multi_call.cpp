@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <ratio>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -23,6 +22,8 @@
 
 using hpx::threads::task_size;
 using task_size_checks::check_only_size;
+
+using par_policy = hpx::execution::parallel_policy;
 
 // The worker tasks of the algorithms that compare an element with more than
 // one other element. The only worker runs all chunks in one task: a chunk of
@@ -40,7 +41,7 @@ using task_size_checks::check_only_size;
 // medium.
 #if defined(HPX_HAVE_DATAPAR)
 // Where the parts run the datapar kernel instead (contiguous builtin elements,
-// see the specialization of hpx::parallel::detail::parts_iteration_factor in
+// see the specialization of hpx::parallel::detail::parts_iteration_cost in
 // hpx/parallel/datapar/minmax.hpp), an iteration has the run time of its int,
 // as for min_element.
 #endif
@@ -50,29 +51,15 @@ using task_size_checks::check_only_size;
 // they return a future: with a synchronous policy, the executor would run the
 // queue of the calling thread inline instead of creating a thread for it, and
 // with a single worker that is the only queue, so no thread would be counted.
-#if defined(HPX_HAVE_DATAPAR)
-// Whether the parts_iteration_factor Parts names a factor: a template, so
-// that a Parts without one (a kernel that doesn't apply) gives false instead
-// of an ill-formed requires-expression.
-template <typename Parts>
-inline constexpr bool has_parts_factor = requires { typename Parts::factor; };
-
-// Whether Parts names Factor as its factor. A function template, so that
-// Parts::factor is looked up only where Parts names one: in a function that
-// isn't a template, the discarded branch of an if constexpr is still checked.
-template <typename Parts, typename Factor>
-constexpr bool parts_factor_is()
+// Whether two costs are the same: that of a kernel or that of the
+// algorithm's own loop.
+constexpr bool same_factor(
+    hpx::experimental::iteration_factors::iteration_cost const& lhs,
+    hpx::experimental::iteration_factors::iteration_cost const& rhs)
 {
-    if constexpr (has_parts_factor<Parts>)
-    {
-        return std::is_same_v<typename Parts::factor, Factor>;
-    }
-    else
-    {
-        return false;
-    }
+    return lhs.bytes_factor.num == rhs.bytes_factor.num &&
+        lhs.bytes_factor.den == rhs.bytes_factor.den;
 }
-#endif
 
 void test_multi_call_sizes()
 {
@@ -100,10 +87,11 @@ void test_multi_call_sizes()
     // builtin elements), else the element-wise loop
     namespace detail = hpx::parallel::detail;
     constexpr bool minmax_kernel =
-        has_parts_factor<detail::parts_iteration_factor<
-            detail::sequential_minmax_element_t<
-                detail::policy_kind_t<std::decay_t<decltype(by_100)>>>,
-            std::vector<int>::iterator, detail::less, hpx::identity>>;
+        !same_factor(hpx::experimental::iteration_factors::minmax_element,
+            detail::parts_iteration_cost_v<
+                detail::sequential_minmax_element_t<
+                    detail::policy_kind_t<std::decay_t<decltype(by_100)>>>,
+                std::vector<int>::iterator, detail::less, hpx::identity>);
     check_only_size(
         [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
         minmax_kernel ? task_size::small_ : task_size::medium);
@@ -191,38 +179,67 @@ void test_multi_call_sizes()
         task_size::unknown);
 }
 
-// a dispatch point whose parts run a loop with a factor of its own
+// a dispatch point whose parts run a loop with a cost of its own
 struct test_parts
 {
 };
 
 template <>
-struct hpx::parallel::detail::parts_iteration_factor<test_parts>
+struct hpx::parallel::detail::parts_iteration_cost<test_parts>
 {
-    using factor = std::ratio<1, 2>;
+    static constexpr hpx::experimental::iteration_factors::iteration_cost value{
+        .bytes_factor = {1, 2}};
 };
 
-// task_size_of_parts_iteration takes the factor of the loop the parts run
-// where it has one, else the algorithm's factor
-void test_parts_iteration_factor()
+// a dispatch point with a cost of its own for these types only
+struct test_parts_of
+{
+};
+
+template <>
+struct hpx::parallel::detail::parts_iteration_cost<test_parts_of, int*,
+    test_parts>
+{
+    static constexpr hpx::experimental::iteration_factors::iteration_cost value{
+        .bytes_factor = {1, 3}};
+};
+
+// An iteration takes the time of its bytes times the factor of the cost of the
+// loop its dispatch point runs, which is 1 for a dispatch point without a cost
+// of its own.
+void test_parts_iteration_cost()
 {
     namespace detail = hpx::parallel::detail;
     using argument = detail::task_size_argument_t<double*, hpx::identity>;
 
     double const element = 0.0;
-    auto const with_parts =
-        detail::task_size_of_parts_iteration<void, std::ratio<3>,
-            detail::parts_iteration_factor<test_parts>, argument, argument>(
-            std::less<>(), &element);
-    HPX_TEST_EQ(with_parts.factor, 0.5f);
+    auto const with_cost =
+        detail::task_size_of_iteration<par_policy, argument, argument>(
+            detail::parts_iteration_cost_v<test_parts>, std::less<>(),
+            &element);
+    HPX_TEST_EQ(with_cost.factor, 0.5f);
 
-    auto const without_parts = detail::task_size_of_parts_iteration<void,
-        std::ratio<3>, detail::parts_iteration_factor<int>, argument, argument>(
-        std::less<>(), &element);
-    HPX_TEST_EQ(without_parts.factor, 3.0f);
+    auto const without_cost =
+        detail::task_size_of_iteration<par_policy, argument, argument>(
+            detail::parts_iteration_cost_v<int>, std::less<>(), &element);
+    HPX_TEST_EQ(without_cost.factor, 1.0f);
+
+    static_assert(same_factor(
+        detail::parts_iteration_cost_v<
+            detail::sequential_count_t<detail::policy_kind_t<par_policy>>, int*,
+            detail::equal_to, hpx::identity>,
+        hpx::experimental::iteration_factors::count));
+
+    // the types can be given as they were deduced, with const and references
+    static_assert(same_factor(
+        detail::parts_iteration_cost_v<test_parts_of, int* const&, test_parts&>,
+        detail::parts_iteration_cost<test_parts_of, int*, test_parts>::value));
+    static_assert(
+        !same_factor(detail::parts_iteration_cost_v<test_parts_of, int*, int>,
+            detail::parts_iteration_cost_v<test_parts_of, int*, test_parts>));
 }
 
-// An operation count (iteration_factors::operations) gives the time of the
+// The calls of an iteration (iteration_cost::calls) give the time of the
 // operations next to the bytes: the scans' chain is half a nano call per
 // integer element and a nano call per floating-point element, and an
 // operation that gives its own time is called the counted number of times.
@@ -234,23 +251,25 @@ void test_operation_counts()
     namespace factors = hpx::experimental::iteration_factors;
     using namespace std::chrono_literals;
 
-    static_assert(factors::is_operation_count_v<factors::scan_chain>);
-    static_assert(!factors::is_operation_count_v<factors::reduce<int>>);
+    static_assert(factors::scan_chain.calls.num == 1);
+    static_assert(factors::reduce<int>.calls.num == 0);
+
+    using int_argument =
+        detail::task_size_argument_t<int const*, hpx::identity>;
 
     int const i = 0;
-    auto const ints = detail::task_size_of_iteration_with<int*,
-        factors::scan_chain, int const&,
-        detail::task_size_argument_t<int const*, hpx::identity>>(
-        std::plus<>(), &i);
+    auto const ints = detail::task_size_of_iteration_writing<par_policy, int*,
+        int const&, int_argument>(factors::scan_chain, std::plus<>(), &i);
     HPX_TEST_EQ(ints.bytes, std::size_t(8));
     HPX_TEST_EQ(ints.factor, 1.0f);
     HPX_TEST_EQ(ints.operations.count(), std::int64_t(500));
+    HPX_TEST(ints.core_cost == factors::scan_chain.core_cost);
 
     double const d = 0.0;
-    auto const doubles = detail::task_size_of_iteration_with<double*,
-        factors::scan_chain, double const&,
+    auto const doubles = detail::task_size_of_iteration_writing<par_policy,
+        double*, double const&,
         detail::task_size_argument_t<double const*, hpx::identity>>(
-        std::plus<>(), &d);
+        factors::scan_chain, std::plus<>(), &d);
     HPX_TEST_EQ(doubles.bytes, std::size_t(16));
     HPX_TEST_EQ(doubles.operations.count(), std::int64_t(1000));
 
@@ -261,36 +280,74 @@ void test_operation_counts()
         hpx::execution::par.executor(), body, 1000);
     HPX_TEST(iteration.as_picoseconds() >= hpx::chrono::picoseconds(500));
 
-    // a ratio factor gives no operations
-    auto const counted =
-        detail::task_size_of_iteration_with<int*, factors::count, int const&,
-            detail::task_size_argument_t<int const*, hpx::identity>>(
-            std::plus<>(), &i);
+    // a cost without calls gives no operations
+    auto const counted = detail::task_size_of_iteration_writing<par_policy,
+        int*, int const&, int_argument>(factors::count, std::plus<>(), &i);
     HPX_TEST_EQ(counted.operations.count(), std::int64_t(0));
+    HPX_TEST_EQ(counted.core_cost.count(), std::int64_t(0));
 
     // an operation of 10 ns called twice per iteration
-    using twice =
-        factors::operations<std::ratio<2>, std::ratio<1>, std::ratio<1>>;
+    constexpr factors::iteration_cost twice{.calls = {2, 1}};
     auto const timed = hpx::timed_task([](int, int) { return 0; }, 10ns);
-    auto const timed_twice =
-        detail::task_size_of_iteration_with<int*, twice, int const&,
-            detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
+    auto const timed_twice = detail::task_size_of_iteration_writing<par_policy,
+        int*, int const&, int_argument>(twice, timed, &i);
     HPX_TEST_EQ(timed_twice.time.count(), std::int64_t(20000));
     HPX_TEST(timed_twice.size == task_size::nano);
 
-    // with a ratio factor the annotated time is the iteration's, as before
-    auto const timed_once =
-        detail::task_size_of_iteration_with<int*, factors::count, int const&,
-            detail::task_size_argument_t<int const*, hpx::identity>>(timed, &i);
+    // without calls the annotated time is the iteration's
+    auto const timed_once = detail::task_size_of_iteration_writing<par_policy,
+        int*, int const&, int_argument>(factors::count, timed, &i);
     HPX_TEST_EQ(timed_once.time.count(), std::int64_t(10000));
 }
 
+// A cost that gives the time of an iteration: it is taken whatever is known
+// about the function and the iterators.
+void test_cost_with_time()
+{
+    namespace detail = hpx::parallel::detail;
+    namespace factors = hpx::experimental::iteration_factors;
+    using namespace std::chrono_literals;
+
+    constexpr factors::iteration_cost cost{.bytes_factor = {9, 1},
+        .core_cost = 300ns,
+        .time = hpx::chrono::picoseconds(120000)};
+    using argument = detail::task_size_argument_t<int const*, hpx::identity>;
+
+    auto const test_time = [](hpx::threads::task_size_and_time const& size) {
+        HPX_TEST_EQ(size.time.count(), std::int64_t(120000));
+        HPX_TEST(size.size == task_size::small_);
+        HPX_TEST_EQ(size.bytes, std::size_t(0));
+        HPX_TEST(size.core_cost == 300ns);
+    };
+
+    int const i = 0;
+    auto const unknown = [](int, int) { return true; };
+    test_time(detail::task_size_of_iteration<par_policy, argument, argument>(
+        cost, std::less<>(), &i));
+    test_time(detail::task_size_of_iteration<par_policy, argument, argument>(
+        cost, unknown, &i));
+    test_time(detail::task_size_of_iteration<par_policy, argument, argument>(
+        cost, hpx::timed_task(unknown, 10ns), &i));
+    test_time(detail::task_size_of_call<par_policy, argument, argument>(
+        cost, unknown));
+
+    // an iterator that computes its element makes the size of an iteration
+    // unknown otherwise
+    auto const computed = hpx::util::transform_iterator(
+        &i, [](int const* it) { return *it + 1; });
+    test_time(detail::task_size_of_iteration<par_policy, int, int>(
+        cost, std::less<>(), computed));
+    HPX_TEST((detail::task_size_of_iteration<par_policy, int, int>(
+                  factors::count, std::less<>(), computed)
+                  .size == task_size::unknown));
+}
+
 #if defined(HPX_HAVE_DATAPAR)
-// The factors adjacent_find and is_heap give their parts: the kernel's where
+// The costs adjacent_find and is_heap give their parts: the kernel's where
 // the kernel applies (contiguous builtin elements and the default
-// comparison), else none, so that the algorithm's own factor is taken (a
-// lambda, which no kernel knows).
-void test_kernel_factors()
+// comparison), else that of the algorithm's own loop (a lambda, which no
+// kernel knows).
+void test_kernel_costs()
 {
     namespace detail = hpx::parallel::detail;
     namespace factors = hpx::experimental::iteration_factors;
@@ -301,46 +358,42 @@ void test_kernel_factors()
     auto const lambda = [](double x, double y) { return x == y; };
     using lambda_type = decltype(lambda);
 
-    using adjacent_find_parts = detail::parts_iteration_factor<
+    constexpr auto adjacent_find_cost = detail::parts_iteration_cost_v<
         detail::sequential_adjacent_find_t<kind>, zip_iterator,
         hpx::parallel::util::invoke_projected<detail::equal_to, hpx::identity>>;
-    using adjacent_find_lambda_parts =
-        detail::parts_iteration_factor<detail::sequential_adjacent_find_t<kind>,
+    constexpr auto adjacent_find_lambda_cost =
+        detail::parts_iteration_cost_v<detail::sequential_adjacent_find_t<kind>,
             zip_iterator,
             hpx::parallel::util::invoke_projected<lambda_type, hpx::identity>>;
-    using is_heap_parts =
-        detail::parts_iteration_factor<detail::sequential_is_heap_until_t<kind>,
+    constexpr auto is_heap_cost =
+        detail::parts_iteration_cost_v<detail::sequential_is_heap_until_t<kind>,
             iterator, detail::less, hpx::identity>;
-    using is_heap_lambda_parts =
-        detail::parts_iteration_factor<detail::sequential_is_heap_until_t<kind>,
+    constexpr auto is_heap_lambda_cost =
+        detail::parts_iteration_cost_v<detail::sequential_is_heap_until_t<kind>,
             iterator, lambda_type, hpx::identity>;
 
 #if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     // EVE has the kernels for doubles on every target it supports
-    HPX_TEST(has_parts_factor<adjacent_find_parts>);
-    HPX_TEST(has_parts_factor<is_heap_parts>);
+    HPX_TEST(same_factor(adjacent_find_cost, factors::adjacent_find_kernel));
+    HPX_TEST(same_factor(is_heap_cost, factors::is_heap_kernel));
 #endif
-    if constexpr (has_parts_factor<adjacent_find_parts>)
-    {
-        HPX_TEST((parts_factor_is<adjacent_find_parts,
-            factors::adjacent_find_kernel>()));
-    }
-    if constexpr (has_parts_factor<is_heap_parts>)
-    {
-        HPX_TEST((parts_factor_is<is_heap_parts, factors::is_heap_kernel>()));
-    }
-    HPX_TEST(!has_parts_factor<adjacent_find_lambda_parts>);
-    HPX_TEST(!has_parts_factor<is_heap_lambda_parts>);
+    HPX_TEST(same_factor(adjacent_find_cost, factors::adjacent_find_kernel) ||
+        same_factor(adjacent_find_cost, factors::adjacent_find));
+    HPX_TEST(same_factor(is_heap_cost, factors::is_heap_kernel) ||
+        same_factor(is_heap_cost, factors::is_heap));
+    HPX_TEST(same_factor(adjacent_find_lambda_cost, factors::adjacent_find));
+    HPX_TEST(same_factor(is_heap_lambda_cost, factors::is_heap));
 }
 #endif
 
 int hpx_main()
 {
     test_multi_call_sizes();
-    test_parts_iteration_factor();
+    test_parts_iteration_cost();
     test_operation_counts();
+    test_cost_with_time();
 #if defined(HPX_HAVE_DATAPAR)
-    test_kernel_factors();
+    test_kernel_costs();
 #endif
     return hpx::local::finalize();
 }

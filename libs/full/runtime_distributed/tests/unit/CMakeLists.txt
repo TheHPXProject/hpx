@@ -4,7 +4,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests dijkstra_termination_forwarding shutdown_function_registers)
+set(tests assigned_cores dijkstra_termination_forwarding
+          shutdown_function_registers
+)
 
 # get_plugin_factory looks up the plugins of a plugin library of its own, of a
 # kind whose factory base class lives in another library, as an application
@@ -51,6 +53,32 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(report_error_stop_distributed_PARAMETERS RUN_SERIAL)
   set(termination_detection_invalid_setting_PARAMETERS RUN_SERIAL)
   set(thread_mapper_parcel_pools_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
+endif()
+
+# A locality gets the cores of one that is gone: launches itself as connecting
+# localities
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  set(tests ${tests} released_cores)
+  set(released_cores_FLAGS DEPENDENCIES process_component)
+  # Force use of the TCP parcelport
+  set(released_cores_PARAMETERS
+      THREADS_PER_LOCALITY
+      1
+      RUN_SERIAL
+      TIMEOUT
+      300
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+endif()
+
+# A request of a locality other than the root locality to abort the suspended
+# threads is ignored
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} abort_request_from_other_locality)
+  set(abort_request_from_other_locality_PARAMETERS LOCALITIES 2
+                                                   THREADS_PER_LOCALITY 2
+  )
 endif()
 
 foreach(test ${tests})

@@ -56,5 +56,9 @@ namespace hpx::traits {
     struct needs_preprocessing<hpx::optional<T>>
       : std::bool_constant<needs_preprocessing_v<T>>
     {
+        static constexpr bool call(hpx::optional<T> const& o) noexcept
+        {
+            return o.has_value() && needs_preprocessing_for(*o);
+        }
     };
 }    // namespace hpx::traits

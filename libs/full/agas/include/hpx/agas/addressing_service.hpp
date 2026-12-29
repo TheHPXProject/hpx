@@ -1102,7 +1102,8 @@ namespace hpx::agas {
         ///
         /// \note             The route operation is asynchronous, thus it returns
         ///                   before the parcel has been delivered to its
-        ///                   destination.
+        ///                   destination. Once it has taken the handler, a
+        ///                   failure goes to the handler, it isn't thrown.
         void route(parcelset::parcel p,
             hpx::function<void(
                 std::error_code const&, parcelset::parcel const&)>&&,
@@ -1392,7 +1393,8 @@ namespace hpx::agas {
         /// Record the current LVA of an object which is resident again.
         ///
         /// \p f, if not empty, is called while the migration state is
-        /// locked: it must not suspend.
+        /// locked: it must not suspend, other than by yielding while it
+        /// waits for a lock of the object (as in mark_as_migrated).
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 

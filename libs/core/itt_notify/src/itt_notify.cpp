@@ -275,8 +275,8 @@ bool use_ittnotify_api = false;
     HPX_INTERNAL_ITT_SYNC(sync_acquired, obj)
 #define HPX_INTERNAL_ITT_SYNC_RELEASING(obj)                                   \
     HPX_INTERNAL_ITT_SYNC(sync_releasing, obj)
-#define HPX_INTERNAL_ITT_SYNC_RELEASED(obj)                                    \
-    ((void) 0)    //HPX_INTERNAL_ITT_SYNC(sync_released, obj)
+// the ITT API has no sync_released
+#define HPX_INTERNAL_ITT_SYNC_RELEASED(obj) ((void) (obj))
 #define HPX_INTERNAL_ITT_SYNC_DESTROY(obj)                                     \
     HPX_INTERNAL_ITT_SYNC(sync_destroy, obj)
 

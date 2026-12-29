@@ -13,13 +13,15 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/unseq/reduce_helpers.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 // Please use static assert and enforce Iter to be Random Access Iterator
 namespace hpx::parallel::util {

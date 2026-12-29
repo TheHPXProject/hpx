@@ -11,6 +11,7 @@
 #include <cstddef>
 
 #if !defined(HPX_WINDOWS)
+#include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -72,10 +73,10 @@ namespace hpx::threads::coroutines {
         std::atomic<bool> backtrace_prepared(false);
 #endif
 
-        // Set by the first thread that reports a fatal signal: the others
-        // wait for it to end the process instead of mixing their output
+        // Set to the thread that reports a fatal signal by that thread: the
+        // others wait for it to end the process instead of mixing their output
         // with its own, or of ending the process before it is done.
-        std::atomic<bool> reporting_signal(false);
+        std::atomic<pthread_t> reporting_signal_thread{};
 
         // Set by a thread that received a Ctrl-C while another one reports,
         // before it starts the watchdog. The reporting thread cancels the
@@ -86,6 +87,7 @@ namespace hpx::threads::coroutines {
 
         // only lock-free atomics are safe in a signal handler
         static_assert(std::atomic<bool>::is_always_lock_free);
+        static_assert(std::atomic<pthread_t>::is_always_lock_free);
         static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
 
         // The names of the signals the handlers are installed for;
@@ -313,12 +315,13 @@ namespace hpx::threads::coroutines {
     {
         // Block the other signals the handlers are installed for on this
         // thread before anything else, so that none of them enters this
-        // function again on the thread that reports (it would wait below for
-        // itself forever). A write to stderr that is a pipe nobody reads
-        // then fails with EPIPE instead of raising SIGPIPE. A fault while
-        // reporting (SIGSEGV, SIGBUS, ...) can't be blocked: the kernel
-        // gives it the default action, which ends the process. SIGALRM stays
-        // unblocked for the watchdog.
+        // function again on the thread that reports. A write to stderr that
+        // is a pipe nobody reads then fails with EPIPE instead of raising
+        // SIGPIPE. A fault while reporting (SIGSEGV, SIGBUS, ...) is blocked
+        // too: the kernel then restores the default action and ends the
+        // process. The guard for the reporting thread below is a fallback for
+        // systems that deliver such a fault to the handler anyway. SIGALRM
+        // stays unblocked for the watchdog.
         sigset_t handled;
         sigemptyset(&handled);
         sigaddset(&handled, SIGINT);
@@ -332,33 +335,73 @@ namespace hpx::threads::coroutines {
 
         // Blocking SIGPIPE isn't enough on all systems: macOS raises it for
         // the process, not for the thread that wrote to the broken pipe, so
-        // another thread takes it. Its handler is reset after the first one
-        // (SA_RESETHAND), so the next SIGPIPE got the default action, which
-        // ended the process before the report was done (with SIGPIPE instead
-        // of SIGABRT). Ignore it for the whole process instead, which ends
-        // here anyway; the writes below then fail with EPIPE. sigaction is
-        // async-signal-safe.
+        // another thread takes it and enters this function again. Ignore it
+        // for the whole process instead, which ends here anyway; the writes
+        // below then fail with EPIPE. sigaction is async-signal-safe.
         struct sigaction ignore_sigpipe = {};
         ignore_sigpipe.sa_handler = SIG_IGN;
         sigemptyset(&ignore_sigpipe.sa_mask);
         ::sigaction(SIGPIPE, &ignore_sigpipe, nullptr);
 
-        // Another thread reports a signal already: wait for it to end the
-        // process. Its watchdog ends it if it blocks; while it waits for a
-        // debugger this thread waits too.
-        // relaxed: the flag only picks the thread that reports, it publishes
-        // no data
-        if (reporting_signal.exchange(true, std::memory_order_relaxed))
+        // The first thread that reports a signal records itself here.
+        // relaxed: the atomic only picks the thread that reports, it
+        // publishes no data
+        pthread_t const self = ::pthread_self();
+        // Zero-initialized means "no thread reports": no thread has that
+        // value on the supported systems. The static_assert above rejects
+        // systems where std::atomic<pthread_t> is not lock-free.
+        pthread_t expected{};
+        if (!reporting_signal_thread.compare_exchange_strong(
+                expected, self, std::memory_order_relaxed))
         {
-            // A Ctrl-C ends the process within the watchdog's time also if
-            // the reporting thread waits for a debugger (if it reports
-            // already, its watchdog is restarted).
+            // Fallback for systems that deliver a fault to the handler again
+            // on the reporting thread: restore the default action of signum
+            // and raise it again, instead of waiting below for itself
+            // forever.
+            if (::pthread_equal(expected, self) != 0)
+            {
+                struct sigaction default_action = {};
+                default_action.sa_handler = SIG_DFL;
+                sigemptyset(&default_action.sa_mask);
+                ::sigaction(signum, &default_action, nullptr);
+
+                sigset_t unblock;
+                sigemptyset(&unblock);
+                sigaddset(&unblock, signum);
+                ::pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
+
+                ::kill(::getpid(), signum);
+                for (;;)
+                {
+                    ::pause();
+                }
+            }
+
+            // Another thread reports a signal already: wait for it to end the
+            // process. Its watchdog ends it if it blocks; while it waits for
+            // a debugger this thread waits too. A Ctrl-C ends the process
+            // within the watchdog's time also if the reporting thread waits
+            // for a debugger (if it reports already, its watchdog is
+            // restarted). Only the first Ctrl-C starts it: alarm() replaces
+            // the alarm that is running, so every further one would postpone
+            // the end.
             if (signum == SIGINT)
             {
                 // relaxed: see wait_for_debugger()
-                interrupted_while_reporting.store(
-                    true, std::memory_order_relaxed);
-                start_signal_handler_watchdog();
+                if (!interrupted_while_reporting.exchange(
+                        true, std::memory_order_relaxed))
+                {
+                    start_signal_handler_watchdog();
+                }
+            }
+            else
+            {
+                // The reporting thread blocks SIGINT as well: unblock it
+                // here, so that a Ctrl-C reaches this thread while it waits
+                sigset_t unblock;
+                sigemptyset(&unblock);
+                sigaddset(&unblock, SIGINT);
+                ::pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
             }
 
             for (;;)

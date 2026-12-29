@@ -21,11 +21,13 @@
 #include <hpx/parallel/datapar/zip_iterator.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 

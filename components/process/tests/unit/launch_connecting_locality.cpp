@@ -9,7 +9,8 @@
 // locality, and that it is properly removed from AGAS again once it
 // disconnects. It also checks that an additional argument that would change
 // the name the new locality reports its id under is refused, and that a
-// process that ends before it has connected fails the launch.
+// process that ends before it has connected, or that refuses its command line,
+// fails the launch.
 
 #include <hpx/config.hpp>
 
@@ -20,8 +21,10 @@
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,6 +42,47 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     if (vm.count("launch"))
         exe = vm["launch"].as<std::string>();
+
+    auto const launch =
+        process::detail::prepare_connecting_locality(fs::to_string(exe), {},
+            {"hpx_parcel_server_port=1234", "HPX_PARCEL_SERVER_PORT=5678",
+                "hpx_parcel_server_port_extra=keep"},
+            std::nullopt);
+    HPX_TEST_EQ(std::ranges::count(launch.env, "HPX_PARCEL_SERVER_PORT=0"), 1);
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "HPX_PARCEL_SERVER_PORT=5678"), 0);
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "hpx_parcel_server_port_extra=keep"), 1);
+#if defined(HPX_WINDOWS)
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "hpx_parcel_server_port=1234"), 0);
+#else
+    HPX_TEST_EQ(
+        std::ranges::count(launch.env, "hpx_parcel_server_port=1234"), 1);
+#endif
+
+    // With just one spelling in outer_env, the overlay leaves it in place.
+    // Only the launcher-managed replacement can remove it on Windows.
+    auto const single_port = process::detail::prepare_connecting_locality(
+        fs::to_string(exe), {}, {"hpx_parcel_server_port=1234"}, std::nullopt);
+    HPX_TEST_EQ(
+        std::ranges::count(single_port.env, "HPX_PARCEL_SERVER_PORT=0"), 1);
+#if defined(HPX_WINDOWS)
+    HPX_TEST_EQ(
+        std::ranges::count(single_port.env, "hpx_parcel_server_port=1234"), 0);
+#else
+    HPX_TEST_EQ(
+        std::ranges::count(single_port.env, "hpx_parcel_server_port=1234"), 1);
+#endif
+
+    auto const remote = process::detail::prepare_connecting_locality_on_host(
+        "127.0.0.1", "/bin/worker", {},
+        {"hpx_parcel_server_address=unused", "FOO=upper", "foo=lower"});
+    HPX_TEST_EQ(std::ranges::count(remote.env, "FOO=upper"), 1);
+    HPX_TEST_EQ(std::ranges::count(remote.env, "foo=lower"), 1);
+    HPX_TEST(std::ranges::any_of(remote.env, [](auto const& entry) {
+        return entry.starts_with("HPX_PARCEL_SERVER_ADDRESS=");
+    }));
 
     std::size_t const before = hpx::find_all_localities().size();
 
@@ -67,6 +111,23 @@ int hpx_main(hpx::program_options::variables_map& vm)
         {
             process::launch_connecting_locality(hpx::filesystem::to_string(exe),
                 {}, {"HPX_TEST_EXIT_BEFORE_CONNECTING=1"});
+        }
+        catch (hpx::exception const& e)
+        {
+            failed = e.get_error() == hpx::error::network_error;
+        }
+        HPX_TEST(failed);
+        HPX_TEST_EQ(hpx::find_all_localities().size(), before);
+    }
+
+    // A locality that refuses its command line fails the launch as well. It
+    // leaves alone, and doesn't end this application.
+    {
+        bool failed = false;
+        try
+        {
+            process::launch_connecting_locality(
+                hpx::filesystem::to_string(exe), {"--unknown=1"});
         }
         catch (hpx::exception const& e)
         {

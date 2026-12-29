@@ -426,6 +426,20 @@ namespace hpx::detail {
         // line option will cause the application to terminate at this point.
         if (exit_code)
         {
+            // A locality that has connected to a running application leaves
+            // alone, it must not end that application.
+            if (runtime_mode::connect == mode)
+            {
+                auto* const support =
+                    static_cast<components::server::runtime_support*>(
+                        get_runtime_distributed().get_runtime_support_lva());
+
+                support->call_shutdown_functions(true);
+                support->call_shutdown_functions(false);
+                support->stop(-1.0, hpx::invalid_id, true, false);
+                return exit_code;
+            }
+
             // If load_components returns false, shutdown the system. This
             // essentially only happens if the command line contained --exit.
             runtime_support::shutdown_all(

@@ -334,7 +334,12 @@ namespace hpx::parcelset::detail {
 
     std::uint32_t parcel::destination_locality_id() const
     {
-        return naming::get_locality_id_from_gid(destination_locality());
+        // The address of a parcel that AGAS has to route is still empty. The
+        // locality that created the id resolves it, the parcel goes there
+        // first.
+        naming::gid_type const& locality = destination_locality();
+        return naming::get_locality_id_from_gid(
+            locality ? locality : data_.dest_);
     }
 
     naming::gid_type const& parcel::destination_locality() const
@@ -548,6 +553,13 @@ namespace hpx::parcelset::detail {
                 data_.addr_.type_, comptype, *this);
         }
 
+        // The destination may be of a type derived from the one the action
+        // was defined for: report its actual type, if it is known.
+        if (data_.addr_.type_ !=
+            to_int(components::component_enum_type::invalid))
+        {
+            return std::make_pair(lva, data_.addr_.type_);
+        }
         return std::make_pair(lva, comptype);
     }
 
@@ -673,6 +685,18 @@ namespace hpx::parcelset::detail {
 
         // a direct action that is deferred isn't scheduled yet
         return deferred_schedule ? loaded::kept : loaded::scheduled;
+    }
+
+    // The action holds the continuation. A parcel whose action was
+    // scheduled has handed the continuation on, a reset parcel has no action.
+    bool parcel::trigger_continuation_error(std::exception_ptr const& e)
+    {
+        return action_ && action_->trigger_continuation_error(e);
+    }
+
+    bool parcel::trigger_destination_error(std::exception_ptr const& e)
+    {
+        return action_ && action_->trigger_destination_error(data_.dest_, e);
     }
 
     bool parcel::schedule_action(std::size_t num_thread)
