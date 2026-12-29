@@ -186,16 +186,17 @@ namespace hpx::parallel::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::is_heap_kernel) instead of that of the
     // element-wise loop (iteration_factors::is_heap; see
-    // parts_iteration_factor); for is_heap and is_heap_until.
+    // parts_iteration_cost); for is_heap and is_heap_until.
     template <typename ExPolicy, typename Iter, typename Comp, typename Proj>
         requires(datapar_is_heap_applies<ExPolicy, Iter, Comp, Proj>())
-    struct parts_iteration_factor<sequential_is_heap_until_t<ExPolicy>, Iter,
+    struct parts_iteration_cost<sequential_is_heap_until_t<ExPolicy>, Iter,
         Comp, Proj>
     {
-        using factor = iteration_factors::is_heap_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::is_heap_kernel;
     };
 
     ///////////////////////////////////////////////////////////////////////////

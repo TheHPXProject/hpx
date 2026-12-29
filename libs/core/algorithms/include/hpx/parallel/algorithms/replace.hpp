@@ -485,6 +485,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/replace.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -546,8 +547,9 @@ namespace hpx::parallel {
                     }
                 }
 
-                auto const size =
-                    replace_task_size<ExPolicy, FwdIter, Proj, T1>(first);
+                auto const size = replace_task_size<ExPolicy,
+                    sequential_replace_t<policy_kind_t<ExPolicy>>, FwdIter,
+                    Proj, T1>(first);
                 return util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(
@@ -664,8 +666,9 @@ namespace hpx::parallel {
                 using zip_iterator =
                     hpx::util::zip_iterator<FwdIter1, FwdIter2>;
 
-                auto const size =
-                    replace_task_size<ExPolicy, FwdIter1, Proj, T>(first);
+                auto const size = replace_task_size<ExPolicy,
+                    sequential_replace_copy_t<policy_kind_t<ExPolicy>>,
+                    FwdIter1, Proj, T>(first);
                 return util::detail::get_in_out_result(
                     util::foreach_partitioner<ExPolicy>::call(
                         HPX_FORWARD(ExPolicy, policy),

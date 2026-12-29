@@ -313,6 +313,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/output_position.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/unique.hpp>
@@ -446,15 +447,14 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy), or that of the loop the parts
-                // run (see parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<ExPolicy, void,
-                    iteration_factors::unique,
-                    parts_iteration_factor<
-                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
-                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                // elements (see unique_copy)
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter, Proj>,
-                    task_size_argument_t<FwdIter, Proj>>(pred, first);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter, Pred, Proj>,
+                    pred, first);
                 auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
@@ -560,15 +560,14 @@ namespace hpx::parallel {
                 using part_result = std::pair<FwdIter, FwdIter>;
 
                 // an iteration has the size of the comparison of two
-                // elements (see unique_copy), or that of the loop the parts
-                // run (see parts_iteration_factor)
-                auto const size = task_size_of_parts_iteration<ExPolicy, void,
-                    iteration_factors::unique,
-                    parts_iteration_factor<
-                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
-                        FwdIter, std::decay_t<Pred>, std::decay_t<Proj>>,
+                // elements (see unique_copy)
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter, Proj>,
-                    task_size_argument_t<FwdIter, Proj>>(pred, first);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_unique_t<policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter, Pred, Proj>,
+                    pred, first);
                 auto f1 = unique_iteration<std::decay_t<ExPolicy>, FwdIter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{pred, proj};
 
@@ -1015,19 +1014,15 @@ namespace hpx::parallel {
                 // an iteration of step 1 has the size of the comparison of a
                 // copy of the last element kept with an element, step 3 only
                 // copies the selected elements
-                auto const size1 =
-                    // (see iteration_factors::unique, or that of the loop
-                    // the parts run, see parts_iteration_factor)
-                    task_size_of_parts_iteration<ExPolicy, void,
-                        iteration_factors::unique,
-                        parts_iteration_factor<
-                            sequential_unique_copy_t<
-                                policy_kind_no_unseq_t<ExPolicy>>,
-                            FwdIter1, std::decay_t<Pred>, std::decay_t<Proj>>,
-                        task_size_argument_as_t<
-                            std::decay_t<std::iter_reference_t<FwdIter1>>&,
-                            Proj>,
-                        task_size_argument_t<FwdIter1, Proj>>(pred, first);
+                auto const size1 = task_size_of_iteration<ExPolicy,
+                    task_size_argument_as_t<
+                        std::decay_t<std::iter_reference_t<FwdIter1>>&, Proj>,
+                    task_size_argument_t<FwdIter1, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_unique_copy_t<
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, Pred, Proj>,
+                    pred, first);
                 // Known equality predicates compare twice, any other
                 // predicate is called once per element: step 1 stores
                 // whether it keeps each element, step 3 copies by these

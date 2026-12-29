@@ -694,16 +694,17 @@ namespace hpx::parallel::detail {
             first, last, HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
     }
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::minmax_element_kernel) instead of that of the
     // element-wise loop (iteration_factors::minmax_element; see
-    // parts_iteration_factor).
+    // parts_iteration_cost).
     template <typename ExPolicy, typename FwdIter, typename F, typename Proj>
         requires(datapar_min_max_element_applies<ExPolicy, FwdIter, F, Proj>())
-    struct parts_iteration_factor<sequential_minmax_element_t<ExPolicy>,
-        FwdIter, F, Proj>
+    struct parts_iteration_cost<sequential_minmax_element_t<ExPolicy>, FwdIter,
+        F, Proj>
     {
-        using factor = iteration_factors::minmax_element_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::minmax_element_kernel;
     };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,

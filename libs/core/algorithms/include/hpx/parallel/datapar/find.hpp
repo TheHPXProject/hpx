@@ -170,14 +170,15 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::find_kernel) instead of that of the element-wise
-    // loop (iteration_factors::find; see parts_iteration_factor).
+    // loop (iteration_factors::find; see parts_iteration_cost).
     template <typename ExPolicy, typename Iter, typename T, typename Proj>
         requires(datapar_find_applies<ExPolicy, Iter, T, Proj>())
-    struct parts_iteration_factor<sequential_find_t<ExPolicy>, Iter, T, Proj>
+    struct parts_iteration_cost<sequential_find_t<ExPolicy>, Iter, T, Proj>
     {
-        using factor = iteration_factors::find_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::find_kernel;
     };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
@@ -1451,13 +1452,13 @@ namespace hpx::parallel::detail {
             datapar_find_last_equal<FwdIter>(val));
     }
 
-    // (see parts_iteration_factor of sequential_find_t)
+    // (see parts_iteration_cost of sequential_find_t)
     template <typename ExPolicy, typename Iter, typename T, typename Proj>
         requires(datapar_find_last_applies<ExPolicy, Iter, T, Proj>())
-    struct parts_iteration_factor<sequential_find_last_t<ExPolicy>, Iter, T,
-        Proj>
+    struct parts_iteration_cost<sequential_find_last_t<ExPolicy>, Iter, T, Proj>
     {
-        using factor = iteration_factors::find_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::find_kernel;
     };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iterator,

@@ -744,6 +744,7 @@ namespace hpx { namespace experimental {
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_loop_induction.hpp>
@@ -1269,8 +1270,11 @@ namespace hpx::parallel {
                     std::conditional_t<std::random_access_iterator<IterOrR> ||
                             std::is_integral_v<IterOrR>,
                         IterOrR, IterOrR&>;
-                auto const size =
-                    task_size_of_call<ExPolicy, argument_type>(iterations.f_);
+                auto const size = task_size_of_call<ExPolicy, argument_type>(
+                    parts_iteration_cost_v<
+                        util::const_loop_n_t<policy_kind_t<ExPolicy>>, IterOrR,
+                        F>,
+                    iterations.f_);
                 return hpx::threads::detail::with_task_size(
                     HPX_MOVE(iterations), size);
             }

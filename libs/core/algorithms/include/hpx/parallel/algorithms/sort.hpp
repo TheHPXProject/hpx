@@ -718,8 +718,9 @@ namespace hpx::parallel {
                 // builtin keys takes about this many times the run time of
                 // the bytes of the element it reads and writes (see
                 // iteration_factors::sort_comparison_step).
-                using comparison_step_factor =
-                    iteration_factors::sort_comparison_step;
+                inline constexpr iteration_factors::iteration_cost
+                    comparison_step_cost =
+                        iteration_factors::sort_comparison_step;
 
                 // The run time of sorting one of n elements of type T on one
                 // core, from which the executor chooses the number of cores
@@ -733,7 +734,7 @@ namespace hpx::parallel {
                 // reads and writes (see iteration_memory_task_size), all of
                 // which follow from the configured or measured memory rates.
                 // As in merge, a comparison step is an iteration of the size
-                // task_size_of_iteration_with gives, and the levels of the
+                // task_size_of_iteration_writing gives, and the levels of the
                 // short ranges that sort_short_range_t of the policy kind
                 // Kind sorts take as many times less time as it handles
                 // elements in a step (sort_short_range_elements_per_step_t,
@@ -763,10 +764,9 @@ namespace hpx::parallel {
                         // vectorizing policies as well
                         T* const elements = nullptr;
                         hpx::threads::task_size_and_time const step =
-                            task_size_of_iteration_with<
-                                hpx::execution::sequenced_policy, T*,
-                                comparison_step_factor, Arg, Arg>(
-                                comp, elements);
+                            task_size_of_iteration_writing<
+                                hpx::execution::sequenced_policy, T*, Arg, Arg>(
+                                comparison_step_cost, comp, elements);
                         std::int64_t const step_time = step.time.count() > 0 ?
                             step.time.count() :
                             hpx::chrono::picoseconds(

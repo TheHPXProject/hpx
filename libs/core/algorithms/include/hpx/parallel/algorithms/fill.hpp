@@ -166,7 +166,9 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/fill.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
@@ -196,7 +198,8 @@ namespace hpx::parallel {
         // (see datapar/fill.hpp). The size of an element follows from whether
         // memset stores the value (see get_fill_task_size), as that of copy
         // from whether memmove copies the elements; copy knows that from the
-        // types, fill only from the value, at run time.
+        // types, fill only from the value, at run time. The cost of the loop
+        // may give its time instead (see parts_iteration_cost).
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
             typename T>
         decltype(auto) parallel_fill_n(
@@ -204,11 +207,16 @@ namespace hpx::parallel {
         {
             fill_n_iteration<std::decay_t<ExPolicy>, T> f1{val};
 
+            auto const size = task_size_with_cost(
+                parts_iteration_cost_v<
+                    sequential_fill_n_t<policy_kind_t<ExPolicy>>, Iter,
+                    T const&>,
+                util::detail::get_fill_task_size<Iter>(
+                    count != 0 && fill_memset_byte<Iter>(val) >= 0));
+
             return util::partitioner<ExPolicy, Iter>::call(
                 HPX_FORWARD(ExPolicy, policy), first, count,
-                hpx::threads::detail::with_task_size(HPX_MOVE(f1),
-                    util::detail::get_fill_task_size<Iter>(
-                        count != 0 && fill_memset_byte<Iter>(val) >= 0)),
+                hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                 // (called without arguments where the executor's bulk
                 // execution returns nothing, as the fork-join executors')
                 [first, count](auto&&...) mutable -> Iter {
