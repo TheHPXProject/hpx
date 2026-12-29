@@ -13,26 +13,53 @@
 
 #include <utility>
 
-struct thread_function_yield_destructor
+// The thread function and the yielder are moved before they reach the HPX
+// thread that runs them (an hpx::function moves its target with its move
+// constructor), and such a move can happen outside of an HPX thread. Only
+// the object that was not moved from yields in its destructor, which is the
+// one this test is about.
+struct yield_in_destructor
+{
+    yield_in_destructor() = default;
+    yield_in_destructor(yield_in_destructor const&) = default;
+
+    yield_in_destructor(yield_in_destructor&& other) noexcept
+      : moved_from(other.moved_from)
+    {
+        other.moved_from = true;
+    }
+
+    yield_in_destructor& operator=(yield_in_destructor const&) = default;
+
+    yield_in_destructor& operator=(yield_in_destructor&& other) noexcept
+    {
+        moved_from = other.moved_from;
+        other.moved_from = true;
+        return *this;
+    }
+
+    ~yield_in_destructor()
+    {
+        if (!moved_from)
+        {
+            hpx::this_thread::yield();
+        }
+    }
+
+    bool moved_from = false;
+};
+
+struct thread_function_yield_destructor : yield_in_destructor
 {
     hpx::threads::thread_result_type operator()(hpx::threads::thread_arg_type)
     {
         return {hpx::threads::thread_schedule_state::terminated,
             hpx::threads::invalid_thread_id};
     }
-
-    ~thread_function_yield_destructor()
-    {
-        hpx::this_thread::yield();
-    }
 };
 
-struct yielder
+struct yielder : yield_in_destructor
 {
-    ~yielder()
-    {
-        hpx::this_thread::yield();
-    }
 };
 
 int hpx_main()
