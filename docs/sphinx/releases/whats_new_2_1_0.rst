@@ -11,6 +11,133 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+|hpx| V2.1.0 is a release about performance, and it brings most of it to
+existing code without changes. The parallel algorithms choose the number of
+cores and the size of their chunks from the work a loop does, and run on a new
+executor that starts loops faster. Many of them now use SIMD instructions on
+their own, also with the policies ``seq`` and ``par``. The schedulers place,
+wake up, and suspend threads with less overhead, and the new tool ``hpx_tune``
+measures a machine and writes the settings that suit it. The network layer
+spends less work on each remote call, can move GPU memory directly between
+localities, and has a new parcelport for OpenSHMEM and a rewritten one for
+GASNet-EX.
+
+Applications that run for a long time or on changing sets of nodes benefit from
+a runtime that copes better with localities that join, leave, or fail, from
+explicit names of localities, from checkpoints of whole component storages, and
+from launching new localities on other hosts. The sections below describe the
+new features. Please read the section on breaking changes before upgrading.
+
+The release contains more than 850 merged pull requests. We are grateful to
+everyone who contributed code, documentation, tests, bug reports, and reviews.
+
+Faster parallel loops by default
+================================
+
+- The number of cores a parallel loop uses and the size of its chunks are now
+  derived from the amount of work of the loop's body
+  (``hpx::execution::experimental::task_size_chunk_size``). Small loops use few
+  cores, or run on the calling thread, instead of paying for tasks that cost
+  more than the work they do. |hpx| knows the size of the common function
+  objects; annotate a function of your own to give its size, see
+  :ref:`task_sizes` (:hpx-pr:`8529`).
+- The new ``suspending_fork_join_executor`` keeps its worker threads from one
+  loop to the next, as ``fork_join_executor`` does, but they suspend after a
+  short time without work, so other work can use the cores between two loops
+  (:hpx-pr:`8247`). ``shared_suspending_fork_join_executor`` can be used from
+  several threads at the same time (:hpx-pr:`8490`) and is now the default
+  executor of ``par`` and ``par_unseq`` (:hpx-pr:`8529`).
+- The steps of the scan algorithms run as one graph of dependent jobs instead of
+  separate rounds of tasks, and small scans run in a single pass
+  (:hpx-pr:`8567`).
+
+Vectorized algorithms
+=====================
+
+If |hpx| is built with a backend for the data-parallel algorithms, many
+algorithms now use SIMD instructions with the policies ``seq`` and ``par`` as
+well, not only with ``simd`` and ``par_simd``. Such a backend is now selected by
+default where the standard library provides one (see Breaking changes below).
+The algorithms do this only for contiguous ranges of arithmetic types and for
+operations |hpx| knows, such as ``std::plus<>`` or ``std::less<>``. All other
+calls run as before.
+
+- Among the algorithms that do this are ``reduce`` and ``transform_reduce``
+  (:hpx-pr:`8656`), ``transform`` (:hpx-pr:`8705`), the scans of integers
+  (:hpx-pr:`8877`), ``merge`` (:hpx-pr:`8363`), ``equal`` and ``mismatch``
+  (:hpx-pr:`8392`), the ``find`` and ``search`` families (:hpx-pr:`8393`,
+  :hpx-pr:`8394`, :hpx-pr:`8395`, :hpx-pr:`8921`), ``min_element`` and
+  ``max_element`` (:hpx-pr:`8396`), ``count`` and ``count_if`` (:hpx-pr:`8927`),
+  ``fill`` (:hpx-pr:`8429`), ``replace`` (:hpx-pr:`8436`), ``unique``
+  (:hpx-pr:`8511`), and ``adjacent_difference`` (:hpx-pr:`8564`).
+- The new function ``hpx::simd_safe`` marks a function object of your own as
+  safe to be called with packs of values, so that these algorithms can vectorize
+  it as well (:hpx-pr:`8656`):
+
+  .. code-block:: c++
+
+     auto square = hpx::simd_safe([](auto x) { return x * x; });
+     hpx::transform_reduce(hpx::execution::par, v.begin(), v.end(), 0.0,
+         std::plus<>{}, square);
+
+- ``hpx::sort`` was reimplemented. It uses an in-place parallel radix sort for
+  arithmetic types sorted with ``std::less`` or ``std::greater``, and an
+  in-place parallel sample sort for everything else (:hpx-pr:`8470`). The new
+  algorithm ``hpx::radix_sort`` sorts by integral keys (:hpx-pr:`7810`).
+
+Scheduling
+==========
+
+- The default scheduler uses the size of a new task to decide how many sleeping
+  worker threads to wake up. A small task wakes up at most one of them instead
+  of all, and idle workers spin for a short time before they sleep
+  (:hpx-pr:`8018`).
+- Suspending a thread with a timeout no longer creates helper threads, which
+  makes ``hpx::this_thread::sleep_for`` and all timed waits cheaper
+  (:hpx-pr:`8210`).
+- The work-requesting schedulers use a lock-free channel for their steal
+  requests (:hpx-pr:`7957`), steal high priority work (:hpx-pr:`7778`), and
+  follow the NUMA settings and hints (:hpx-pr:`7779`, :hpx-pr:`7780`).
+- The new scheduler ``local-priority-tuned-fifo`` exposes its rules as settings,
+  which a tuner can change while the application runs (:hpx-pr:`8035`). The
+  tuner ``adaptive-spin`` adapts the time idle workers spin to the application
+  (:hpx-pr:`8402`). See :ref:`ini_hpx_scheduler_policy` and
+  :ref:`ini_hpx_scheduler_tuner`.
+
+Tuning |hpx| for a machine
+==========================
+
+The new tool ``hpx_tune`` measures the machine it runs on and writes a
+configuration file with settings for the idle behavior of the schedulers, the
+costs the parallel algorithms use to choose their chunks, the speed of the
+memory, and the transfer of large messages (:hpx-pr:`8294`, :hpx-pr:`8317`,
+:hpx-pr:`8321`). Applications use the file with ``--hpx:config``. Build the tool
+with ``HPX_WITH_TUNING_TOOL=ON``, see :ref:`hpx_tune`.
+
+Networking
+==========
+
+- The new OpenSHMEM parcelport (``HPX_WITH_PARCELPORT_OPENSHMEM=ON``) sends
+  parcels with one-sided communication (:hpx-pr:`7519`), see
+  :ref:`using_the_openshmem_parcelport`. The GASNet parcelport was rewritten for
+  GASNet-EX (:hpx-pr:`7655`), see :ref:`using_the_gasnet_parcelport`. Both share
+  the new module ``parcelport_mailbox``, on which parcelports for other
+  libraries can be built that write to the memory of other localities
+  (:hpx-pr:`8641`).
+- A remote call needs less work on the sending side. Parcels whose arguments
+  don't need a preprocessing pass are encoded in a single pass by the
+  parcelports that send immediately (:hpx-pr:`8235`, :hpx-pr:`8923`), the
+  message buffer is allocated once in its final size (:hpx-pr:`8904`), and the
+  destination of parcels is cached (:hpx-pr:`8661`).
+- Data in the memory of a GPU can be sent and received directly where the
+  hardware and the libraries support it: by the MPI parcelport with a CUDA- or
+  ROCm-aware MPI library (:hpx-pr:`8137`), or by a device conduit, which moves
+  the data independently of the parcelport in use (:hpx-pr:`8165`). There are
+  device conduits based on UCX (``HPX_WITH_DEVICE_CONDUIT_UCX=ON``,
+  :hpx-pr:`8166`) and on NCCL or RCCL (``HPX_WITH_DEVICE_CONDUIT_NCCL=ON``,
+  :hpx-pr:`8234`). The UCX conduit can also move large chunks of host memory
+  (:hpx-pr:`8242`).
+
 Heap algorithms
 ===============
 
@@ -128,6 +255,54 @@ the memory back where workers are rarely idle.
 Breaking changes
 ================
 
+- The policies ``par`` and ``par_unseq`` now use
+  ``shared_suspending_fork_join_executor`` instead of ``parallel_executor``, and
+  the parallel algorithms choose their cores and chunks from the size of the
+  loop's body (:hpx-pr:`8529`). The number of tasks a loop creates and the
+  threads that run it can therefore differ from earlier releases. To get the
+  earlier behavior back, build |hpx| with
+  ``HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT=OFF`` and
+  ``HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS=OFF``. To change the executor only,
+  give it to the policy:
+  ``hpx::execution::par.on(hpx::execution::parallel_executor{})``.
+- If |hpx| is built with a data-parallel backend, ``reduce`` and
+  ``transform_reduce`` of floating point values with ``seq`` and ``par`` may
+  group the values differently than before, as the standard allows. The result
+  can differ in the rounding. Set ``HPX_WITH_DATAPAR_BACKEND=NONE`` to build
+  |hpx| without vectorized algorithms (:hpx-pr:`8656`).
+- With ``HPX_WITH_CONTRACTS=OFF``, the default, the contracts of |hpx|'s
+  functions are now disabled also if the compiler supports C++26 contracts:
+  ``HPX_PRE`` and ``HPX_POST`` expand to nothing, and ``HPX_CONTRACT_ASSERT`` is
+  ``HPX_ASSERT``. Set ``HPX_WITH_CONTRACTS=ON`` to have them checked
+  (:hpx-pr:`7716`).
+- Builds with Tracy or ITT no longer record the events of locks by default, as
+  this made them slow. Set ``HPX_WITH_TRACING_LOCK_EVENTS=ON`` to get the events
+  back (:hpx-pr:`8001`).
+- The namespace
+  ``hpx::execution::experimental::stdexec_non_standard_tag_invoke``, which
+  exported the ``tag_invoke`` of |stdexec|_, has been removed, as newer versions
+  of |stdexec|_ don't have it anymore. Use member functions to customize senders
+  and receivers (:hpx-pr:`7973`).
+- The registry of a locality's supervision is now registered with AGAS under the
+  name ``/0/supervision_dispatch/registry/<id>`` instead of
+  ``/<id>/supervision_dispatch/registry``. Use
+  ``hpx::supervision::registry_name(locality_id)`` to get the name
+  (:hpx-pr:`8724`).
+- The headers below ``hpx/components/process/util/`` and the namespaces
+  ``hpx::components::process::util``, ``posix``, and ``windows`` are gone. The
+  utilities that start and control local processes are now in the core module
+  ``process_local``, in the namespace ``hpx::process``: include
+  ``hpx/modules/process_local.hpp``. ``hpx/include/process.hpp`` and the names
+  in ``hpx::components::process`` are still there (:hpx-pr:`8330`).
+- The CMake option ``HPX_WITH_FETCH_GASNET`` has been removed. The GASNet
+  parcelport needs an installed GASNet-EX, see
+  :ref:`using_the_gasnet_parcelport`.
+- The CMake option ``HPX_WITH_EXAMPLES_QTHREADS`` and the benchmarks for
+  Qthreads have been removed, as well as the OpenMP benchmark
+  ``openmp_homogeneous_timed_task_spawn`` (:hpx-pr:`7997`).
+- ``hpx::components::target`` and ``hpx::components::colocated`` are now
+  ``inline constexpr`` variables instead of symbols of the |hpx| library. Code
+  that uses them doesn't change, but has to be recompiled (:hpx-pr:`8844`).
 - A ``hpx::components::component_storage`` client created from the id of a
   storage refers to that storage, like any other client. Before, it created a
   new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
