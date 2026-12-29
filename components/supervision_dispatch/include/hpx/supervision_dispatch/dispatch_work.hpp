@@ -30,6 +30,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -171,7 +172,8 @@ namespace hpx::supervision {
         // thread (see below), and the wait for it can end before it is done:
         // the runtime aborts suspended threads when it stops, or the waiting
         // thread is interrupted. The component stays pinned and the
-        // arguments alive until the call has returned then.
+        // arguments alive until the call returns. A future or client result
+        // retains the pin until its shared state becomes ready.
         template <typename Action, typename Epoch, typename... Ts>
         typename Action::local_result_type invoke_pinned(Epoch const epoch,
             naming::address addr, components::pinned_ptr pinned, Ts... ts)
@@ -189,11 +191,28 @@ namespace hpx::supervision {
                 throw_if_fenced(epoch);
 
                 return hpx::invoke_fused(
-                    [&addr](auto&&... vs) -> result_type {
+                    [&](auto&&... vs) -> result_type {
                         if constexpr (std::is_void_v<result_type>)
                         {
                             Action::execute_function(addr.address_, addr.type_,
                                 HPX_FORWARD(decltype(vs), vs)...);
+                        }
+                        else if constexpr (traits::is_future_v<result_type> ||
+                            traits::is_client_v<result_type>)
+                        {
+                            auto result = traits::get_remote_result<result_type,
+                                remote_result_type>::call(Action::
+                                    execute_function(addr.address_, addr.type_,
+                                        HPX_FORWARD(decltype(vs), vs)...));
+                            if (result.valid())
+                            {
+                                traits::detail::get_shared_state(result)
+                                    ->set_on_completed(
+                                        [pin = HPX_MOVE(pinned)]() mutable {
+                                            pin = {};
+                                        });
+                            }
+                            return result;
                         }
                         else
                         {
