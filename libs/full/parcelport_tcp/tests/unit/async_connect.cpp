@@ -83,13 +83,13 @@ int main(int argc, char** argv)
     ::asio::ip::tcp::acceptor late_listener(io);
     late_listener.open(::asio::ip::tcp::v4());
     late_listener.bind({::asio::ip::address_v4::loopback(), 0});
-    auto const late_destination = hpx::parcelset::locality(
-        hpx::parcelset::policies::tcp::locality(
+    auto const late_destination =
+        hpx::parcelset::locality(hpx::parcelset::policies::tcp::locality(
             "127.0.0.1", late_listener.local_endpoint().port()));
     auto late = std::make_shared<std::promise<bool>>();
     auto result = late->get_future();
-    parcelport.async_create_connection(late_destination,
-        [late](auto connection, std::error_code const ec) {
+    parcelport.async_create_connection(
+        late_destination, [late](auto connection, std::error_code const ec) {
             late->set_value(connection != nullptr && !ec);
         });
     HPX_TEST(result.wait_for(std::chrono::seconds(1)) ==

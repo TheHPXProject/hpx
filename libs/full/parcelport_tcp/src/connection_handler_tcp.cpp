@@ -643,6 +643,7 @@ namespace hpx::parcelset::policies::tcp {
             }
             else
             {
+                some_timed_out_ |= !timed_out.empty();
                 std::erase_if(endpoints_, [&](tcp::endpoint const& ep) {
                     return std::find(timed_out.begin(), timed_out.end(), ep) !=
                         timed_out.end();
@@ -652,7 +653,9 @@ namespace hpx::parcelset::policies::tcp {
             if (endpoints_.empty() || attempts_ >= HPX_MAX_NETWORK_RETRIES ||
                 (next_endpoint_ == 0 && retries_.exhausted(last_error_)))
             {
-                complete(last_error_);
+                complete(some_timed_out_ && is_peer_gone_error(last_error_) ?
+                        std::error_code(::asio::error::timed_out) :
+                        last_error_);
                 return;
             }
 
@@ -714,6 +717,7 @@ namespace hpx::parcelset::policies::tcp {
         std::error_code last_error_ = ::asio::error::host_not_found;
         std::size_t next_address_ = 0;
         std::size_t attempts_ = 0;
+        bool some_timed_out_ = false;
         bool finished_ = false;
     };
 
