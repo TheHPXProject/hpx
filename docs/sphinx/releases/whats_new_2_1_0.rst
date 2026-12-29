@@ -461,3 +461,8 @@ Supervision Module
   60 s. ``await_terminal()`` waiters are now completed each on a thread of
   their own, so a continuation that blocks no longer holds up the other
   waiters, among them the failure detector's (:hpx-pr:`8875`).
+- The new setting ``hpx.startup_timeout`` (in seconds, off by default, also
+  through the environment variable ``HPX_STARTUP_TIMEOUT``) limits how long a
+  locality that connects to a running application may take to start. Without
+  it, such a locality could wait forever if locality 0 was lost meanwhile. Now
+  its process ends with exit code 70 once the time has passed.

@@ -46,8 +46,10 @@
 #include <hpx/runtime_distributed/runtime_support.hpp>
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +57,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -195,11 +198,63 @@ namespace hpx {
         return nullptr;
     }
 
+    namespace detail {
+
+        // How long this locality may take to start (hpx.startup_timeout, in
+        // seconds), 0 if that isn't limited. Only a locality that connects to
+        // a running application is: locality 0 waits for all others, so one
+        // that is slow would end the whole application.
+        static std::chrono::milliseconds get_startup_limit(
+            util::runtime_configuration const& cfg)
+        {
+            // more than anyone would wait, and far from any overflow
+            constexpr double max_seconds = 1e9;
+
+            std::string const entry =
+                cfg.get_entry("hpx.startup_timeout", "-1.0");
+            if (cfg.mode_ != runtime_mode::connect || entry.empty())
+            {
+                return std::chrono::milliseconds(0);
+            }
+
+            // NaN: the text isn't a number. Without a limit, nobody would
+            // notice that before the locality hangs.
+            double const seconds = util::from_string<double>(
+                entry, std::numeric_limits<double>::quiet_NaN());
+            if (std::isnan(seconds))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "runtime_distributed::runtime_distributed",
+                    "hpx.startup_timeout has to be a number of seconds, not "
+                    "{}",
+                    entry);
+            }
+            if (seconds <= 0.0)
+            {
+                return std::chrono::milliseconds(0);
+            }
+            return std::chrono::ceil<std::chrono::milliseconds>(
+                std::chrono::duration<double>(
+                    (std::min) (seconds, max_seconds)));
+        }
+
+        // Throws if hpx.startup_timeout is invalid. This has to happen before
+        // the base class is constructed: that can't be destroyed before the
+        // constructor of runtime_distributed has begun.
+        static util::runtime_configuration& check_startup_limit(
+            util::runtime_configuration& cfg)
+        {
+            get_startup_limit(cfg);
+            return cfg;
+        }
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     runtime_distributed::runtime_distributed(util::runtime_configuration& rtcfg,
         int (*pre_main)(runtime_mode), void (*post_main)())
-      : runtime(rtcfg)
+      : runtime(detail::check_startup_limit(rtcfg))
       , mode_(rtcfg_.mode_)
+      , startup_limit_(detail::get_startup_limit(rtcfg_))
 #if defined(HPX_HAVE_NETWORKING)
       , parcel_handler_(rtcfg_)
 #endif
@@ -579,6 +634,8 @@ namespace hpx {
                     rethrowing_stored_exception = true;
                     std::rethrow_exception(exception_);
                 }
+                // either this locality runs, or the limit ends the process
+                startup_limit_.started();
                 set_state(hpx::state::running);
             }
 

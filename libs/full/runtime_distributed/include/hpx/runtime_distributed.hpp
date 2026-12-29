@@ -21,6 +21,7 @@
 
 #include <hpx/runtime_distributed/applier.hpp>
 #include <hpx/runtime_distributed/detail/assigned_cores.hpp>
+#include <hpx/runtime_distributed/detail/startup_limit.hpp>
 #include <hpx/runtime_distributed/find_localities.hpp>
 #include <hpx/runtime_distributed/runtime_fwd.hpp>
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
@@ -423,6 +424,10 @@ namespace hpx {
         static void default_errorsink(std::string const&);
 
         runtime_mode mode_;
+
+        // Before everything the start may hang in, and destroyed after it
+        detail::startup_limit startup_limit_;
+
         util::unique_id_ranges id_pool_;
 #if defined(HPX_HAVE_NETWORKING)
         notification_policy_type parcel_handler_notifier_;
