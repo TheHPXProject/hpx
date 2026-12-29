@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -224,6 +226,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/remove.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -233,13 +236,15 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <ratio>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -317,10 +322,12 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size =
-                    // (see iteration_factors::remove)
-                    task_size_of_iteration_with<void, iteration_factors::remove,
-                        task_size_argument_t<Iter, Proj>>(pred, first);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter,
+                        Pred, Proj>,
+                    pred, first);
                 auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};

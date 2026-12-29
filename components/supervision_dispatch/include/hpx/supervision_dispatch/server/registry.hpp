@@ -376,11 +376,14 @@ namespace hpx::supervision::server {
         /// plain-data subset safe to hand to external callers.
         struct peer_entry
         {
-            std::uint64_t reservation = 0;
             explicit peer_entry(hpx::id_type const& peer_locality)
               : peer_locality(peer_locality)
             {
             }
+
+            // Manager generation acquired by this registry's join; release
+            // and mirror operations apply only to that generation.
+            std::uint64_t reservation = 0;
 
             /// The locality that owns this peer's. Surfaced read-only via
             /// peer_snapshot::peer_locality.

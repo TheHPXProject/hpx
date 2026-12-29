@@ -19,13 +19,14 @@
 #include <hpx/parallel/util/foreach_partitioner.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <memory>
-
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
     /// \cond NOINTERNAL

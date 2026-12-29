@@ -14,10 +14,15 @@
 #include <hpx/parallel/algorithms/detail/find.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
+#include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -59,6 +64,26 @@ namespace hpx::parallel::detail {
         });
     }
 
+    // The first flag of [flags, flags + count) that is set. The flags are
+    // bytes, which memchr compares many at a time (std::find is a loop over
+    // the flags with some standard libraries).
+    HPX_CXX_CORE_EXPORT constexpr bool const* find_first_flag(
+        bool const* flags, std::size_t const count) noexcept
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        if constexpr (sizeof(bool) == 1)
+        {
+            if (!std::is_constant_evaluated())
+            {
+                void const* const found = std::memchr(flags, 1, count);
+                return found != nullptr ? static_cast<bool const*>(found) :
+                                          flags + count;
+            }
+        }
+#endif
+        return std::find(flags, flags + count, true);
+    }
+
     // Step 2: moves the count elements starting at first whose flag is false
     // to the front, keeping their order; returns the end of the elements
     // kept. The ones before the first flag that is set stay where they are.
@@ -67,7 +92,7 @@ namespace hpx::parallel::detail {
         Iter first, bool const* flags, std::size_t count)
     {
         bool const* const flags_end = flags + count;
-        bool const* removed = std::find(flags, flags_end, true);
+        bool const* const removed = find_first_flag(flags, count);
 
         Iter dest = std::next(first, removed - flags);
         Iter it = dest;
@@ -112,6 +137,14 @@ namespace hpx::parallel::detail {
         {
             return sequential_remove_flagged_helper(first, flags, count);
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_remove_if_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::remove;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

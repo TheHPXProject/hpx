@@ -52,7 +52,7 @@ namespace hpx::plugins::parcel {
             std::size_t interval = static_cast<std::size_t>(-1));
 
         void put_parcel(parcelset::locality const& dest, parcelset::parcel p,
-            write_handler_type f) override;
+            write_handler_type f) noexcept override;
 
         bool flush(parcelset::policies::message_handler::flush_mode mode,
             bool stop_buffering = false) override;
@@ -75,6 +75,11 @@ namespace hpx::plugins::parcel {
         static void register_action(char const* action, error_code& ec);
 
     protected:
+        // put_parcel without its guard: takes p and f by moving them out,
+        // throws only while it hasn't
+        void put_parcel_impl(parcelset::locality const& dest,
+            parcelset::parcel& p, write_handler_type& f);
+
         bool timer_flush();
         bool flush_locked(std::unique_lock<mutex_type>& l,
             parcelset::policies::message_handler::flush_mode mode,

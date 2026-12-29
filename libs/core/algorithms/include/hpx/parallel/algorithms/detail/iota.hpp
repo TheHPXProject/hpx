@@ -11,15 +11,18 @@
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <concepts>
-#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -190,17 +193,22 @@ namespace hpx::parallel::detail {
 
                 // an iteration assigns an element and increments the value:
                 // the run time of writing the element if both are builtin, not
-                // known otherwise
-                auto const size = [] {
-                    if constexpr (hpx::traits::detail::builtin_operand<T>)
-                    {
-                        return util::detail::element_access_size<1, FwdIter>();
-                    }
-                    else
-                    {
-                        return hpx::threads::task_size_and_time{};
-                    }
-                }();
+                // known otherwise, unless the cost of the loop gives it
+                auto const size = task_size_with_cost(
+                    parts_iteration_cost_v<
+                        sequential_iota_n_t<policy_kind_t<Expolicy>>, FwdIter,
+                        T>,
+                    [] {
+                        if constexpr (hpx::traits::detail::builtin_operand<T>)
+                        {
+                            return util::detail::element_access_size<1,
+                                FwdIter>();
+                        }
+                        else
+                        {
+                            return hpx::threads::task_size_and_time{};
+                        }
+                    }());
 
                 return util::partitioner<Expolicy, FwdIter,
                     FwdIter>::call_with_index(HPX_FORWARD(Expolicy, policy),

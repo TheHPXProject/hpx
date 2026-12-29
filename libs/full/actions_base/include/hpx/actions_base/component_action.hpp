@@ -55,9 +55,20 @@ namespace hpx::actions {
         ///////////////////////////////////////////////////////////////////////
         template <typename Component, typename R, typename F, typename... Ts>
         R component_invoke(naming::address_type lva,
-            naming::component_type /*comptype*/, F Component::* f, Ts&&... vs)
+            [[maybe_unused]] naming::component_type comptype, F Component::* f,
+            Ts&&... vs)
         {
-            Component* component = get_lva<Component>::call(lva);
+            Component* component = nullptr;
+            if constexpr (requires { get_lva<Component>::call(lva, comptype); })
+            {
+                // the address may refer to different kinds of components
+                component = get_lva<Component>::call(lva, comptype);
+            }
+            else
+            {
+                component = get_lva<Component>::call(lva);
+            }
+
             if constexpr (traits::is_future_v<R> || traits::is_client_v<R>)
             {
                 // additional pinning is required such that the object becomes

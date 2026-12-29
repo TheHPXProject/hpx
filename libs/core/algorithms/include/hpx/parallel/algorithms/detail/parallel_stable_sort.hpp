@@ -11,13 +11,17 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/parallel/algorithms/detail/sample_sort.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 

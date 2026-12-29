@@ -826,6 +826,13 @@ namespace hpx::threads::detail {
 
                 scheduler.SchedulingPolicy::cleanup_terminated(true);
 
+                // idle long enough: release stacks marked as dirty when
+                // their threads ended (hpx.stacks.unbind_on_reset=3); work
+                // on other workers' queues stops it only if this worker may
+                // steal it
+                scheduler.SchedulingPolicy::release_idle_stacks(
+                    num_thread, enable_stealing);
+
 #if defined(HPX_HAVE_THREAD_IDLE_RATES)
                 // Otherwise an idle worker's tfunc time moves only when its
                 // next thread returns. Taken after each backoff step (a sleep

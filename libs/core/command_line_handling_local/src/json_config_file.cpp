@@ -10,73 +10,140 @@
 
 #include <hpx/command_line_handling_local/json_config_file.hpp>
 #include <hpx/command_line_handling_local/parse_command_line_local.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/program_options.hpp>
 
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
+#include <string_view>
+#include <typeinfo>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 namespace hpx::local::detail {
 
-    template <typename T>
-    void generate_option(std::vector<std::string>& options,
-        std::string const& key, T const& value)
-    {
-        if (value.is_array())
+    namespace {
+
+        // An option for one locality only (hpx:<locality>:name) has the
+        // description of hpx:name
+        std::string remove_locality(std::string const& key)
         {
-            for (auto it = value.begin(); it != value.end(); ++it)
+            constexpr std::string_view prefix = "hpx:";
+            if (key.starts_with(prefix))
             {
-                generate_option(options, key, *it);
+                auto const end =
+                    key.find_first_not_of("0123456789", prefix.size());
+                if (end != std::string::npos && end != prefix.size() &&
+                    key[end] == ':')
+                {
+                    return hpx::util::format("hpx:{}", key.substr(end + 1));
+                }
             }
-            return;
+            return key;
         }
 
-        if (value.is_object())
+        // Finds the description of an option as the command line parser does,
+        // which accepts abbreviations. If the name is ambiguous, there is
+        // none, and the parser reports the error if the option is given.
+        hpx::program_options::option_description const* find_description(
+            hpx::program_options::options_description const& desc,
+            std::string const& key)
         {
-            std::string const basekey(key + ":");
-            for (auto it = value.begin(); it != value.end(); ++it)
+            try
             {
-                generate_option(options, basekey + it.key(), it.value());
+                return desc.find_nothrow(remove_locality(key), true);
             }
-            return;
+            catch (hpx::program_options::ambiguous_option const&)
+            {
+                return nullptr;
+            }
         }
 
-        std::stringstream str;
-        if (value.is_boolean())
+        // Whether 'true' and 'false' have to be given as the value of an
+        // option: if its value is a bool, or if it can't be given without a
+        // value. All others are switches, they are given if they are 'true'.
+        bool needs_boolean_value(
+            hpx::program_options::options_description const& desc,
+            std::string const& key)
         {
-            if (value.template get<bool>())
+            using hpx::program_options::typed_value_base;
+
+            auto const* option = find_description(desc, key);
+            if (option == nullptr)
             {
-                str << "--" << key;
-                options.push_back(str.str());
+                return false;
             }
-            return;
+
+            auto const semantic = option->semantic();
+            auto const* typed =
+                dynamic_cast<typed_value_base const*>(semantic.get());
+            return semantic->min_tokens() != 0 ||
+                (semantic->max_tokens() != 0 && typed != nullptr &&
+                    typed->value_type() == typeid(bool));
         }
 
-        str << "--" << key << "=";
-        if (value.is_string())
+        // Numbers have all their digits. An integral number is accepted by
+        // options with an integer as their value, also if it is spelled 42.0.
+        std::string to_text(nlohmann::json const& value)
         {
-            str << value.template get<std::string>();
+            if (value.is_null())
+            {
+                return {};
+            }
+            if (value.is_string())
+            {
+                return value.get<std::string>();
+            }
+
+            std::string text = value.dump();
+            if (value.is_number_float() && text.ends_with(".0"))
+            {
+                text.resize(text.size() - 2);
+            }
+            return text;
         }
-        else if (value.is_number_integer())
+
+        void generate_option(std::vector<std::string>& options,
+            hpx::program_options::options_description const& desc,
+            std::string const& key, nlohmann::json const& value)
         {
-            str << value.template get<int>();
+            if (value.is_array())
+            {
+                for (auto const& element : value)
+                {
+                    generate_option(options, desc, key, element);
+                }
+            }
+            else if (value.is_object())
+            {
+                for (auto const& element : value.items())
+                {
+                    generate_option(options, desc,
+                        hpx::util::format("{}:{}", key, element.key()),
+                        element.value());
+                }
+            }
+            else if (value.is_boolean() && !needs_boolean_value(desc, key))
+            {
+                if (value.get<bool>())
+                {
+                    options.push_back(hpx::util::format("--{}", key));
+                }
+            }
+            else
+            {
+                options.push_back(
+                    hpx::util::format("--{}={}", key, to_text(value)));
+            }
         }
-        else if (value.is_number_unsigned())
-        {
-            str << value.template get<unsigned int>();
-        }
-        else if (value.is_number_float())
-        {
-            str << value.template get<double>();
-        }
-        options.push_back(str.str());
-    }
+    }    // namespace
 
     std::vector<std::string> read_json_config_file_options(
-        std::string const& filename, util::commandline_error_mode error_mode)
+        std::string const& filename,
+        hpx::program_options::options_description const& desc,
+        util::commandline_error_mode error_mode)
     {
         nlohmann::json j;
 
@@ -99,9 +166,9 @@ namespace hpx::local::detail {
         }
 
         std::vector<std::string> options;
-        for (auto it = j.begin(); it != j.end(); ++it)
+        for (auto const& element : j.items())
         {
-            generate_option(options, it.key(), it.value());
+            generate_option(options, desc, element.key(), element.value());
         }
         return options;
     }

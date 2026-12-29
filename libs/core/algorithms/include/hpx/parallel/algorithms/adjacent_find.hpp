@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -146,11 +148,13 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -237,16 +241,15 @@ namespace hpx::parallel {
                 util::cancellation_token<difference_type> tok(count);
 
                 // an iteration has the size of the predicate called with two
-                // adjacent elements, or that of the loop the parts run (see
-                // parts_iteration_factor)
+                // adjacent elements
                 using pred_projected_type = util::invoke_projected<Pred, Proj>;
-                auto const size = task_size_of_parts_iteration<void,
-                    iteration_factors::adjacent_find,
-                    parts_iteration_factor<
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter, Proj>,
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
                         sequential_adjacent_find_t<policy_kind_t<policy_type>>,
                         zip_iterator, pred_projected_type>,
-                    task_size_argument_t<FwdIter, Proj>,
-                    task_size_argument_t<FwdIter, Proj>>(pred, first);
+                    pred, first);
                 pred_projected_type pred_projected{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 

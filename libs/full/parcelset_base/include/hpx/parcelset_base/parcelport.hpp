@@ -143,8 +143,12 @@ namespace hpx::parcelset {
         ///      void handler(std::error_code const& err,
         ///                   std::size_t bytes_written);
         /// \endcode
+        ///
+        /// \note This doesn't throw: any error is reported through \a f,
+        ///       exactly once, whether it happens before or after the parcel
+        ///       is sent.
         virtual void put_parcel(
-            locality const& dest, parcel p, write_handler_type f) = 0;
+            locality const& dest, parcel p, write_handler_type f) noexcept = 0;
 
         /// Queues a list of parcels for transmission to another locality
         ///
@@ -162,9 +166,12 @@ namespace hpx::parcelset {
         ///      void handler(std::error_code const& err,
         ///                   std::size_t bytes_written);
         /// \endcode
+        ///
+        /// \note As put_parcel(), this doesn't throw: a failure is reported
+        ///       through the handlers of the parcels it concerns.
         virtual void put_parcels(locality const& dest,
             std::vector<parcel> parcels,
-            std::vector<write_handler_type> handlers) = 0;
+            std::vector<write_handler_type> handlers) noexcept = 0;
 
         /// Send an early parcel through the TCP parcelport
         ///
@@ -175,8 +182,43 @@ namespace hpx::parcelset {
         ///                 id (if not already set).
         virtual void send_early_parcel(locality const& dest, parcel p) = 0;
 
-        /// Cache specific functionality
-        virtual void remove_from_connection_cache(locality const& loc) = 0;
+        /// Drop everything this parcelport keeps for a locality that has
+        /// been disconnected: its cached connections, and the parcels
+        /// waiting for it, which fail.
+        ///
+        /// \param loc     [in] The endpoint of the locality for this
+        ///                 parcelport.
+        /// \param forced  [in] true if the locality was disconnected with
+        ///                 hpx::force_disconnect (e.g. as it was found dead),
+        ///                 false if it left with hpx::disconnect. A locality
+        ///                 that leaves still sends what it has to, e.g. the
+        ///                 answers to the calls it received; one that was
+        ///                 forced out may be dead. Parcelports whose
+        ///                 connections tell when the other side is done can
+        ///                 ignore it.
+        virtual void remove_from_connection_cache(
+            locality const& loc, bool forced) = 0;
+
+        /// Tells that failure detection has fenced a locality: it didn't
+        /// respond, and HPX has abandoned the calls to it. A parcelport that
+        /// finds out by itself whether its peers live (a transport with a
+        /// heartbeat) can give up a peer that is silent now, instead of
+        /// waiting for its own timeout.
+        ///
+        /// This doesn't say that the locality is gone, unlike a disconnect
+        /// (see remove_from_connection_cache). It may still run, may join
+        /// again, and may have joined again already when this is called. So
+        /// the parcelport must not cut off a peer that it finds alive: the
+        /// peer doesn't know that it was fenced, and goes on sending.
+        ///
+        /// Does nothing by default. That is right for a parcelport whose
+        /// connections fail once the other side is gone.
+        ///
+        /// Called on an HPX thread. An error it throws is only logged.
+        ///
+        /// \param loc     [in] The endpoint of the locality for this
+        ///                 parcelport.
+        virtual void locality_fenced(locality const& loc);
 
         /// Return the thread pool if the name matches
         virtual util::io_service_pool* get_thread_pool(char const* name) = 0;

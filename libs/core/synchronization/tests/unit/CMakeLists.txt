@@ -1,4 +1,4 @@
-# Copyright (c) 2019-2021 The STE||AR-Group
+# Copyright (c) 2019-2026 The STE||AR-Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -37,6 +37,12 @@ set(tests
     stop_token
     stop_token_cb2
 )
+
+# only with the lock verification: an HPX thread that suspends while it holds a
+# lock is reported
+if(HPX_WITH_VERIFY_LOCKS)
+  list(APPEND tests lock_held_while_suspending)
+endif()
 
 set(async_rw_mutex_PARAMETERS THREADS_PER_LOCALITY 4)
 set(barrier_cpp20_PARAMETERS THREADS_PER_LOCALITY 4)

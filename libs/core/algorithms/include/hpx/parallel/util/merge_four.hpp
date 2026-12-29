@@ -12,12 +12,16 @@
 #include <hpx/parallel/util/low_level.hpp>
 #include <hpx/parallel/util/range.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
 #include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel::util {
 

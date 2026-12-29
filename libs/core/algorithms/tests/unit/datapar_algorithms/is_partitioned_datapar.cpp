@@ -48,7 +48,8 @@ void test_simd_boundaries()
             std::atomic<std::size_t> pack_calls(0);
             HPX_TEST(hpx::is_partitioned(hpx::execution::simd, first,
                 first + size, pack_predicate{&pack_calls}));
-            if (size >= lanes && lanes > 1)
+            // up to lanes - 1 single elements reach the alignment of a pack
+            if (size >= 2 * lanes - 1 && lanes > 1)
                 HPX_TEST_LT(std::size_t(0), pack_calls.load());
 
             for (std::size_t bad = cut + 1; bad < size; ++bad)
