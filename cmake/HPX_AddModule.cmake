@@ -15,11 +15,29 @@ include(HPX_ConfigureIfChanged)
 
 # Keep the archive and its flags together so that CMake cannot separate them.
 function(hpx_add_whole_archive_link_option target archive)
-  string(
-    CONCAT whole_archive_option "$<HOST_LINK:SHELL:-Wl$<COMMA>--whole-archive "
-           "\"$<TARGET_FILE:$<TARGET_NAME:${archive}>>\" "
-           "-Wl$<COMMA>--no-whole-archive>"
-  )
+  if(APPLE)
+    # Unlike -all_load, -force_load only affects the requested archive.
+    set(whole_archive_option
+        "$<HOST_LINK:LINKER:SHELL:-force_load \"$<TARGET_FILE:$<TARGET_NAME:${archive}>>\">"
+    )
+  elseif(MSVC)
+    set(whole_archive_option
+        "$<HOST_LINK:LINKER:SHELL:\"/WHOLEARCHIVE:$<TARGET_FILE:$<TARGET_NAME:${archive}>>\">"
+    )
+  elseif(WIN32 AND NOT MINGW)
+    # CMake 3.18 does not provide a LINKER: wrapper for GNU-like Clang on
+    # Windows. Pass the option through the compiler driver explicitly.
+    set(whole_archive_option
+        "$<HOST_LINK:SHELL:\"--for-linker=/WHOLEARCHIVE:$<TARGET_FILE:$<TARGET_NAME:${archive}>>\">"
+    )
+  else()
+    string(
+      CONCAT whole_archive_option
+             "$<HOST_LINK:SHELL:-Wl$<COMMA>--whole-archive "
+             "\"$<TARGET_FILE:$<TARGET_NAME:${archive}>>\" "
+             "-Wl$<COMMA>--no-whole-archive>"
+    )
+  endif()
   target_link_options(${target} INTERFACE "${whole_archive_option}")
 endfunction()
 
@@ -690,17 +708,19 @@ function(add_hpx_module libname modulename)
         PRIVATE -WHOLEARCHIVE:$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>
       )
     elseif(WIN32)
-      # clang with a GNU-like command line on Windows links with lld-link (the
-      # MSVC linker interface), the compiler driver passes the option on; as a
-      # link item (like for MSVC) it also reaches the consumers of a static
-      # library. CMake passes it on verbatim: the quotes keep a path with spaces
-      # together.
+      # A GNU-like Clang driver on Windows forwards to the MSVC linker.
       set(_module_target hpx_${modulename})
-      target_link_libraries(
-        hpx_${libname}
-        PRIVATE
-          "-Wl,/WHOLEARCHIVE:\"$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>\""
-      )
+      if(HPX_WITH_STATIC_LINKING)
+        # Keep the option out of LINK_ONLY, where a literal comma in -Wl, would
+        # be interpreted as a second generator-expression argument.
+        hpx_add_whole_archive_link_option(hpx_${libname} hpx_${modulename})
+      else()
+        target_link_libraries(
+          hpx_${libname}
+          PRIVATE
+            "-Wl,/WHOLEARCHIVE:\"$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>\""
+        )
+      endif()
     endif()
     target_link_libraries(hpx_${libname} PRIVATE ${_module_target})
 
@@ -718,7 +738,10 @@ function(add_hpx_module libname modulename)
     if(HPX_WITH_STATIC_LINKING
        AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
             OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
-            OR MINGW)
+            OR MINGW
+            OR APPLE
+            OR WIN32
+           )
     )
       # Object modules are members of the aggregate static library. Retain the
       # entire aggregate at the final link step, once for each library.
