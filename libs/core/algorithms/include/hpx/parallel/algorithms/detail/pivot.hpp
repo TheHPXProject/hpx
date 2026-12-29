@@ -16,6 +16,8 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <iterator>
+#include <type_traits>
 #endif
 
 namespace hpx::parallel::detail {
@@ -82,4 +84,27 @@ namespace hpx::parallel::detail {
 
         std::ranges::iter_swap(first, itaux);
     }
+
+    // The pivot while the elements after it are compared with it: a copy if
+    // that's cheap (it can stay in a register), otherwise the element itself,
+    // which stays where it is until they are partitioned (and may be of a type
+    // that can't be copied).
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    using pivot_t = std::conditional_t<
+        std::is_trivially_copyable_v<std::iter_value_t<Iter>>,
+        std::iter_value_t<Iter> const, std::iter_reference_t<Iter>>;
+
+    // Whether an element goes before the pivot.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp>
+    struct before_pivot
+    {
+        pivot_t<Iter> pivot;
+        Comp& comp;
+
+        template <typename T>
+        constexpr auto operator()(T const& elem) const
+        {
+            return HPX_INVOKE(comp, elem, pivot);
+        }
+    };
 }    // namespace hpx::parallel::detail

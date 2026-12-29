@@ -51,6 +51,7 @@ if(HPX_WITH_DATAPAR)
       generate_datapar
       generaten_datapar
       iota_datapar
+      iterator_customizations_datapar
       is_heap_datapar
       is_heap_until_datapar
       is_partitioned_datapar

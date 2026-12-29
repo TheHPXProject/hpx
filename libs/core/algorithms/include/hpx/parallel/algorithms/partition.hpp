@@ -546,6 +546,47 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        HPX_CXX_CORE_EXPORT template <typename BidirIter, typename Sent,
+            typename F, typename Proj>
+        constexpr BidirIter stable_partition_seq(
+            BidirIter first, Sent last, F&& f, Proj&& proj)
+        {
+            using value_type =
+                typename std::iterator_traits<BidirIter>::value_type;
+            std::vector<value_type> false_values;
+
+            // reserve the worst case, so that the vector never grows (and
+            // moves its elements) while the elements are partitioned
+            if constexpr (std::sized_sentinel_for<Sent, BidirIter>)
+            {
+                false_values.reserve(static_cast<std::size_t>(last - first));
+            }
+
+            BidirIter next = first;
+            while (first != last)
+            {
+                if (HPX_INVOKE(f, HPX_INVOKE(proj, *first)))
+                {
+                    // the leading elements are already in place, moving them
+                    // onto themselves could destroy their values
+                    if (next != first)
+                    {
+                        *next = std::ranges::iter_move(first);
+                    }
+                    ++next;
+                }
+                else
+                {
+                    false_values.emplace_back(std::ranges::iter_move(first));
+                }
+
+                ++first;
+            }
+
+            util::move(std::begin(false_values), std::end(false_values), next);
+            return next;
+        }
+
         HPX_CXX_CORE_EXPORT struct stable_partition_helper
         {
             template <typename ExPolicy, typename RandIter, typename F,
@@ -561,9 +602,22 @@ namespace hpx::parallel {
                             proj = HPX_FORWARD(Proj, proj)]() -> RandIter {
                             return hpx::detail::try_catch_exception_ptr(
                                 [&]() -> RandIter {
-                                    return std::stable_partition(first, last,
-                                        util::invoke_projected<F, Proj>(
-                                            f, proj));
+                                    // (std::stable_partition doesn't have to
+                                    // use an iter_move of the iterators)
+                                    if constexpr (hpx::traits::
+                                                      has_custom_iter_move_v<
+                                                          RandIter>)
+                                    {
+                                        return stable_partition_seq(
+                                            first, last, f, proj);
+                                    }
+                                    else
+                                    {
+                                        return std::stable_partition(first,
+                                            last,
+                                            util::invoke_projected<F, Proj>(
+                                                f, proj));
+                                    }
                                 },
                                 [](std::exception_ptr error) -> RandIter {
                                     util::detail::handle_local_exceptions<
@@ -614,58 +668,11 @@ namespace hpx::parallel {
                         RandIter first_it = leftf.get();
                         RandIter last_it = rightf.get();
 
-                        std::rotate(first_it, mid, last_it);
-
-                        // for some library implementations std::rotate
-                        // does not return the new middle point
-                        std::advance(first_it,
-                            hpx::parallel::detail::distance(mid, last_it));
-                        return first_it;
+                        return sequential_rotate(first_it, mid, last_it).in;
                     },
                     HPX_MOVE(left), HPX_MOVE(right));
             }
         };
-
-        HPX_CXX_CORE_EXPORT template <typename BidirIter, typename Sent,
-            typename F, typename Proj>
-        constexpr BidirIter stable_partition_seq(
-            BidirIter first, Sent last, F&& f, Proj&& proj)
-        {
-            using value_type =
-                typename std::iterator_traits<BidirIter>::value_type;
-            std::vector<value_type> false_values;
-
-            // reserve the worst case, so that the vector never grows (and
-            // moves its elements) while the elements are partitioned
-            if constexpr (std::sized_sentinel_for<Sent, BidirIter>)
-            {
-                false_values.reserve(static_cast<std::size_t>(last - first));
-            }
-
-            BidirIter next = first;
-            while (first != last)
-            {
-                if (HPX_INVOKE(f, HPX_INVOKE(proj, *first)))
-                {
-                    // the leading elements are already in place, moving them
-                    // onto themselves could destroy their values
-                    if (next != first)
-                    {
-                        *next = std::ranges::iter_move(first);
-                    }
-                    ++next;
-                }
-                else
-                {
-                    false_values.emplace_back(std::ranges::iter_move(first));
-                }
-
-                ++first;
-            }
-
-            util::move(std::begin(false_values), std::end(false_values), next);
-            return next;
-        }
 
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct stable_partition : public algorithm<stable_partition<Iter>, Iter>

@@ -121,7 +121,6 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/swap_ranges.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
-#include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
@@ -177,19 +176,19 @@ namespace hpx::parallel {
             {
                 using zip_iterator =
                     hpx::util::zip_iterator<FwdIter1, FwdIter2>;
-                using reference = typename zip_iterator::reference;
 
-                return get_iter_in_in_result(for_each_n<zip_iterator>().call(
-                    HPX_FORWARD(ExPolicy, policy), zip_iterator(first1, first2),
-                    n,
-                    hpx::threads::detail::with_task_size(
-                        [](reference t) -> void {
-                            using hpx::get;
-                            std::ranges::swap(get<0>(t), get<1>(t));
-                        },
-                        util::detail::element_access_size<2, FwdIter1,
-                            FwdIter2>()),
-                    hpx::identity_v));
+                return get_iter_in_in_result(
+                    util::foreach_partitioner<ExPolicy>::call(
+                        HPX_FORWARD(ExPolicy, policy),
+                        zip_iterator(first1, first2),
+                        static_cast<std::size_t>(n),
+                        hpx::threads::detail::with_task_size(
+                            iter_swap_iteration{},
+                            util::detail::element_access_size<2, FwdIter1,
+                                FwdIter2>()),
+                        [](zip_iterator&& last) -> zip_iterator {
+                            return HPX_MOVE(last);
+                        }));
             }
         }
 

@@ -84,6 +84,7 @@ set(tests
     is_partitioned
     is_sorted
     is_sorted_until
+    iterator_customizations
     lexicographical_compare
     make_heap
     max_element
@@ -94,6 +95,7 @@ set(tests
     mismatch
     mismatch_binary
     move
+    move_only_elements
     nth_element
     none_of
     parallel_sort
