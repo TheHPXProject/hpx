@@ -615,6 +615,22 @@ namespace hpx::agas {
         {
             resolved_localities_.erase(it);
         }
+
+        l.unlock();
+
+        // An object that was migrated away before the locality left lives on,
+        // its id must not be resolved to that locality anymore. The ids managed
+        // by the locality itself can't be resolved anymore anyway.
+        if (caching_)
+        {
+            std::uint32_t const id = naming::get_locality_id_from_gid(gid);
+            std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
+            gva_cache_->erase([id](std::pair<gva_cache_key, gva> const& p) {
+                return naming::get_locality_id_from_gid(p.second.prefix) ==
+                    id &&
+                    naming::get_locality_id_from_gid(p.first.get_gid()) != id;
+            });
+        }
     }
 
     bool addressing_service::get_console_locality(
@@ -2184,6 +2200,16 @@ namespace hpx::agas {
             threads::register_thread(data, ec);
         }
 
+        // An object kept in a component_storage has no address. The one it gets
+        // when it is re-created has to be asked for, so don't store anything.
+        if (g.lva() == nullptr &&
+            g.type >= to_int(components::component_enum_type::first_dynamic))
+        {
+            if (&ec != &throws)
+                ec = make_success_code();
+            return;
+        }
+
         try
         {
             // The entry in AGAS for a locality's RTS component has a count of
@@ -2198,6 +2224,19 @@ namespace hpx::agas {
 
             {
                 std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
+#if defined(HPX_HAVE_NETWORKING)
+                // The update may arrive after the locality has left (see
+                // remove_resolved_locality).
+                if (std::uint32_t const target =
+                        naming::get_locality_id_from_gid(g.prefix);
+                    target != naming::get_locality_id_from_gid(gid) &&
+                    parcelset::locality_was_disconnected(target))
+                {
+                    if (&ec != &throws)
+                        ec = make_success_code();
+                    return;
+                }
+#endif
                 if (!gva_cache_->update_if(
                         key, g, detail::check_for_collisions))
                 {
@@ -3069,6 +3108,10 @@ namespace hpx::agas {
         else if (lva != nullptr)
         {
             migrated_objects_table_.emplace(gid, lva);
+
+            // The cache may hold the address the object had before it came here.
+            remove_from_cache =
+                caching_ && naming::detail::store_in_cache(gid_);
         }
 
         // call the user code for the component instance to be migrated, if
