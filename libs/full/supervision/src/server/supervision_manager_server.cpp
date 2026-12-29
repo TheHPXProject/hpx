@@ -827,15 +827,6 @@ namespace hpx::supervision::server {
                     superseded = drain_waiters_locked(l, target, 0, epoch - 1);
                 }
                 states_.insert_or_assign(target, state);
-                if (change == registry_change::mirror)
-                {
-                    auto owner = registry_owners_.find(target);
-                    if (owner != registry_owners_.end() &&
-                        (!had_state_before ||
-                            owner->second.rollback_cleanup_epoch ==
-                                current_epoch))
-                        owner->second.rollback_cleanup_epoch = epoch;
-                }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
                 // A locality that failure detection has fenced is recorded as
@@ -913,6 +904,18 @@ namespace hpx::supervision::server {
                     .previous_event = previous_event,
                     .previous_epoch = previous_epoch,
                     .first_event = {}};
+            }
+
+            // The first mirrored state belongs to this reservation even if
+            // registering an observer already activated the target.
+            if (change == registry_change::mirror &&
+                (!had_state_before || epoch > current_epoch))
+            {
+                auto owner = registry_owners_.find(target);
+                if (owner != registry_owners_.end() &&
+                    (!had_state_before ||
+                        owner->second.rollback_cleanup_epoch == current_epoch))
+                    owner->second.rollback_cleanup_epoch = epoch;
             }
 
             if (is_terminal(ev))

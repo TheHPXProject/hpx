@@ -290,14 +290,23 @@ void test_self_join_seed_rollback()
     auto& manager = hpx::supervision::get_supervision_manager();
     std::uint64_t reservation = 0;
     forget(here);
-    manager.acquire_registry_target(here, reservation);
-    hpx::error_code ec;
-    auto const seed = manager.publish_registry_event(
-        here, event::started, 0, reservation, ec);
-    HPX_TEST(!ec);
-    HPX_TEST(seed == hpx::supervision::publish_result::applied);
-    manager.release_registry_target(here, reservation, true);
-    HPX_TEST(state_of(here).last_event == event::unknown);
+    auto check_mirrored_seed = [&] {
+        manager.acquire_registry_target(here, reservation);
+        hpx::error_code ec;
+        auto const seed = manager.publish_registry_event(
+            here, event::started, 0, reservation, ec);
+        HPX_TEST(!ec);
+        HPX_TEST(seed == hpx::supervision::publish_result::applied);
+        manager.release_registry_target(here, reservation, true);
+        HPX_TEST(state_of(here).last_event == event::unknown);
+    };
+    check_mirrored_seed();
+
+    // Registering an observer alone does not supply a lifecycle state.
+    // Rolling back the last reservation unregisters the observer.
+    [[maybe_unused]] auto observer = hpx::supervision::register_observer(
+        hpx::launch::sync, here, here, [](auto const&) { return true; });
+    check_mirrored_seed();
 
     manager.acquire_registry_target(here, reservation);
     manager.publish_event(here, event::started, 0);
