@@ -100,7 +100,7 @@ void test_bool(Policy const& policy)
         {std::size_t(0), std::size_t(1), size / 3, size / 2, size - 1, size})
     {
         std::vector<bool> s(size);
-        std::fill(s.begin() + step, s.end(), true);
+        std::fill(s.begin() + static_cast<std::ptrdiff_t>(step), s.end(), true);
         std::vector<bool> t(size);
         std::fill(t.begin() + size / 2, t.end(), true);
         std::vector<bool> const s_before = s;
