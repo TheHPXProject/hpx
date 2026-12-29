@@ -922,6 +922,43 @@ void test_send_now(std::size_t slots, int delay)
     HPX_TEST_EQ(std::size_t(f.net.produced(0, 1)), 2 * pages);
 }
 
+// The handler of a message runs once its destination is free again: it may take
+// long, and others can send to the destination meanwhile. The message counts as
+// pending until its handler has returned.
+template <typename Policy>
+void test_handler_without_reservation(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    int num_called = 0;
+    buffer_type buffer = make_message(payload);
+    f.expected.push_back({buffer.data_, buffer.chunks_});
+    auto connection = f.sender.create_connection(1);
+    connection->buffer_ = HPX_MOVE(buffer);
+    connection->async_write(
+        [&](hpx::error_code const& ec) {
+            ++num_called;
+            HPX_TEST(!ec);
+            HPX_TEST(!f.sender.busy(1));
+            HPX_TEST(f.sender.has_pending());
+
+            // the next message doesn't wait for this handler
+            f.send(make_message(payload));
+            HPX_TEST(f.sender.busy(1));
+        },
+        nullptr);
+    f.sender.add(connection);
+
+    HPX_TEST(f.receive());
+    f.fill();
+    HPX_TEST_EQ(num_called, 1);
+    HPX_TEST(f.receive());
+    f.check_idle();
+    HPX_TEST_EQ(num_called, 1);
+    HPX_TEST_EQ(f.num_sent, 1);
+    HPX_TEST_EQ(f.num_failed, 0);
+}
+
 // All localities send to all, themselves included, with the queues.
 template <typename Policy>
 void test_queues(std::size_t slots, int delay, bool send_now)
@@ -1509,6 +1546,47 @@ void test_gone_while_in_flight(std::size_t slots)
     HPX_TEST(run1.reset_gone());
 }
 
+// The handler of a message that has failed, as its destination is gone, may
+// take long (it may wait for what the dead locality would have to answer): the
+// destination is started over meanwhile.
+template <typename Policy>
+void test_reset_while_handler_runs(std::size_t slots)
+{
+    using fixture_type = restart_fixture<Policy>;
+    using run = typename fixture_type::run;
+    fixture_type f(slots);
+
+    run run0(f.net, 0, slots);
+    run run1(f.net, 1, slots);
+    f.connect(run0, run1);
+    auto& members = run0.mailboxes.get_membership();
+
+    int num_called = 0;
+    auto connection = run0.sender.create_connection(
+        hpx::parcelset::locality(test_locality(1, 0)));
+    connection->buffer_ = make_message(3 * slots * payload);
+    connection->async_write(
+        [&](hpx::error_code const& ec) {
+            ++num_called;
+            HPX_TEST(ec);
+            HPX_TEST(run0.reset_gone());
+            HPX_TEST(members.state(1) == member_state::absent);
+        },
+        nullptr);
+    run0.sender.add(connection);
+
+    // it is never received: it stops when the slots are full
+    for (int i = 0; i != 100; ++i)
+        run0.sender.background_work();
+    HPX_TEST_EQ(num_called, 0);
+
+    HPX_TEST(members.make_gone(1));
+    HPX_TEST(!run0.reset_gone());
+    run0.sender.background_work();
+    HPX_TEST_EQ(num_called, 1);
+    HPX_TEST(!run0.sender.has_pending());
+}
+
 // A receive from a peer that is gone while the credit for one of its pages
 // is in flight ends as failed once that credit has arrived, not before.
 // test_gone_while_in_flight drives the receive through the receiver, which
@@ -1562,6 +1640,7 @@ void test_starting_again()
         test_reset_pass<Policy>(slots);
         test_old_run_connection<Policy>(slots);
         test_gone_while_in_flight<Policy>(slots);
+        test_reset_while_handler_runs<Policy>(slots);
         test_receive_fails_after_credit<Policy>(slots);
     }
 }
@@ -1580,6 +1659,7 @@ void test_all()
                 test_transport::credits = credits;
                 test_sizes<Policy>(slots, delay);
                 test_send_now<Policy>(slots, delay);
+                test_handler_without_reservation<Policy>(slots, delay);
                 test_queues<Policy>(slots, delay, false);
                 test_queues<Policy>(slots, delay, true);
             }
