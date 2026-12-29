@@ -59,6 +59,40 @@
 /// Device code discards the message.
 /// \see HPX_ASSERT
 #define HPX_ASSERT_MSG(expr, msg)
+
+/// \def HPX_ASSERT_EQ(lhs, rhs)
+/// \brief Asserts that \a lhs equals \a rhs.
+///
+/// Each operand is evaluated only once. On the host, if the comparison fails,
+/// the default handler also prints both values. Device code uses
+/// \c assert(lhs == rhs) and doesn't print the values.
+/// \see HPX_ASSERT
+#define HPX_ASSERT_EQ(lhs, rhs)
+
+/// \def HPX_ASSERT_NEQ(lhs, rhs)
+/// \brief Asserts that \a lhs doesn't equal \a rhs.
+/// \see HPX_ASSERT_EQ
+#define HPX_ASSERT_NEQ(lhs, rhs)
+
+/// \def HPX_ASSERT_LT(lhs, rhs)
+/// \brief Asserts that \a lhs is less than \a rhs.
+/// \see HPX_ASSERT_EQ
+#define HPX_ASSERT_LT(lhs, rhs)
+
+/// \def HPX_ASSERT_LTE(lhs, rhs)
+/// \brief Asserts that \a lhs is less than or equal to \a rhs.
+/// \see HPX_ASSERT_EQ
+#define HPX_ASSERT_LTE(lhs, rhs)
+
+/// \def HPX_ASSERT_GT(lhs, rhs)
+/// \brief Asserts that \a lhs is greater than \a rhs.
+/// \see HPX_ASSERT_EQ
+#define HPX_ASSERT_GT(lhs, rhs)
+
+/// \def HPX_ASSERT_GTE(lhs, rhs)
+/// \brief Asserts that \a lhs is greater than or equal to \a rhs.
+/// \see HPX_ASSERT_EQ
+#define HPX_ASSERT_GTE(lhs, rhs)
 #else
 /// \cond NOINTERNAL
 #define HPX_ASSERT_(expr, ...)                                                 \
@@ -80,18 +114,49 @@
 #define HPX_ASSERT_MSG(expr, ...) HPX_ASSERT(expr)
 #define HPX_ASSERT_LOCKED(l, expr) assert(expr)
 #define HPX_ASSERT_LOCKED_MSG(l, expr, ...) HPX_ASSERT(expr)
+#define HPX_ASSERT_EQ(lhs, rhs) HPX_ASSERT((lhs) == (rhs))
+#define HPX_ASSERT_NEQ(lhs, rhs) HPX_ASSERT((lhs) != (rhs))
+#define HPX_ASSERT_LT(lhs, rhs) HPX_ASSERT((lhs) < (rhs))
+#define HPX_ASSERT_LTE(lhs, rhs) HPX_ASSERT((lhs) <= (rhs))
+#define HPX_ASSERT_GT(lhs, rhs) HPX_ASSERT((lhs) > (rhs))
+#define HPX_ASSERT_GTE(lhs, rhs) HPX_ASSERT((lhs) >= (rhs))
 #else
 #define HPX_ASSERT(expr) HPX_ASSERT_(expr, "")
 #define HPX_ASSERT_MSG(expr, ...) HPX_ASSERT_(expr, __VA_ARGS__)
 #define HPX_ASSERT_LOCKED(l, expr) HPX_ASSERT_LOCKED_(l, expr, "")
 #define HPX_ASSERT_LOCKED_MSG(l, expr, ...)                                    \
     HPX_ASSERT_LOCKED_(l, expr, __VA_ARGS__)
+
+#define HPX_ASSERT_BINARY_(lhs, rhs, op, op_str)                               \
+    ([](auto const& hpx_assert_lhs, auto const& hpx_assert_rhs) {              \
+        if (hpx_assert_lhs op hpx_assert_rhs)                                  \
+        {                                                                      \
+            return;                                                            \
+        }                                                                      \
+        ::hpx::assertion::detail::handle_assert(HPX_CURRENT_SOURCE_LOCATION(), \
+            HPX_PP_STRINGIZE(lhs) op_str HPX_PP_STRINGIZE(rhs),                \
+            ::hpx::util::format(                                               \
+                "'{}' vs. '{}'", hpx_assert_lhs, hpx_assert_rhs));             \
+    }((lhs), (rhs))) /**/
+
+#define HPX_ASSERT_EQ(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, ==, " == ")
+#define HPX_ASSERT_NEQ(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, !=, " != ")
+#define HPX_ASSERT_LT(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, <, " < ")
+#define HPX_ASSERT_LTE(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, <=, " <= ")
+#define HPX_ASSERT_GT(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, >, " > ")
+#define HPX_ASSERT_GTE(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, >=, " >= ")
 #endif
 #else
 #define HPX_ASSERT(expr)
 #define HPX_ASSERT_MSG(expr, ...)
 #define HPX_ASSERT_LOCKED(l, expr)
 #define HPX_ASSERT_LOCKED_MSG(l, expr, ...)
+#define HPX_ASSERT_EQ(lhs, rhs)
+#define HPX_ASSERT_NEQ(lhs, rhs)
+#define HPX_ASSERT_LT(lhs, rhs)
+#define HPX_ASSERT_LTE(lhs, rhs)
+#define HPX_ASSERT_GT(lhs, rhs)
+#define HPX_ASSERT_GTE(lhs, rhs)
 #endif
 
 #define HPX_UNREACHABLE                                                        \
