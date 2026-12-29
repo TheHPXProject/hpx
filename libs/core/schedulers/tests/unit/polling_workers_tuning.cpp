@@ -132,12 +132,17 @@ namespace {
         cfg.emplace_back("hpx.os_threads=4");
         cfg.emplace_back("hpx.scheduler_tuner=polling");
         init_args.cfg = HPX_MOVE(cfg);
-        init_args
-            .rp_callback = [](hpx::resource::partitioner& rp,
-                               hpx::program_options::variables_map const&) {
-            rp.create_thread_pool("default",
-                hpx::resource::scheduling_policy::local_priority_tuned_fifo);
-        };
+        // the pool has background work of its own, so that all its workers
+        // do background work and may hold the role (the local runtime has
+        // no network's)
+        init_args.rp_callback =
+            [](hpx::resource::partitioner& rp,
+                hpx::program_options::variables_map const&) {
+                rp.create_thread_pool("default",
+                    hpx::resource::scheduling_policy::local_priority_tuned_fifo,
+                    hpx::threads::policies::scheduler_mode::default_,
+                    [](std::size_t) { return false; });
+            };
         HPX_TEST_EQ(hpx::local::init(hpx_main, argc_, argv_, init_args), 0);
     }
 
@@ -182,13 +187,14 @@ namespace {
         return hpx::local::finalize();
     }
 
-    // the setting goes up to the number of workers: a configured load=k
-    // with more holders starts it there and stays while the setting does
+    // the setting goes up to the number of workers that do background work
+    // (all of them here): a configured load=k with more holders starts the
+    // setting and the role there
     int test_more_than_workers()
     {
         HPX_TEST_EQ(attached_value.load(),
             static_cast<std::uint32_t>(hpx::get_os_thread_count()));
-        test_choice(polling_workers::load, 100);
+        test_choice(polling_workers::load, hpx::get_os_thread_count());
         return hpx::local::finalize();
     }
 }    // namespace

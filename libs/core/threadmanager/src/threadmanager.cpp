@@ -1186,9 +1186,12 @@ namespace hpx::threads {
             thread_pool_init.fast_idle_cap_time_ = idle_tuned_cap_time(
                 rtcfg_, fast_idle_cap_time, sched_type, num_threads_in_pool);
 
-            policies::thread_queue_init_parameters const thread_queue_init =
+            policies::thread_queue_init_parameters thread_queue_init =
                 idle_tuned_parameters(
                     rtcfg_, base_queue_init, sched_type, num_threads_in_pool);
+            // only the workers that do background work poll the network
+            thread_queue_init.background_workers_ =
+                (std::min) (num_threads_in_pool, pool_max_background_threads);
 
             switch (sched_type)
             {

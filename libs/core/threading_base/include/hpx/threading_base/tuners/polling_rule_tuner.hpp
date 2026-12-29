@@ -58,7 +58,9 @@ namespace hpx::threads::policies {
     /// the entries of hpx.scheduler_tuner.polling-rule).
     ///
     /// It starts at the k of a load=k configuration, otherwise at 1, and
-    /// raises k up to the pool size, or hpx.scheduler_tuner.polling-rule.max.
+    /// raises k up to the workers that do background work (the pool size,
+    /// or fewer with hpx.max_background_threads), or
+    /// hpx.scheduler_tuner.polling-rule.max.
     /// With the part, the rule decides k whatever hpx.polling_workers chose;
     /// it never chooses all or the first N workers.
     ///
@@ -78,7 +80,8 @@ namespace hpx::threads::policies {
         using margins = polling_rule_margins;
 
         /// period: how often the part updates; updates: the updates in a
-        /// window; max_k: the largest k it chooses (0: the pool size).
+        /// window; max_k: the largest k it chooses (0: as many as the
+        /// workers that do background work).
         polling_rule_tuner(std::chrono::milliseconds period,
             std::uint32_t updates = 4, margins m = margins{},
             std::uint32_t max_k = 0);

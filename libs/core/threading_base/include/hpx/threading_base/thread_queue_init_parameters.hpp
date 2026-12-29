@@ -152,7 +152,14 @@ namespace hpx::threads::policies {
         // their number (polling_workers::fixed) or the number of holders of
         // the polling role (polling_workers::load), see
         // scheduler_base::set_polling_workers
-        polling_workers polling_workers_ = polling_workers::all;
         std::size_t polling_count_ = 0;
+
+        // the number of workers of the pool that do background work (the
+        // first ones, hpx.max_background_threads at most): only these poll
+        // the network or hold the polling role
+        std::size_t background_workers_ =
+            (std::numeric_limits<std::size_t>::max)();
+
+        polling_workers polling_workers_ = polling_workers::all;
     };
 }    // namespace hpx::threads::policies

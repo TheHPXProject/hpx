@@ -46,10 +46,12 @@ namespace hpx::threads::policies {
         if (polling_workers_ == scheduler_tuning_parameters::npos)
             return;
 
-        // the pool size at most (one holder per worker), at least 1
-        std::uint32_t const pool = static_cast<std::uint32_t>(
-            (std::max) (parameters.num_workers(), std::size_t(1)));
-        k_max_ = max_k_ == 0 ? pool : (std::min) (max_k_, pool);
+        // as many holders as the setting allows at most: the workers that do
+        // background work (one holder per worker), at least 1
+        std::uint32_t const holders = (std::max) (
+            parameters.info(polling_workers_).max_value.as<std::uint32_t>(),
+            static_cast<std::uint32_t>(1));
+        k_max_ = max_k_ == 0 ? holders : (std::min) (max_k_, holders);
 
         // start at load=k as configured, else at 1 (all: 0): the rule raises
         // k where the role is empty too often

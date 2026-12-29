@@ -910,12 +910,13 @@ defaults, they are set with a ``!`` after the key, for instance
    * * ``hpx.scheduler_tuner.polling-rule.max``
      * ``polling-rule``: the most worker threads it lets hold the role at
        once. If ``0`` (the default), the number of worker threads of the
-       pool.
+       pool that do background work (see ``hpx.max_background_threads``).
 
 The ``polling-rule`` part decides ``k`` of ``load=k`` (``hpx.polling_workers``)
 for the ``local-priority-tuned-fifo`` scheduler. It starts at ``k`` of a
 ``load=k`` configuration, otherwise at ``1``, and raises ``k`` up to its
-largest ``k`` (the pool size, or ``polling-rule.max``); with the part, the rule
+largest ``k`` (the worker threads that do background work, or
+``polling-rule.max``); with the part, the rule
 decides ``k`` whatever ``hpx.polling_workers`` chose. Every update it reads
 how often a worker took the role since the last one (a holder hands the role
 on when it finds a task or before it sleeps), how many of these takes found

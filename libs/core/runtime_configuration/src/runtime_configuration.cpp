@@ -366,8 +366,8 @@ namespace hpx::util {
             // updates, the updates per decision, the takes per holder per
             // update below which it lowers the holders and that one holder
             // can take, the vacancies of the role per update above which it
-            // raises them, and the most holders it chooses (0: the pool
-            // size)
+            // raises them, and the most holders it chooses (0: the workers
+            // that do background work)
             "[hpx.scheduler_tuner.polling-rule]",
             "period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}",
             "window = ${HPX_SCHEDULER_TUNER_POLLING_RULE_WINDOW:4}",

@@ -107,15 +107,17 @@ namespace {
 
     struct scheduler_state
     {
-        explicit scheduler_state(std::uint32_t const configured = 0)
+        // max_holders: the largest value of the setting, the workers that do
+        // background work
+        explicit scheduler_state(std::uint32_t const configured = 0,
+            std::uint32_t const max_holders = num_workers)
           : parameters(num_workers)
           , counters(num_workers)
         {
             parameters.add(
                 "hpx.min_idle_backoff_time", 0.0f, 100000.0f, true, 50.0f);
-            polling_workers =
-                parameters.add("hpx.polling_workers", std::uint32_t(0),
-                    std::uint32_t(num_workers), false, configured);
+            polling_workers = parameters.add("hpx.polling_workers",
+                std::uint32_t(0), max_holders, false, configured);
             counters.watch_polling_role(role);
         }
 
@@ -216,6 +218,21 @@ namespace {
             rule part(std::chrono::milliseconds(10), 4, rule::margins{}, 2);
             part.attach(s.parameters);
             HPX_TEST_EQ(s.k(), std::uint32_t(2));
+        }
+
+        // no more holders than the setting allows (the workers that do
+        // background work, fewer than the pool's workers here)
+        {
+            scheduler_state s(8, 3);
+            rule part(std::chrono::milliseconds(10));
+            part.attach(s.parameters);
+            HPX_TEST_EQ(s.k(), std::uint32_t(3));
+            for (int i = 0; i != 40; ++i)
+            {
+                s.set_role(1, 50, 50);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(s.k(), std::uint32_t(3));
         }
 
         // without the setting (another scheduler) the part has no period
@@ -339,7 +356,8 @@ namespace {
 
     ///////////////////////////////////////////////////////////////////////
     // In the tuned scheduler: polling-rule starts k at 1, or at load=k (at
-    // most polling-rule.max), and the scheduler takes it
+    // most polling-rule.max and the workers that do background work), and
+    // the scheduler takes it
     std::size_t expected_k = 0;
 
     int check_k()
@@ -352,7 +370,10 @@ namespace {
         return hpx::local::finalize();
     }
 
-    void run(std::vector<std::string> cfg, std::size_t const k)
+    // background: the pool has background work of its own, so that all its
+    // workers do background work (the local runtime has no network's)
+    void run(std::vector<std::string> cfg, std::size_t const k,
+        bool const background = true)
     {
         expected_k = k;
         hpx::local::init_params init_args;
@@ -361,12 +382,17 @@ namespace {
         // no decision while the test runs
         cfg.emplace_back("hpx.scheduler_tuner.polling-rule.window=1000000");
         init_args.cfg = std::move(cfg);
-        init_args
-            .rp_callback = [](hpx::resource::partitioner& rp,
-                               hpx::program_options::variables_map const&) {
-            rp.create_thread_pool("default",
-                hpx::resource::scheduling_policy::local_priority_tuned_fifo);
-        };
+        init_args.rp_callback =
+            [background](hpx::resource::partitioner& rp,
+                hpx::program_options::variables_map const&) {
+                rp.create_thread_pool("default",
+                    hpx::resource::scheduling_policy::local_priority_tuned_fifo,
+                    hpx::threads::policies::scheduler_mode::default_,
+                    background ?
+                        hpx::resource::background_work_function(
+                            [](std::size_t) { return false; }) :
+                        hpx::resource::background_work_function());
+            };
         HPX_TEST_EQ(hpx::local::init(check_k, argc_, argv_, init_args), 0);
     }
 }    // namespace
@@ -386,6 +412,8 @@ int main(int argc, char* argv[])
     run({"hpx.polling_workers=load=4",
             "hpx.scheduler_tuner.polling-rule.max=3"},
         3);
+    // no worker does background work: one holder at most
+    run({"hpx.polling_workers=load=4"}, 1, false);
 
     return hpx::util::report_errors();
 }

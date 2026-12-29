@@ -94,9 +94,15 @@ namespace hpx::threads::policies {
             // the workers that may poll the network: 0 for all of them, k for
             // up to k by load (load=k); the first N workers (fixed) are only
             // chosen in the configuration, which the setting keeps until a
-            // tuner changes it
+            // tuner changes it. Only the workers that do background work can
+            // hold the role (hpx.max_background_threads), at least 1 is
+            // allowed
             std::uint32_t const max_holders = static_cast<std::uint32_t>(
-                (std::max) (init.num_queues_, std::size_t(1)));
+                std::clamp((std::min) (init.num_queues_,
+                               this->thread_queue_init_.background_workers_),
+                    std::size_t(1),
+                    static_cast<std::size_t>(
+                        (std::numeric_limits<std::uint32_t>::max)())));
             polling_workers_synced_ =
                 this->thread_queue_init_.polling_workers_ ==
                     polling_workers::load ?
@@ -107,6 +113,14 @@ namespace hpx::threads::policies {
             polling_workers_id_ = this->rules_.parameters().add(
                 "hpx.polling_workers", std::uint32_t(0), max_holders,
                 /*per_worker*/ false, polling_workers_synced_);
+
+            // a configured load=k with more holders than allowed starts at
+            // the most allowed: the role and the setting agree from the start
+            if (polling_workers_synced_ != 0)
+            {
+                this->set_polling_workers(
+                    polling_workers::load, polling_workers_synced_);
+            }
 
             // the tuner may decide the holders from how often they are taken
             // (the polling-rule part)

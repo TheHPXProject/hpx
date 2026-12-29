@@ -345,7 +345,7 @@ namespace hpx::threads::policies {
         //           more than low)
         //   vacant  vacancies of the role per update above which it raises
         //           k (10)
-        //   max     the largest k (0: the pool size)
+        //   max     the largest k (0: the workers that do background work)
         std::unique_ptr<scheduler_tuner_part> make_polling_rule_part(
             scheduler_tuner_context const& context)
         {
