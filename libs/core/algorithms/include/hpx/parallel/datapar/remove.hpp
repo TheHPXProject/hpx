@@ -14,7 +14,9 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/remove.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/datapar/count.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 
@@ -470,6 +472,33 @@ namespace hpx::parallel::detail {
                 part_begin, part_size, flags, pred, proj);
         }
     }
+
+    // Where the parts take the kernel and it compresses its packs, an iteration
+    // has the kernel's factor (iteration_factors::remove_kernel) instead of
+    // that of the element-wise loop (iteration_factors::remove; see
+    // parts_iteration_factor).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
+    constexpr bool datapar_remove_if_compresses() noexcept
+    {
+        if constexpr (datapar_remove_if_applies<ExPolicy, Iter, Pred, Proj>())
+        {
+            return datapar_remove_compresses_v<
+                datapar_remove_pack_t<ExPolicy, Iter>>;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_remove_if_compresses<ExPolicy, Iter, Pred, Proj>())
+    struct parts_iteration_factor<sequential_remove_if_t<ExPolicy>, Iter, Pred,
+        Proj>
+    {
+        using factor = iteration_factors::remove_kernel;
+    };
 
     // (step 2 calls no predicate, see datapar_remove_range_applies)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>

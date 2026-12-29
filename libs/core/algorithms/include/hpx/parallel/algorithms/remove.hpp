@@ -227,6 +227,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
 #include <hpx/parallel/algorithms/detail/move_runs.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/remove.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -372,9 +373,13 @@ namespace hpx::parallel {
                 // an iteration has the size of the predicate called with an
                 // element
                 auto const size =
-                    // (see iteration_factors::remove)
-                    task_size_of_iteration_with<ExPolicy, void,
+                    // (see iteration_factors::remove, or that of the loop the
+                    // parts run, see parts_iteration_factor)
+                    task_size_of_parts_iteration<ExPolicy, void,
                         iteration_factors::remove,
+                        parts_iteration_factor<
+                            sequential_remove_if_t<policy_kind_t<ExPolicy>>,
+                            Iter, std::decay_t<Pred>, std::decay_t<Proj>>,
                         task_size_argument_t<Iter, Proj>>(pred, first);
                 auto f1 = remove_if_part_iteration<std::decay_t<ExPolicy>, Iter,
                     std::decay_t<Pred>, std::decay_t<Proj>>{

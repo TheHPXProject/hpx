@@ -101,9 +101,10 @@ namespace hpx::parallel::detail {
         // With fewer jobs than that the calling thread moves the runs, one
         // after the other: each element moves once and no step has to start.
         // Elements that aren't trivially copyable take longer to move than
-        // their bytes, the calling thread moves only a few of them.
-        constexpr bool trivial = std::is_trivially_copyable_v<value_type>;
-        if (kept <= (trivial ? 4 * cores * min_job : min_job))
+        // their bytes, for them one job per core is enough for the steps.
+        constexpr std::size_t jobs_per_core =
+            std::is_trivially_copyable_v<value_type> ? 4 : 1;
+        if (kept <= jobs_per_core * cores * min_job)
         {
             std::for_each(runs.begin(), runs.end(), [at](kept_run const& run) {
                 if (run.source != run.dest)
