@@ -71,15 +71,31 @@ namespace hpx::parallel::util {
             HPX_MOVE(f), [](util::in_in_result<I1, I2>&& p) { return p.in2; });
     }
 
+    // The functions passed to senders are function objects, not lambdas: the
+    // name of a lambda's type contains the signature of the function it is in,
+    // with the type of the sender in this case. Such names multiply with each
+    // step of a chain of senders, up to several GB of debug information for a
+    // test.
+    namespace functional {
+
+        HPX_CXX_CORE_EXPORT struct get_in2_element
+        {
+            template <typename T>
+            auto operator()(T&& val) const
+            {
+                return hpx::parallel::util::get_in2_element(
+                    HPX_FORWARD(T, val));
+            }
+        };
+    }    // namespace functional
+
     HPX_CXX_CORE_EXPORT template <typename InInResultSender>
         requires(hpx::execution::experimental::is_sender_v<InInResultSender>)
     decltype(auto) get_in2_element(InInResultSender&& result_sender)
     {
         return hpx::execution::experimental::then(
-            HPX_FORWARD(InInResultSender, result_sender), [](auto&& result) {
-                return util::get_in2_element(
-                    HPX_FORWARD(decltype(result), result));
-            });
+            HPX_FORWARD(InInResultSender, result_sender),
+            functional::get_in2_element{});
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -130,15 +146,24 @@ namespace hpx::parallel::util {
             });
     }
 
+    namespace functional {
+
+        HPX_CXX_CORE_EXPORT struct get_pair
+        {
+            template <typename T>
+            auto operator()(T&& val) const
+            {
+                return hpx::parallel::util::get_pair(HPX_FORWARD(T, val));
+            }
+        };
+    }    // namespace functional
+
     HPX_CXX_CORE_EXPORT template <typename Sender>
         requires(hpx::execution::experimental::is_sender_v<Sender>)
     decltype(auto) get_pair(Sender&& sender)
     {
         return hpx::execution::experimental::then(
-            HPX_FORWARD(Sender, sender), [](auto&& in_out_result) {
-                return get_pair(
-                    HPX_FORWARD(decltype(in_out_result), in_out_result));
-            });
+            HPX_FORWARD(Sender, sender), functional::get_pair{});
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -160,7 +185,7 @@ namespace hpx::parallel::util {
         HPX_CXX_CORE_EXPORT struct get_first_element
         {
             template <typename T>
-            decltype(auto) operator()(T&& val) const
+            auto operator()(T&& val) const
             {
                 return hpx::parallel::util::get_first_element(
                     HPX_FORWARD(T, val));
@@ -196,7 +221,7 @@ namespace hpx::parallel::util {
         HPX_CXX_CORE_EXPORT struct get_second_element
         {
             template <typename T>
-            decltype(auto) operator()(T&& val) const
+            auto operator()(T&& val) const
             {
                 return hpx::parallel::util::get_second_element(
                     HPX_FORWARD(T, val));
@@ -308,15 +333,26 @@ namespace hpx::parallel::util {
             HPX_MOVE(f), [](in_in_out_result<I1, I2, O>&& p) { return p.out; });
     }
 
+    namespace functional {
+
+        HPX_CXX_CORE_EXPORT struct get_third_element
+        {
+            template <typename T>
+            auto operator()(T&& val) const
+            {
+                return hpx::parallel::util::get_third_element(
+                    HPX_FORWARD(T, val));
+            }
+        };
+    }    // namespace functional
+
     HPX_CXX_CORE_EXPORT template <typename InInOutResultSender>
         requires(hpx::execution::experimental::is_sender_v<InInOutResultSender>)
     decltype(auto) get_third_element(InInOutResultSender&& result_sender)
     {
         return hpx::execution::experimental::then(
-            HPX_FORWARD(InInOutResultSender, result_sender), [](auto&& result) {
-                return util::get_third_element(
-                    HPX_FORWARD(decltype(result), result));
-            });
+            HPX_FORWARD(InInOutResultSender, result_sender),
+            functional::get_third_element{});
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -380,15 +416,25 @@ namespace hpx::parallel::util {
             });
     }
 
+    namespace functional {
+
+        HPX_CXX_CORE_EXPORT struct make_in_out_out_result
+        {
+            template <typename T>
+            auto operator()(T&& val) const
+            {
+                return hpx::parallel::util::make_in_out_out_result(
+                    HPX_FORWARD(T, val));
+            }
+        };
+    }    // namespace functional
+
     HPX_CXX_CORE_EXPORT template <typename Sender>
         requires(hpx::execution::experimental::is_sender_v<Sender>)
     decltype(auto) make_in_out_out_result(Sender&& sender)
     {
         return hpx::execution::experimental::then(
-            HPX_FORWARD(Sender, sender), [](auto&& result) {
-                return make_in_out_out_result(
-                    HPX_FORWARD(decltype(result), result));
-            });
+            HPX_FORWARD(Sender, sender), functional::make_in_out_out_result{});
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -442,16 +488,29 @@ namespace hpx::parallel::util {
             });
     }
 
+    namespace functional {
+
+        HPX_CXX_CORE_EXPORT template <typename Iterator, typename Sentinel>
+        struct make_subrange
+        {
+            Sentinel sentinel;
+
+            hpx::util::iterator_range<Iterator, Sentinel> operator()(
+                Iterator iterator) const
+            {
+                return hpx::util::iterator_range<Iterator, Sentinel>(
+                    HPX_MOVE(iterator), sentinel);
+            }
+        };
+    }    // namespace functional
+
     HPX_CXX_CORE_EXPORT template <typename Iterator, typename Sentinel,
         typename Sender>
         requires(hpx::execution::experimental::is_sender_v<Sender>)
     decltype(auto) make_subrange(Sender&& sender, Sentinel sentinel)
     {
-        return hpx::execution::experimental::then(
-            HPX_FORWARD(Sender, sender), [sentinel](Iterator iterator) {
-                return hpx::util::iterator_range<Iterator, Sentinel>(
-                    HPX_MOVE(iterator), sentinel);
-            });
+        return hpx::execution::experimental::then(HPX_FORWARD(Sender, sender),
+            functional::make_subrange<Iterator, Sentinel>{sentinel});
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -522,15 +581,26 @@ namespace hpx::parallel::util {
             return result_type{hpx::get<0>(t), hpx::get<1>(t)};
         }
 
+        namespace functional {
+
+            HPX_CXX_CORE_EXPORT struct get_in_out_result
+            {
+                template <typename T>
+                auto operator()(T&& val) const
+                {
+                    return hpx::parallel::util::detail::get_in_out_result(
+                        HPX_FORWARD(T, val));
+                }
+            };
+        }    // namespace functional
+
         HPX_CXX_CORE_EXPORT template <typename ZipIterSender>
             requires(hpx::execution::experimental::is_sender_v<ZipIterSender>)
         decltype(auto) get_in_out_result(ZipIterSender&& zipiter_sender)
         {
             return hpx::execution::experimental::then(
-                HPX_FORWARD(ZipIterSender, zipiter_sender), [](auto&& zipiter) {
-                    return get_in_out_result(
-                        HPX_FORWARD(decltype(zipiter), zipiter));
-                });
+                HPX_FORWARD(ZipIterSender, zipiter_sender),
+                functional::get_in_out_result{});
         }
 
         HPX_CXX_CORE_EXPORT template <typename ZipIter>
@@ -605,15 +675,26 @@ namespace hpx::parallel::util {
             return result_type{hpx::get<0>(t), hpx::get<1>(t), hpx::get<2>(t)};
         }
 
+        namespace functional {
+
+            HPX_CXX_CORE_EXPORT struct get_in_in_out_result
+            {
+                template <typename T>
+                auto operator()(T&& val) const
+                {
+                    return hpx::parallel::util::detail::get_in_in_out_result(
+                        HPX_FORWARD(T, val));
+                }
+            };
+        }    // namespace functional
+
         HPX_CXX_CORE_EXPORT template <typename ZipIterSender>
             requires(hpx::execution::experimental::is_sender_v<ZipIterSender>)
         decltype(auto) get_in_in_out_result(ZipIterSender&& zipiter_sender)
         {
             return hpx::execution::experimental::then(
-                HPX_FORWARD(ZipIterSender, zipiter_sender), [](auto&& zipiter) {
-                    return get_in_in_out_result(
-                        HPX_FORWARD(decltype(zipiter), zipiter));
-                });
+                HPX_FORWARD(ZipIterSender, zipiter_sender),
+                functional::get_in_in_out_result{});
         }
 
         HPX_CXX_CORE_EXPORT template <typename ZipIter>
