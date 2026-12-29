@@ -1152,7 +1152,7 @@ namespace hpx::detail {
             dynamic_bitset<B, A> const& b, String& s, bool dump_all);
 
         template <typename B, typename A>
-        friend std::size_t hash_value(dynamic_bitset<B, A> const& a);
+        friend std::size_t hash_value(dynamic_bitset<B, A> const& a) noexcept;
 
         [[nodiscard]] bool check_invariants() const noexcept
         {
@@ -1783,7 +1783,7 @@ namespace hpx::detail {
 
     // hash operations
     HPX_CXX_CORE_EXPORT template <typename Block, typename Allocator>
-    std::size_t hash_value(dynamic_bitset<Block, Allocator> const& a)
+    std::size_t hash_value(dynamic_bitset<Block, Allocator> const& a) noexcept
     {
         // operator== compares the sizes and the blocks, so bitsets that
         // compare equal get the same hash value.
