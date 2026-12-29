@@ -204,15 +204,7 @@ namespace hpx::util::cache {
                 other.current_size_ = 0;
                 if (store_.get_allocator() != other.store_.get_allocator())
                 {
-                    try
-                    {
-                        rebuild_heap();
-                    }
-                    catch (...)
-                    {
-                        clear();
-                        throw;
-                    }
+                    rebuild_heap_or_clear();
                 }
                 insert_policy_ = HPX_MOVE(other.insert_policy_);
                 statistics_ = HPX_MOVE(other.statistics_);
@@ -925,6 +917,19 @@ namespace hpx::util::cache {
             }
             std::make_heap(
                 entry_heap_.begin(), entry_heap_.end(), update_policy_);
+        }
+
+        void rebuild_heap_or_clear()
+        {
+            try
+            {
+                rebuild_heap();
+            }
+            catch (...)
+            {
+                clear();
+                throw;
+            }
         }
 
         size_type max_size_;        // cache capacity
