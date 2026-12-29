@@ -1,4 +1,4 @@
-# Copyright (c) 2024 The STE||AR Group
+# Copyright (c) 2024-2026 The STE||AR Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -8,11 +8,13 @@ name: Microsoft C++ Code Analysis
 
 on:
   push:
-    branches: [ "master", "release**" ]
+    branches: [ "release**" ]
   pull_request:
     branches: [ "master" ]
-#  schedule:
-#    - cron: '36 12 * * 4'
+  # master once a day: the code scanning alerts of pull requests are compared
+  # with those of master
+  schedule:
+    - cron: '36 12 * * *'
 
 env:
   # Path to the CMake build directory.

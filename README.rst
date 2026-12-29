@@ -148,8 +148,8 @@ Past and current funding and support for HPX is listed `here
 
 Copyright © 2026 HPX Project a Series of LF Projects, LLC
 
-.. |github_status| image:: https://github.com/TheHPXProject/hpx/actions/workflows/build-and-test.yml/badge.svg
-     :target: https://github.com/TheHPXProject/hpx/actions/workflows/build-and-test.yml
+.. |github_status| image:: https://github.com/TheHPXProject/hpx/actions/workflows/linux_debug.yml/badge.svg?branch=master
+     :target: https://github.com/TheHPXProject/hpx/actions/workflows/linux_debug.yml
      :alt: HPX master branch build status
 
 .. |zenodo_doi| image:: https://zenodo.org/badge/DOI/10.5281/zenodo.598202.svg
