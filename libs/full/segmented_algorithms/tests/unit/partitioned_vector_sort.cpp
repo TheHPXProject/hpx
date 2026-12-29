@@ -30,6 +30,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+using std_string = std::string;
+HPX_REGISTER_PARTITIONED_VECTOR(std_string)
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 #define HPX_SEGMENTED_SORT_TEST_SIZE 64
 #define LARGE_SIZE 2048

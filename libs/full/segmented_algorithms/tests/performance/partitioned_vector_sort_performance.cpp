@@ -28,6 +28,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
+
 namespace {
     using vector_type = hpx::partitioned_vector<int>;
 
@@ -224,7 +228,7 @@ namespace {
 /// \param vm The parsed benchmark command-line options.
 /// \return Zero after initiating HPX shutdown, or immediately on localities
 ///         that do not run the benchmark driver.
-int hpx_main(hpx::program_options::variables_map& vm)
+static int benchmark_main(hpx::program_options::variables_map& vm)
 {
     if (hpx::get_locality_id() != 0)
     {
@@ -297,6 +301,6 @@ int main(int argc, char* argv[])
     hpx::init_params init_args;
     init_args.desc_cmdline = cmdline;
     init_args.cfg = {"hpx.os_threads=all", "hpx.run_hpx_main!=1"};
-    return hpx::init(argc, argv, init_args);
+    return hpx::init(&benchmark_main, argc, argv, init_args);
 }
 #endif
