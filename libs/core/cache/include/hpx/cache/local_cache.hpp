@@ -204,7 +204,15 @@ namespace hpx::util::cache {
                 other.current_size_ = 0;
                 if (store_.get_allocator() != other.store_.get_allocator())
                 {
-                    rebuild_heap();
+                    try
+                    {
+                        rebuild_heap();
+                    }
+                    catch (...)
+                    {
+                        clear();
+                        throw;
+                    }
                 }
                 insert_policy_ = HPX_MOVE(other.insert_policy_);
                 statistics_ = HPX_MOVE(other.statistics_);
