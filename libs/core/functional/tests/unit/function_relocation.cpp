@@ -202,7 +202,7 @@ struct self_ref
       : value(other.value)
       , self(&value)
     {
-        other.check();
+        other.test_self_pointer();
         ++live;
     }
 
@@ -210,7 +210,7 @@ struct self_ref
       : value(other.value)
       , self(&value)
     {
-        other.check();
+        other.test_self_pointer();
         ++live;
     }
 
@@ -219,19 +219,19 @@ struct self_ref
 
     ~self_ref()
     {
-        check();
+        test_self_pointer();
         self = nullptr;
         --live;
     }
 
-    void check() const
+    void test_self_pointer() const
     {
         HPX_TEST(self == &value);
     }
 
     int operator()() const
     {
-        check();
+        test_self_pointer();
         return value;
     }
 };
