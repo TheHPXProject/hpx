@@ -113,9 +113,8 @@ int main(int argc, char** argv)
         std::future_status::ready)
     {
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
-        HPX_TEST_EQ(write_result.get(),
-            hpx::make_error_code(
-                hpx::error::network_error, hpx::throwmode::lightweight));
+        HPX_TEST_EQ(
+            write_result.get(), std::make_error_code(std::errc::timed_out));
 #else
         HPX_TEST(!write_result.get());
 #endif
@@ -125,9 +124,8 @@ int main(int argc, char** argv)
     if (ack_result.wait_for(std::chrono::seconds(0)) ==
         std::future_status::ready)
     {
-        HPX_TEST_EQ(ack_result.get(),
-            hpx::make_error_code(
-                hpx::error::network_error, hpx::throwmode::lightweight));
+        HPX_TEST_EQ(
+            ack_result.get(), std::make_error_code(std::errc::timed_out));
     }
 
     return hpx::util::report_errors();

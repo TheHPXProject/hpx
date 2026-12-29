@@ -135,6 +135,12 @@ namespace hpx::parcelset {
                     throwmode::lightweight);
             }
 
+            // A shutdown deadline can expire while a sent parcel still has
+            // a reply pending. Its handler needs the timeout even if the
+            // runtime already handled the transport error.
+            if (ec == std::errc::timed_out)
+                return ec;
+
             if (handled)
             {
                 // the error was handled, pass on a success code

@@ -1705,9 +1705,11 @@ The following settings relate to the TCP/IP parcelport.
        which are connected to as before. The default is ``10000``.
    * * ``hpx.parcel.tcp.flush_timeout``
      * Maximum time, in milliseconds, to wait for TCP parcels to finish during
-       parcelport shutdown. After the deadline, outgoing sockets are closed and
-       unacknowledged and queued parcels fail. The default is 30000 milliseconds;
-       set it to 0 to wait without a deadline.
+       parcelport shutdown. At the deadline, the parcelport cancels outstanding
+       writes and acknowledgement waits and fails queued parcels. A write
+       handler that already completed retains its result. The default is
+       30000 milliseconds. Values above 600000 milliseconds are limited to
+       600000. Set the value to 0 to wait without a deadline.
 
 The following settings relate to the MPI parcelport. These settings take effect
 only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` is set (the

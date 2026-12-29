@@ -20,6 +20,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/io_service.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -195,9 +196,16 @@ namespace hpx::parcelset {
             std::string key("hpx.parcel.");
             key += connection_handler_type();
 
-            return std::chrono::milliseconds((std::min) (std::size_t(600000),
-                hpx::util::get_entry_as<std::size_t>(
-                    ini, key + ".flush_timeout", 30000)));
+            auto const value = hpx::util::get_entry_as<std::size_t>(
+                ini, key + ".flush_timeout", 30000);
+            constexpr std::size_t maximum = 600000;
+            if (value > maximum)
+            {
+                LPT_(warning).format(
+                    "{}.flush_timeout={} exceeds {} ms; using {} ms", key,
+                    value, maximum, maximum);
+            }
+            return std::chrono::milliseconds((std::min) (value, maximum));
         }
 
     public:

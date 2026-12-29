@@ -96,7 +96,7 @@ namespace hpx::parcelset::policies::tcp {
             return socket_;
         }
 
-        void abort(hpx::error reason)
+        void abort(std::error_code reason)
         {
             if (abort_posted_.exchange(true, std::memory_order_acq_rel))
             {
@@ -107,8 +107,7 @@ namespace hpx::parcelset::policies::tcp {
                 ::asio::post(strand_, [self = shared_from_this(), reason] {
                     std::lock_guard lock(self->socket_initiation_mtx_);
                     std::error_code ec;
-                    self->abort_error_ = make_system_error_code(
-                        reason, hpx::throwmode::lightweight);
+                    self->abort_error_ = reason;
                     // NOLINTBEGIN(bugprone-unused-return-value)
                     self->socket_.close(ec);
                     // NOLINTEND(bugprone-unused-return-value)
