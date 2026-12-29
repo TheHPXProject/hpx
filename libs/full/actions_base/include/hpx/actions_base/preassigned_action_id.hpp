@@ -102,7 +102,6 @@ namespace hpx::actions {
         symbol_namespace_unbind_action_id,
         symbol_namespace_iterate_action_id,
         symbol_namespace_on_event_action_id,
-        symbol_namespace_cancel_on_event_action_id,
         symbol_namespace_statistics_counter_action_id,
         terminate_action_id,
         terminate_all_action_id,
@@ -216,6 +215,9 @@ namespace hpx::actions {
         supervision_manager_publish_event_in_background_action_id,
 
         finish_calls_to_leaving_locality_action_id,
+
+        // symbol namespaces
+        symbol_namespace_cancel_on_event_action_id,
 
         // New ids go here, at the end (before last_action_id): inserting one
         // further up would renumber the ids after it.
