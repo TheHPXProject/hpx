@@ -83,8 +83,7 @@ namespace hpx::parallel::detail {
             std::is_lvalue_reference_v<projected_type> &&
             std::is_same_v<std::remove_cvref_t<projected_type>, value_type> &&
             !(std::is_trivially_copyable_v<value_type> &&
-                std::is_copy_constructible_v<value_type> &&
-                std::is_copy_assignable_v<value_type> &&
+                std::copyable<value_type> &&
                 sizeof(value_type) <= 2 * sizeof(void*));
 
         using type = std::conditional_t<is_ref,

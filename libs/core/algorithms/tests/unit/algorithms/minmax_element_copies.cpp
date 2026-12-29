@@ -50,6 +50,19 @@ struct move_only
     int key = 0;
 };
 
+// Trivially copyable for the type trait, but can't be moved, not even with its
+// copy constructor.
+struct copy_only
+{
+    copy_only() = default;
+    copy_only(copy_only const&) = default;
+    copy_only(copy_only&&) = delete;
+    copy_only& operator=(copy_only const&) = default;
+    ~copy_only() = default;
+
+    int key = 0;
+};
+
 std::atomic<std::size_t> copies(0);
 
 struct counted
@@ -204,6 +217,7 @@ int hpx_main()
 {
     test_in_place<pinned>();
     test_in_place<move_only>();
+    test_in_place<copy_only>();
 
     test_in_place<counted>();
     HPX_TEST_EQ(copies.load(), std::size_t(0));
