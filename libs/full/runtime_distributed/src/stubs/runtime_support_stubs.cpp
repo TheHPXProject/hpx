@@ -107,24 +107,19 @@ namespace hpx::components::stubs {
             value.get_id().get_gid(), id_type::management_type::unmanaged);
 
 #if defined(HPX_HAVE_NETWORKING)
-        auto callback = [targetgid = targetid.get_gid(),
-                            shared_state = traits::detail::get_shared_state(f)](
+        auto callback = [shared_state = traits::detail::get_shared_state(f)](
                             std::error_code const& ec,
                             parcelset::parcel const& p) mutable {
             if (ec)
             {
-                if (!parcelset::locality_was_disconnected(
-                        naming::get_locality_id_from_gid(targetgid)))
-                {
-                    // as in parcelset::make_send_error: the parcel dump
-                    // goes into the auxinfo, not into the message that
-                    // the future's owner receives as what()
-                    std::exception_ptr const exception =
-                        hpx::detail::get_exception(hpx::exception(ec),
-                            "runtime_support::shutdown_async", __FILE__,
-                            __LINE__, parcelset::dump_parcel(p));
-                    shared_state->set_exception(exception);
-                }
+                // as in parcelset::make_send_error: the parcel dump
+                // goes into the auxinfo, not into the message that
+                // the future's owner receives as what()
+                std::exception_ptr const exception =
+                    hpx::detail::get_exception(hpx::exception(ec),
+                        "runtime_support::shutdown_async", __FILE__, __LINE__,
+                        parcelset::dump_parcel(p));
+                shared_state->set_exception(exception);
             }
         };
 

@@ -596,6 +596,10 @@ namespace hpx::components::server {
         bool stop_done_;
         bool terminated_;
 
+        // The failure of the first stop(), kept for later callers that ask
+        // this locality to stop again (see stop()).
+        std::exception_ptr stop_failure_;
+
         // Set (under mtx_) once another locality has removed this one with
         // hpx::force_disconnect(), see shutdown(). stop() then stops this
         // locality as removed, whichever path calls it first.

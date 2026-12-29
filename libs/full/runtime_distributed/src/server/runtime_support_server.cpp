@@ -366,6 +366,54 @@ namespace {
         }
     }
 
+    // Wait for all futures and log errors instead of propagating them. Used
+    // while shutting down: a locality that failed to disconnect or can't be
+    // reached must not keep the other localities from being shut down.
+    void wait_all_log_shutdown_failures(
+        std::vector<hpx::future<void>>& results, char const* function)
+    {
+        if (!hpx::wait_all_nothrow(results))
+        {
+            return;
+        }
+
+        for (auto& result : results)
+        {
+            if (!result.has_exception())
+            {
+                continue;
+            }
+
+            try
+            {
+                result.get();
+            }
+            catch (hpx::exception const& e)
+            {
+                if (!hpx::parcelset::is_locality_lost_error(e))
+                {
+                    LRT_(warning).format(
+                        "{}: ignoring the failure of a locality to shut "
+                        "down: {}",
+                        function, hpx::get_error_what(e));
+                }
+            }
+            catch (std::exception const& e)
+            {
+                LRT_(warning).format(
+                    "{}: ignoring the failure of a locality to shut down: {}",
+                    function, e.what());
+            }
+            catch (...)
+            {
+                LRT_(warning).format(
+                    "{}: ignoring an unknown failure of a locality to shut "
+                    "down",
+                    function);
+            }
+        }
+    }
+
     // How long a locality that is removed (or removes itself) waits for the
     // other localities to be told to drop their cached connections to it, see
     // remove_locality_from_connection_cache. The same time remove_locality
@@ -499,7 +547,8 @@ namespace {
             hpx::naming::get_gid_from_locality_id(locality_id), ec);
         if (ec)
         {
-            return ec.value() == static_cast<int>(hpx::error::bad_parameter);
+            return hpx::parcelset::is_locality_lost_error(ec) ||
+                ec.value() == static_cast<int>(hpx::error::bad_parameter);
         }
         return !endpoints || endpoints->empty();
     }
@@ -608,11 +657,39 @@ namespace hpx::components::server {
         {
             using call_shutdown_functions_action = hpx::components::server::
                 runtime_support::call_shutdown_functions_action;
-            results.push_back(hpx::async(call_shutdown_functions_action(), l,
-                pre_shutdown, after_error_requested_by));
+            try
+            {
+                results.push_back(hpx::async(call_shutdown_functions_action(),
+                    l, pre_shutdown, after_error_requested_by));
+            }
+            catch (hpx::exception const& e)
+            {
+                if (!hpx::parcelset::is_locality_lost_error(e))
+                {
+                    LRT_(warning).format(
+                        "invoke_shutdown_functions: ignoring the failure to "
+                        "reach locality {}: {}",
+                        naming::get_locality_id_from_id(l),
+                        hpx::get_error_what(e));
+                }
+            }
+            catch (std::exception const& e)
+            {
+                LRT_(warning).format(
+                    "invoke_shutdown_functions: ignoring the failure to reach "
+                    "locality {}: {}",
+                    naming::get_locality_id_from_id(l), e.what());
+            }
+            catch (...)
+            {
+                LRT_(warning).format(
+                    "invoke_shutdown_functions: ignoring an unknown failure "
+                    "to reach locality {}",
+                    naming::get_locality_id_from_id(l));
+            }
         }
 
-        wait_all_ignore_disconnected_localities(results);
+        wait_all_log_shutdown_failures(results, "invoke_shutdown_functions");
 #else
         HPX_ASSERT(false);
 #endif
@@ -1658,15 +1735,46 @@ namespace hpx::components::server {
 
         for (hpx::id_type const& id : locality_ids)
         {
-            if (locality_id != naming::get_locality_id_from_id(id))
+            if (locality_id == naming::get_locality_id_from_id(id))
             {
-                using components::stubs::runtime_support;
+                continue;
+            }
+
+            using components::stubs::runtime_support;
+            try
+            {
                 lazy_actions.emplace_back(
                     runtime_support::shutdown_async(id, timeout));
             }
+            catch (hpx::exception const& e)
+            {
+                if (!hpx::parcelset::is_locality_lost_error(e))
+                {
+                    LRT_(warning).format(
+                        "runtime_support::shutdown_other_localities: "
+                        "ignoring the failure to reach locality {}: {}",
+                        naming::get_locality_id_from_id(id),
+                        hpx::get_error_what(e));
+                }
+            }
+            catch (std::exception const& e)
+            {
+                LRT_(warning).format(
+                    "runtime_support::shutdown_other_localities: ignoring the "
+                    "failure to reach locality {}: {}",
+                    naming::get_locality_id_from_id(id), e.what());
+            }
+            catch (...)
+            {
+                LRT_(warning).format(
+                    "runtime_support::shutdown_other_localities: ignoring an "
+                    "unknown failure to reach locality {}",
+                    naming::get_locality_id_from_id(id));
+            }
         }
 
-        wait_all_ignore_disconnected_localities(lazy_actions);
+        wait_all_log_shutdown_failures(
+            lazy_actions, "runtime_support::shutdown_other_localities");
 
         LRT_(info).format("runtime_support::shutdown_all: all localities have "
                           "been shut down");
@@ -2052,6 +2160,7 @@ namespace hpx::components::server {
         stop_called_ = false;
         stop_done_ = false;
         terminated_ = false;
+        stop_failure_ = std::exception_ptr();
         force_disconnected_ = false;
         shutdown_all_invoked_.store(false);
 
@@ -2385,7 +2494,78 @@ namespace hpx::components::server {
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
         bool remove_from_remote_caches, bool force_disconnect)
     {
+        auto const reply_with_error = [](hpx::id_type const& id,
+                                          std::exception_ptr const& failure) {
+            hpx::detail::try_catch_exception_ptr(
+                [&] { hpx::set_lco_error(id, failure); },
+                [](std::exception_ptr const&) {});
+        };
+
+        auto const reply_with_success = [](hpx::id_type const& id) {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+#if defined(HPX_HAVE_NETWORKING)
+            // respond synchronously
+            using void_lco_type = lcos::base_lco_with_value<void>;
+            using action_type = void_lco_type::set_event_action;
+#endif
+#else
+            HPX_ASSERT(false);
+#endif
+
+            naming::address addr;
+            if (agas::is_local_address_cached(id, addr))
+            {
+                // this should never happen
+                HPX_ASSERT(false);
+            }
+#if defined(HPX_HAVE_NETWORKING)
+            else
+            {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+                // apply remotely, parcel is sent synchronously
+                hpx::detail::post_r_sync<action_type>(HPX_MOVE(addr), id);
+#else
+                HPX_ASSERT(false);
+#endif
+            }
+#endif
+        };
+
         std::unique_lock<std::mutex> l(mtx_);
+        if (stop_called_)
+        {
+            if (!respond_to)
+            {
+                return;
+            }
+
+            // A previous call already claimed stopping this locality. Answer
+            // this caller as well: a locality whose disconnect failed part
+            // way still has to answer when another locality later shuts it
+            // down. A first call that is still running is waited for by
+            // this locality itself, so don't block here: this thread would
+            // keep the locality busy and the first call from finishing.
+            std::exception_ptr const failure =
+                stop_done_ ? stop_failure_ : std::exception_ptr();
+            l.unlock();
+            if (failure)
+            {
+                reply_with_error(respond_to, failure);
+            }
+            else
+            {
+                try
+                {
+                    reply_with_success(respond_to);
+                }
+                catch (...)
+                {
+                    reply_with_error(respond_to, std::current_exception());
+                }
+            }
+            return;
+        }
+
         if (!stop_called_)
         {
             HPX_ASSERT(!terminated_);
@@ -2539,35 +2719,8 @@ namespace hpx::components::server {
 
                     if (respond_to)
                     {
-#if !defined(HPX_COMPUTE_DEVICE_CODE)
-#if defined(HPX_HAVE_NETWORKING)
-                        // respond synchronously
-                        using void_lco_type = lcos::base_lco_with_value<void>;
-                        using action_type = void_lco_type::set_event_action;
-#endif
-#else
-                        HPX_ASSERT(false);
-#endif
-
-                        naming::address addr;
-                        if (agas::is_local_address_cached(respond_to, addr))
-                        {
-                            // this should never happen
-                            HPX_ASSERT(false);
-                        }
-#if defined(HPX_HAVE_NETWORKING)
-                        else
-                        {
-#if !defined(HPX_COMPUTE_DEVICE_CODE)
-                            // apply remotely, parcel is sent synchronously
-                            hpx::detail::post_r_sync<action_type>(
-                                HPX_MOVE(addr), respond_to);
-                            reply_sent = true;
-#else
-                            HPX_ASSERT(false);
-#endif
-                        }
-#endif
+                        reply_with_success(respond_to);
+                        reply_sent = true;
                     }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
@@ -2607,13 +2760,12 @@ namespace hpx::components::server {
                 }
                 if (failure)
                 {
+                    stop_failure_ = failure;
                     if (respond_to && !reply_sent)
                     {
                         // The error reply is best effort: the parcelport may
                         // stop before the posted parcel reaches the initiator.
-                        hpx::detail::try_catch_exception_ptr(
-                            [&] { hpx::set_lco_error(respond_to, failure); },
-                            [](std::exception_ptr const&) {});
+                        reply_with_error(respond_to, failure);
                     }
                     std::rethrow_exception(failure);
                 }

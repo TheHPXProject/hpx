@@ -188,6 +188,9 @@ namespace hpx::agas::server {
             std::uint64_t count, std::uint32_t num_threads,
             naming::gid_type suggested_prefix);
 
+        // Throws hpx::error::locality_was_disconnected if the locality's
+        // prefix was freed (the locality left), returns empty endpoints for
+        // a prefix that was never allocated.
         parcelset::endpoints_type resolve_locality(
             naming::gid_type const& locality);
 

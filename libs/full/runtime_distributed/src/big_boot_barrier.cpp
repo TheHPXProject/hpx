@@ -668,7 +668,21 @@ namespace hpx::agas {
         // The locality may have been removed from AGAS since it was registered
         // above, before it had any cores to give back. It must not start on
         // them, another locality may get them now.
-        if (agas_client.locality_ns_->resolve_locality(prefix).empty())
+        bool removed = false;
+        try
+        {
+            removed =
+                agas_client.locality_ns_->resolve_locality(prefix).empty();
+        }
+        catch (hpx::exception const& e)
+        {
+            if (!parcelset::is_locality_lost_error(e))
+            {
+                throw;
+            }
+            removed = true;
+        }
+        if (removed)
         {
             rt.release_cores(locality_id);
             refuse("it was removed while it was registering");

@@ -22,9 +22,27 @@ endif()
 
 # localities that connect at runtime receive actions while they still start
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-  set(tests ${tests} early_parcels_connecting_locality)
+  set(tests ${tests} early_parcels_connecting_locality
+            partial_disconnect_shutdown_all)
 
   set(early_parcels_connecting_locality_FLAGS DEPENDENCIES process_component)
+  set(partial_disconnect_shutdown_all_FLAGS DEPENDENCIES process_component)
+
+  add_hpx_executable(
+    partial_disconnect_worker INTERNAL_FLAGS
+    SOURCES partial_disconnect_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER "Tests/Regressions/Modules/Full/RuntimeDistributed"
+  )
+
+  set(partial_disconnect_shutdown_all_PARAMETERS
+      RUN_SERIAL
+      TIMEOUT 120
+      --launch=$<TARGET_FILE:partial_disconnect_worker>
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
 
   add_hpx_executable(
     early_parcels_connecting_locality_worker INTERNAL_FLAGS
@@ -129,6 +147,11 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     early_parcels_connecting_locality_worker
   )
 
+  add_dependencies(
+    partial_disconnect_shutdown_all_test
+    partial_disconnect_worker
+  )
+
   # MSVC before V1944 was not tested compiling this in C++20 module mode
   if(HPX_WITH_CXX_MODULES
      AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -136,6 +159,10 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
     target_compile_definitions(
       early_parcels_connecting_locality_worker
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+    target_compile_definitions(
+      partial_disconnect_worker
       PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
   endif()

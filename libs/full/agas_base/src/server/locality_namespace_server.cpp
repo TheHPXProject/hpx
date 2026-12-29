@@ -204,6 +204,13 @@ namespace hpx::agas::server {
             return get<0>(it->second);
         }
 
+        if (freed_.contains(prefix))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+                "locality_namespace::resolve_locality",
+                "the given target locality ({}) was disconnected", locality);
+        }
+
         return parcelset::endpoints_type();
     }    // }}}
 
