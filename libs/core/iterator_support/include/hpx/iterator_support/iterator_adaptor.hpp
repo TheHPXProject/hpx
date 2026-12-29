@@ -216,20 +216,36 @@ namespace hpx::util {
             --iterator_;
         }
 
+        template <typename Iter1, typename Iter2>
+            requires(requires(Iter1 const& a, Iter2 const& b) { b - a; })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename base_adaptor_type::difference_type
+            compute_distance(Iter1 const& first, Iter2 const& last) noexcept(
+                noexcept(last - first))
+        {
+            return last - first;
+        }
+
+        template <typename Iter1, typename Iter2>
+            requires(!requires(Iter1 const& a, Iter2 const& b) { b - a; })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename base_adaptor_type::difference_type
+            compute_distance(Iter1 const& first, Iter2 const& last) noexcept(
+                noexcept(std::distance(first, last)))
+        {
+            return std::distance(first, last);
+        }
+
         template <typename OtherDerived, typename OtherIterator, typename V,
             typename C, typename R, typename D, typename P>
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr
             typename base_adaptor_type::difference_type
             distance_to(iterator_adaptor<OtherDerived, OtherIterator, V, C, R,
                 D, P> const& y) const
-            noexcept(noexcept(std::distance(
-                std::declval<Base>(), std::declval<OtherIterator>())))
+            noexcept(noexcept(compute_distance(std::declval<Base const&>(),
+                std::declval<OtherIterator const&>())))
         {
-            // Maybe re-add with same_distance
-            //  static_assert(
-            //      (detail::same_category_and_difference<Derived,OtherDerived>::value)
-            //  );
-            return std::distance(iterator_, y.base());
+            return compute_distance(iterator_, y.base());
         }
 
     private:    // data members

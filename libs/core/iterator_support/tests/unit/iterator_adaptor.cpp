@@ -299,5 +299,38 @@ int main()
         HPX_TEST((std::is_same<IncrementableIter::base_type, BaseIter>::value));
     }
 
+    // check interoperable relational and distance operations on iterator_adaptor
+    {
+        ptr_iterator<tests::dummy_type> i(array);
+        ptr_iterator<tests::dummy_type const> j(array + 2);
+
+        HPX_TEST(i < j);
+        HPX_TEST(i <= j);
+        HPX_TEST(!(i > j));
+        HPX_TEST(!(i >= j));
+        HPX_TEST(j > i);
+        HPX_TEST(j >= i);
+        HPX_TEST(!(j < i));
+        HPX_TEST(!(j <= i));
+        HPX_TEST_EQ(j - i, static_cast<std::ptrdiff_t>(2));
+        HPX_TEST_EQ(i - j, static_cast<std::ptrdiff_t>(-2));
+    }
+
+    // check default-constructed, null, and active generator_iterator
+    {
+        hpx::util::generator_iterator<my_gen> default_a;
+        hpx::util::generator_iterator<my_gen> default_b;
+        hpx::util::generator_iterator<my_gen> null_it(nullptr);
+        HPX_TEST(default_a == default_b);
+        HPX_TEST(default_a == null_it);
+
+        my_gen gen;
+        hpx::util::generator_iterator<my_gen> it(&gen);
+        HPX_TEST(it != default_a);
+        HPX_TEST_EQ(*it, 1);
+        ++it;
+        HPX_TEST_EQ(*it, 2);
+    }
+
     return hpx::util::report_errors();
 }

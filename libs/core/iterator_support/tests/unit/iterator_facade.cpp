@@ -144,6 +144,64 @@ struct iterator_with_proxy_reference
     }
 };
 
+template <typename T>
+class facade_ptr_iterator
+  : public hpx::util::iterator_facade<facade_ptr_iterator<T>, T,
+        std::random_access_iterator_tag>
+{
+public:
+    facade_ptr_iterator() = default;
+
+    explicit facade_ptr_iterator(T* p)
+      : p_(p)
+    {
+    }
+
+    template <typename U,
+        typename Enable = std::enable_if_t<std::is_convertible_v<U*, T*>>>
+    facade_ptr_iterator(facade_ptr_iterator<U> const& other)
+      : p_(other.p_)
+    {
+    }
+
+private:
+    template <typename>
+    friend class facade_ptr_iterator;
+    friend class hpx::util::iterator_core_access;
+
+    T& dereference() const noexcept
+    {
+        return *p_;
+    }
+
+    bool equal(facade_ptr_iterator const& other) const noexcept
+    {
+        return p_ == other.p_;
+    }
+
+    void increment() noexcept
+    {
+        ++p_;
+    }
+
+    void decrement() noexcept
+    {
+        --p_;
+    }
+
+    void advance(std::ptrdiff_t n) noexcept
+    {
+        p_ += n;
+    }
+
+    std::ptrdiff_t distance_to(facade_ptr_iterator const& other) const noexcept
+    {
+        return other.p_ - p_;
+    }
+
+    T* p_ = nullptr;
+};
+
 template <typename T, typename U>
 void same_type(U const&)
 {
@@ -183,6 +241,39 @@ int main()
         ++i->m_x;
         HPX_TEST_EQ(x, 2);
         HPX_TEST_EQ(i.m_x, 2);
+    }
+
+    // Interoperable mutable and const random-access iterator_facade pairs
+    {
+        int values[] = {10, 20, 30, 40};
+        facade_ptr_iterator<int> m0(values);
+        facade_ptr_iterator<int> m2(values + 2);
+        facade_ptr_iterator<int const> c0(m0);
+        facade_ptr_iterator<int const> c3(values + 3);
+
+        HPX_TEST(m0 == c0);
+        HPX_TEST(c0 == m0);
+        HPX_TEST(m0 != c3);
+        HPX_TEST(c3 != m0);
+
+        HPX_TEST(m0 < c3);
+        HPX_TEST(m0 <= c3);
+        HPX_TEST(m0 <= c0);
+        HPX_TEST(!(m0 > c3));
+        HPX_TEST(!(m0 >= c3));
+        HPX_TEST(m0 >= c0);
+
+        HPX_TEST(c3 > m2);
+        HPX_TEST(c3 >= m2);
+        HPX_TEST(c0 >= m0);
+        HPX_TEST(!(c3 < m2));
+        HPX_TEST(!(c3 <= m2));
+        HPX_TEST(c0 <= m0);
+
+        HPX_TEST_EQ(c3 - m0, static_cast<std::ptrdiff_t>(3));
+        HPX_TEST_EQ(m0 - c3, static_cast<std::ptrdiff_t>(-3));
+        HPX_TEST_EQ(m2 - c0, static_cast<std::ptrdiff_t>(2));
+        HPX_TEST_EQ(c0 - m2, static_cast<std::ptrdiff_t>(-2));
     }
 
     return hpx::util::report_errors();

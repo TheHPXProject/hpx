@@ -33,7 +33,8 @@ namespace hpx::util {
 
         explicit generator_iterator(Generator* g)
           : m_g(g)
-          , m_value((*m_g)())
+          , m_value(
+                m_g != nullptr ? (*m_g)() : typename Generator::result_type{})
         {
         }
 
@@ -50,12 +51,16 @@ namespace hpx::util {
 
         constexpr bool equal(generator_iterator const& y) const
         {
+            if (m_g == nullptr || y.m_g == nullptr)
+            {
+                return m_g == y.m_g;
+            }
             return m_g == y.m_g && m_value == y.m_value;
         }
 
     private:
-        Generator* m_g;
-        typename Generator::result_type m_value;
+        Generator* m_g = nullptr;
+        typename Generator::result_type m_value{};
     };
 
     template <typename Generator>
