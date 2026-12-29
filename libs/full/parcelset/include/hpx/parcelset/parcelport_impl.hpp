@@ -1600,28 +1600,33 @@ namespace hpx::parcelset {
             locality const& locality_id,
             std::shared_ptr<connection> sender_connection)
         {
-            HPX_ASSERT(operations_in_flight_ != 0);
-            --operations_in_flight_;
+            {
+                HPX_ASSERT(operations_in_flight_ != 0);
+                // A shutdown flush must also wait for handlers of queued parcels.
+                auto finish_operation = hpx::experimental::scope_exit(
+                    [this] { --operations_in_flight_; });
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
-            sender_connection->set_state(connection::state_scheduled_thread);
+                sender_connection->set_state(
+                    connection::state_scheduled_thread);
 #endif
-            if (!ec)
-            {
-                // Give this connection back to the cache as it's not
-                // needed anymore.
-                connection_cache_.reclaim(locality_id, sender_connection);
-            }
-            else
-            {
-                // remove this connection from cache
-                connection_cache_.clear(locality_id, sender_connection);
-            }
+                if (!ec)
+                {
+                    // Give this connection back to the cache as it's not
+                    // needed anymore.
+                    connection_cache_.reclaim(locality_id, sender_connection);
+                }
+                else
+                {
+                    // remove this connection from cache
+                    connection_cache_.clear(locality_id, sender_connection);
+                }
 
-            if (aborting_flush_.load(std::memory_order_acquire))
-            {
-                fail_pending_parcels(locality_id);
-                return;
+                if (aborting_flush_.load(std::memory_order_acquire))
+                {
+                    fail_pending_parcels(locality_id);
+                    return;
+                }
             }
 
             {
