@@ -127,8 +127,41 @@ void test_iota(T value)
     test_iota<Element, T, std::forward_iterator_tag>(value);
 }
 
+template <typename ExPolicy>
+void test_ranges_iota(ExPolicy policy)
+{
+    for (std::size_t const size : sizes)
+    {
+        std::vector<int> c(size);
+        auto const result = hpx::ranges::iota(policy, c, 10);
+
+        HPX_TEST(c == expected_values<int>(size, 10));
+        HPX_TEST(result.out == c.end());
+        HPX_TEST_EQ(result.value, 10 + static_cast<int>(size));
+    }
+}
+
+template <typename ExPolicy>
+void test_ranges_iota_async(ExPolicy policy)
+{
+    std::vector<int> c(10007);
+    auto f = hpx::ranges::iota(policy, c, 10);
+    auto const result = f.get();
+
+    HPX_TEST(c == expected_values<int>(c.size(), 10));
+    HPX_TEST(result.out == c.end());
+    HPX_TEST_EQ(result.value, 10 + static_cast<int>(c.size()));
+}
+
 int hpx_main()
 {
+    using namespace hpx::execution;
+
+    test_ranges_iota(simd);
+    test_ranges_iota(par_simd);
+    test_ranges_iota_async(simd(task));
+    test_ranges_iota_async(par_simd(task));
+
     // the element type, values that wrap around in the narrow types
     test_iota<std::int8_t>(std::int8_t(10));
     test_iota<std::int8_t>(std::int8_t(-100));
