@@ -33,8 +33,6 @@
 
 namespace hpx::util::detail {
 
-    inline constexpr std::size_t function_storage_size = 3 * sizeof(void*);
-
     ///////////////////////////////////////////////////////////////////////////
     class HPX_CORE_EXPORT function_base
     {

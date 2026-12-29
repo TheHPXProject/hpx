@@ -20,6 +20,9 @@
 
 namespace hpx::util::detail {
 
+    // the size of the small buffer of the function objects
+    inline constexpr std::size_t function_storage_size = 3 * sizeof(void*);
+
     ///////////////////////////////////////////////////////////////////////////
     template <typename T>
     struct construct_vtable
@@ -112,8 +115,9 @@ namespace hpx::util::detail {
         }
 
         // nullptr if copying the bytes of the small buffer relocates the
-        // target (it is trivially relocatable); used only for targets that
-        // are stored in the small buffer
+        // target (it is trivially relocatable) or if the target is never
+        // stored in the small buffer; used only for targets that are stored
+        // in the small buffer
         void (*relocate)(void* dst, void* src) noexcept;
 
         template <typename T>
@@ -126,11 +130,14 @@ namespace hpx::util::detail {
     private:
         using relocate_type = void (*)(void*, void*) noexcept;
 
+        // _relocate<T> is instantiated only for targets that can be stored
+        // in the small buffer, a target on the heap may have no usable move
+        // constructor
         template <typename T>
         static constexpr relocate_type get_relocate() noexcept
         {
-            if constexpr (!hpx::experimental::is_trivially_relocatable_v<T> &&
-                std::is_nothrow_move_constructible_v<T>)
+            if constexpr (is_stored_locally<T>(function_storage_size) &&
+                !hpx::experimental::is_trivially_relocatable_v<T>)
             {
                 return &vtable::_relocate<T>;
             }

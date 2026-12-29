@@ -413,6 +413,23 @@ struct throwing_move_callable
     }
 };
 
+// too big for the small buffer; its move constructor is declared but not
+// defined, the function must not use it (the test would not link otherwise)
+struct heap_only_callable
+{
+    int value = 4;
+    std::array<char, 64> padding{};
+
+    heap_only_callable() = default;
+    heap_only_callable(heap_only_callable const&) = default;
+    heap_only_callable(heap_only_callable&&) noexcept;
+
+    int operator()() const
+    {
+        return value + padding[0];
+    }
+};
+
 template <typename Function>
 void test_placement()
 {
@@ -434,6 +451,19 @@ void test_placement()
         Function g = std::move(f);
         HPX_TEST(!is_local<throwing_move_callable>(g));
         HPX_TEST_EQ(g(), 1);
+    }
+
+    // a target that is always on the heap is never moved
+    {
+        heap_only_callable const c{};
+        Function f = c;
+        HPX_TEST(!is_local<heap_only_callable>(f));
+        Function g = std::move(f);
+        f = trivial_callable{};
+        f.swap(g);    // local/heap
+        HPX_TEST(!is_local<heap_only_callable>(f));
+        HPX_TEST_EQ(f(), 4);
+        HPX_TEST_EQ(g(), 2);
     }
 }
 
