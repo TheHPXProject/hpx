@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -67,16 +66,30 @@ struct tracked
     tracked* volatile self;
 };
 
+// the destructor doesn't throw, but it isn't noexcept
+struct potentially_throwing_destructor : tracked
+{
+    using tracked::tracked;
+
+    potentially_throwing_destructor(
+        potentially_throwing_destructor&&) = default;
+    potentially_throwing_destructor& operator=(
+        potentially_throwing_destructor&&) = default;
+
+    ~potentially_throwing_destructor() noexcept(false) {}
+};
+
 int value_at(std::size_t i)
 {
     return static_cast<int>((i * 7919) % 10007);
 }
 
+template <typename T>
 void test_tracked(std::size_t size)
 {
     dead_assignments = 0;
     {
-        std::vector<tracked> values;
+        std::vector<T> values;
         values.reserve(size);
         for (std::size_t i = 0; i != size; ++i)
         {
@@ -108,7 +121,7 @@ void test_string(std::size_t size)
 
 // If moving an element to the buffer throws, the elements that are in the buffer
 // already must be destroyed.
-std::atomic<bool> throw_on_move(false);
+std::atomic<int> moves_until_throw(0);
 
 struct throwing_move : tracked
 {
@@ -117,7 +130,7 @@ struct throwing_move : tracked
     throwing_move(throwing_move&& rhs)
       : tracked(static_cast<tracked&&>(rhs))
     {
-        if (throw_on_move && value == 50010)
+        if (moves_until_throw.fetch_sub(1) == 1)
         {
             throw std::runtime_error("move failed");
         }
@@ -126,15 +139,9 @@ struct throwing_move : tracked
     throwing_move& operator=(throwing_move&& rhs) = default;
 };
 
-void test_throwing_move()
+template <typename ExPolicy>
+void test_throwing_move(ExPolicy&& policy)
 {
-    // The sequential algorithm doesn't use this buffer.
-    if (hpx::get_num_worker_threads() < 2)
-    {
-        std::cout << "test_throwing_move skipped, it needs two threads\n";
-        return;
-    }
-
     // Both halves are sorted, so that the elements are moved to the buffer only
     // to merge the halves.
     int const half = 50000;
@@ -147,16 +154,16 @@ void test_throwing_move()
     }
 
     bool caught = false;
-    throw_on_move = true;
+    moves_until_throw = 10;
     try
     {
-        hpx::stable_sort(hpx::execution::par, values.begin(), values.end());
+        hpx::stable_sort(policy, values.begin(), values.end());
     }
     catch (hpx::exception_list const&)
     {
         caught = true;
     }
-    throw_on_move = false;
+    moves_until_throw = 0;
 
     HPX_TEST(caught);
     HPX_TEST_EQ(live_objects.load(), values.size());
@@ -168,11 +175,13 @@ int hpx_main()
     // buffer. For the larger size the buffer is used for this as well.
     for (std::size_t size : {100000, 200000})
     {
-        test_tracked(size);
+        test_tracked<tracked>(size);
+        test_tracked<potentially_throwing_destructor>(size);
         test_string(size);
     }
 
-    test_throwing_move();
+    test_throwing_move(hpx::execution::seq);
+    test_throwing_move(hpx::execution::par);
 
     return hpx::local::finalize();
 }
