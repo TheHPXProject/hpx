@@ -697,7 +697,9 @@ void test_wait_each_throwing_callback_pending(
         hpx::this_thread::yield();
     }
     HPX_TEST_EQ(calls.load(), 1u);
-    HPX_TEST(!f.is_ready());
+    // give a wait_each that doesn't wait the time to return
+    HPX_TEST(f.wait_for(std::chrono::milliseconds(50)) ==
+        hpx::future_status::timeout);
 
     p.set_value(1);
 
