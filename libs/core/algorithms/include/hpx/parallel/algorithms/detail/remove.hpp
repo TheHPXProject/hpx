@@ -56,8 +56,8 @@ namespace hpx::parallel::detail {
         std::size_t part_size, bool* flags, Pred& pred, Proj& proj)
     {
         std::generate_n(flags, part_size, [&]() -> bool {
-            bool const removed =
-                HPX_INVOKE(pred, HPX_INVOKE(proj, *part_begin));
+            bool const removed = static_cast<bool>(
+                HPX_INVOKE(pred, HPX_INVOKE(proj, *part_begin)));
             ++part_begin;
             return removed;
         });

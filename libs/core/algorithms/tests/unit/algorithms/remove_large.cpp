@@ -12,16 +12,19 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <ctime>
 #include <iostream>
+#include <iterator>
 #include <numeric>
 #include <random>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 unsigned int seed = static_cast<unsigned int>(std::time(nullptr));
@@ -125,6 +128,117 @@ void test_remove_large(std::size_t size)
         par.on(hpx::execution::parallel_executor{}).with(two_cores), size);
 }
 
+// the elements of a std::vector<bool> share words, also those of two parts
+void test_remove_bool()
+{
+    using namespace hpx::execution;
+
+    std::vector<bool> c(100003);
+    std::mt19937 gen(seed);
+    std::generate(c.begin(), c.end(), [&] { return (gen() & 1) != 0; });
+    auto const kept =
+        static_cast<std::size_t>(std::count(c.begin(), c.end(), true));
+
+    for (std::size_t const chunk : {1, 7, 100, 1001})
+    {
+        std::vector<bool> d = c;
+        auto const end = hpx::remove(
+            par.with(hpx::execution::experimental::static_chunk_size(chunk)),
+            d.begin(), d.end(), false);
+        HPX_TEST_EQ(static_cast<std::size_t>(end - d.begin()), kept);
+        HPX_TEST(std::all_of(d.begin(), end, [](bool const b) { return b; }));
+    }
+}
+
+// a predicate whose result only converts to bool explicitly
+struct explicit_bool
+{
+    bool value;
+
+    explicit operator bool() const
+    {
+        return value;
+    }
+};
+
+void test_remove_explicit_bool()
+{
+    using namespace hpx::execution;
+
+    std::vector<int> c(10000);
+    std::iota(c.begin(), c.end(), 0);
+    auto const odd = [](int const i) { return explicit_bool{i % 2 != 0}; };
+    auto const test = [&](auto const& policy) {
+        std::vector<int> d = c;
+        auto const end = hpx::remove_if(policy, d.begin(), d.end(), odd);
+        HPX_TEST_EQ(end - d.begin(), 5000);
+        HPX_TEST(std::all_of(d.begin(), end,
+            [n = 0](int const i) mutable { return i == 2 * n++; }));
+    };
+    test(seq);
+    test(par);
+}
+
+// elements that can be assigned but not constructed from another one, and an
+// iterator that swaps them itself
+struct assign_only
+{
+    int value = 0;
+
+    assign_only() = default;
+    assign_only(assign_only&&) = delete;
+    assign_only& operator=(assign_only&&) = default;
+};
+
+struct swapping_iterator
+  : hpx::util::iterator_adaptor<swapping_iterator, assign_only*>
+{
+    using base_type =
+        hpx::util::iterator_adaptor<swapping_iterator, assign_only*>;
+
+    swapping_iterator() = default;
+    explicit swapping_iterator(assign_only* p)
+      : base_type(p)
+    {
+    }
+
+    // (that of the base returns a proxy, a std::random_access_iterator has to
+    // return a reference)
+    assign_only& operator[](std::ptrdiff_t const n) const
+    {
+        return this->base()[n];
+    }
+
+    friend void iter_swap(
+        swapping_iterator const& a, swapping_iterator const& b) noexcept
+    {
+        std::swap(a->value, b->value);
+    }
+};
+
+void test_remove_iter_swap()
+{
+    using namespace hpx::execution;
+    static_assert(std::random_access_iterator<swapping_iterator> &&
+        std::indirectly_swappable<swapping_iterator>);
+
+    // (enough elements for the parallel moves on two cores)
+    std::vector<assign_only> c(1000000);
+    std::for_each(
+        c.begin(), c.end(), [n = 0](assign_only& a) mutable { a.value = n++; });
+    auto const end =
+        hpx::remove_if(par.with(hpx::execution::experimental::num_cores(2)),
+            swapping_iterator(c.data()), swapping_iterator(c.data() + c.size()),
+            [](assign_only const& a) { return a.value % 3 == 0; });
+    HPX_TEST_EQ(end - swapping_iterator(c.data()), 666666);
+    HPX_TEST(std::all_of(
+        c.data(), c.data() + 666666, [n = 0](assign_only const& a) mutable {
+            int const expected = n / 2 * 3 + n % 2 + 1;
+            ++n;
+            return a.value == expected;
+        }));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.contains("seed"))
@@ -135,6 +249,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_remove_large<int>(1000);
     test_remove_large<int>(1000000);
     test_remove_large<std::string>(100000);
+    test_remove_bool();
+    test_remove_explicit_bool();
+    test_remove_iter_swap();
 
     return hpx::local::finalize();
 }

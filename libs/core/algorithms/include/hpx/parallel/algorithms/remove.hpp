@@ -330,8 +330,12 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, Iter first,
                 Sent last, Pred&& pred, Proj&& proj)
             {
+                // Iterators with proxies for their elements don't take the
+                // parallel moves: for std::vector<bool> two parts may write to
+                // the same word.
                 if constexpr (std::random_access_iterator<Iter> &&
-                    std::indirectly_swappable<Iter>)
+                    std::indirectly_swappable<Iter> &&
+                    std::is_lvalue_reference_v<std::iter_reference_t<Iter>>)
                 {
                     return parallel_moves(HPX_FORWARD(ExPolicy, policy), first,
                         last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
@@ -412,7 +416,7 @@ namespace hpx::parallel {
                     hpx::unwrapping(HPX_MOVE(f2)));
             }
 
-            // Forward iterators: the parts record which elements are removed,
+            // All other iterators: the parts record which elements are removed,
             // then the others move one after the other.
             template <typename ExPolicy, typename Iter, typename Sent,
                 typename Pred, typename Proj>

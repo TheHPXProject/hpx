@@ -10,6 +10,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/timing.hpp>
 
 #include <cstddef>
@@ -39,6 +40,51 @@ namespace hpx::parallel::detail {
         // the node of the front in the graph of step 2
         std::uint32_t node = 0;
     };
+
+    // Moves the elements of [first, last) to dest, which is not after first,
+    // with iter_move as the sequential algorithms do (with memmove for pointers
+    // to trivially copyable elements).
+    HPX_CXX_CORE_EXPORT template <std::random_access_iterator Iter>
+    void move_run(Iter first, Iter last, Iter dest)
+    {
+        if constexpr (std::indirectly_movable<Iter, Iter>)
+        {
+            std::ranges::move(first, last, dest);
+        }
+        else
+        {
+            std::generate_n(
+                dest, std::distance(first, last), [&]() -> decltype(auto) {
+                    return std::ranges::iter_move(first++);
+                });
+        }
+    }
+
+    // Swaps the elements i and n - 1 - i of [first, first + n) for the i in
+    // [begin, end), with iter_swap.
+    HPX_CXX_CORE_EXPORT template <std::random_access_iterator Iter>
+    void swap_mirrored(
+        Iter first, std::size_t n, std::size_t begin, std::size_t end)
+    {
+        auto at = [first](std::size_t const pos) {
+            return std::next(
+                first, static_cast<std::iter_difference_t<Iter>>(pos));
+        };
+        using reverse_iterator = std::reverse_iterator<Iter>;
+        if constexpr (std::indirectly_swappable<Iter, reverse_iterator>)
+        {
+            std::ranges::swap_ranges(at(begin), at(end),
+                reverse_iterator(at(n - begin)), std::unreachable_sentinel);
+        }
+        else
+        {
+            // (an iterator that has an iter_swap only for its own type)
+            std::for_each(hpx::util::counting_iterator(begin),
+                hpx::util::counting_iterator(end), [&](std::size_t const i) {
+                    std::ranges::iter_swap(at(i), at(n - 1 - i));
+                });
+        }
+    }
 
     // Moves the runs of [first, first + count) after each other to the front,
     // in parallel and in place, keeping the order of the elements; returns the
@@ -109,7 +155,7 @@ namespace hpx::parallel::detail {
             std::for_each(runs.begin(), runs.end(), [at](kept_run const& run) {
                 if (run.source != run.dest)
                 {
-                    std::move(at(run.source), at(run.source + run.size),
+                    move_run(at(run.source), at(run.source + run.size),
                         at(run.dest));
                 }
             });
@@ -139,18 +185,11 @@ namespace hpx::parallel::detail {
         auto run_job = [at](job const& j) {
             if (j.reverse)
             {
-                Iter const begin = at(j.a);
-                Iter const end = at(j.a + j.n);
-                std::swap_ranges(
-                    std::next(begin, static_cast<difference_type>(j.b)),
-                    std::next(begin, static_cast<difference_type>(j.c)),
-                    std::make_reverse_iterator(
-                        std::prev(end, static_cast<difference_type>(j.b))));
+                swap_mirrored(at(j.a), j.n, j.b, j.c);
             }
             else
             {
-                // (moves runs of trivially copyable elements with memmove)
-                std::move(at(j.a), at(j.a + j.n), at(j.b));
+                move_run(at(j.a), at(j.a + j.n), at(j.b));
             }
         };
         auto run_jobs = [&](std::vector<job> const& jobs) {
@@ -250,23 +289,21 @@ namespace hpx::parallel::detail {
             {
                 continue;
             }
+            // the fronts before it that end after the start of its destination
+            // and start before the end of it: the fronts start and end in
+            // order, so these are next to each other
+            auto const overlapped_begin = std::partition_point(
+                front_run.begin(), front_run.end(), [&](std::size_t const u) {
+                    return runs[u].front_at + runs[u].front <= run.dest;
+                });
+            auto const overlapped_end = std::partition_point(
+                overlapped_begin, front_run.end(), [&](std::size_t const u) {
+                    return runs[u].front_at < run.dest + run.front;
+                });
             overlapped.clear();
-            for (std::size_t u = t; u-- != 0;)
-            {
-                kept_run const& other = runs[u];
-                if (other.front == 0)
-                {
-                    continue;
-                }
-                if (other.front_at + other.front <= run.dest)
-                {
-                    break;
-                }
-                if (other.front_at < run.dest + run.front)
-                {
-                    overlapped.push_back(other.node);
-                }
-            }
+            std::transform(overlapped_begin, overlapped_end,
+                std::back_inserter(overlapped),
+                [&](std::size_t const u) { return runs[u].node; });
             run.node = graph.add_node(
                 static_cast<std::uint32_t>((run.front + chunk - 1) / chunk),
                 overlapped);
@@ -337,7 +374,7 @@ namespace hpx::parallel::detail {
             {
                 if (run.front != 0)
                 {
-                    std::move(at(run.front_at), at(run.front_at + run.front),
+                    move_run(at(run.front_at), at(run.front_at + run.front),
                         at(run.dest));
                 }
             }
