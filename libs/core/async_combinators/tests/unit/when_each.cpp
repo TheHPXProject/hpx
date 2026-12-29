@@ -647,8 +647,10 @@ void test_when_each_throwing_callback_pending(WhenEach&& when_each)
     };
 
     hpx::promise<unsigned> p;
-    hpx::future<void> f =
-        when_each(callback, hpx::make_ready_future(0u), p.get_future());
+    std::vector<hpx::future<unsigned>> futures;
+    futures.push_back(hpx::make_ready_future(0u));
+    futures.push_back(p.get_future());
+    hpx::future<void> f = when_each(callback, std::move(futures));
 
     // the callback has thrown, but there is one more future to wait for
     HPX_TEST_EQ(calls.load(), 1u);
@@ -666,6 +668,49 @@ void test_when_each_throwing_callback_pending(WhenEach&& when_each)
         what = e.what();
     }
     HPX_TEST_EQ(what, std::string("callback 0"));
+    HPX_TEST_EQ(calls.load(), 2u);
+}
+
+// The same for wait_each, which returns only after the later future was handled.
+template <typename WaitEach>
+void test_wait_each_throwing_callback_pending(
+    std::string const& expected, WaitEach&& wait_each)
+{
+    std::atomic<unsigned> calls(0);
+    auto callback = [&calls](hpx::future<unsigned> fut) {
+        ++calls;
+        if (fut.get() == 0)
+        {
+            throw std::runtime_error("callback 0");
+        }
+    };
+
+    hpx::promise<unsigned> p;
+    std::vector<hpx::future<unsigned>> futures;
+    futures.push_back(hpx::make_ready_future(0u));
+    futures.push_back(p.get_future());
+    hpx::future<void> f =
+        hpx::async([&] { wait_each(callback, std::move(futures)); });
+
+    while (calls == 0 && !f.is_ready())
+    {
+        hpx::this_thread::yield();
+    }
+    HPX_TEST_EQ(calls.load(), 1u);
+    HPX_TEST(!f.is_ready());
+
+    p.set_value(1);
+
+    std::string what;
+    try
+    {
+        f.get();
+    }
+    catch (std::runtime_error const& e)
+    {
+        what = e.what();
+    }
+    HPX_TEST_EQ(what, expected);
     HPX_TEST_EQ(calls.load(), 2u);
 }
 
@@ -688,7 +733,7 @@ void test_wait_each_throwing_callback()
         return futures;
     };
 
-    auto check = [&calls](std::string const& expected, auto&& f) {
+    auto expect_result = [&calls](std::string const& expected, auto&& f) {
         std::string what;
         try
         {
@@ -704,36 +749,61 @@ void test_wait_each_throwing_callback()
     };
 
     auto futures = make_futures();
-    check("callback 0",
+    expect_result("callback 0",
         [&] { hpx::wait_each(callback, futures.begin(), futures.end()); });
 
     futures = make_futures();
-    check("callback 0",
+    expect_result("callback 0",
         [&] { hpx::wait_each_n(callback, futures.begin(), futures.size()); });
 
     futures = make_futures();
-    check("", [&] {
+    expect_result("", [&] {
         hpx::wait_each_nothrow(callback, futures.begin(), futures.end());
     });
 
     futures = make_futures();
-    check("", [&] {
+    expect_result("", [&] {
         hpx::wait_each_n_nothrow(callback, futures.begin(), futures.size());
     });
 }
 
 void test_when_each_throwing_callback()
 {
+    using futures_type = std::vector<hpx::future<unsigned>>;
+
     test_when_each_throwing_callback_pending(
-        [](auto& callback, auto&& f1, auto&& f2) {
-            return hpx::when_each(callback, std::move(f1), std::move(f2));
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each(
+                callback, std::move(futures[0]), std::move(futures[1]));
         });
     test_when_each_throwing_callback_pending(
-        [](auto& callback, auto&& f1, auto&& f2) {
-            std::vector<hpx::future<unsigned>> futures;
-            futures.push_back(std::move(f1));
-            futures.push_back(std::move(f2));
+        [](auto& callback, futures_type futures) {
             return hpx::when_each(callback, std::move(futures));
+        });
+    test_when_each_throwing_callback_pending(
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each(callback, futures.begin(), futures.end());
+        });
+    test_when_each_throwing_callback_pending(
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each_n(callback, futures.begin(), futures.size());
+        });
+
+    test_wait_each_throwing_callback_pending(
+        "callback 0", [](auto& callback, futures_type futures) {
+            hpx::wait_each(callback, futures.begin(), futures.end());
+        });
+    test_wait_each_throwing_callback_pending(
+        "callback 0", [](auto& callback, futures_type futures) {
+            hpx::wait_each_n(callback, futures.begin(), futures.size());
+        });
+    test_wait_each_throwing_callback_pending(
+        "", [](auto& callback, futures_type futures) {
+            hpx::wait_each_nothrow(callback, futures.begin(), futures.end());
+        });
+    test_wait_each_throwing_callback_pending(
+        "", [](auto& callback, futures_type futures) {
+            hpx::wait_each_n_nothrow(callback, futures.begin(), futures.size());
         });
 
     test_wait_each_throwing_callback();
