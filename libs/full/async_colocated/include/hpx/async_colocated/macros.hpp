@@ -37,6 +37,9 @@
     HPX_REGISTER_ACTION_DECLARATION(                                           \
         ::hpx::detail::pinned_colocated_action<Action>,                        \
         HPX_PP_CAT(pinned_action_, Name))                                      \
+    HPX_UTIL_REGISTER_UNIQUE_FUNCTION_DECLARATION(void(::hpx::id_type),        \
+        (::hpx::detail::pinned_forward_success<Action>),                       \
+        HPX_PP_CAT(pinned_forward_, Name))                                     \
     HPX_UTIL_REGISTER_UNIQUE_FUNCTION_DECLARATION(                             \
         void(::hpx::id_type, ::hpx::id_type),                                  \
         (::hpx::detail::pinned_colocated_continuation<Action,                  \
@@ -50,6 +53,9 @@
 #define HPX_DETAIL_REGISTER_PINNED_COLOCATED(Action, Name)                     \
     HPX_REGISTER_ACTION(::hpx::detail::pinned_colocated_action<Action>,        \
         HPX_PP_CAT(pinned_action_, Name))                                      \
+    HPX_UTIL_REGISTER_UNIQUE_FUNCTION(void(::hpx::id_type),                    \
+        (::hpx::detail::pinned_forward_success<Action>),                       \
+        HPX_PP_CAT(pinned_forward_, Name))                                     \
     HPX_UTIL_REGISTER_UNIQUE_FUNCTION(void(::hpx::id_type, ::hpx::id_type),    \
         (::hpx::detail::pinned_colocated_continuation<Action,                  \
             ::hpx::util::unused_type>),                                        \

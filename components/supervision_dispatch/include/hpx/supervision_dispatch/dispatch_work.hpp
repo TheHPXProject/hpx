@@ -26,6 +26,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/datastructures.hpp>
@@ -301,10 +302,9 @@ namespace hpx::supervision {
                     // The component isn't here (anymore): send the fenced
                     // call after it, so the locality it lives on now makes
                     // the check.
-                    return hpx::async(
-                        fenced_action<Action, IdType, Epoch, Ts...>(),
-                        hpx::colocated(target), act, target, epoch,
-                        HPX_MOVE(ts)...)
+                    return hpx::detail::async_colocated_impl<
+                        fenced_action<Action, IdType, Epoch, Ts...>, false>(
+                        target, act, target, epoch, HPX_MOVE(ts)...)
                         .get();
                 }
 
@@ -481,6 +481,9 @@ namespace hpx::supervision {
         // Dispatch fenced_action to run *on target's own locality*
         // (hpx::colocated), so invoke_fenced_action's re-check above is
         // authoritative and same-thread with the wrapped Action call.
+        if (naming::detail::is_migratable(target.get_gid()))
+            return hpx::detail::async_colocated_impl<fenced_action, false>(
+                target, Action(), target, epoch, HPX_FORWARD(Ts, ts)...);
         return hpx::async(fenced_action(), hpx::colocated(target), Action(),
             target, epoch, HPX_FORWARD(Ts, ts)...);
     }

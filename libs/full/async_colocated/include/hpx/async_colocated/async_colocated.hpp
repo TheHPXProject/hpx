@@ -83,10 +83,29 @@ namespace hpx::detail {
         }
     };
 
+    // The wrapped action delivers its own result. The outer continuation
+    // exists so that a failed parcel send can still signal the reply LCO.
+    HPX_CXX_EXPORT template <typename Action>
+    struct pinned_forward_success
+    {
+        void operator()(hpx::id_type) const noexcept {}
+    };
+
     template <typename Action>
     struct pinned_colocated_invocation
     {
         using arguments_type = typename Action::arguments_type;
+
+        static void post(hpx::id_type const& host, hpx::id_type anchor,
+            naming::address addr, arguments_type arguments,
+            typename Action::continuation_type reply)
+        {
+            using action = pinned_colocated_action<Action>;
+            typename action::continuation_type on_forward(
+                reply.get_id(), pinned_forward_success<Action>{});
+            hpx::post<action>(HPX_MOVE(on_forward), host, HPX_MOVE(anchor),
+                HPX_MOVE(addr), HPX_MOVE(arguments), HPX_MOVE(reply));
+        }
 
         static void call(hpx::id_type anchor, naming::address addr,
             arguments_type arguments, typename Action::continuation_type reply)
@@ -127,7 +146,7 @@ namespace hpx::detail {
                     addr.locality_, hpx::id_type::management_type::unmanaged);
                 if (host != here)
                 {
-                    hpx::post<pinned_colocated_action<Action>>(host,
+                    pinned_colocated_invocation<Action>::post(host,
                         HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(arguments),
                         HPX_MOVE(reply));
                     return;
@@ -195,11 +214,11 @@ namespace hpx::detail {
             host = hpx::id_type(
                 addr.locality_, hpx::id_type::management_type::unmanaged);
             if constexpr (std::is_same_v<Continuation, util::unused_type>)
-                hpx::post<pinned_colocated_action<Action>>(host,
+                pinned_colocated_invocation<Action>::post(host,
                     HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(values),
                     typename Action::continuation_type(HPX_MOVE(lco)));
             else
-                hpx::post<pinned_colocated_action<Action>>(host,
+                pinned_colocated_invocation<Action>::post(host,
                     HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(values),
                     HPX_MOVE(continuation));
             return typename Action::local_result_type();
