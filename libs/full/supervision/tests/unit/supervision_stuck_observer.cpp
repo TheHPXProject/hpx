@@ -7,7 +7,7 @@
 // An observer that doesn't reply (e.g. because its callback never returns, or
 // because its locality crashed after it received an event, and wasn't fenced
 // yet) must not keep the other observers from getting the events of the
-// target, neither those on other localities nor those on its own (#9037).
+// target, neither those on other localities nor those on its own (#9037):
 //   - publish_event() notifies the observers at the same time, but still
 //     waits for all of them;
 //   - publish_heartbeat() doesn't wait at all, not even for the activity
@@ -206,7 +206,7 @@ struct observers
 // Publishes heartbeats until the healthy observer and the neighbor of the stuck
 // one got 'count' more of them each. A heartbeat that comes before the reply to
 // the previous one was processed is skipped, so not every one of them may reach
-// an observer. They repeat the current state of the target (started). A
+// an observer. They repeat the current state of the target (started): a
 // heartbeat that changed it would be delivered to every observer, in order, not
 // skipped.
 void publish_heartbeats(observers& o, hpx::id_type const& remote,

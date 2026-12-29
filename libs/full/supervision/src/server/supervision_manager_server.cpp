@@ -1119,7 +1119,7 @@ namespace hpx::supervision::server {
             std::shared_ptr<initial_delivery_state> initial;
 
             // An earlier heartbeat that wasn't delivered to the observer yet,
-            // if any. This event has to be delivered after it.
+            // if any: this event has to be delivered after it.
             hpx::shared_future<void> heartbeat;
 
             // Only if this event is published in the background: the event
@@ -1135,7 +1135,7 @@ namespace hpx::supervision::server {
             std::uint64_t id = 0;
 
             // What outstanding_delivery::background was before this event was
-            // recorded, to undo that.
+            // recorded, to restore it if the event can't be sent.
             hpx::shared_future<void> replaced;
         };
 
@@ -1150,14 +1150,14 @@ namespace hpx::supervision::server {
                 return result;
             }
 
-            // Before anything is recorded below, as each entry recorded there
-            // has to be removed again by a delivery.
+            // Before anything is recorded below: each entry recorded there has
+            // to be removed again by a delivery.
             deliveries.reserve(observers_it->second.size());
             result.reserve(observers_it->second.size());
 
             // If recording the event for one of the observers throws, it isn't
             // sent to any of them. Undo what was recorded for the ones before,
-            // the last one first. Nothing would remove those entries, and all
+            // the last one first: nothing would remove those entries, and all
             // later heartbeats would skip the observers.
             auto const undo = hpx::experimental::scope_fail([&]() noexcept {
                 for (observer_delivery& delivery :
@@ -1284,21 +1284,37 @@ namespace hpx::supervision::server {
         }
 
         // The observers are independent of each other, also those on the same
-        // locality. One whose callback doesn't return, or whose locality
+        // locality: one whose callback doesn't return, or whose locality
         // crashed after it received the event (it doesn't reply until failure
         // detection has fenced it), must not keep the others from getting the
         // event. They would miss the heartbeats of this locality otherwise, and
         // could fence it although it is alive.
         //
+        // Gives up a delivery that can't be started. Its entry must not stay
+        // behind, all later heartbeats would skip the observer. Its promise is
+        // broken, so the next background event must not wait for that, but for
+        // what this one had to follow: restore it. No other event was recorded
+        // meanwhile, see ordered_publications_mtx_.
+        auto const give_up = [&](observer_delivery& delivery) noexcept {
+            if (delivery.id == 0)
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                auto const it = outstanding_deliveries_.find(
+                    std::make_pair(target, delivery.agent));
+                HPX_ASSERT(it != outstanding_deliveries_.end());
+                it->second.background = HPX_MOVE(delivery.replaced);
+            }
+            finish_delivery(target, delivery.agent, delivery.id);
+        };
+
         // If starting one of the deliveries throws below, the ones that were
-        // not started yet are removed again, see above.
+        // not started yet are given up as well.
         std::size_t started = 0;
         auto const remove_unstarted =
             hpx::experimental::scope_fail([&]() noexcept {
                 for (std::size_t i = started; i != deliveries.size(); ++i)
                 {
-                    finish_delivery(
-                        target, deliveries[i].agent, deliveries[i].id);
+                    give_up(deliveries[i]);
                 }
             });
 
@@ -1360,12 +1376,9 @@ namespace hpx::supervision::server {
                     });
             };
 
-            // The entry recorded above must not stay behind if this fails, all
-            // later heartbeats would skip the observer. A heartbeat's promise
-            // is broken then, which releases the events waiting for it.
             result.push_back(hpx::detail::try_catch_exception_ptr(
                 start_delivery, [&](std::exception_ptr const& e) {
-                    finish_delivery(target, delivery.agent, delivery.id);
+                    give_up(delivery);
                     return hpx::make_exceptional_future<void>(e);
                 }));
         }

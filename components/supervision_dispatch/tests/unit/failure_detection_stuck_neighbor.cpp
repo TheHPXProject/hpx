@@ -5,8 +5,8 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // An observer that never returns from its callback must not keep the registry
-// on its locality from getting the heartbeats of the peer both of them observe.
-// The registry would take the peer for silent, and fence it although it is
+// on its locality from getting the heartbeats of the peer both of them observe:
+// the registry would take the peer for silent, and fence it although it is
 // alive (#9037).
 //
 // Locality 0 drives the test and supervises locality 1. An observer on locality
@@ -44,16 +44,15 @@ using hpx::supervision::lifecycle_event_notification;
 
 namespace {
 
-    // short, as the other locality may not have registered its registry yet,
-    // and discovery waits for it until this ran out
+    // short: the other locality may not have registered its registry yet,
+    // discovery waits for it until this ran out
     constexpr std::chrono::milliseconds discovery_timeout{500};
 
     // generous, for loaded CI machines
     constexpr std::chrono::seconds test_timeout{10};
 
-    // How long the observer stays stuck. This is several failure-detection
-    // timeouts (2000 ms), a registry that gets no heartbeats fences the peer
-    // earlier.
+    // How long the observer stays stuck: several failure-detection timeouts
+    // (2000 ms), a registry that gets no heartbeats fences the peer earlier.
     constexpr std::chrono::seconds stuck_time{8};
 
     // the registry of locality 1, see init_here()
@@ -139,7 +138,7 @@ hpx::supervision::lifecycle_state mirrored_state(hpx::id_type const& peer)
 
 void test_stuck_neighbor(hpx::id_type const& peer)
 {
-    // The peer starts first. This locality isn't registered yet, so the peer
+    // The peer starts first: this locality isn't registered yet, so the peer
     // doesn't join it.
     init_here_action()(peer);
 
@@ -153,7 +152,7 @@ void test_stuck_neighbor(hpx::id_type const& peer)
             return true;
         });
 
-    // This locality supervises the peer. Its discovery pass joins it, the
+    // This locality supervises the peer: its discovery pass joins it, the
     // explicit join makes sure (it returns the existing entry otherwise).
     hpx::supervision::registry const local_registry =
         hpx::supervision::init(hpx::launch::sync, discovery_timeout);

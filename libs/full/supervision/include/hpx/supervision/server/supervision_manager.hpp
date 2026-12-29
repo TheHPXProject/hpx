@@ -175,7 +175,7 @@ namespace hpx::supervision::server {
         ///        wait for the observers.
         ///
         /// An observer that hasn't replied to all earlier events of \p target
-        /// yet is skipped. Its callback may be stuck, or its locality may have
+        /// yet is skipped: its callback may be stuck, or its locality may have
         /// crashed and not reply until failure detection has fenced it. It
         /// must delay neither the heartbeats for the other observers nor the
         /// next heartbeat. It gets a later one, so \p ev must be published
@@ -514,31 +514,30 @@ namespace hpx::supervision::server {
         // How the observers of a target are notified of an event.
         //
         // The observers are notified independently of each other, also those
-        // on the same locality. Their callbacks may run at the same time. The
-        // modes tell what happens for each observer.
+        // on the same locality: their callbacks may run at the same time. For
+        // each observer:
         //
-        // - background is delivered after the events published in the
-        //   background or as heartbeats before, in the order they were
-        //   recorded, and after the initial notification of
-        //   register_observer(). Nobody waits.
-        // - heartbeat is skipped if the observer is still busy with an earlier
+        // - background: delivered after the events published in the background
+        //   or as heartbeats before, in the order they were recorded, and after
+        //   the initial notification of register_observer(). Nobody waits.
+        // - heartbeat: skipped if the observer is still busy with an earlier
         //   event. One that changes the state is delivered as background.
-        // - wait waits for an earlier heartbeat only, as a callback handling
+        // - wait: waits for an earlier heartbeat only, as a callback handling
         //   any other event may publish this one. A non-terminal event is
         //   delivered as background instead if background deliveries of the
         //   target are pending. A terminal event may overtake those: the agent
         //   drops what is left of the epoch then, see
         //   agent::invoke_if_active().
         //
-        // - overtaking is a terminal event that fences the target. It waits
-        //   for nothing, nor does the publisher wait for it. Background events
+        // - overtaking: a terminal event that fences the target. It waits for
+        //   nothing, nor does the publisher wait for it. Background events
         //   published later are delivered after it.
         //
         // Until the initial notification of register_observer() was handled,
         // heartbeats are skipped, and events of the mode wait are held back.
         //
-        // An observer that never returns therefore delays its own events only.
-        // It gets nothing but terminal events that overtake the pending ones,
+        // An observer that never returns therefore delays its own events only:
+        // it gets nothing but terminal events that overtake the pending ones,
         // and its background events queue up.
         enum class delivery_mode : std::uint8_t
         {
@@ -570,8 +569,8 @@ namespace hpx::supervision::server {
             delivery_mode mode);
 
         // Updates outstanding_deliveries_ once the observer `agent` of
-        // `target` was notified of an event, which is the heartbeat with the
-        // given id, or any other event (0).
+        // `target` was notified of an event: of the heartbeat with the given
+        // id, or of any other event (0).
         void finish_delivery(hpx::id_type const& target,
             hpx::id_type const& agent, std::uint64_t heartbeat_id);
 
@@ -641,7 +640,7 @@ namespace hpx::supervision::server {
         // max_unanswered_probes are outstanding: if all of them were sent
         // before the locality died and are never answered, only the
         // disconnection of the locality ends the wait. The probing starts
-        // only once an event is ready to go to agent. An earlier heartbeat to
+        // only once an event is ready to go to agent: an earlier heartbeat to
         // it that is never answered is ended only by failure detection or
         // force_disconnect.
         hpx::future<void> wait_for_initial_notification(

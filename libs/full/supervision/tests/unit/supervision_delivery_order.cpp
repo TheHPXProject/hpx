@@ -5,7 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The order in which an observer gets the events of a target that are published
-// while it is stuck with an event published in the background.
+// while it is stuck with an event published in the background:
 //   - a heartbeat that changes the state of the target is delivered after the
 //     stuck event, not skipped (only a heartbeat that repeats the current
 //     state may be skipped);
@@ -445,7 +445,7 @@ void test_terminal_from_callback_with_new_observer()
 }
 
 // A fence overtakes what is still being delivered to an observer, also if its
-// callback is stuck. What is published in the background after it, is delivered
+// callback is stuck. Events published in the background after it are delivered
 // to that observer after the fence and after what it has overtaken. The other
 // observers don't wait for the stuck one.
 //
