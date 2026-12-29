@@ -185,6 +185,16 @@ int main()
             std::string("simulated error_code error: HPX(no_success)"));
         HPX_TEST_EQ(
             hpx::get_error_function_name(ptr), "get_exception_error_code");
+
+        // an empty message keeps the previous behavior: what() is just
+        // the message of the error code
+        std::exception_ptr const empty_ptr =
+            hpx::detail::get_exception(ec, "", hpx::throwmode::plain,
+                "get_exception_empty_msg", __FILE__, __LINE__);
+        HPX_TEST_EQ(
+            hpx::get_error_what(empty_ptr), std::string("HPX(no_success)"));
+        HPX_TEST_EQ(hpx::get_error_function_name(empty_ptr),
+            std::string("get_exception_empty_msg"));
     }
 
     return hpx::util::report_errors();
