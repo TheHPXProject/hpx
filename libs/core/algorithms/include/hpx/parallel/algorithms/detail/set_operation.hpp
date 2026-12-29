@@ -114,8 +114,10 @@ namespace hpx::parallel::detail {
 
         std::size_t const step = len1 == 0 ? 0 : (len1 + cores - 1) / cores;
 
-        std::shared_ptr<buffer_type[]> buffer(
-            new buffer_type[combiner(len1, len2)]);
+        // (never negative, but compilers warn as they can't tell)
+        auto const buffer_size = combiner(len1, len2);
+        std::shared_ptr<buffer_type[]> buffer(new buffer_type[(
+            std::max) (buffer_size, std::decay_t<decltype(buffer_size)>(0))]);
         std::shared_ptr<set_chunk_data[]> chunks(new set_chunk_data[cores]);
 
         // first step, is applied to each chunk of sequence 1
