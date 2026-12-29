@@ -103,6 +103,12 @@ void test_stored_component(
 
     HPX_TEST(!is_cached_action()(there, id));
 
+    // This locality manages the id and looks it up in its own tables
+    hpx::naming::address addr;
+    HPX_TEST(hpx::agas::resolve_local(id.get_gid(), addr));
+    HPX_TEST(addr.address_ == nullptr);
+    HPX_TEST(!hpx::agas::resolve_cached(id.get_gid(), addr));
+
     hpx::components::migrate_from_storage<test_server>(id, target).get();
     HPX_TEST_EQ(storage.size(hpx::launch::sync), static_cast<std::size_t>(0));
 

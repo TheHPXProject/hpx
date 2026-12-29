@@ -1288,7 +1288,11 @@ namespace hpx::agas {
 
             if (naming::detail::store_in_cache(id))
             {
-                HPX_ASSERT(addr.address_);
+                // An object kept in a component_storage has no address,
+                // update_cache_entry does not store it.
+                HPX_ASSERT(addr.address_ ||
+                    addr.type_ >=
+                        to_int(components::component_enum_type::first_dynamic));
                 if (range_caching_)
                 {
                     // Put the range into the cache.
