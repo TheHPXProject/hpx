@@ -49,4 +49,4 @@ jobs:
       shell: bash
       run: |
           cd build
-          ctest --output-on-failure --tests-regex tests.examples --exclude-regex "tests.examples.quickstart.1d_wave_equation|tests.examples.transpose.transpose_block_numa"
+          ctest --output-on-failure --tests-regex tests.examples --exclude-regex "tests.examples.quickstart.1d_wave_equation"
