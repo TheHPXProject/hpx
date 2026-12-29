@@ -314,6 +314,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/move_runs.hpp>
 #include <hpx/parallel/algorithms/detail/output_position.hpp>
+#include <hpx/parallel/algorithms/detail/remove.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/unique.hpp>
@@ -369,6 +370,41 @@ namespace hpx::parallel {
             }
         };
 
+        // The chunk function of hpx::unique for iterators with proxies for
+        // their elements: stores for each element of a part whether it repeats
+        // the one before it. The elements of ZipIter are an element, the next
+        // one, and the flag of that one.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
+            typename Pred, typename Proj>
+        struct unique_flags_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Pred pred_;
+            Proj proj_;
+
+            void operator()(ZipIter part_begin, std::size_t part_size) const
+            {
+                // (copies, as a predicate or a projection may change when
+                // called)
+                auto pred = pred_;
+                auto proj = proj_;
+
+                auto const iterators = part_begin.get_iterator_tuple();
+                auto element = hpx::get<0>(iterators);
+                auto next = hpx::get<1>(iterators);
+                std::generate_n(
+                    hpx::get<2>(iterators), part_size, [&]() -> bool {
+                        bool const repeated = static_cast<bool>(
+                            HPX_INVOKE(pred, HPX_INVOKE(proj, *element),
+                                HPX_INVOKE(proj, *next)));
+                        ++element;
+                        ++next;
+                        return repeated;
+                    });
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct unique : public algorithm<unique<Iter>, Iter>
         {
@@ -403,7 +439,13 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter first,
                 Sent last, Pred&& pred, Proj&& proj)
             {
-                if constexpr (std::random_access_iterator<FwdIter> &&
+                if constexpr (!std::is_lvalue_reference_v<
+                                  std::iter_reference_t<FwdIter>>)
+                {
+                    return flagged_moves(HPX_FORWARD(ExPolicy, policy), first,
+                        last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                }
+                else if constexpr (std::random_access_iterator<FwdIter> &&
                     std::indirectly_swappable<FwdIter>)
                 {
                     return parallel_moves(HPX_FORWARD(ExPolicy, policy), first,
@@ -415,6 +457,65 @@ namespace hpx::parallel {
                         first, last, HPX_FORWARD(Pred, pred),
                         HPX_FORWARD(Proj, proj));
                 }
+            }
+
+            // Iterators with proxies for their elements, those of
+            // std::vector<bool> for instance: parts that move their elements at
+            // the same time may write to the same word. So the parts only
+            // compare each element with the one before it, which finds the same
+            // elements as the sequential unique for an equivalence relation,
+            // then the others move one after the other.
+            template <typename ExPolicy, typename FwdIter, typename Sent,
+                typename Pred, typename Proj>
+            static decltype(auto) flagged_moves(ExPolicy&& policy,
+                FwdIter first, Sent last, Pred&& pred, Proj&& proj)
+            {
+                using zip_iterator =
+                    hpx::util::zip_iterator<FwdIter, FwdIter, bool*>;
+                using algorithm_result =
+                    util::detail::algorithm_result<ExPolicy, FwdIter>;
+                using difference_type = std::iter_difference_t<FwdIter>;
+                constexpr bool has_scheduler_executor =
+                    hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
+
+                difference_type const count = detail::distance(first, last);
+
+                if constexpr (!has_scheduler_executor)
+                {
+                    if (count < 2)
+                    {
+                        std::advance(first, count);
+                        return algorithm_result::get(HPX_MOVE(first));
+                    }
+                }
+
+                // (the first element is kept: all flags are false at first)
+                std::shared_ptr<bool[]> flags(
+                    new bool[static_cast<std::size_t>(count) + 1]());
+                difference_type const comparisons =
+                    count == 0 ? difference_type(0) : count - 1;
+                FwdIter const second =
+                    std::next(first, count == 0 ? difference_type(0) : 1);
+
+                // an iteration has the size of the comparison of two elements
+                auto const size = task_size_of_iteration_with<ExPolicy, void,
+                    iteration_factors::unique,
+                    task_size_argument_t<FwdIter, Proj>,
+                    task_size_argument_t<FwdIter, Proj>>(pred, first);
+                auto f1 = unique_flags_iteration<std::decay_t<ExPolicy>,
+                    zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
+
+                auto f2 = [flags, first, count](auto&&...) -> FwdIter {
+                    return sequential_remove_flagged_helper(
+                        first, flags.get(), static_cast<std::size_t>(count));
+                };
+
+                return util::partitioner<ExPolicy, FwdIter, void>::call(
+                    HPX_FORWARD(ExPolicy, policy),
+                    zip_iterator(first, second, flags.get() + 1), comparisons,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
+                    HPX_MOVE(f2));
             }
 
             // Forward iterators: the last step moves the kept elements of
