@@ -16,6 +16,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <ctime>
 #include <iostream>
@@ -239,6 +240,67 @@ void test_remove_iter_swap()
         }));
 }
 
+// The jobs that move the elements run on as many cores as the parts do.
+std::atomic<std::size_t> most_cores(0);
+
+struct recording_executor : hpx::execution::parallel_executor
+{
+    void record() const
+    {
+        std::size_t const cores = this->get_num_cores();
+        std::size_t most = most_cores;
+        while (most < cores && !most_cores.compare_exchange_weak(most, cores))
+        {
+        }
+    }
+
+    template <typename F, typename Shape, typename... Ts>
+        requires(!std::is_integral_v<Shape>)
+    decltype(auto) bulk_sync_execute(
+        F&& f, Shape const& shape, Ts&&... ts) const
+    {
+        record();
+        return hpx::execution::parallel_executor::bulk_sync_execute(
+            std::forward<F>(f), shape, std::forward<Ts>(ts)...);
+    }
+
+    template <typename F, typename Graph, typename... Ts>
+    void bulk_sync_execute_dependent(
+        F&& f, Graph const& graph, Ts&&... ts) const
+    {
+        record();
+        hpx::execution::parallel_executor::bulk_sync_execute_dependent(
+            std::forward<F>(f), graph, std::forward<Ts>(ts)...);
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_bulk_two_way_executor<
+    recording_executor> : std::true_type
+{
+};
+
+void test_remove_num_cores()
+{
+    using namespace hpx::execution;
+
+    auto const policy = par.on(recording_executor{})
+                            .with(hpx::execution::experimental::num_cores(2));
+
+    std::vector<int> c(1000000);
+    std::iota(c.begin(), c.end(), 0);
+    auto end = hpx::remove_if(
+        policy, c.begin(), c.end(), [](int const i) { return i % 2 != 0; });
+    HPX_TEST_EQ(end - c.begin(), 500000);
+    HPX_TEST_EQ(most_cores.exchange(0), std::size_t(2));
+
+    std::transform(c.begin(), c.end(), c.begin(),
+        [i = 0](int) mutable { return i++ / 2; });
+    end = hpx::unique(policy, c.begin(), c.end());
+    HPX_TEST_EQ(end - c.begin(), 500000);
+    HPX_TEST_EQ(most_cores.exchange(0), std::size_t(2));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.contains("seed"))
@@ -252,6 +314,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_remove_bool();
     test_remove_explicit_bool();
     test_remove_iter_swap();
+    test_remove_num_cores();
 
     return hpx::local::finalize();
 }

@@ -340,9 +340,8 @@ namespace hpx::parallel::detail {
         T* first, std::size_t count, Pred& pred, Proj& proj)
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
-        constexpr std::size_t block = 1024;
+        constexpr std::size_t block = 1024 - 1024 % lanes;
         using mask_type = traits::vector_pack_mask_type_t<Pack>;
-        static_assert(block % lanes == 0);
 
         bool flags[block];
         T* dest = first;

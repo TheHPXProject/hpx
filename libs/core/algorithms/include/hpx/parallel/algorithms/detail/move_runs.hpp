@@ -12,6 +12,7 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/parallel/util/detail/chunk_size.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -109,8 +110,8 @@ namespace hpx::parallel::detail {
     // each other.
     HPX_CXX_CORE_EXPORT template <typename Executor, typename Parameters,
         std::random_access_iterator Iter>
-    Iter move_runs_together(Executor&& exec, Parameters&& params, Iter first,
-        std::size_t const count, std::vector<kept_run>& runs,
+    Iter move_runs_together(Executor&& executor, Parameters&& params,
+        Iter first, std::size_t const count, std::vector<kept_run>& runs,
         std::size_t const kept)
     {
         using difference_type = std::iter_difference_t<Iter>;
@@ -133,7 +134,7 @@ namespace hpx::parallel::detail {
 
         std::size_t const cores =
             hpx::execution::experimental::processing_units_count(
-                params, exec, hpx::chrono::null_duration, count);
+                params, executor, hpx::chrono::null_duration, count);
 
         // a job takes at least 16 KiB of elements, and there are about 4 jobs
         // per core for the elements of a step
@@ -161,6 +162,11 @@ namespace hpx::parallel::detail {
             });
             return at(kept);
         }
+
+        // (the partitioner has told the executor of the policy the number of
+        // cores, not the copy of it given here)
+        auto exec = util::detail::executor_with_processing_units_count(
+            HPX_FORWARD(Executor, executor), cores);
 
         auto add_moves = [](std::vector<job>& jobs, std::size_t a,
                              std::size_t n, std::size_t b, std::size_t chunk) {
