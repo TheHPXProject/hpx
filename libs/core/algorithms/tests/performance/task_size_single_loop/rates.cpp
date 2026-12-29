@@ -5,9 +5,11 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/execution.hpp>
+#include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/thread.hpp>
+#include <hpx/version.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -15,6 +17,8 @@
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "loops.hpp"
@@ -22,6 +26,8 @@
 namespace single_loop {
 
     namespace {
+
+        namespace factors = hpx::experimental::iteration_factors;
 
         struct rate_times
         {
@@ -35,6 +41,72 @@ namespace single_loop {
             auto defaults = ex::detail::get_task_size_chunk_size_defaults();
             defaults.copy_bytes_per_ns = rate;
             ex::detail::set_task_size_chunk_size_defaults(defaults);
+        }
+
+        // A constant of iteration_factors.hpp and the loops that may run with
+        // it. A loop with a datapar kernel is in two of them.
+        struct constant
+        {
+            std::string_view name;
+            factors::iteration_cost cost;
+            std::vector<std::string_view> loops;
+        };
+
+        std::vector<constant> constants()
+        {
+            return {
+                {"count", factors::count, {"count", "count_coin"}},
+                {"find", factors::find,
+                    {"find", "all_of", "any_of", "none_of"}},
+                {"find_last", factors::find_last, {"find_last"}},
+                {"adjacent_find", factors::adjacent_find, {"adjacent_find"}},
+                {"is_partitioned", factors::is_partitioned, {"is_partitioned"}},
+                {"is_heap", factors::is_heap, {"is_heap"}},
+                {"replace", factors::replace, {"replace", "replace_coin"}},
+                {"reduce", factors::reduce<double>, {"reduce_plus"}},
+                {"copy_if", factors::copy_if, {"copy_if", "copy_if_coin"}},
+                {"remove", factors::remove, {"remove", "remove_coin"}},
+                {"unique", factors::unique, {"unique", "unique_coin"}},
+                {"partition_copy", factors::partition_copy,
+                    {"partition_copy_coin"}},
+                {"merge", factors::merge, {"merge"}},
+                {"minmax_element", factors::minmax_element,
+                    {"min_element", "max_element", "minmax_element"}},
+#if defined(HPX_HAVE_DATAPAR)
+                {"find_kernel", factors::find_kernel,
+                    {"find", "find_last", "all_of", "any_of", "none_of",
+                        "is_partitioned"}},
+                {"adjacent_find_kernel", factors::adjacent_find_kernel,
+                    {"adjacent_find"}},
+                {"is_sorted_kernel", factors::is_sorted_kernel, {"is_sorted"}},
+                {"is_heap_kernel", factors::is_heap_kernel, {"is_heap"}},
+                {"reduce_kernel", factors::reduce_kernel, {"reduce_plus"}},
+                {"remove_kernel", factors::remove_kernel,
+                    {"remove", "remove_coin"}},
+                {"unique_kernel", factors::unique_kernel,
+                    {"unique", "unique_coin"}},
+                {"minmax_element_kernel", factors::minmax_element_kernel,
+                    {"min_element", "max_element", "minmax_element"}},
+#endif
+            };
+        }
+
+        // The constant a loop took its factor from: the one of the loop's
+        // constants with this value. Both names, separated by '|', if they have
+        // the same value, and '-' if the factor is none of them.
+        std::string constant_of(std::string_view const loop, float const factor)
+        {
+            std::string names;
+            for (constant const& c : constants())
+            {
+                if (c.cost.bytes_factor.value() == factor &&
+                    std::ranges::find(c.loops, loop) != c.loops.end())
+                {
+                    names += names.empty() ? "" : "|";
+                    names += c.name;
+                }
+            }
+            return names.empty() ? "-" : names;
         }
     }    // namespace
 
@@ -56,8 +128,11 @@ namespace single_loop {
 
         if (!sizes.empty())
             warm_up(cfg, exec, loops, sizes.back());
-        std::cout << "loop,elements,placement,factor,built_in_rate,rate,cores,"
-                     "median_us"
+        // what tools/iteration_factors.py says about a file of factors
+        std::cout << "# " << hpx::build_string() << ", "
+                  << hpx::boost_compiler() << ", " << workers << " threads\n"
+                  << "loop,constant,elements,placement,factor,built_in_rate,"
+                     "rate,cores,median_us"
                   << std::endl;
 
         std::mt19937 gen(42);
@@ -74,6 +149,7 @@ namespace single_loop {
                         continue;
 
                     float const factor = decide(exec, l, d).factor;
+                    std::string const name = constant_of(l.name, factor);
                     std::vector<rate_times> results;
                     std::ranges::transform(scales, std::back_inserter(results),
                         [&](double const scale) {
@@ -124,8 +200,8 @@ namespace single_loop {
                     for (rate_times& r : results)
                     {
                         std::ranges::sort(r.times);
-                        std::cout << l.name << ',' << elements << ','
-                                  << placement_name(where) << ','
+                        std::cout << l.name << ',' << name << ',' << elements
+                                  << ',' << placement_name(where) << ','
                                   << (factor == 0.f ? 1.f : factor) << ','
                                   << built_in << ',' << r.rate << ',' << r.cores
                                   << ',' << r.times[r.times.size() / 2]

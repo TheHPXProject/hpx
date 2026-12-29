@@ -6,6 +6,12 @@
 
 # The task sizes the algorithms give their worker tasks, see
 # task_size_checks.hpp
+
+# (the sizes the tests expect follow from HPX's own iteration factors)
+if(HPX_WITH_ITERATION_FACTORS_FILE)
+  return()
+endif()
+
 set(tests
     task_sizes_arguments
     task_sizes_multi_call
