@@ -358,11 +358,11 @@ namespace hpx::supervision::server {
         /// \param fence The join started \p epoch over the tombstone of a
         ///        fenced peer: fence the peer in it, so that the tombstone
         ///        stays.
-        /// \param remove There was no record of the peer before the join:
-        ///        remove the state the join created, unless another registry on
-        ///        this locality uses it by now.
-        static void undo_failed_join(hpx::id_type const& peer_locality,
-            std::uint64_t epoch, bool fence, bool remove);
+        ///
+        /// \note A state the join created is removed by join() itself, once the
+        ///       reservation is released.
+        static void undo_failed_join(
+            hpx::id_type const& peer_locality, std::uint64_t epoch, bool fence);
 
     private:
         /// Unregisters the observers of a peer that evict_fenced() removed

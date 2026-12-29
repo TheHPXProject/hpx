@@ -822,25 +822,35 @@ namespace hpx::supervision::server {
                 }
             },
             [&](std::exception_ptr const& e) {
-                // Undo what the join did to this locality's state of the peer
-                // before releasing the reservation, so a concurrent join()
-                // for the same peer cannot have its freshly published state
-                // removed by this failed attempt. Undoing may fail as well
+                // Fence the peer again if the join started an epoch over its
+                // tombstone, before releasing the reservation, so a concurrent
+                // join() for the same peer cannot have its freshly published
+                // state fenced by this failed attempt. This may fail as well
                 // (recording the loss allocates): the reservation is
                 // released all the same, and the join's own error is the one
                 // passed on.
-                bool remove_state = false;
+                //
+                // The state is removed below if this join has created it. A
+                // record that was there before stays: it was not created by this
+                // attempt (a kept terminal record of an earlier peer, its
+                // observers and waiters), and a peer that refuses the join (it
+                // is leaving, see hpx::supervision::finalize()) must not erase
+                // it.
+                bool remove_state = seed.publish_started && !seed.had_record;
                 try
                 {
-                    // This join doesn't use the state anymore, others may.
+                    // This join doesn't use the state anymore, others may. A
+                    // registry that left the peer meanwhile has kept the state
+                    // for this join, see cleanup_peer().
                     {
                         std::scoped_lock<hpx::spinlock> l(mtx_);
-                        remove_state =
-                            peers_.at(peer_locality).state_use.release();
+                        if (peers_.at(peer_locality).state_use.release())
+                        {
+                            remove_state = true;
+                        }
                     }
                     undo_failed_join(peer_locality, seed.epoch,
-                        seed.publish_started && seed.over_tombstone,
-                        seed.publish_started && !seed.had_record);
+                        seed.publish_started && seed.over_tombstone);
                 }
                 catch (...)
                 {
@@ -860,12 +870,10 @@ namespace hpx::supervision::server {
                     cond_.notify_all(HPX_MOVE(l));
                 }
 
-                // A registry that left the peer meanwhile has kept the state
-                // for this join, see cleanup_peer(). Remove it only now that
-                // the reservation is released: removing it waits for the
-                // activity observers, and one of them may join the same peer.
-                // Another join may use the state by now, its registry removes
-                // it then.
+                // Remove the state only now that the reservation is released:
+                // removing it waits for the activity observers, and one of
+                // them may join the same peer. Another join may use the state
+                // by now, its registry removes it then.
                 try
                 {
                     if (remove_state &&
@@ -954,7 +962,7 @@ namespace hpx::supervision::server {
     }
 
     void registry::undo_failed_join(hpx::id_type const& peer_locality,
-        std::uint64_t const epoch, bool const fence, bool const remove)
+        std::uint64_t const epoch, bool const fence)
     {
         if (fence)
         {
@@ -989,18 +997,6 @@ namespace hpx::supervision::server {
                     naming::get_locality_id_from_id(peer_locality), epoch);
             }
 #endif
-        }
-        else if (remove && !local_state_use::defer_removal(peer_locality))
-        {
-            // Nothing was recorded for the peer before this join. A record
-            // that was there before stays: it was not created by this
-            // attempt (a kept terminal record of an earlier peer, its
-            // observers and waiters), and a peer that refuses the join (it is
-            // leaving, see hpx::supervision::finalize()) must not erase it.
-            // Neither may it erase the state if another registry on this
-            // locality has joined the peer meanwhile.
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::remove_target(peer_locality, ec);
         }
     }
 
