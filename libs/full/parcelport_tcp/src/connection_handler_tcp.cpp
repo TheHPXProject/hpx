@@ -1143,7 +1143,8 @@ namespace hpx::parcelset::policies::tcp {
         return sender_connection;
     }
 
-    void connection_handler::abort_outgoing_connections()
+    void connection_handler::abort_outgoing_connections(
+        std::error_code const& reason)
     {
         std::vector<std::shared_ptr<sender>> connections;
         {
@@ -1162,11 +1163,7 @@ namespace hpx::parcelset::policies::tcp {
         {
             // Closing the socket completes a pending write or ACK read with
             // an error, which runs the parcelport's completion callback.
-            connection->abort(tolerate_node_faults() ?
-                    std::error_code(make_system_error_code(
-                        hpx::error::locality_was_disconnected,
-                        hpx::throwmode::lightweight)) :
-                    std::make_error_code(std::errc::timed_out));
+            connection->abort(reason);
         }
     }
 

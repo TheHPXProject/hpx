@@ -111,7 +111,7 @@ namespace hpx::parcelset {
                 parcelset::locality const& l, error_code& ec);
 
             // Close outgoing sockets whose sends may be waiting for an ACK.
-            void abort_outgoing_connections();
+            void abort_outgoing_connections(std::error_code const& reason);
 
             parcelset::locality agas_locality(
                 util::runtime_configuration const& ini) const override;

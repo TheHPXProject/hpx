@@ -29,6 +29,13 @@ namespace {
     public:
         using connection_handler::connection_handler;
 
+        void queue_overflow(
+            hpx::parcelset::locality const& dest, write_handler_type handler)
+        {
+            hpx::parcelset::parcel pending;
+            enqueue_overflow(dest, &pending, &handler, 1, true);
+        }
+
         void mark_write_started()
         {
             ++operations_in_flight_;
@@ -100,6 +107,13 @@ int main(int argc, char** argv)
     HPX_TEST(ack_result.wait_for(std::chrono::milliseconds(0)) ==
         std::future_status::timeout);
 
+    std::promise<std::error_code> queued_done;
+    auto queued_result = queued_done.get_future();
+    parcelport.queue_overflow(destination,
+        [&queued_done](std::error_code ec, hpx::parcelset::parcel const&) {
+            queued_done.set_value(ec);
+        });
+
     // The pending write owns the sender until its completion. Release our
     // socket before stop() joins and destroys its io_context.
     connection.reset();
@@ -127,6 +141,13 @@ int main(int argc, char** argv)
         HPX_TEST_EQ(
             ack_result.get(), std::make_error_code(std::errc::timed_out));
     }
+
+    HPX_TEST(queued_result.wait_for(std::chrono::seconds(0)) ==
+        std::future_status::ready);
+    if (queued_result.wait_for(std::chrono::seconds(0)) ==
+        std::future_status::ready)
+        HPX_TEST_EQ(
+            queued_result.get(), std::make_error_code(std::errc::timed_out));
 
     return hpx::util::report_errors();
 }

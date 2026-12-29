@@ -371,7 +371,8 @@ namespace hpx::parcelset {
         void stop(bool blocking = true) override
         {
             if constexpr (requires(ConnectionHandler& handler) {
-                              handler.abort_outgoing_connections();
+                              handler.abort_outgoing_connections(
+                                  std::error_code{});
                           })
             {
                 flush_parcels_for_shutdown();
@@ -572,9 +573,12 @@ namespace hpx::parcelset {
             }
             bool const hpx_threads_run = threads::get_self_ptr() != nullptr;
             auto const pending = [this, hpx_threads_run] {
+                // A queue removal and its handler reservation are observed
+                // together. A finishing sender can also requeue a partial batch.
+                std::lock_guard l(mtx_);
                 return operations_in_flight_ != 0 ||
                     (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
-                    get_pending_parcels_count(false) != 0;
+                    !parcel_destinations_.empty();
             };
             auto const deadline =
                 std::chrono::steady_clock::now() + flush_timeout_;
@@ -593,6 +597,14 @@ namespace hpx::parcelset {
             // sender that passed admission already has a counted operation.
             {
                 std::lock_guard l(mtx_);
+                if (!flush_abort_reason_)
+                {
+                    flush_abort_reason_ = hpx::tolerate_node_faults() ?
+                        std::error_code(make_system_error_code(
+                            hpx::error::locality_was_disconnected,
+                            hpx::throwmode::lightweight)) :
+                        std::make_error_code(std::errc::timed_out);
+                }
                 aborting_flush_.store(true, std::memory_order_release);
             }
 
@@ -601,14 +613,12 @@ namespace hpx::parcelset {
             // their ACK reads have completed.
             do
             {
-                connection_handler().abort_outgoing_connections();
+                connection_handler().abort_outgoing_connections(
+                    flush_abort_reason_);
                 fail_all_pending_parcels();
                 hpx::execution_base::this_thread::yield(
                     "parcelport_impl::flush_parcels_for_shutdown_cancelled");
-            } while (operations_in_flight_ != 0 ||
-                (hpx_threads_run && sends_on_hpx_threads_ != 0));
-            // The last admitted sender may have requeued the rest of its batch.
-            fail_all_pending_parcels();
+            } while (pending());
         }
 
         template <typename F>
@@ -685,6 +695,7 @@ namespace hpx::parcelset {
         // resend_or_complete).
         void fail_pending_parcels(locality const& loc)
         {
+            std::error_code abort_reason;
             std::vector<parcel> parcels;
             std::vector<write_handler_type> handlers;
 
@@ -697,6 +708,8 @@ namespace hpx::parcelset {
                 if (it == pending_parcels_.end())
                     return;
 
+                ++operations_in_flight_;
+                abort_reason = flush_abort_reason_;
                 std::swap(parcels, hpx::get<0>(it->second));
                 std::swap(handlers, hpx::get<1>(it->second));
                 pending_parcels_.erase(it);
@@ -714,7 +727,12 @@ namespace hpx::parcelset {
             // doesn't throw, whatever the handlers do: the mailbox parcelports
             // call this from a noexcept reset of a peer (see
             // mailbox::peer_reset)
-            resend_or_complete(loc, HPX_MOVE(parcels), HPX_MOVE(handlers));
+            auto finish_operation = hpx::experimental::scope_exit(
+                [this] { --operations_in_flight_; });
+            if (abort_reason)
+                detail::complete_with_error(parcels, handlers, abort_reason);
+            else
+                resend_or_complete(loc, HPX_MOVE(parcels), HPX_MOVE(handlers));
         }
 
     public:
@@ -1600,33 +1618,30 @@ namespace hpx::parcelset {
             locality const& locality_id,
             std::shared_ptr<connection> sender_connection)
         {
-            {
-                HPX_ASSERT(operations_in_flight_ != 0);
-                // A shutdown flush must also wait for handlers of queued parcels.
-                auto finish_operation = hpx::experimental::scope_exit(
-                    [this] { --operations_in_flight_; });
+            HPX_ASSERT(operations_in_flight_ != 0);
+            // A shutdown flush must also wait for handlers of queued parcels.
+            auto finish_operation = hpx::experimental::scope_exit(
+                [this] { --operations_in_flight_; });
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
-                sender_connection->set_state(
-                    connection::state_scheduled_thread);
+            sender_connection->set_state(connection::state_scheduled_thread);
 #endif
-                if (!ec)
-                {
-                    // Give this connection back to the cache as it's not
-                    // needed anymore.
-                    connection_cache_.reclaim(locality_id, sender_connection);
-                }
-                else
-                {
-                    // remove this connection from cache
-                    connection_cache_.clear(locality_id, sender_connection);
-                }
+            if (!ec)
+            {
+                // Give this connection back to the cache as it's not
+                // needed anymore.
+                connection_cache_.reclaim(locality_id, sender_connection);
+            }
+            else
+            {
+                // remove this connection from cache
+                connection_cache_.clear(locality_id, sender_connection);
+            }
 
-                if (aborting_flush_.load(std::memory_order_acquire))
-                {
-                    fail_pending_parcels(locality_id);
-                    return;
-                }
+            if (aborting_flush_.load(std::memory_order_acquire))
+            {
+                fail_pending_parcels(locality_id);
+                return;
             }
 
             {
@@ -1768,6 +1783,7 @@ namespace hpx::parcelset {
         int const fast_path_;
 
         std::chrono::milliseconds const flush_timeout_;
+        std::error_code flush_abort_reason_;    // set once, under mtx_
         std::atomic<bool> aborting_flush_ = false;
 
         // set once early parcel handling is finished (see initialized)
