@@ -48,6 +48,11 @@ namespace hpx::supervision {
         publish_result publish_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch = 0, hpx::error_code& ec = throws) const;
 
+        /// Publish a self-join event synchronously with its registry reservation.
+        publish_result publish_registry_event(hpx::id_type const& target,
+            event ev, std::uint64_t epoch, std::uint64_t reservation,
+            hpx::error_code& ec) const;
+
         /// \cond NOINTERNAL
         /// \brief Records a lifecycle event for target like publish_event(),
         ///        and returns once it is recorded; the observers are notified

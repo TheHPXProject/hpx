@@ -110,6 +110,10 @@ namespace hpx::supervision::server {
         publish_result publish_event(
             hpx::id_type const& target, event ev, std::uint64_t epoch);
 
+        /// Publish a self-join event synchronously with its registry reservation.
+        publish_result publish_registry_event(hpx::id_type const& target,
+            event ev, std::uint64_t epoch, std::uint64_t reservation);
+
         /// \cond NOINTERNAL
         struct publish_event_action
           : hpx::actions::make_action_t<

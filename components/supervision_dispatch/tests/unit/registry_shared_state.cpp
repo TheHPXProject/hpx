@@ -283,6 +283,29 @@ void test_failed_join_keeps_epoch_of_other_join(hpx::id_type const& peer)
     r2.leave(peer, j2).get();
 }
 
+void test_self_join_seed_rollback()
+{
+    using hpx::supervision::event;
+    auto const here = hpx::find_here();
+    auto& manager = hpx::supervision::get_supervision_manager();
+    std::uint64_t reservation = 0;
+    forget(here);
+    manager.acquire_registry_target(here, reservation);
+    hpx::error_code ec;
+    auto const seed = manager.publish_registry_event(
+        here, event::started, 0, reservation, ec);
+    HPX_TEST(!ec);
+    HPX_TEST(seed == hpx::supervision::publish_result::applied);
+    manager.release_registry_target(here, reservation, true);
+    HPX_TEST(state_of(here).last_event == event::unknown);
+
+    manager.acquire_registry_target(here, reservation);
+    manager.publish_event(here, event::started, 0);
+    manager.release_registry_target(here, reservation, true);
+    HPX_TEST(state_of(here).last_event == event::started);
+    forget(here);
+}
+
 // An explicit remove forgets the shadow without unsubscribing a registry.
 void test_mirror_after_remove(hpx::id_type const& peer)
 {
@@ -401,6 +424,7 @@ int hpx_main()
         test_failed_join_keeps_state_of_other_join(peers.front());
         test_leave_keeps_state_held_by_other_join(peers.front());
         test_failed_join_keeps_epoch_of_other_join(peers.front());
+        test_self_join_seed_rollback();
         test_mirror_after_remove(peers.front());
         test_deferred_fence_delivery(peers.front());
     }

@@ -703,12 +703,24 @@ namespace hpx::supervision::server {
                         peer_locality, reservation));
                 join_hook.run();
                 join_epoch = reported_join_epoch(peer_locality, seed.epoch);
+                bool const self_join =
+                    naming::get_locality_id_from_id(peer_locality) ==
+                    hpx::get_locality_id();
                 if (seed.publish_started)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event(hpx::launch::sync,
-                        peer_locality, peer_locality,
-                        hpx::supervision::event::started, seed.epoch, ec);
+                    if (self_join)
+                    {
+                        get_supervision_manager().publish_registry_event(
+                            peer_locality, event::started, seed.epoch,
+                            reservation, ec);
+                    }
+                    else
+                    {
+                        hpx::supervision::publish_event(hpx::launch::sync,
+                            peer_locality, peer_locality, event::started,
+                            seed.epoch, ec);
+                    }
                 }
 
                 {
@@ -741,9 +753,7 @@ namespace hpx::supervision::server {
                 // event of the same epoch, and any event of an older epoch.
                 // The entry is not ready yet, so evict_fenced() cannot be
                 // looking at it.
-                if (seed.publish_started &&
-                    hpx::naming::get_locality_id_from_id(peer_locality) !=
-                        hpx::get_locality_id())
+                if (seed.publish_started && !self_join)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     static_cast<void>(

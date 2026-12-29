@@ -61,6 +61,13 @@ namespace hpx::supervision {
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
         hpx::error_code& ec) const
     {
+        return publish_registry_event(target, ev, epoch, 0, ec);
+    }
+
+    publish_result supervision_manager::publish_registry_event(
+        hpx::id_type const& target, event ev, std::uint64_t epoch,
+        std::uint64_t reservation, hpx::error_code& ec) const
+    {
         if (!server_)
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
@@ -71,7 +78,8 @@ namespace hpx::supervision {
 
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
-                auto const result = server_->publish_event(target, ev, epoch);
+                auto const result = server_->publish_registry_event(
+                    target, ev, epoch, reservation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;

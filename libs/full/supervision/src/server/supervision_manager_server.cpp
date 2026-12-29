@@ -1003,7 +1003,16 @@ namespace hpx::supervision::server {
     publish_result supervision_manager::publish_event(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch)
     {
-        return publish_and_notify(target, ev, epoch, delivery_mode::wait)
+        return publish_registry_event(target, ev, epoch, 0);
+    }
+
+    publish_result supervision_manager::publish_registry_event(
+        hpx::id_type const& target, event ev, std::uint64_t epoch,
+        std::uint64_t reservation)
+    {
+        return publish_and_notify(target, ev, epoch, delivery_mode::wait,
+            reservation ? registry_change::mirror : registry_change::none,
+            reservation)
             .result;
     }
 
