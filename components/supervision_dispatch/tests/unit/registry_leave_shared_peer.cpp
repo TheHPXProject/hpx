@@ -8,6 +8,7 @@
 // this locality keeps for it. One of them leaving the peer must not remove
 // that state, nor the observers registered for it, while the other one still
 // uses it. The last one that uses it removes it, also if its join has failed.
+// An observer that is notified of that removal may join the peer again.
 //
 // The peer is this locality itself, so all of this happens on one locality.
 
@@ -29,6 +30,7 @@
 #include <exception>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 using hpx::supervision::event;
 
@@ -123,10 +125,87 @@ void test_failed_join_removes_shared_state()
     HPX_TEST(local_state(here).last_event == event::unknown);
 }
 
+// The same, but an activity observer joins the peer with the second registry
+// once it is told that the state was removed. The failed join waits for that
+// observer, so it must have released its reservation of the peer by then: both
+// would wait for each other otherwise.
+void test_join_from_observer_after_failed_join()
+{
+    hpx::id_type const here = hpx::find_here();
+
+    hpx::supervision::registry const first(here);
+    hpx::supervision::registry const second(here);
+
+    hpx::supervision::joined_peer const first_join =
+        first.join(hpx::launch::sync, here);
+    hpx::supervision::publish_event(
+        here, event::running, local_state(here).epoch);
+
+    // Stays registered when the first registry leaves: the activity observer
+    // below would be notified of the last observer leaving otherwise, not only
+    // of the removal of the state.
+    hpx::supervision::register_observer(
+        here, [](hpx::supervision::lifecycle_event_notification const&) {
+            return true;
+        });
+
+    std::atomic<bool> removed(false);
+    std::atomic<bool> joined_again(false);
+    hpx::supervision::joined_peer second_join;
+
+    hpx::id_type const observer =
+        hpx::supervision::register_activity_observer(hpx::launch::sync, here,
+            [&](hpx::supervision::activity_notification const& n) {
+                if (n.actor == here &&
+                    n.state == hpx::supervision::activity_state::inactive &&
+                    !removed.exchange(true))
+                {
+                    second_join = second.join(hpx::launch::sync, here);
+                    joined_again.store(true, std::memory_order_release);
+                }
+                return true;
+            });
+
+    hpx::supervision::testing::set_join_hook_for_testing([&] {
+        // only the first join fails, not the one of the observer
+        hpx::supervision::testing::set_join_hook_for_testing({});
+        first.leave(here, first_join).get();
+        throw std::runtime_error("the join fails for the test");
+    });
+
+    // the error of the join is the one that is reported
+    std::string error;
+    try
+    {
+        second.join(hpx::launch::sync, here);
+    }
+    catch (std::exception const& e)
+    {
+        error = e.what();
+    }
+    hpx::supervision::testing::set_join_hook_for_testing({});
+
+    HPX_TEST(error.find("the join fails for the test") != std::string::npos);
+    HPX_TEST(removed.load(std::memory_order_acquire));
+    HPX_TEST(joined_again.load(std::memory_order_acquire));
+
+    // The join of the observer is in effect, its state wasn't removed.
+    HPX_TEST_EQ(second.snapshot_peers(hpx::launch::sync).size(),
+        static_cast<std::size_t>(1));
+    HPX_TEST(local_state(here).last_event == event::started);
+
+    hpx::supervision::unregister_activity_observer(
+        hpx::launch::sync, here, observer);
+    second.leave(here, second_join).get();
+    HPX_TEST(second.snapshot_peers(hpx::launch::sync).empty());
+    HPX_TEST(local_state(here).last_event == event::unknown);
+}
+
 int hpx_main()
 {
     test_leave_keeps_shared_state();
     test_failed_join_removes_shared_state();
+    test_join_from_observer_after_failed_join();
     return hpx::finalize();
 }
 

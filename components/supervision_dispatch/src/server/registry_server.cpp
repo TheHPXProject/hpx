@@ -105,7 +105,7 @@ namespace {
 
     // The number of registry entries on this locality that use the state it
     // keeps for a peer, see registry::local_state_use. There is no entry for a
-    // peer that isn't used. The lock only spins, as it is also taken while a
+    // peer that isn't used. The lock only spins: it is also taken while a
     // registry's mtx_ is held, and in a destructor.
     struct local_state_users
     {
@@ -829,10 +829,10 @@ namespace hpx::supervision::server {
                 // (recording the loss allocates): the reservation is
                 // released all the same, and the join's own error is the one
                 // passed on.
+                bool remove_state = false;
                 try
                 {
                     // This join doesn't use the state anymore, others may.
-                    bool remove_state = false;
                     {
                         std::scoped_lock<hpx::spinlock> l(mtx_);
                         remove_state =
@@ -841,13 +841,6 @@ namespace hpx::supervision::server {
                     undo_failed_join(peer_locality, seed.epoch,
                         seed.publish_started && seed.over_tombstone,
                         seed.publish_started && !seed.had_record);
-
-                    // A registry that left the peer meanwhile has kept the
-                    // state for this join, see cleanup_peer().
-                    if (remove_state)
-                    {
-                        remove_local_state(peer_locality);
-                    }
                 }
                 catch (...)
                 {
@@ -865,6 +858,29 @@ namespace hpx::supervision::server {
                     std::unique_lock l(mtx_);
                     peers_.erase(peer_locality);
                     cond_.notify_all(HPX_MOVE(l));
+                }
+
+                // A registry that left the peer meanwhile has kept the state
+                // for this join, see cleanup_peer(). Remove it only now that
+                // the reservation is released: removing it waits for the
+                // activity observers, and one of them may join the same peer.
+                // Another join may use the state by now, its registry removes
+                // it then.
+                try
+                {
+                    if (remove_state &&
+                        !local_state_use::defer_removal(peer_locality))
+                    {
+                        remove_local_state(peer_locality);
+                    }
+                }
+                catch (...)
+                {
+                    LRT_(warning).format(
+                        "registry::join: removing the state of {} after its "
+                        "failed join failed: {}",
+                        peer_locality,
+                        hpx::get_error_what(std::current_exception()));
                 }
 
                 std::rethrow_exception(e);
@@ -1402,12 +1418,12 @@ namespace hpx::supervision::server {
         // lost localities, see parcelset::detail::locality_lost).
         //
         // The state stays as well while another registry on this locality has
-        // joined the peer, or is joining it. Removing it would reset that
+        // joined the peer, or is joining it: removing it would reset that
         // registry's view of the peer, and drop the observers and waiters
         // registered for the state. The last one that uses it removes it then,
-        // also if its join fails.
-        // The entry this is called for was removed before, so of several
-        // registries leaving at the same time the last one finds no other use.
+        // also if its join fails. The entry this is called for was removed
+        // before: if several registries leave at the same time, the last one
+        // sees that nobody else uses the state.
         if (!preserve_terminal_state &&
             !local_state_use::defer_removal(peer_locality))
         {
