@@ -176,9 +176,11 @@ void test_forwarded_write_error(hpx::id_type const& anchor)
     }
 
     // The worker is still connected and can run the same action.
-    HPX_TEST_EQ(
-        hpx::async<read_forwarded_action>(hpx::colocated(anchor), 42).get(),
-        42);
+    auto follow_up =
+        hpx::async<read_forwarded_action>(hpx::colocated(anchor), 42);
+    HPX_TEST(follow_up.wait_for(step_timeout) == hpx::future_status::ready);
+    if (follow_up.is_ready())
+        HPX_TEST_EQ(follow_up.get(), 42);
     HPX_TEST_EQ(callback->calls.load(), 1);
     HPX_TEST_EQ(fail_forwarded_write::failures.load(), 1);
 }
