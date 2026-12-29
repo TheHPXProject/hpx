@@ -32,6 +32,7 @@
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
@@ -82,6 +83,21 @@ int wait_forever()
     }
 }
 HPX_PLAIN_ACTION(wait_forever, wait_forever_action)
+
+// Used as a nested bind expression in a call with a migratable anchor.
+struct bound_value
+{
+    constexpr int operator()() const noexcept
+    {
+        return 42;
+    }
+};
+
+int echo_value(int value)
+{
+    return value;
+}
+HPX_PLAIN_ACTION(echo_value, echo_value_action)
 
 bool worker_is_running()
 {
@@ -270,6 +286,11 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
         hpx::new_<test_server>(here, 42).get();    // NOLINT
     HPX_TEST(
         hpx::components::migrate<test_server>(remote, target).get() == remote);
+
+    HPX_TEST_EQ(hpx::detail::async_colocated<echo_value_action>(
+                    remote, hpx::bind(bound_value{}))
+                    .get(),
+        42);
 
     hpx::id_type const local =
         hpx::new_<test_server>(here, 43).get();    // NOLINT

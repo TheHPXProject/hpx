@@ -164,11 +164,12 @@ namespace hpx::detail {
 
     // Runs on the AGAS home with the result of its colocation lookup. The
     // original continuation travels with the action through any later move.
-    HPX_CXX_EXPORT template <typename Action, typename Continuation>
+    HPX_CXX_EXPORT template <typename Action, typename Continuation,
+        typename BoundArguments = typename Action::arguments_type>
     struct pinned_colocated_continuation
     {
         hpx::id_type anchor;
-        typename Action::arguments_type arguments;
+        BoundArguments arguments;
         Continuation continuation;
 
         typename Action::local_result_type operator()(
@@ -178,6 +179,15 @@ namespace hpx::detail {
             // destination can pin immediately on the usual, unmigrated path.
             static_cast<void>(
                 util::functional::extract_locality{}(host, anchor));
+            // Evaluate nested bind expressions on the lookup locality with the
+            // same reply id and colocation result as bound_action::post_c.
+            auto values = hpx::invoke_fused(
+                [&](auto&&... args) {
+                    return typename Action::arguments_type(
+                        detail::bind_eval<decltype(args), 2>::call(
+                            HPX_FORWARD(decltype(args), args), lco, host)...);
+                },
+                HPX_MOVE(arguments));
             auto addr = agas::resolve(hpx::launch::sync, anchor);
             if (!addr || !naming::is_locality(addr.locality_))
                 HPX_THROW_EXCEPTION(hpx::error::no_success, "async_colocated",
@@ -186,11 +196,11 @@ namespace hpx::detail {
                 addr.locality_, hpx::id_type::management_type::unmanaged);
             if constexpr (std::is_same_v<Continuation, util::unused_type>)
                 hpx::post<pinned_colocated_action<Action>>(host,
-                    HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(arguments),
+                    HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(values),
                     typename Action::continuation_type(HPX_MOVE(lco)));
             else
                 hpx::post<pinned_colocated_action<Action>>(host,
-                    HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(arguments),
+                    HPX_MOVE(anchor), HPX_MOVE(addr), HPX_MOVE(values),
                     HPX_MOVE(continuation));
             return typename Action::local_result_type();
         }
@@ -231,9 +241,15 @@ namespace hpx::detail {
         {
             if (naming::detail::is_migratable(id.get_gid()))
             {
+                using arguments_type = std::conditional_t<
+                    ((hpx::is_bind_expression_v<std::decay_t<Ts>> ||
+                         hpx::is_placeholder_v<std::decay_t<Ts>> != 0) ||
+                        ...),
+                    hpx::tuple<std::decay_t<Ts>...>,
+                    typename Action::arguments_type>;
                 return dispatch(pinned_colocated_continuation<Action,
-                    std::decay_t<Continuation>>{id,
-                    typename Action::arguments_type(HPX_FORWARD(Ts, vs)...),
+                    std::decay_t<Continuation>, arguments_type>{id,
+                    arguments_type(HPX_FORWARD(Ts, vs)...),
                     HPX_FORWARD(Continuation, continuation)});
             }
         }
