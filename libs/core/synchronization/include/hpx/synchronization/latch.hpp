@@ -304,12 +304,13 @@ namespace hpx::lcos::local {
             hpx::latch::arrive_and_wait();
         }
 
-        /// Returns:        true if counter_ == 0 and notification has
-        ///                 completed; may spuriously return false for a
-        ///                 moment after counter_ reaches 0 while count_down()
-        ///                 is completing notification. Callers should not
-        ///                 treat false as guaranteeing that not all threads
-        ///                 have arrived. Does not block.
+        /// Returns:        true if counter_ == 0 and count_down() has set
+        ///                 notified_ and released the internal mutex; may
+        ///                 spuriously return false for a moment after
+        ///                 counter_ reaches 0 while count_down() is updating
+        ///                 the latch state. Callers should not treat false as
+        ///                 guaranteeing that not all threads have arrived.
+        ///                 Does not block.
         ///
         /// \throws Nothing.
         ///

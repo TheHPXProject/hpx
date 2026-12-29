@@ -134,28 +134,29 @@ namespace hpx::distributed {
             return is_ready_async().get();
         }
 
-        /// Returns: true if counter_ == 0 and notification has completed; may
-        ///          briefly return false after counter_ reaches 0 while
-        ///          count_down() is completing notification. Callers should not
-        ///          treat false as guaranteeing that not all threads have
-        ///          arrived. Does not block.
+        /// Returns: true if all threads have arrived; may briefly return false
+        ///          after counter_ reaches 0 while count_down() is releasing
+        ///          the internal state. Callers should not treat false as
+        ///          guaranteeing that not all threads have arrived. Does not
+        ///          block.
+        ///
+        /// \throws Nothing.
+        bool is_ready() const noexcept
+        {
+            return is_ready_async().get();
+        }
+
+        /// Returns: true if all threads have arrived; may briefly return false
+        ///          after counter_ reaches 0 while count_down() is releasing
+        ///          the internal state. Callers should not treat false as
+        ///          guaranteeing that not all threads have arrived. Does not
+        ///          block.
         ///
         /// \throws Nothing.
         ///
         bool try_wait() const noexcept    //-V524
         {
             return is_ready_async().get();
-        }
-
-        /// If counter_ is 0, returns immediately. Otherwise, blocks the
-        /// calling thread at the synchronization point until counter_
-        /// reaches 0.
-        ///
-        /// \throws Nothing.
-        ///
-        void wait() const
-        {
-            return wait_async().get();
         }
 
         /// \cond NOINTERNAL
