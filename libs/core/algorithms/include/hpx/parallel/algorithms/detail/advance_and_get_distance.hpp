@@ -9,6 +9,7 @@
 
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/parallel/algorithms/detail/distance.hpp>
 
 #include <hpx/config.hpp>
 

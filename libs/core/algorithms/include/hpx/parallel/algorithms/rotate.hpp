@@ -196,7 +196,9 @@ namespace hpx {
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/properties.hpp>
 #include <hpx/parallel/algorithms/copy.hpp>
+#include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/rotate.hpp>
 #include <hpx/parallel/algorithms/detail/shift.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
@@ -233,7 +235,8 @@ namespace hpx::parallel {
             ExPolicy policy, FwdIter first, FwdIter new_first, Sent last)
         {
             std::ptrdiff_t const size_left = detail::distance(first, new_first);
-            std::ptrdiff_t size_right = detail::distance(new_first, last);
+            FwdIter end = new_first;
+            auto const size_right = detail::advance_and_get_distance(end, last);
 
             // get number of cores currently used
             std::size_t const cores = (std::max) (static_cast<std::size_t>(1),
@@ -316,7 +319,7 @@ namespace hpx::parallel {
                 r.call(p(hpx::execution::non_task), first, last);
 
                 std::advance(first, size_right);
-                return util::in_out_result<FwdIter, Sent>{first, last};
+                return util::in_out_result<FwdIter, FwdIter>{first, end};
             };
 
             using rcall_left_t =
@@ -578,7 +581,7 @@ namespace hpx::parallel {
                         parallel_rotate<std::decay_t<ExPolicy>>(
                             policy, first, new_first, end);
                         return result_type::get(
-                            IterPair{first + (end - new_first), last});
+                            IterPair{first + (end - new_first), end});
                     }
                     catch (...)
                     {
