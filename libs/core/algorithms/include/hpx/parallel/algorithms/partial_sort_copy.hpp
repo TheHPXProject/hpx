@@ -184,6 +184,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename Iter>
     struct partial_sort_copy : public algorithm<partial_sort_copy<Iter>, Iter>
     {
+        static constexpr written_elements writes = written_elements::result;
+
         static constexpr bool uses_legacy_futures = true;
 
         constexpr partial_sort_copy() noexcept

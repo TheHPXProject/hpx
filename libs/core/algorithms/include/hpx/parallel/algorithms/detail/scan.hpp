@@ -52,7 +52,8 @@ namespace hpx::parallel::detail {
     {
         if (first != last)
         {
-            auto init = *first;
+            // (a value, also if the reference is a proxy)
+            std::iter_value_t<InIter> init = *first;
             *dest++ = init;
             return scalar_inclusive_scan(
                 ++first, last, dest, HPX_MOVE(init), HPX_FORWARD(Op, op));
@@ -265,7 +266,8 @@ namespace hpx::parallel::detail {
                 return util::in_out_result<InIter, OutIter>{first, dest};
             }
 
-            auto init = *first;
+            // (a value, also if the reference is a proxy)
+            std::iter_value_t<InIter> init = *first;
             *dest = init;
             return invoke_default(
                 ++first, last, ++dest, HPX_MOVE(init), HPX_FORWARD(Op, op));

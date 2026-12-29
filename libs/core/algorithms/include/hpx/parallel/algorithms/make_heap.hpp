@@ -328,6 +328,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct make_heap : public algorithm<make_heap<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr make_heap() noexcept
               : algorithm<make_heap, Iter>("make_heap")
             {

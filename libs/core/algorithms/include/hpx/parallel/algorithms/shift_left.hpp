@@ -238,6 +238,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter2>
         struct shift_left : public algorithm<shift_left<FwdIter2>, FwdIter2>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr shift_left() noexcept
               : algorithm<shift_left, FwdIter2>("shift_left")
             {

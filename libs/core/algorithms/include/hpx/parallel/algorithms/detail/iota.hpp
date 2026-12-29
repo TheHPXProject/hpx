@@ -139,6 +139,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename Iter>
     struct iota : public algorithm<iota<Iter>, Iter>
     {
+        static constexpr written_elements writes = written_elements::arguments;
+
         constexpr iota() noexcept
           : algorithm<iota<Iter>, Iter>("iota")
         {

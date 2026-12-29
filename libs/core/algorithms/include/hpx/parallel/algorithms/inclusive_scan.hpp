@@ -728,7 +728,8 @@ namespace hpx::parallel {
                 }
                 else if (first != last)
                 {
-                    auto init = *first;
+                    // (a value, also if the reference is a proxy)
+                    std::iter_value_t<FwdIter1> init = *first;
                     *dest++ = init;
                     return parallel(HPX_FORWARD(ExPolicy, policy), ++first,
                         last, dest, HPX_MOVE(init), HPX_FORWARD(Op, op));

@@ -515,6 +515,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct replace : public algorithm<replace<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr replace() noexcept
               : algorithm<replace, Iter>("replace")
             {
@@ -571,6 +574,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct replace_if : public algorithm<replace_if<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr replace_if() noexcept
               : algorithm<replace_if, Iter>("replace_if")
             {
