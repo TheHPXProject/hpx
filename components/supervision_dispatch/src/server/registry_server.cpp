@@ -701,6 +701,7 @@ namespace hpx::supervision::server {
                 seed = seed_from_local_state(
                     get_supervision_manager().acquire_registry_target(
                         peer_locality, reservation));
+                join_hook.run();
                 join_epoch = reported_join_epoch(peer_locality, seed.epoch);
                 if (seed.publish_started)
                 {
@@ -776,20 +777,19 @@ namespace hpx::supervision::server {
                         hpx::get_error_what(std::current_exception()));
                 }
 
+                // Release the registry slot first. Removing the local shadow
+                // can notify an activity observer that joins this same peer.
+                {
+                    std::unique_lock l(mtx_);
+                    peers_.erase(peer_locality);
+                    cond_.notify_all(HPX_MOVE(l));
+                }
+
                 if (reservation != 0)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
                     get_supervision_manager().release_registry_target(
                         peer_locality, reservation, true, ec);
-                }
-
-                // Only now release the reservation made by reserve_ownership()
-                // above, so a concurrent join() for the same peer, waiting in
-                // cond_.wait(l), is not left hanging forever.
-                {
-                    std::unique_lock l(mtx_);
-                    peers_.erase(peer_locality);
-                    cond_.notify_all(HPX_MOVE(l));
                 }
 
                 std::rethrow_exception(e);
@@ -1262,7 +1262,9 @@ namespace hpx::supervision::server {
         hpx::id_type const& activity_observer,
         bool const preserve_terminal_state)
     {
-        // finalize() relies on the local cleanup being complete on return.
+        // Finish local cleanup before unregistering the remote observers:
+        // finalize() waits for the leaves and needs their local effects on
+        // return, even when the peer cannot reply.
         // Even a graceful leave preserves a terminal peer's epoch so a
         // later join can distinguish its new incarnation.
         hpx::error_code ec(hpx::throwmode::lightweight);

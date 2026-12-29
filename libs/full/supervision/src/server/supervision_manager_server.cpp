@@ -926,6 +926,9 @@ namespace hpx::supervision::server {
             {
                 bool const changes_state = had_state_before &&
                     (previous_event != ev || previous_epoch != epoch);
+                // Queue a deferred fence and subsequent events in order.
+                // State-changing heartbeats and ordinary nonterminal updates
+                // also join earlier background deliveries for this target.
                 if (fence || background_delivery_pending_locked(target, true) ||
                     (mode == delivery_mode::heartbeat && changes_state) ||
                     (mode == delivery_mode::wait && had_state_before &&
@@ -1166,8 +1169,10 @@ namespace hpx::supervision::server {
     bool supervision_manager::fail_registry_target(hpx::id_type const& target,
         std::uint64_t epoch, registry_change change, std::uint64_t reservation)
     {
+        // A lifecycle observer may be blocked in a call that locality_lost()
+        // ends. Start its delivery without waiting for the observer.
         return publish_and_notify(target, event::failed, epoch,
-                   delivery_mode::wait, change, reservation)
+                   delivery_mode::overtaking, change, reservation)
                    .result == publish_result::applied;
     }
 
@@ -2089,9 +2094,19 @@ namespace hpx::supervision::server {
             auto owner = registry_owners_.find(target);
             if (mode == target_cleanup::unconditional)
             {
-                // Old entries can still release or roll back. Their generation
-                // cannot act on reservations acquired after this removal.
-                registry_owners_.erase(target);
+                // Forget the lifecycle, but an active registry still has its
+                // remote subscription. Its next event can seed a new shadow.
+                if (owner != registry_owners_.end())
+                {
+                    if (!owner->second.committed_epoch)
+                        registry_owners_.erase(owner); // only tentative joins
+                    else
+                    {
+                        owner->second.rollback_cleanup_epoch.reset();
+                        owner->second.pending_fence.reset();
+                        owner->second.committed_epoch = 0;
+                    }
+                }
             }
             else
             {

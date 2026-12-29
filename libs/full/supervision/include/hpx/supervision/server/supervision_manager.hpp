@@ -963,7 +963,7 @@ namespace hpx::supervision::server {
         {
             // acquire_registry_target adds owners; release drops them.
             std::size_t count = 0;
-            // Assigned on first acquisition. Explicit removal invalidates it.
+            // Shared by the owners until the final release or deferred fence.
             std::uint64_t generation = 0;
             // A final rollback may retire this epoch. Mirroring or a leaving
             // owner updates it. A newer independent epoch no longer matches.

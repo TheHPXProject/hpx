@@ -132,7 +132,9 @@ namespace {
 
         void wait_until_held()
         {
-            announced_f.get();
+            if (announced_f.wait_for(std::chrono::seconds(10)) !=
+                hpx::future_status::ready)
+                throw std::runtime_error("join did not reach the test hook");
         }
 
         void release()
@@ -279,6 +281,25 @@ void test_failed_join_keeps_epoch_of_other_join(hpx::id_type const& peer)
     r2.leave(peer, j2).get();
 }
 
+// An explicit remove forgets the shadow without unsubscribing a registry.
+void test_mirror_after_remove(hpx::id_type const& peer)
+{
+    using hpx::supervision::event;
+    auto& manager = hpx::supervision::get_supervision_manager();
+    std::uint64_t reservation = 0;
+    manager.acquire_registry_target(peer, reservation);
+    manager.publish_event(peer, event::started, 3);
+    manager.commit_registry_target(peer, reservation, 3);
+    forget(peer);
+    hpx::error_code ec;
+    auto const result = manager.publish_event_tracked(
+        peer, event::started, 4, ec, false, reservation);
+    HPX_TEST(!ec);
+    HPX_TEST(result.result == hpx::supervision::publish_result::applied);
+    HPX_TEST_EQ(state_of(peer).epoch, std::uint64_t{4});
+    manager.release_registry_target(peer, reservation, false);
+}
+
 // Run on the observed locality. The observers live together on the other
 // locality, so the second callback also exercises per-locality delivery order.
 void release_with_pending_fence(std::uint64_t epoch)
@@ -365,6 +386,7 @@ int hpx_main()
         test_failed_join_keeps_state_of_other_join(peers.front());
         test_leave_keeps_state_held_by_other_join(peers.front());
         test_failed_join_keeps_epoch_of_other_join(peers.front());
+        test_mirror_after_remove(peers.front());
         test_deferred_fence_delivery(peers.front());
     }
     return hpx::finalize();
