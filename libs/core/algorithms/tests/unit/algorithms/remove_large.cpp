@@ -14,6 +14,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/runtime.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -284,6 +285,9 @@ void test_remove_num_cores()
 {
     using namespace hpx::execution;
 
+    // (the runtime may have one worker thread only)
+    std::size_t const cores =
+        (std::min) (std::size_t(2), hpx::get_os_thread_count());
     auto const policy = par.on(recording_executor{})
                             .with(hpx::execution::experimental::num_cores(2));
 
@@ -292,13 +296,13 @@ void test_remove_num_cores()
     auto end = hpx::remove_if(
         policy, c.begin(), c.end(), [](int const i) { return i % 2 != 0; });
     HPX_TEST_EQ(end - c.begin(), 500000);
-    HPX_TEST_EQ(most_cores.exchange(0), std::size_t(2));
+    HPX_TEST_EQ(most_cores.exchange(0), cores);
 
     std::transform(c.begin(), c.end(), c.begin(),
         [i = 0](int) mutable { return i++ / 2; });
     end = hpx::unique(policy, c.begin(), c.end());
     HPX_TEST_EQ(end - c.begin(), 500000);
-    HPX_TEST_EQ(most_cores.exchange(0), std::size_t(2));
+    HPX_TEST_EQ(most_cores.exchange(0), cores);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
