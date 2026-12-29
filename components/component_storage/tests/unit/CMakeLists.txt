@@ -13,7 +13,6 @@ set(tests
     restore_storage_new_process
     save_storage
     storage_client
-    stored_component_cached_address
     stored_info
     stored_policy
 )
@@ -33,9 +32,6 @@ set(restore_storage_new_process_PARAMETERS
 
 set(save_storage_FLAGS DEPENDENCIES component_storage_component)
 set(storage_client_FLAGS DEPENDENCIES component_storage_component)
-set(stored_component_cached_address_FLAGS DEPENDENCIES
-                                          component_storage_component
-)
 set(stored_info_FLAGS DEPENDENCIES component_storage_component)
 set(stored_policy_FLAGS DEPENDENCIES component_storage_component)
 set(lost_store_answer_FLAGS DEPENDENCIES component_storage_component)
@@ -60,9 +56,6 @@ set(restore_storage_PARAMETERS LOCALITIES 2)
 # Creates storages on both localities
 set(storage_client_PARAMETERS LOCALITIES 2)
 
-# The storage is not on the locality the objects are created on
-set(stored_component_cached_address_PARAMETERS LOCALITIES 2)
-
 # Uses a storage on each locality
 set(stored_info_PARAMETERS LOCALITIES 2)
 
@@ -74,6 +67,16 @@ if(HPX_WITH_NETWORKING)
   list(APPEND migrate_component_to_storage_PARAMETERS ARGS
        --hpx:expect-connecting-localities
   )
+endif()
+
+# Needs a second locality, which exists with networking only
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} stored_component_cached_address)
+
+  set(stored_component_cached_address_FLAGS DEPENDENCIES
+                                            component_storage_component
+  )
+  set(stored_component_cached_address_PARAMETERS LOCALITIES 2)
 endif()
 
 # This test launches itself as a worker locality which it kills and
