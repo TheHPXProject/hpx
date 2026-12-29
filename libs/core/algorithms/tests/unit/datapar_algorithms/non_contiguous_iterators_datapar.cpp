@@ -208,9 +208,72 @@ void test_algorithms(ExPolicy const& policy, Begin const& begin)
     }
 }
 
+// Contiguous iterators, zipped or not, together with others.
+template <typename T, typename ExPolicy>
+void test_mixed_iterators(ExPolicy const& policy)
+{
+    auto const twice = [](auto const& x) { return x + x; };
+    auto const minus = [](auto const& x, auto const& y) { return x - y; };
+    auto const sum = [](auto const& t) {
+        return hpx::get<0>(t) + hpx::get<1>(t);
+    };
+    auto const both = [](auto const& x) { return hpx::make_tuple(x, x + x); };
+
+    for (std::size_t const size : {0, 1, 7, 33, 1000})
+    {
+        auto const n = static_cast<std::ptrdiff_t>(size);
+
+        auto const v1 = make_values<std::vector<T>>(size, 1);
+        auto const v2 = make_values<std::vector<T>>(size, 2);
+        std::deque<T> const d2(v2.begin(), v2.end());
+
+        std::deque<T> dest(size);
+        std::vector<T> vdest(size);
+        std::vector<T> vdest2(size);
+        std::vector<T> expected(size);
+
+        auto const equals_expected = [&](auto const& values) {
+            return std::equal(
+                values.begin(), values.end(), expected.begin(), expected.end());
+        };
+
+        std::transform(v1.begin(), v1.end(), v2.begin(), expected.begin(),
+            [](T x, T y) { return static_cast<T>(x + y); });
+        hpx::util::zip_iterator const zipped(v1.begin(), v2.begin());
+        hpx::transform(policy, zipped, zipped + n, dest.begin(), sum);
+        HPX_TEST(equals_expected(dest));
+
+        std::transform(v2.begin(), v2.end(), expected.begin(), twice);
+        hpx::transform(policy, v2.begin(), v2.end(), dest.begin(), twice);
+        HPX_TEST(equals_expected(dest));
+        hpx::transform(policy, d2.begin(), d2.end(), vdest.begin(), twice);
+        HPX_TEST(equals_expected(vdest));
+
+        hpx::transform(policy, d2.begin(), d2.end(),
+            hpx::util::zip_iterator(vdest.begin(), vdest2.begin()), both);
+        HPX_TEST(vdest == v2);
+        HPX_TEST(equals_expected(vdest2));
+
+        std::transform(
+            v1.begin(), v1.end(), v2.begin(), expected.begin(), minus);
+        hpx::transform(
+            policy, v1.begin(), v1.end(), d2.begin(), vdest.begin(), minus);
+        HPX_TEST(equals_expected(vdest));
+        hpx::transform(
+            policy, v1.begin(), v1.end(), v2.begin(), dest.begin(), minus);
+        HPX_TEST(equals_expected(dest));
+
+        HPX_TEST(hpx::transform_reduce(
+                     policy, v1.begin(), v1.end(), d2.begin(), T(0)) ==
+            std::inner_product(v1.begin(), v1.end(), v2.begin(), T(0)));
+    }
+}
+
 template <typename T, typename ExPolicy>
 void test_iterators(ExPolicy const& policy)
 {
+    test_mixed_iterators<T>(policy);
+
     test_algorithms<std::deque<T>>(
         policy, [](std::deque<T>& c) { return c.begin(); });
     test_algorithms<std::vector<T>>(

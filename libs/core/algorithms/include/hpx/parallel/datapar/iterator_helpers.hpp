@@ -315,15 +315,48 @@ namespace hpx::parallel::util::detail {
         }
     }
 
-    // Stores the lanes of a pack in the elements from dest on, for iterators
-    // the loops can't store whole packs to, and moves dest past them. The
-    // pack goes to an array as a whole (see make_vector_pack).
+    // Loads a pack from the elements from it on and moves it past them: as a
+    // whole if the iterator allows it, else assembled from the elements. The
+    // iterators of a loop may differ in this.
+    HPX_CXX_CORE_EXPORT template <typename V, typename Iter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V load_vector_pack_from(Iter& it)
+    {
+        auto const load = [&]() -> V {
+            if constexpr (iterator_datapar_loadable_v<Iter>)
+            {
+                return traits::vector_pack_load<V,
+                    std::iter_value_t<Iter>>::unaligned(it);
+            }
+            else
+            {
+                return make_vector_pack_from<V>(it);
+            }
+        };
+
+        V pack = load();
+        std::advance(it, traits::vector_pack_size_v<V>);
+        return pack;
+    }
+
+    // Stores the lanes of a pack in the elements from dest on and moves dest
+    // past them: as a whole if the iterator allows it, else the pack goes to
+    // an array (see make_vector_pack) and from there to the elements.
     HPX_CXX_CORE_EXPORT template <typename V, typename OutIter>
     HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void store_vector_pack_to(
         V pack, OutIter& dest)
     {
         constexpr std::size_t size = traits::vector_pack_size_v<V>;
-        if constexpr (dereference_is_lvalue_ref_v<OutIter>)
+        if constexpr (!dereference_is_lvalue_ref_v<OutIter>)
+        {
+            std::advance(dest, size);
+        }
+        else if constexpr (iterator_datapar_loadable_v<OutIter>)
+        {
+            traits::vector_pack_store<V, std::iter_value_t<OutIter>>::unaligned(
+                pack, dest);
+            std::advance(dest, size);
+        }
+        else
         {
             using value_type = typename V::value_type;
 
@@ -335,10 +368,6 @@ namespace hpx::parallel::util::detail {
             {
                 *dest = values[e];
             }
-        }
-        else
-        {
-            std::advance(dest, size);
         }
     }
 
@@ -813,16 +842,13 @@ namespace hpx::parallel::util::detail {
                 HPX_FORWARD(F, f), it1, it2);
         }
 
-        // packs from iterators that aren't contiguous
+        // packs if not both iterators are contiguous
         template <typename F>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr auto calls(
             F&& f, Iter1& it1, Iter2& it2)
         {
-            V1 tmp1 = make_vector_pack_from<V1>(it1);
-            V2 tmp2 = make_vector_pack_from<V2>(it2);
-
-            std::advance(it1, traits::vector_pack_size_v<V1>);
-            std::advance(it2, traits::vector_pack_size_v<V2>);
+            V1 tmp1 = load_vector_pack_from<V1>(it1);
+            V2 tmp2 = load_vector_pack_from<V2>(it2);
 
             return HPX_INVOKE(HPX_FORWARD(F, f), tmp1, tmp2);
         }
@@ -1082,7 +1108,7 @@ namespace hpx::parallel::util::detail {
                 HPX_FORWARD(F, f), it1, it2, dest);
         }
 
-        // packs from and to iterators that aren't contiguous
+        // packs if not all iterators are contiguous
         template <typename F, typename InIter, typename OutIter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
             F&& f, InIter& it, OutIter& dest)
@@ -1091,9 +1117,7 @@ namespace hpx::parallel::util::detail {
 
             using V = traits::datapar_pack_t<Packs, value_type>;
 
-            V tmp = make_vector_pack_from<V>(it);
-            std::advance(it, traits::vector_pack_size_v<V>);
-
+            V tmp = load_vector_pack_from<V>(it);
             store_vector_pack_to(HPX_INVOKE(f, &tmp), dest);
         }
 
@@ -1108,11 +1132,8 @@ namespace hpx::parallel::util::detail {
             using V1 = traits::datapar_pack_t<Packs, value1_type>;
             using V2 = traits::datapar_pack_t<Packs, value2_type>;
 
-            V1 tmp1 = make_vector_pack_from<V1>(it1);
-            V2 tmp2 = make_vector_pack_from<V2>(it2);
-            std::advance(it1, traits::vector_pack_size_v<V1>);
-            std::advance(it2, traits::vector_pack_size_v<V2>);
-
+            V1 tmp1 = load_vector_pack_from<V1>(it1);
+            V2 tmp2 = load_vector_pack_from<V2>(it2);
             store_vector_pack_to(HPX_INVOKE(f, &tmp1, &tmp2), dest);
         }
     };
@@ -1178,7 +1199,7 @@ namespace hpx::parallel::util::detail {
                 HPX_FORWARD(F, f), it1, it2, dest);
         }
 
-        // packs from and to iterators that aren't contiguous
+        // packs if not all iterators are contiguous
         template <typename F, typename InIter, typename OutIter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
             F&& f, InIter& it, OutIter& dest)
@@ -1187,9 +1208,7 @@ namespace hpx::parallel::util::detail {
 
             using V = traits::datapar_pack_t<Packs, value_type>;
 
-            V tmp = make_vector_pack_from<V>(it);
-            std::advance(it, traits::vector_pack_size_v<V>);
-
+            V tmp = load_vector_pack_from<V>(it);
             store_vector_pack_to(HPX_INVOKE(f, tmp), dest);
         }
 
@@ -1204,11 +1223,8 @@ namespace hpx::parallel::util::detail {
             using V1 = traits::datapar_pack_t<Packs, value1_type>;
             using V2 = traits::datapar_pack_t<Packs, value2_type>;
 
-            V1 tmp1 = make_vector_pack_from<V1>(it1);
-            V2 tmp2 = make_vector_pack_from<V2>(it2);
-            std::advance(it1, traits::vector_pack_size_v<V1>);
-            std::advance(it2, traits::vector_pack_size_v<V2>);
-
+            V1 tmp1 = load_vector_pack_from<V1>(it1);
+            V2 tmp2 = load_vector_pack_from<V2>(it2);
             store_vector_pack_to(HPX_INVOKE(f, tmp1, tmp2), dest);
         }
     };
