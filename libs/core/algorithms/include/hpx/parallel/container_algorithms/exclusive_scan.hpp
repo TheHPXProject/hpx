@@ -438,8 +438,8 @@ namespace hpx::ranges {
                 exclusive_scan_result<std::ranges::iterator_t<Rng>, O>;
 
             return hpx::parallel::detail::exclusive_scan<result_type>().call(
-                hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                HPX_MOVE(init), HPX_MOVE(op));
+                hpx::execution::seq, std::ranges::begin(rng),
+                std::ranges::end(rng), dest, HPX_MOVE(init), HPX_MOVE(op));
         }
 
         template <typename ExPolicy, typename Rng, typename O,
@@ -466,8 +466,8 @@ namespace hpx::ranges {
                 exclusive_scan_result<std::ranges::iterator_t<Rng>, O>;
 
             return hpx::parallel::detail::exclusive_scan<result_type>().call(
-                HPX_FORWARD(ExPolicy, policy), std::begin(rng), std::end(rng),
-                dest, HPX_MOVE(init), HPX_MOVE(op));
+                HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                std::ranges::end(rng), dest, HPX_MOVE(init), HPX_MOVE(op));
         }
     } exclusive_scan{};
 }    // namespace hpx::ranges

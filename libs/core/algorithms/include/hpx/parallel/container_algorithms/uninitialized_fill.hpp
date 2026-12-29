@@ -331,8 +331,8 @@ namespace hpx::ranges {
                 "Requires at least forward iterator.");
 
             return hpx::parallel::detail::uninitialized_fill<iterator_type>()
-                .call(
-                    hpx::execution::seq, std::begin(rng), std::end(rng), value);
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), value);
         }
 
         template <typename ExPolicy, typename Rng, typename T>
@@ -353,8 +353,8 @@ namespace hpx::ranges {
                 "Requires at least forward iterator.");
 
             return hpx::parallel::detail::uninitialized_fill<iterator_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), value);
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), value);
         }
 
         using base_type = hpx::detail::tag_dispatch<uninitialized_fill_t,
