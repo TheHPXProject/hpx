@@ -127,8 +127,8 @@ namespace hpx::parallel::detail {
                 comp, nthreads, range_buffer, chunk_size);
 
             // sample_sort leaves the buffer without any live elements
-            std::uninitialized_move(
-                range_first.begin(), range_first.end(), range_buffer.begin());
+            std::ranges::uninitialized_move(range_first.begin(),
+                range_first.end(), range_buffer.begin(), range_buffer.end());
             construct = true;
 
             range_initial = parallel::util::half_merge(
