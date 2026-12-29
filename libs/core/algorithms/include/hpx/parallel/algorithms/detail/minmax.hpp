@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -322,17 +323,16 @@ namespace hpx::parallel::detail {
                 }
                 else
                 {
+                    // the last element, without another one to compare it to
                     if (HPX_INVOKE(f, min_max_element_get(curr_value),
                             min_max_element_get(min_value)))
                     {
                         result.min = curr;
-                        min_value = curr_value;
                     }
-                    if (!HPX_INVOKE(f, min_max_element_get(curr_value),
-                            min_max_element_get(max_value)))
+                    else if (!HPX_INVOKE(f, min_max_element_get(curr_value),
+                                 min_max_element_get(max_value)))
                     {
                         result.max = curr;
-                        max_value = HPX_MOVE(curr_value);
                     }
                     break;
                 }
@@ -351,19 +351,17 @@ namespace hpx::parallel::detail {
             util::min_max_result<FwdIter> result = {first, first};
 
             element_type min_value = min_max_element_keep(first, proj);
-            element_type max_value = min_value;
-            element_type second_value = min_max_element_keep(++first, proj);
+            element_type max_value = min_max_element_keep(++first, proj);
 
-            if (HPX_INVOKE(f, min_max_element_get(second_value),
+            if (HPX_INVOKE(f, min_max_element_get(max_value),
                     min_max_element_get(min_value)))
             {
                 result.min = first;
-                min_value = HPX_MOVE(second_value);
+                std::ranges::swap(min_value, max_value);
             }
             else
             {
                 result.max = first;
-                max_value = HPX_MOVE(second_value);
             }
 
             pairs(result, min_value, max_value, ++first, at_end, f, proj);

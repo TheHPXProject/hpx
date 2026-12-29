@@ -151,6 +151,13 @@ void test_in_place()
         test_policies(values.begin(), keys, std::less<>{},
             [](T const& value) { return std::to_string(1000 + value.key); });
 
+        // projection to a value that can only be moved
+        test_policies(values.begin(), keys, less_key{}, [](T const& value) {
+            move_only result;
+            result.key = value.key;
+            return result;
+        });
+
         // the element itself, through a projection
         test_policies(values.begin(), keys, less_key{},
             [](T const& value) -> T const& { return value; });
