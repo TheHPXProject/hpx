@@ -6,7 +6,8 @@
 
 // The elements of random access iterators that aren't contiguous don't follow
 // each other in memory: the vectorpack policies can't load or store whole
-// packs from their addresses, even if those are aligned.
+// packs from their addresses, even if those are aligned. The elements may also
+// be accessible through proxies only.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/datapar.hpp>
@@ -25,29 +26,54 @@
 #include <string>
 #include <vector>
 
-// refers to every second element
+// reads and writes an element
 template <typename T>
-struct stride_iterator
+struct proxy
 {
-    using iterator_category = std::random_access_iterator_tag;
-    using value_type = T;
-    using difference_type = std::ptrdiff_t;
-    using pointer = T*;
-    using reference = T&;
+    explicit proxy(T& value)
+      : p(&value)
+    {
+    }
+    proxy(proxy const&) = default;
+    ~proxy() = default;
 
-    T* p = nullptr;
-
-    T& operator*() const
+    proxy const& operator=(proxy const& rhs) const
+    {
+        return *this = static_cast<T>(rhs);
+    }
+    proxy const& operator=(T value) const
+    {
+        *p = value;
+        return *this;
+    }
+    operator T() const
     {
         return *p;
     }
-    T* operator->() const
+
+    T* p;
+};
+
+// refers to every second element
+template <typename T, typename Reference = T&,
+    typename Category = std::random_access_iterator_tag>
+struct stride_iterator
+{
+    using iterator_category = Category;
+    using value_type = T;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+    using reference = Reference;
+
+    T* p = nullptr;
+
+    Reference operator*() const
     {
-        return p;
+        return static_cast<Reference>(*p);
     }
-    T& operator[](difference_type n) const
+    Reference operator[](difference_type n) const
     {
-        return p[2 * n];
+        return static_cast<Reference>(p[2 * n]);
     }
 
     stride_iterator& operator+=(difference_type n)
@@ -201,7 +227,7 @@ void test_algorithms(ExPolicy const& policy, Begin const& begin)
                     return true;
                 },
                 [&](auto first, auto last, auto, auto) {
-                    std::for_each(first, last, increment);
+                    std::transform(first, last, first, twice);
                     return true;
                 });
         }
@@ -240,27 +266,32 @@ void test_mixed_iterators(ExPolicy const& policy)
         std::transform(v1.begin(), v1.end(), v2.begin(), expected.begin(),
             [](T x, T y) { return static_cast<T>(x + y); });
         hpx::util::zip_iterator const zipped(v1.begin(), v2.begin());
-        hpx::transform(policy, zipped, zipped + n, dest.begin(), sum);
+        HPX_TEST(hpx::transform(policy, zipped, zipped + n, dest.begin(),
+                     sum) == dest.end());
         HPX_TEST(equals_expected(dest));
 
         std::transform(v2.begin(), v2.end(), expected.begin(), twice);
-        hpx::transform(policy, v2.begin(), v2.end(), dest.begin(), twice);
+        HPX_TEST(hpx::transform(policy, v2.begin(), v2.end(), dest.begin(),
+                     twice) == dest.end());
         HPX_TEST(equals_expected(dest));
-        hpx::transform(policy, d2.begin(), d2.end(), vdest.begin(), twice);
+        HPX_TEST(hpx::transform(policy, d2.begin(), d2.end(), vdest.begin(),
+                     twice) == vdest.end());
         HPX_TEST(equals_expected(vdest));
 
-        hpx::transform(policy, d2.begin(), d2.end(),
-            hpx::util::zip_iterator(vdest.begin(), vdest2.begin()), both);
+        HPX_TEST(
+            hpx::transform(policy, d2.begin(), d2.end(),
+                hpx::util::zip_iterator(vdest.begin(), vdest2.begin()),
+                both) == hpx::util::zip_iterator(vdest.end(), vdest2.end()));
         HPX_TEST(vdest == v2);
         HPX_TEST(equals_expected(vdest2));
 
         std::transform(
             v1.begin(), v1.end(), v2.begin(), expected.begin(), minus);
-        hpx::transform(
-            policy, v1.begin(), v1.end(), d2.begin(), vdest.begin(), minus);
+        HPX_TEST(hpx::transform(policy, v1.begin(), v1.end(), d2.begin(),
+                     vdest.begin(), minus) == vdest.end());
         HPX_TEST(equals_expected(vdest));
-        hpx::transform(
-            policy, v1.begin(), v1.end(), v2.begin(), dest.begin(), minus);
+        HPX_TEST(hpx::transform(policy, v1.begin(), v1.end(), v2.begin(),
+                     dest.begin(), minus) == dest.end());
         HPX_TEST(equals_expected(dest));
 
         HPX_TEST(hpx::transform_reduce(
@@ -280,6 +311,14 @@ void test_iterators(ExPolicy const& policy)
         policy, [](std::vector<T>& c) { return c.rbegin(); });
     test_algorithms<std::vector<T>>(
         policy, [](std::vector<T>& c) { return stride_iterator<T>{c.data()}; });
+
+    test_algorithms<std::vector<T>>(policy, [](std::vector<T>& c) {
+        return stride_iterator<T, proxy<T>>{c.data()};
+    });
+    test_algorithms<std::vector<T>>(policy, [](std::vector<T>& c) {
+        return stride_iterator<T, proxy<T>, std::forward_iterator_tag>{
+            c.data()};
+    });
 }
 
 template <typename ExPolicy>
