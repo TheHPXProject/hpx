@@ -315,7 +315,8 @@ The |hpx| configuration section
        are used to execute background work (the worker threads with the
        smallest indices in each thread pool), see
        :ref:`thread_scheduler_background_work`. By default this is the number
-       of worker threads (``hpx.os_threads``).
+       of worker threads (``hpx.os_threads``); ``0`` means all of them as
+       well.
    * * ``hpx.polling_workers``
      * This setting chooses which worker threads may poll the network in
        their background work, for the parcelports that ask the scheduler:

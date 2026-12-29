@@ -1065,26 +1065,25 @@ namespace hpx::threads {
         policies::thread_queue_init_parameters const base_queue_init =
             get_init_parameters();
 
+        // 0 means all workers: no worker doing background work would leave
+        // the network unpolled and AGAS without garbage collection
         std::size_t base_max_background_threads =
             hpx::util::get_entry_as<std::size_t>(rtcfg_,
                 "hpx.max_background_threads",
                 (std::numeric_limits<std::size_t>::max)());
+        if (base_max_background_threads == 0)
+        {
+            base_max_background_threads =
+                (std::numeric_limits<std::size_t>::max)();
+        }
 
         // The distributed runtime's background callback also performs
-        // non-network work, such as AGAS garbage collection. Keep one worker
-        // eligible when the callback is nonempty and the configured maximum
-        // is nonzero.
+        // non-network work, such as AGAS garbage collection. Without
+        // networking, one worker does it if the callback is nonempty.
         if (!rtcfg_.enable_networking())
         {
-            if (network_background_callback_.empty() ||
-                base_max_background_threads == 0)
-            {
-                base_max_background_threads = 0;
-            }
-            else
-            {
-                base_max_background_threads = 1;
-            }
+            base_max_background_threads =
+                network_background_callback_.empty() ? 0 : 1;
         }
 
         // instantiate the pools
