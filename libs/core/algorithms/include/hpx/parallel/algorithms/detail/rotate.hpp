@@ -23,8 +23,12 @@ namespace hpx::parallel::detail {
     constexpr void sequential_rotate_helper(
         Iter first, Iter new_first, Sent last)
     {
+        // (std::ranges::rotate may bypass an iter_move or iter_swap of the
+        // iterators: MSVC's does if the elements are contiguous and trivial)
         if constexpr (std::random_access_iterator<Iter> &&
-            std::permutable<Iter> && std::sentinel_for<Sent, Iter>)
+            std::permutable<Iter> && std::sentinel_for<Sent, Iter> &&
+            !hpx::traits::has_custom_iter_move_v<Iter> &&
+            !hpx::traits::has_custom_iter_swap_v<Iter, Iter>)
         {
             Iter const last_it = std::ranges::next(new_first, last);
             auto const left = new_first - first;
