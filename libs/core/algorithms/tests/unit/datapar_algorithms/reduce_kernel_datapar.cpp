@@ -751,7 +751,8 @@ std::size_t elements_per_size(Convert const& conv)
     auto const f =
         hpx::threads::detail::with_task_size(iteration{std::plus<>(), conv},
             detail::task_size_of_iteration<par_policy, double const&>(
-                conv, static_cast<double const*>(nullptr)));
+                hpx::experimental::iteration_factors::memory_bound, conv,
+                static_cast<double const*>(nullptr)));
     return hpx::parallel::util::detail::elements_per_task_size<par_policy,
         double const*>(f);
 }

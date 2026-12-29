@@ -52,16 +52,18 @@
 
 #pragma once
 
-#include <algorithm>
-#include <array>
+#include <hpx/config.hpp>
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <type_traits>
 #include <vector>
-
-#include <hpx/config.hpp>
+#endif
 
 namespace hpx::parallel::detail::rfa {
 

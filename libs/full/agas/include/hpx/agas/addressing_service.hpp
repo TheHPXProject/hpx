@@ -954,9 +954,17 @@ namespace hpx::agas {
         ///                   address has been resolved successfully (there
         ///                   exists an association to a local address) and the
         ///                   associated local address has been returned. The
-        ///                   function returns \a false if no association exists
-        ///                   for the given global address. Any error results
+        ///                   function returns \a false if no address is
+        ///                   available right now: no association exists for
+        ///                   the given global address, or the object it refers
+        ///                   to is being migrated. Any error results
         ///                   in an exception thrown from this function.
+        ///
+        /// \note             This function doesn't wait for a migration to end
+        ///                   (unless networking is disabled), use
+        ///                   \a resolve_async for that. A parcel is routed if
+        ///                   its destination can't be resolved here, see
+        ///                   \a route.
         ///
         /// \note             As long as \a ec is not pre-initialized to
         ///                   \a hpx#throws this function doesn't

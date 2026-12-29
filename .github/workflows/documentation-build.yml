@@ -10,10 +10,12 @@ on:
   pull_request:
   push:
     branches:
-      - master
       - 'release**'
     tags:
       - 'v[0-9]*'
+  # master once a day (UTC) instead of for each push: this takes long
+  schedule:
+    - cron: '17 8 * * *'
   # By hand: the ref the workflow runs on, or a branch or tag given here (for
   # instance, to build the documentation of a release again with the current
   # workflow; the run named to Documentation Deploy by hand then deploys it).

@@ -694,6 +694,7 @@ namespace hpx::execution::experimental::detail {
             ids[slot] = topo.get_numa_node_number(slot_pus[slot]);
         }
         levels.push_back(ids);
+        numa_nodes_ = ids;
         for (int level = hpx::threads::topology::max_cache_level; level >= 2;
             --level)
         {
@@ -1468,11 +1469,9 @@ namespace hpx::execution::experimental::detail {
     void suspending_fork_join_shared_data::fill_queue(
         region const& r, std::size_t const share) noexcept
     {
-        std::size_t const n = r.shares();
-        std::size_t const size = r.size;
         queues_[r.slot(share)].data_.reset(
-            static_cast<std::uint32_t>(share_begin(share, size, n)),
-            static_cast<std::uint32_t>(share_begin(share + 1, size, n)));
+            static_cast<std::uint32_t>(r.share_begin(share)),
+            static_cast<std::uint32_t>(r.share_begin(share + 1)));
     }
 
     // Revoke the dynamic offers of a region to the worker threads at the
@@ -1620,9 +1619,7 @@ namespace hpx::execution::experimental::detail {
             [&] {
                 if (!r.dynamic)
                 {
-                    std::size_t const n = r.shares();
-                    r.body(share_begin(index, r.size, n),
-                        share_begin(index + 1, r.size, n));
+                    r.body(r.share_begin(index), r.share_begin(index + 1));
                     return;
                 }
 
@@ -1824,7 +1821,8 @@ namespace hpx::execution::experimental::detail {
     }
 
     void run_region_on_cores(parallel_executor const& exec,
-        region_body const body, std::size_t const size)
+        region_body const body, std::size_t const size,
+        region_placement* const placement)
     {
         if (size == 0)
         {
@@ -1833,9 +1831,22 @@ namespace hpx::execution::experimental::detail {
 
         std::size_t const num_chunks =
             (std::min) (size, processing_units_count(exec));
+        if (placement != nullptr)
+        {
+            // the parallel_executor chooses the cores, they may be on any NUMA
+            // node
+            placement->lay_out(size, num_chunks,
+                hpx::threads::get_topology().get_number_of_numa_nodes() <= 1);
+        }
         hpx::parallel::execution::bulk_sync_execute(
             exec,
-            [body, size, num_chunks](std::size_t const chunk) {
+            [body, placement, size, num_chunks](std::size_t const chunk) {
+                if (placement != nullptr)
+                {
+                    body(placement->share_begin(chunk),
+                        placement->share_begin(chunk + 1));
+                    return;
+                }
                 body((chunk * size) / num_chunks,
                     ((chunk + 1) * size) / num_chunks);
             },
@@ -1844,7 +1855,8 @@ namespace hpx::execution::experimental::detail {
 
     void suspending_fork_join_shared_data::execute_region(
         region_body const body, std::size_t const size, std::size_t const first,
-        std::size_t const count, char const* const annotation)
+        std::size_t const count, char const* const annotation,
+        region_placement* const placement)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1854,7 +1866,7 @@ namespace hpx::execution::experimental::detail {
                 "have exited, the runtime is shutting down");
         }
 
-        region r(body);
+        region r(body, placement);
         r.size = size;
         r.annotation = annotation;
 
@@ -1892,7 +1904,8 @@ namespace hpx::execution::experimental::detail {
 
     bool suspending_fork_join_shared_data::try_execute_region(
         region_body const body, std::size_t const size, std::size_t const first,
-        std::size_t const count, char const* const annotation)
+        std::size_t const count, char const* const annotation,
+        region_placement* const placement)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1912,7 +1925,7 @@ namespace hpx::execution::experimental::detail {
             }
         }
 
-        region r(body);
+        region r(body, placement);
         r.size = size;
         r.annotation = annotation;
         r.slots.reserve(n);
@@ -1955,11 +1968,26 @@ namespace hpx::execution::experimental::detail {
             });
     }
 
+    bool suspending_fork_join_shared_data::on_one_numa_node(
+        region const& r) const noexcept
+    {
+        std::size_t const first = numa_nodes_[r.slot(0)];
+        return std::ranges::all_of(std::views::iota(std::size_t(1), r.shares()),
+            [&](std::size_t const share) {
+                return numa_nodes_[r.slot(share)] == first;
+            });
+    }
+
     // Run a region whose slots were claimed.
     void suspending_fork_join_shared_data::run_claimed_region(region& r)
     {
         std::size_t const n = r.shares();
         std::size_t const size = r.size;
+        if (r.placed)
+        {
+            r.placement->lay_out(
+                size, n, r.placement->breadth_first() && on_one_numa_node(r));
+        }
 
         // the queues hold 32 bit indices: larger regions are split
         // statically

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -229,6 +231,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/adjacent_difference.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -237,12 +240,14 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <concepts>
-#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -349,10 +354,13 @@ namespace hpx::parallel {
                 // element-wise loop and the datapar kernel a part may take run
                 // in the time of these bytes (measured on one core: 0.95 to
                 // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
-                auto const size = task_size_of_iteration_with<ExPolicy,
-                    FwdIter2, iteration_factors::memory_bound,
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1>,
-                    task_size_argument_t<FwdIter1>>(op, first);
+                    task_size_argument_t<FwdIter1>>(
+                    parts_iteration_cost_v<sequential_adjacent_difference_t<
+                                               policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op>,
+                    op, first, detail::writes(dest));
                 // (a part takes the datapar kernel where the sequential
                 // algorithm does, see datapar/adjacent_difference.hpp)
                 auto f1 = adjacent_difference_iteration<std::decay_t<ExPolicy>,

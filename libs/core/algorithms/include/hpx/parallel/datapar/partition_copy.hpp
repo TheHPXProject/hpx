@@ -22,15 +22,17 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/transfer.hpp>
 
+#include <cstddef>
+#include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstddef>
-#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -91,7 +93,8 @@ namespace hpx::parallel::detail {
                               std::iter_reference_t<Iter>>> &&
                 datapar_kernel_value_type_v<value_type,
                     traits::policy_datapar_backend_t<ExPolicy>> &&
-                util::detail::iterator_datapar_compatible_v<Iter> &&
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
                     (datapar_identity_v<Proj> &&
                         (datapar_wrapped_bound_comparison<Pred, value_type>() ||

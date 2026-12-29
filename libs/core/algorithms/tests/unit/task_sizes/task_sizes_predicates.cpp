@@ -153,14 +153,23 @@ void test_predicate_sizes()
         task_size::medium);
 
     // remove compares with equal_to, remove_if calls the predicate; with
-    // remove's iteration factor (14: where the next element goes depends on
-    // each comparison) its 100 chunks of 100 make a medium task as well
-    check_only_size(
-        [&] {
-            out = v;
-            hpx::remove(by_100, out.begin(), out.end(), 2).get();
-        },
-        task_size::medium);
+    // remove's iteration factor (11, or 7/2 for its datapar kernel: where the
+    // next element goes depends on each comparison) a chunk of 200
+    // std::int64_t is small (8 bytes take 0.25 ns, the chunk 175 ns with the
+    // kernel and 550 ns element by element), 100 of them make a medium task
+    // as well
+    {
+        auto const by_200 =
+            hpx::execution::par(hpx::execution::task)
+                .with(hpx::execution::experimental::static_chunk_size(200));
+        std::vector<std::int64_t> longs(20000, 1);
+        check_only_size(
+            [&] {
+                hpx::remove(by_200, longs.begin(), longs.end(), std::int64_t(2))
+                    .get();
+            },
+            task_size::medium);
+    }
     check_only_size(
         [&] {
             out = v;

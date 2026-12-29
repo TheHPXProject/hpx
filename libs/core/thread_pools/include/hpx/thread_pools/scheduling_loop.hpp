@@ -377,6 +377,7 @@ namespace hpx::threads::detail {
             (std::min) (scheduler.get_steal_staged_threshold(),
                 params.max_idle_loop_count_ / 2);
 
+        std::int64_t yields_without_work = 0;
         auto added = static_cast<std::size_t>(-1);
         thread_id_ref_type next_thrd;
         while (true)
@@ -578,9 +579,30 @@ namespace hpx::threads::detail {
                     {
                         if (HPX_LIKELY(next_thrd == nullptr))
                         {
-                            // schedule other work
+                            // A lone polling thread resets idle_loop_count
+                            // on each yield. Let the local priority queue
+                            // scheduler probe for staged work periodically.
+                            // Work-requesting schedulers still see an idle
+                            // count of zero here.
+                            bool steal = enable_stealing_staged;
+                            if (!steal && enable_stealing &&
+                                ++yields_without_work > steal_staged_threshold)
+                            {
+                                // Avoid scanning victims when a pending
+                                // thread in our own queue prevents stealing
+                                // staged work. has_work_for also sees pending
+                                // threads in the shared low priority queue.
+                                // They do not prevent stealing, but a polling
+                                // worker never gets to them and skips this
+                                // probe while they remain pending.
+                                yields_without_work = 0;
+                                steal =
+                                    !scheduler.has_work_for(num_thread, false);
+                            }
                             scheduler.wait_or_add_new(num_thread, running,
-                                idle_loop_count, enable_stealing_staged, added);
+                                idle_loop_count, steal, added);
+                            if (added != 0)
+                                yields_without_work = 0;
                         }
 
                         // schedule this thread again, make sure it ends up at

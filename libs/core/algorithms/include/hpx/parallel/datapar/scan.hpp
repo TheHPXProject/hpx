@@ -17,10 +17,12 @@
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/util/transform_loop.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -256,13 +258,15 @@ namespace hpx::parallel::detail {
             using out_type = std::remove_cv_t<std::iter_value_t<OutIter>>;
             constexpr bool loads_packs = std::is_same_v<in_type, T> &&
                 hpx::traits::is_contiguous_iterator_v<InIter> &&
-                util::detail::iterator_datapar_compatible_v<InIter>;
+                util::detail::iterator_datapar_compatible_v<InIter,
+                    traits::policy_datapar_backend_t<policy_type>>;
 
             if constexpr (std::is_same_v<out_type, T> &&
                 datapar_kernel_value_type_v<T,
                     traits::policy_datapar_backend_t<policy_type>> &&
                 datapar_scan_operation<std::decay_t<Op>, T>::value &&
-                util::detail::iterator_datapar_compatible_v<OutIter> &&
+                util::detail::iterator_datapar_compatible_v<OutIter,
+                    traits::policy_datapar_backend_t<policy_type>> &&
                 (is_vectorpack || std::is_integral_v<T>) )
             {
                 // (nested, the packs are named only for value types the
@@ -476,7 +480,8 @@ namespace hpx::parallel::detail {
                 datapar_kernel_value_type_v<T,
                     traits::policy_datapar_backend_t<policy_type>> &&
                 datapar_scan_operation<std::decay_t<Op>, T>::value &&
-                util::detail::iterator_datapar_compatible_v<Iter>)
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    traits::policy_datapar_backend_t<policy_type>>)
             {
                 return traits::is_vector_pack_v<traits::datapar_pack_t<
                     datapar_native_packs_t<policy_type>, T>>;

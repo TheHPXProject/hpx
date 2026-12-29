@@ -41,8 +41,10 @@
 #include <concepts>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -141,6 +143,226 @@ namespace hpx::execution::experimental {
 
         struct region_ranges;
 
+        // How the indices of a region are split into shares, and the order in
+        // which the shares run them, for the placement modes other than the
+        // default. Each share has a range of positions, share_begin(share) to
+        // share_begin(share + 1); for_each_index gives the indices they stand
+        // for.
+        //
+        // Depth-first, a position is its index: each share has neighboring
+        // indices. Breadth-first, the indices are dealt out to the n shares in
+        // turn: share, share + n, share + 2 * n, .... A region whose shares
+        // run on several NUMA nodes is always split depth-first: each share
+        // stays with the memory that a region without a placement mode
+        // touches there. Breadth-first over two sockets, searches of large
+        // arrays without a match took about twice as long.
+        //
+        // The reverse modes mirror the positions of each share: its first
+        // position stands for its last index. So a thread always runs its
+        // positions from the first one on, and others steal them from the
+        // last one on, whatever the mode is.
+        //
+        // It is read by all threads of a region: it has its own cache lines.
+        HPX_CXX_CORE_EXPORT class alignas(threads::get_cache_line_size())
+            region_placement
+        {
+        public:
+            // One share of all size indices: regions that run on the calling
+            // thread, or as independent tasks, are not split any further (see
+            // lay_out).
+            region_placement(hpx::threads::thread_placement_hint const mode,
+                std::size_t const size) noexcept
+              : size_(size)
+              , reverse_(mode ==
+                        hpx::threads::thread_placement_hint::
+                            depth_first_reverse ||
+                    mode ==
+                        hpx::threads::thread_placement_hint::
+                            breadth_first_reverse)
+              , breadth_first_(mode ==
+                        hpx::threads::thread_placement_hint::breadth_first ||
+                    mode ==
+                        hpx::threads::thread_placement_hint::
+                            breadth_first_reverse)
+            {
+            }
+
+            bool breadth_first() const noexcept
+            {
+                return breadth_first_;
+            }
+
+            // Split size indices into shares, which run on one NUMA node or
+            // on several. (Regions too large for 32 bit indices are split
+            // depth-first.)
+            void lay_out(std::size_t const size, std::size_t const shares,
+                bool const one_numa_node) noexcept
+            {
+                HPX_ASSERT(shares != 0 && shares <= size);
+                size_ = size;
+                shares_ = shares;
+                spread_ = breadth_first_ && one_numa_node &&
+                    size <= (std::numeric_limits<std::uint32_t>::max)();
+                if (spread_)
+                {
+                    indices_ =
+                        hpx::parallel::execution::detail::per_worker_graph(
+                            static_cast<std::uint32_t>(size),
+                            static_cast<std::uint32_t>(shares), true);
+                }
+            }
+
+            std::size_t share_begin(std::size_t const share) const noexcept
+            {
+                return spread_ ?
+                    indices_.first_job(static_cast<std::uint32_t>(share)) :
+                    detail::share_begin(share, size_, shares_);
+            }
+
+            // Call f with the index of each of the positions first to last,
+            // which belong to one share.
+            template <typename F>
+            void for_each_index(
+                std::size_t const first, std::size_t const last, F&& f) const
+            {
+                if (first == last)
+                {
+                    return;
+                }
+
+                // mirrored, a position is as far from the end of the share as
+                // it is from its begin otherwise
+                std::size_t position = first;
+                if (reverse_)
+                {
+                    std::size_t const share = share_of(first);
+                    position = share_begin(share) +
+                        (share_begin(share + 1) - 1 - first);
+                }
+
+                std::size_t const index = index_of(position);
+                std::size_t const step = spread_ ? shares_ : 1;
+                std::ranges::for_each(
+                    std::views::iota(std::size_t(0), last - first),
+                    [&](std::size_t const i) {
+                        f(reverse_ ? index - i * step : index + i * step);
+                    });
+            }
+
+        private:
+            // the index of a position if it isn't mirrored
+            std::size_t index_of(std::size_t const position) const noexcept
+            {
+                return spread_ ?
+                    indices_.chunk_of(static_cast<std::uint32_t>(position)) :
+                    position;
+            }
+
+            // The share a position belongs to: the last one that starts at or
+            // before it. (With 64 bits the product overflows only for regions
+            // that are too large to ever finish.)
+            std::size_t share_of(std::size_t const position) const noexcept
+            {
+                return spread_ ?
+                    index_of(position) % shares_ :
+                    static_cast<std::size_t>(
+                        ((std::uint64_t(position) + 1) * shares_ - 1) / size_);
+            }
+
+            std::size_t size_;
+            std::size_t shares_ = 1;
+            hpx::parallel::execution::detail::per_worker_graph indices_;
+            bool reverse_;
+            bool breadth_first_;
+            bool spread_ = false;
+        };
+
+        // The body of a region with a placement: maps the positions it is
+        // called for to their indices. Each share works on its own copy of
+        // it, and so of the body (see region_body).
+        HPX_CXX_CORE_EXPORT template <typename Body>
+        struct placed_body
+        {
+            region_placement const* placement;
+            Body body;
+
+            void operator()(std::size_t const first, std::size_t const last)
+            {
+                placement->for_each_index(
+                    first, last, [this](std::size_t const index) {
+                        body(index, index + 1);
+                    });
+            }
+        };
+
+        // Gives the iterator to the i-th element of a shape. Regions run most
+        // indices one by one. If the iterators of the shape have no random
+        // access, walking to each index anew takes quadratic time: this keeps
+        // the iterators to all elements then, unless the shape can be read only
+        // once.
+        HPX_CXX_CORE_EXPORT template <typename Iter>
+        class shape_iterators
+        {
+            using traits = std::iterator_traits<Iter>;
+
+            template <typename Tag>
+            static constexpr bool has_category =
+                std::is_base_of_v<Tag, typename traits::iterator_category>;
+
+            // (the iterators of std::views::iota have random access, their
+            // iterator_category doesn't say so)
+            static constexpr bool random_access =
+                std::random_access_iterator<Iter> ||
+                has_category<std::random_access_iterator_tag>;
+
+        public:
+            // Whether the elements can be read more than once, and so in any
+            // order.
+            static constexpr bool multi_pass = random_access ||
+                std::forward_iterator<Iter> ||
+                has_category<std::forward_iterator_tag>;
+
+            shape_iterators(Iter const& first, std::size_t const size)
+              : first_(first)
+            {
+                if constexpr (multi_pass && !random_access)
+                {
+                    // (it++ gives a proxy for some iterators)
+                    iterators_.reserve(size);
+                    std::generate_n(std::back_inserter(iterators_), size,
+                        [it = first]() mutable {
+                            Iter const current = it;
+                            ++it;
+                            return current;
+                        });
+                }
+            }
+
+            // i is less than the size of the shape
+            Iter operator[](std::size_t const i) const
+            {
+                auto const n = static_cast<typename traits::difference_type>(i);
+                if constexpr (random_access)
+                {
+                    Iter it = first_;
+                    it += n;
+                    return it;
+                }
+                else if constexpr (multi_pass)
+                {
+                    return iterators_[i];
+                }
+                else
+                {
+                    return std::next(first_, n);
+                }
+            }
+
+        private:
+            Iter first_;
+            std::vector<Iter> iterators_;
+        };
+
         // Refers to the body of a parallel region, body(first, last) for
         // ranges of its indices, without depending on its type: what runs
         // the region is compiled once, not for each call of an algorithm.
@@ -172,14 +394,14 @@ namespace hpx::execution::experimental {
                 return work_done_;
             }
 
-            // Run one range of indices.
+            // Run one range of indices (of positions with a placement).
             void operator()(
                 std::size_t const first, std::size_t const last) const
             {
                 run_(body_, first, last, nullptr);
             }
 
-            // Run all ranges of indices that ranges gives.
+            // Run all ranges that ranges gives.
             void operator()(region_ranges& ranges) const
             {
                 run_(body_, 0, 0, &ranges);
@@ -201,7 +423,8 @@ namespace hpx::execution::experimental {
         HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void run_region_independent(
             parallel_executor const& exec, region_body body, std::size_t size);
         HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void run_region_on_cores(
-            parallel_executor const& exec, region_body body, std::size_t size);
+            parallel_executor const& exec, region_body body, std::size_t size,
+            region_placement* placement = nullptr);
 
         // The state shared by all copies of an executor and by its worker
         // threads: the PU mask, if one was given, and the worker threads. It
@@ -223,12 +446,21 @@ namespace hpx::execution::experimental {
             // writing them while the worker threads read the region.
             struct alignas(threads::get_cache_line_size()) region
             {
-                explicit region(region_body const body) noexcept
-                  : body(body)
+                region(region_body const body,
+                    region_placement* const placement) noexcept
+                  : placement(placement)
+                  , body(body)
+                  , placed(placement != nullptr)
                 {
                 }
 
-                char head_padding[threads::get_cache_line_size()];
+                // How the indices are split into shares, if not in the default
+                // way. Threads look at it only if placed is set, which is next
+                // to what they read anyway.
+                region_placement* const placement;
+
+                char head_padding[threads::get_cache_line_size() -
+                    sizeof(region_placement*)];
 
                 region_body body;
                 std::size_t size = 0;
@@ -254,6 +486,8 @@ namespace hpx::execution::experimental {
                 // with dynamic scheduling: whether the queues whose last
                 // items were taken are counted (see queues_emptied)
                 bool count_emptied = false;
+                // whether the region has a placement
+                bool const placed;
 
                 // The fields above are only read while the region runs, by
                 // all of its threads, and the two below are changed by all of
@@ -333,6 +567,15 @@ namespace hpx::execution::experimental {
                             s >= num_slots ? s - num_slots : s);
                     }
                     return slots[share];
+                }
+
+                // The indices (positions with a placement) of a share start
+                // here, and end where those of the next one start.
+                std::size_t share_begin(std::size_t const share) const noexcept
+                {
+                    return placed ?
+                        placement->share_begin(share) :
+                        detail::share_begin(share, size, num_shares);
                 }
 
                 // the number of shares that run on worker threads
@@ -416,7 +659,8 @@ namespace hpx::execution::experimental {
             // called from).
             void execute_region(region_body body, std::size_t size,
                 std::size_t first, std::size_t count,
-                char const* annotation = nullptr);
+                char const* annotation = nullptr,
+                region_placement* placement = nullptr);
             static constexpr std::size_t caller_first =
                 static_cast<std::size_t>(-1);
 
@@ -429,7 +673,8 @@ namespace hpx::execution::experimental {
             // free, or if the worker threads have exited.
             bool try_execute_region(region_body body, std::size_t size,
                 std::size_t first, std::size_t count,
-                char const* annotation = nullptr);
+                char const* annotation = nullptr,
+                region_placement* placement = nullptr);
 
             // Run the share with the given index of a region, calling its
             // body for ranges of its indices.
@@ -481,11 +726,14 @@ namespace hpx::execution::experimental {
             // thread's slot (see slot_domains::region_start).
             slot_domains domains_;
 
+            // whether all shares of a region run on one NUMA node
+            bool on_one_numa_node(region const& r) const noexcept;
+
             // whether the slots of a region span more than one domain at
             // the coarsest level
             bool spans_domains(region const& r) const noexcept;
 
-            // fills domains_ from the PUs of the slots
+            // fills domains_ and numa_nodes_ from the PUs of the slots
             void init_domains(std::vector<std::size_t> const& slot_pus);
 
             std::size_t region_start(std::size_t const caller,
@@ -616,6 +864,9 @@ namespace hpx::execution::experimental {
             // cores share an L3 cache in groups of 4, where a binary tree is
             // about 15 percent faster.
             static constexpr std::size_t wake_tree_width = 4;
+
+            // the NUMA node of each slot (see region_placement)
+            std::vector<std::size_t> numa_nodes_;
 
             // the slot of the calling thread, or no_slot if it doesn't run
             // on one of the PUs of this executor
@@ -776,7 +1027,13 @@ namespace hpx::execution::experimental {
               , finish(graph.jobs())
             {
                 body.set_body(body_);
-                layout.lay_out(shares);
+
+                // A search looks at the first entry of a worker that may have
+                // jobs before it looks at the ready mask. With at most two
+                // entries per worker the mask could save it a look at one
+                // entry only, which doesn't pay for setting up the mask.
+                constexpr std::uint32_t min_mask_entries = 3;
+                layout.lay_out(shares, min_mask_entries);
             }
 
             void run_share(std::uint32_t const self) noexcept
@@ -1184,22 +1441,50 @@ namespace hpx::execution::experimental {
                 spin_duration_, annotation());
         }
 
+        // any_order says whether the body can run its indices in any order
         template <typename Body>
-        void run_region(Body const& body, std::size_t const size) const
+        void run_region(Body const& body, std::size_t const size,
+            bool const any_order = true) const
         {
-            detail::region_body const erased(body);
-            if (!try_run_region(erased, size))
+            // The worker threads have fixed places, the placement mode says
+            // which indices a share gets and in which order it runs them.
+            using hint = hpx::threads::thread_placement_hint;
+            hint const mode =
+                experimental::get_hint(parallel_exec_).placement_mode();
+            if (mode == hint::none || mode == hint::depth_first || !any_order)
             {
-                detail::run_region_on_cores(parallel_exec_, erased, size);
+                run_erased_region(detail::region_body(body), size);
+                return;
+            }
+
+            detail::region_placement placement(mode, size);
+            detail::placed_body<Body> const placed{&placement, body};
+            run_erased_region(detail::region_body(placed), size, &placement);
+        }
+
+        void run_erased_region(detail::region_body const erased,
+            std::size_t const size,
+            detail::region_placement* const placement = nullptr) const
+        {
+            if (!try_run_region(erased, size, placement))
+            {
+                detail::run_region_on_cores(
+                    parallel_exec_, erased, size, placement);
             }
         }
 
         // Run a region. Returns false, and does nothing, if the shared
         // instance has too few free slots for it (only for a shared
         // executor).
-        [[nodiscard]] bool try_run_region(
-            detail::region_body const body, std::size_t const size) const
+        [[nodiscard]] bool try_run_region(detail::region_body const body,
+            std::size_t const size,
+            detail::region_placement* const placement = nullptr) const
         {
+            if (size == 0)
+            {
+                return true;
+            }
+
             // A hint that tasks must not be combined says that the iterations
             // depend on each other: each one needs a task of its own, which
             // the parallel_executor gives them.
@@ -1228,7 +1513,7 @@ namespace hpx::execution::experimental {
                 auto const data = shared_instance();
                 return data &&
                     data->try_execute_region(body, size, region_first_core(),
-                        region_num_cores(), annotation());
+                        region_num_cores(), annotation(), placement);
             }
             else
             {
@@ -1240,8 +1525,8 @@ namespace hpx::execution::experimental {
                     (d.num_threads_ == 0 ?
                             0 :
                             region_first_core() % d.num_threads_);
-                d.execute_region(
-                    body, size, first, region_num_cores(), annotation());
+                d.execute_region(body, size, first, region_num_cores(),
+                    annotation(), placement);
                 return true;
             }
         }
@@ -1305,38 +1590,46 @@ namespace hpx::execution::experimental {
             using index_pack_type = hpx::util::make_index_pack_t<sizeof...(Ts)>;
 
             auto argument_pack = hpx::forward_as_tuple(HPX_FORWARD(Ts, ts)...);
-            auto const first = hpx::util::begin(shape);
-            using difference_type = typename std::iterator_traits<
-                std::decay_t<decltype(first)>>::difference_type;
-
             std::size_t const size = hpx::util::size(shape);
+            detail::shape_iterators const elements(
+                hpx::util::begin(shape), size);
             if constexpr (std::is_void_v<result_type>)
             {
                 auto body = [&, f = f](
                                 std::size_t i, std::size_t const last) mutable {
-                    auto it = std::next(first, static_cast<difference_type>(i));
-                    for (/**/; i != last; ++i, ++it)
+                    for (auto it = elements[i]; i != last; ++i, ++it)
                     {
                         invoke_element(
                             index_pack_type{}, f, *it, argument_pack);
                     }
                 };
-                run_region(body, size);
+                run_region(body, size, elements.multi_pass);
             }
             else
             {
-                result_type results(size);
+                // The threads write their results concurrently, which the bits
+                // of a vector<bool> don't allow.
+                constexpr bool is_bool =
+                    std::is_same_v<result_type, std::vector<bool>>;
+                std::conditional_t<is_bool, std::vector<char>, result_type>
+                    results(size);
                 auto body = [&, f = f](
                                 std::size_t i, std::size_t const last) mutable {
-                    auto it = std::next(first, static_cast<difference_type>(i));
-                    for (/**/; i != last; ++i, ++it)
+                    for (auto it = elements[i]; i != last; ++i, ++it)
                     {
                         results[i] = invoke_element(
                             index_pack_type{}, f, *it, argument_pack);
                     }
                 };
-                run_region(body, size);
-                return results;
+                run_region(body, size, elements.multi_pass);
+                if constexpr (is_bool)
+                {
+                    return result_type(results.begin(), results.end());
+                }
+                else
+                {
+                    return results;
+                }
             }
         }
 
@@ -2031,8 +2324,10 @@ namespace hpx::execution::experimental {
             return exec;
         }
 
-        // A hint applies to the parallel_executor only: the worker threads
-        // have fixed places (see run_region).
+        // A hint applies to the parallel_executor: the worker threads have
+        // fixed places. Its placement mode also applies to the regions, it
+        // says how their indices are split into shares (see
+        // region_placement).
         [[nodiscard]] basic_suspending_fork_join_executor query(
             experimental::with_hint_t,
             threads::thread_schedule_hint const hint) const
@@ -2074,7 +2369,8 @@ namespace hpx::execution::experimental {
                 experimental::with_stacksize(parallel_exec_, stacksize);
         }
 
-        // the worker threads don't use a hint, their places are fixed
+        // (the worker threads have fixed places, the regions use only the
+        // placement mode of a hint, see run_region)
         void set_hint(threads::thread_schedule_hint const hint)
         {
             parallel_exec_ = experimental::with_hint(parallel_exec_, hint);
