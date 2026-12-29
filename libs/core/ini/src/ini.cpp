@@ -900,12 +900,20 @@ namespace hpx::util {
         // Only recursive entry lookups count towards the depth limit.
         constexpr std::size_t max_expansion_depth = 64;
 
+        // HPX_NOINLINE keeps the compiler from caching the address of the
+        // thread_local variable, which is wrong after an HPX thread has moved
+        // to another worker thread (see #6540).
+        HPX_NOINLINE std::size_t& expansion_depth() noexcept
+        {
+            thread_local std::size_t depth = 0;
+            return depth;
+        }
+
         struct expansion_depth_guard
         {
-            static thread_local std::size_t depth;
-
             expansion_depth_guard()
             {
+                std::size_t& depth = expansion_depth();
                 if (depth >= max_expansion_depth)
                 {
                     // The section is locked here. Don't use
@@ -920,11 +928,9 @@ namespace hpx::util {
 
             ~expansion_depth_guard()
             {
-                --depth;
+                --expansion_depth();
             }
         };
-
-        thread_local std::size_t expansion_depth_guard::depth = 0;
     }    // namespace
 
     void section::expand(std::unique_lock<mutex_type>& l, std::string& value,
