@@ -20,8 +20,8 @@ int hpx_main()
     std::iota(data.begin(), data.end(), 1);
 
 #if defined(HPX_HAVE_DATAPAR)
-    hpx::for_each(
-        hpx::execution::simd, data.begin(), data.end(), [](auto& v) { v *= 2; });
+    hpx::for_each(hpx::execution::simd, data.begin(), data.end(),
+        [](auto& v) { v *= 2; });
     hpx::for_each(hpx::execution::par_simd, data.begin(), data.end(),
         [](auto& v) { v += 1; });
 

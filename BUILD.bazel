@@ -71,8 +71,8 @@ _REQUIRES_DISTRIBUTED_RUNTIME = select({
 })
 
 # Data-parallel (SIMD) algorithm backend (matches CMake's HPX_WITH_DATAPAR_BACKEND).
-# "auto" enables STD_EXPERIMENTAL_SIMD whenever the standard library provides
-# <experimental/simd> (excluding RISC-V where libstdc++ packs have 1 lane).
+# "auto" enables STD_EXPERIMENTAL_SIMD on libstdc++ whenever <experimental/simd>
+# is available (excluding RISC-V and Clang + libstdc++ 12 + AVX-512).
 string_flag(
     name = "datapar_backend",
     build_setting_default = "auto",

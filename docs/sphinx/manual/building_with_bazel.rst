@@ -132,8 +132,9 @@ Configuration flags
 - ``--@hpx//:datapar_backend=<auto|std_experimental_simd|emulate|none>``:
   Select the data-parallel (SIMD) algorithm backend (matching CMake's
   ``HPX_WITH_DATAPAR_BACKEND``). Defaults to ``auto``, which enables
-  ``STD_EXPERIMENTAL_SIMD`` whenever the standard library provides
-  ``<experimental/simd>`` and falls back to ``none`` otherwise.
+  ``STD_EXPERIMENTAL_SIMD`` on ``libstdc++`` whenever ``<experimental/simd>``
+  is available (excluding RISC-V and Clang with ``libstdc++`` 12 and AVX-512)
+  and falls back to ``none`` otherwise.
 
 Building and testing |hpx| with Bazel
 =====================================

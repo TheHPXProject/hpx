@@ -170,12 +170,15 @@ def _hpx_generated_files_impl(ctx):
 #endif""")
 
     if datapar == "auto":
-        # Match CMake's default: enable STD_EXPERIMENTAL_SIMD whenever the
-        # standard library ships <experimental/simd> (excluding RISC-V, where
-        # libstdc++ native packs have only 1 lane), and fall back to NONE on
-        # libc++ or toolchains without it.
+        # Match CMake's default: enable STD_EXPERIMENTAL_SIMD on libstdc++
+        # whenever <experimental/simd> is available (excluding RISC-V, where
+        # libstdc++ native packs have only 1 lane, and Clang + libstdc++ 12 +
+        # AVX-512, where where() assigns the wrong lanes). Other standard
+        # libraries (such as libc++, whose <experimental/simd> lacks operations
+        # HPX needs) fall back to NONE.
         define_lines.append("""\
-#if defined(__has_include) && !defined(__riscv)
+#if defined(__has_include) && defined(_GLIBCXX_RELEASE) && !defined(__riscv) && \\
+    !(defined(__clang__) && defined(__AVX512F__) && _GLIBCXX_RELEASE == 12)
 #if __has_include(<experimental/simd>) && !defined(HPX_HAVE_DATAPAR)
 #define HPX_HAVE_DATAPAR
 #define HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD
