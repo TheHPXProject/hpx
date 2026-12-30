@@ -70,8 +70,17 @@ else()
           else()
             set(_hwloc_ios_version_flag "-miphoneos-version-min")
           endif()
+          if(IS_DIRECTORY "${CMAKE_OSX_SYSROOT}")
+            set(_hwloc_sysroot "${CMAKE_OSX_SYSROOT}")
+          else()
+            execute_process(
+              COMMAND xcrun --sdk ${CMAKE_OSX_SYSROOT} --show-sdk-path
+              OUTPUT_VARIABLE _hwloc_sysroot
+              OUTPUT_STRIP_TRAILING_WHITESPACE
+            )
+          endif()
           set(_hwloc_configure_cmd
-              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --host=aarch64-apple-darwin --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} --disable-shared --enable-static CC=\"${CMAKE_C_COMPILER}\" CFLAGS=\"-arch ${CMAKE_OSX_ARCHITECTURES} -isysroot ${CMAKE_OSX_SYSROOT} ${_hwloc_ios_version_flag}=${CMAKE_OSX_DEPLOYMENT_TARGET}\" && make -j && make install"
+              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --host=aarch64-apple-darwin --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} --disable-shared --enable-static CC=\"${CMAKE_C_COMPILER}\" CFLAGS=\"-arch ${CMAKE_OSX_ARCHITECTURES} -isysroot ${_hwloc_sysroot} ${_hwloc_ios_version_flag}=${CMAKE_OSX_DEPLOYMENT_TARGET}\" && make -j && make install"
           )
         else()
           set(_hwloc_configure_cmd
