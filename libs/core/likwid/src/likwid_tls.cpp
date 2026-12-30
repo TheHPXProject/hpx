@@ -1,5 +1,5 @@
 //  Copyright (c) 2022 Srinivas Yadav
-//  Copyright (c) 2025 Hartmut Kaiser
+//  Copyright (c) 2025-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -15,8 +15,11 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::likwid {
 
-    char const*& current_region() noexcept
+    // Not inlined, and with a fence: a task that was suspended can
+    // continue on another worker, and has to use that one's (see #6540)
+    HPX_NOINLINE char const*& current_region() noexcept
     {
+        HPX_COMPILER_FENCE;
         thread_local char const* region = nullptr;
         return region;
     }

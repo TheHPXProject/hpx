@@ -9,7 +9,7 @@ set(tests)
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
 
   set(tests ${tests} launch_connecting_locality launched_locality
-            redirect_forwarding redirect_std_streams
+            redirect_forwarding redirect_std_streams startup_timeout
   )
   set(folder_name "Tests/Unit/Components/Process")
 
@@ -37,6 +37,22 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(launched_locality_FLAGS DEPENDENCIES process_component)
   set(launched_locality_PARAMETERS
       RUN_SERIAL TIMEOUT 300 --launch=$<TARGET_FILE:worker_launched_locality>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+
+  # add executable needed for the startup_timeout test
+  add_hpx_executable(
+    worker_startup_timeout INTERNAL_FLAGS
+    SOURCES worker_startup_timeout.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER ${folder_name}
+  )
+
+  set(startup_timeout_FLAGS DEPENDENCIES process_component)
+  set(startup_timeout_PARAMETERS
+      RUN_SERIAL TIMEOUT 300 --launch=$<TARGET_FILE:worker_startup_timeout>
       # Force use of the TCP parcelport
       --hpx:ini=hpx.parcel.tcp.priority=1000 --hpx:ini=hpx.parcel.bootstrap=tcp
   )
@@ -101,6 +117,9 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
   add_hpx_pseudo_dependencies(
     tests.unit.components.process.launched_locality worker_launched_locality
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.components.process.startup_timeout worker_startup_timeout
   )
   if(HPX_WITH_FORCE_DISCONNECT OR HPX_WITH_SUPERVISION)
     add_hpx_pseudo_dependencies(

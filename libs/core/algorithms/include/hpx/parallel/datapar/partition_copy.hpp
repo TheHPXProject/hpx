@@ -93,7 +93,8 @@ namespace hpx::parallel::detail {
                               std::iter_reference_t<Iter>>> &&
                 datapar_kernel_value_type_v<value_type,
                     traits::policy_datapar_backend_t<ExPolicy>> &&
-                util::detail::iterator_datapar_compatible_v<Iter> &&
+                util::detail::iterator_datapar_compatible_v<Iter,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
                     (datapar_identity_v<Proj> &&
                         (datapar_wrapped_bound_comparison<Pred, value_type>() ||

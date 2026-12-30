@@ -283,10 +283,13 @@ function(add_hpx_module libname modulename)
     set(generated_file_base "${CMAKE_CURRENT_BINARY_DIR}/include")
     if(NOT HPX_WITH_DISTRIBUTED_RUNTIME)
       foreach(file_to_generate ${${modulename}_GENERATED_HEADERS})
-        configure_file(
-          ${HEADER_ROOT}/${file_to_generate}.in
-          ${generated_file_base}/${file_to_generate} COPYONLY
-        )
+        # (a module may have written the file itself)
+        if(EXISTS ${HEADER_ROOT}/${file_to_generate}.in)
+          configure_file(
+            ${HEADER_ROOT}/${file_to_generate}.in
+            ${generated_file_base}/${file_to_generate} COPYONLY
+          )
+        endif()
         set(generated_headers ${generated_headers}
                               ${generated_file_base}/${file_to_generate}
         )

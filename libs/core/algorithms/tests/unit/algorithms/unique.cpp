@@ -50,6 +50,7 @@ void unique_test()
     test_unique<std::bidirectional_iterator_tag>();
     test_unique<std::forward_iterator_tag>();
     test_unique_large();
+    test_unique_bool();
 }
 
 void unique_exception_test()

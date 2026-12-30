@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -304,8 +304,15 @@ namespace hpx::threads {
     ////////////////////////////////////////////////////////////////////////////
     namespace {
 
-        thread_local std::size_t continuation_recursion_count(0);
-    }
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE std::size_t& continuation_recursion_count() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local std::size_t count(0);
+            return count;
+        }
+    }    // namespace
 
     std::size_t& get_continuation_recursion_count() noexcept
     {
@@ -313,12 +320,12 @@ namespace hpx::threads {
         {
             return self_ptr->get_continuation_recursion_count();
         }
-        return continuation_recursion_count;
+        return continuation_recursion_count();
     }
 
     void reset_continuation_recursion_count() noexcept
     {
-        continuation_recursion_count = 0;
+        continuation_recursion_count() = 0;
     }
 
     ///////////////////////////////////////////////////////////////////////////

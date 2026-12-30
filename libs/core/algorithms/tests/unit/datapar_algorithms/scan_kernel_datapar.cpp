@@ -131,7 +131,7 @@ struct hpx::traits::binary_operation_of<my_add, T>
 {
 };
 
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 inline constexpr bool takes_kernel = false;
 
 // the emulation runs each pack operation as a loop over the lanes, slower

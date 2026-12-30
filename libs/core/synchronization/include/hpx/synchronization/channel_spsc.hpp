@@ -9,7 +9,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/assert.hpp>
+#include <hpx/contracts.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 
@@ -73,12 +73,13 @@ namespace hpx::lcos::local {
         }
 
     public:
-        explicit channel_spsc(std::size_t size)
+        /// \pre size != 0
+        explicit channel_spsc(std::size_t size) HPX_PRE(size != 0)
           : size_(size + 1)
           , buffer_(new T[size + 1])
           , closed_(false)
         {
-            HPX_ASSERT(size != 0);
+            HPX_CONTRACT_ASSERT(size != 0);
 
             head_.data_.index_.store(0, std::memory_order_relaxed);
             tail_.data_.index_.store(0, std::memory_order_relaxed);
@@ -286,11 +287,12 @@ namespace hpx::lcos::local {
         }
 
     public:
-        explicit channel_spsc(std::size_t size)
+        /// \pre size != 0
+        explicit channel_spsc(std::size_t size) HPX_PRE(size != 0)
           : size_(size + 1)
           , buffer_(new T[size + 1])
         {
-            HPX_ASSERT(size != 0);
+            HPX_CONTRACT_ASSERT(size != 0);
 
             head_.data_.index_.store(0, std::memory_order_relaxed);
             tail_.data_.index_.store(0, std::memory_order_relaxed);

@@ -488,6 +488,31 @@ void test_executor(Executor&& exec, std::string const& name)
         test_exception(exec, blocked_prefix);
     }
 
+    // Each level has a job for every core, so every core owns one entry of
+    // each of them. The suspending fork-join executors use ready masks from
+    // three entries per core on. With and without a last job that waits for
+    // all of them.
+    auto const wide = static_cast<size_type>(2 * hpx::get_num_worker_threads());
+    for (size_type const levels : {1, 2, 3, 4})
+    {
+        for (bool const last_job : {false, true})
+        {
+            dependency_graph g;
+            size_type previous = g.add_node(wide, {});
+            for (size_type level = 1; level != levels; ++level)
+            {
+                previous = g.add_node(wide, {previous});
+            }
+            if (last_job)
+            {
+                g.add_node(1, {previous});
+            }
+            g.finish();
+            test_graph(exec, g);
+            test_exception(exec, g);
+        }
+    }
+
     dependency_graph all_ready;
     for (size_type i = 0; i != 128; ++i)
     {

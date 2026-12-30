@@ -35,9 +35,9 @@ using par_policy = hpx::execution::parallel_policy;
 // hpx::traits::is_memory_bound_builtin_operation): an int is 4 bytes, 0.125 ns
 // at the default 16 bytes per nanosecond (two ints 0.25 ns): a chunk of 100
 // iterations is nano and the worker's call of 100 chunks small.
-// minmax_element's element-wise loop has 8 times the run time of the int it
-// reads (see hpx::experimental::iteration_factors::minmax_element), 1 ns: a
-// chunk of 100 iterations is small and the worker's call of 100 chunks
+// minmax_element's element-wise loop has 6 times the run time of the int it
+// reads (see hpx::experimental::iteration_factors::minmax_element), 0.75 ns: a
+// chunk of 200 iterations is small and the worker's call of 100 chunks
 // medium.
 #if defined(HPX_HAVE_DATAPAR)
 // Where the parts run the datapar kernel instead (contiguous builtin elements,
@@ -77,9 +77,13 @@ void test_multi_call_sizes()
         task_size::small_);
 
     // minmax_element runs its element-wise loop on a deque
-    std::deque<int> const d(10000, 1);
+    auto const by_200 =
+        hpx::execution::par(hpx::execution::task)
+            .with(hpx::execution::experimental::static_chunk_size(200));
+    std::vector<int> const w(20000, 1);
+    std::deque<int> const d(20000, 1);
     check_only_size(
-        [&] { hpx::minmax_element(by_100, d.begin(), d.end()).get(); },
+        [&] { hpx::minmax_element(by_200, d.begin(), d.end()).get(); },
         task_size::medium);
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -90,14 +94,14 @@ void test_multi_call_sizes()
         !same_factor(hpx::experimental::iteration_factors::minmax_element,
             detail::parts_iteration_cost_v<
                 detail::sequential_minmax_element_t<
-                    detail::policy_kind_t<std::decay_t<decltype(by_100)>>>,
-                std::vector<int>::iterator, detail::less, hpx::identity>);
+                    detail::policy_kind_t<std::decay_t<decltype(by_200)>>>,
+                std::vector<int>::const_iterator, detail::less, hpx::identity>);
     check_only_size(
-        [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
+        [&] { hpx::minmax_element(by_200, w.begin(), w.end()).get(); },
         minmax_kernel ? task_size::small_ : task_size::medium);
 #else
     check_only_size(
-        [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
+        [&] { hpx::minmax_element(by_200, w.begin(), w.end()).get(); },
         task_size::medium);
 #endif
 
@@ -258,18 +262,19 @@ void test_operation_counts()
         detail::task_size_argument_t<int const*, hpx::identity>;
 
     int const i = 0;
-    auto const ints = detail::task_size_of_iteration_writing<par_policy, int*,
-        int const&, int_argument>(factors::scan_chain, std::plus<>(), &i);
+    auto const ints =
+        detail::task_size_of_iteration<par_policy, int const&, int_argument>(
+            factors::scan_chain, std::plus<>(), &i, detail::writes(&i));
     HPX_TEST_EQ(ints.bytes, std::size_t(8));
     HPX_TEST_EQ(ints.factor, 1.0f);
     HPX_TEST_EQ(ints.operations.count(), std::int64_t(500));
     HPX_TEST(ints.core_cost == factors::scan_chain.core_cost);
 
     double const d = 0.0;
-    auto const doubles = detail::task_size_of_iteration_writing<par_policy,
-        double*, double const&,
-        detail::task_size_argument_t<double const*, hpx::identity>>(
-        factors::scan_chain, std::plus<>(), &d);
+    auto const doubles =
+        detail::task_size_of_iteration<par_policy, double const&,
+            detail::task_size_argument_t<double const*, hpx::identity>>(
+            factors::scan_chain, std::plus<>(), &d, detail::writes(&d));
     HPX_TEST_EQ(doubles.bytes, std::size_t(16));
     HPX_TEST_EQ(doubles.operations.count(), std::int64_t(1000));
 
@@ -281,23 +286,87 @@ void test_operation_counts()
     HPX_TEST(iteration.as_picoseconds() >= hpx::chrono::picoseconds(500));
 
     // a cost without calls gives no operations
-    auto const counted = detail::task_size_of_iteration_writing<par_policy,
-        int*, int const&, int_argument>(factors::count, std::plus<>(), &i);
+    auto const counted =
+        detail::task_size_of_iteration<par_policy, int const&, int_argument>(
+            factors::count, std::plus<>(), &i, detail::writes(&i));
     HPX_TEST_EQ(counted.operations.count(), std::int64_t(0));
     HPX_TEST_EQ(counted.core_cost.count(), std::int64_t(0));
 
     // an operation of 10 ns called twice per iteration
     constexpr factors::iteration_cost twice{.calls = {2, 1}};
     auto const timed = hpx::timed_task([](int, int) { return 0; }, 10ns);
-    auto const timed_twice = detail::task_size_of_iteration_writing<par_policy,
-        int*, int const&, int_argument>(twice, timed, &i);
+    auto const timed_twice =
+        detail::task_size_of_iteration<par_policy, int const&, int_argument>(
+            twice, timed, &i, detail::writes(&i));
     HPX_TEST_EQ(timed_twice.time.count(), std::int64_t(20000));
     HPX_TEST(timed_twice.size == task_size::nano);
 
     // without calls the annotated time is the iteration's
-    auto const timed_once = detail::task_size_of_iteration_writing<par_policy,
-        int*, int const&, int_argument>(factors::count, timed, &i);
+    auto const timed_once =
+        detail::task_size_of_iteration<par_policy, int const&, int_argument>(
+            factors::count, timed, &i, detail::writes(&i));
     HPX_TEST_EQ(timed_once.time.count(), std::int64_t(10000));
+}
+
+// What an iteration does with the elements of its iterators: the bytes it moves
+// count each element read and each written, the footprint an element that is
+// read and written back only once.
+void test_accesses()
+{
+    namespace detail = hpx::parallel::detail;
+    namespace factors = hpx::experimental::iteration_factors;
+
+    auto const size = [](auto const&... accesses) {
+        return detail::task_size_of_iteration<par_policy, int const&,
+            int const&>(factors::memory_bound, std::plus<>(), accesses...);
+    };
+
+    int elements[2] = {0, 0};
+    int* const first = &elements[0];
+    int* const second = &elements[1];
+
+    auto const read = size(first);
+    HPX_TEST_EQ(read.bytes, std::size_t(4));
+    HPX_TEST_EQ(read.footprint, std::size_t(0));
+
+    // a plain iterator isn't compared with the one written
+    auto const not_compared = size(first, detail::writes(first));
+    HPX_TEST_EQ(not_compared.bytes, std::size_t(8));
+    HPX_TEST_EQ(not_compared.footprint, std::size_t(0));
+
+    auto const copied =
+        size(detail::reads(first, true), detail::writes(second));
+    HPX_TEST_EQ(copied.bytes, std::size_t(8));
+    HPX_TEST_EQ(copied.footprint, std::size_t(0));
+
+    auto const in_place =
+        size(detail::reads(first, true), detail::writes(first));
+    HPX_TEST_EQ(in_place.bytes, std::size_t(8));
+    HPX_TEST_EQ(in_place.footprint, std::size_t(4));
+
+    // the iterators of an empty range aren't dereferenced
+    auto const empty = size(detail::reads(first, false), detail::writes(first));
+    HPX_TEST_EQ(empty.footprint, std::size_t(0));
+
+    // each of two inputs may be the output
+    auto const over_first = size(detail::reads(first, true),
+        detail::reads(second, true), detail::writes(first));
+    HPX_TEST_EQ(over_first.bytes, std::size_t(12));
+    HPX_TEST_EQ(over_first.footprint, std::size_t(8));
+    auto const over_second = size(detail::reads(first, true),
+        detail::reads(second, true), detail::writes(second));
+    HPX_TEST_EQ(over_second.footprint, std::size_t(8));
+
+    auto const updated = size(detail::updates(first));
+    HPX_TEST_EQ(updated.bytes, std::size_t(8));
+    HPX_TEST_EQ(updated.footprint, std::size_t(4));
+
+    // only an element that is read counts as dereferenced, for a computed one
+    // that takes any time
+    auto const computed = hpx::util::transform_iterator(
+        first, [](int const* it) { return *it + 1; });
+    HPX_TEST(size(computed, detail::writes(first)).size == task_size::unknown);
+    HPX_TEST(size(first, detail::writes(computed)).size == read.size);
 }
 
 // A cost that gives the time of an iteration: it is taken whatever is known
@@ -391,6 +460,7 @@ int hpx_main()
     test_multi_call_sizes();
     test_parts_iteration_cost();
     test_operation_counts();
+    test_accesses();
     test_cost_with_time();
 #if defined(HPX_HAVE_DATAPAR)
     test_kernel_costs();

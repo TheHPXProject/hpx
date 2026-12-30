@@ -19,13 +19,13 @@
 using hpx::threads::task_size;
 using task_size_checks::check_only_size;
 
-// The size of the task of a merge of 16 ints under par(task) with the given
-// comparator: small with merge's iteration factor (21: which input the next
+// The size of the task of a merge of 64 ints under par(task) with the given
+// comparator: small with merge's iteration factor (6: which input the next
 // element comes from depends on each comparison), nano where a datapar
 // backend's vector kernel merges the ints (see datapar_merge_applies), as it
 // handles a pack of output elements in a step of the size of a comparison.
 template <typename Comp>
-constexpr task_size merge_of_16_ints_size()
+constexpr task_size merge_of_64_ints_size()
 {
 #if defined(HPX_HAVE_DATAPAR)
     using iter = std::vector<int>::iterator;
@@ -39,15 +39,15 @@ constexpr task_size merge_of_16_ints_size()
     return task_size::small_;
 }
 
-// The size of the task of a reduction (reduce or transform_reduce) of 10000
-// floats in chunks of 100 with std::plus<> and the given conversion of the
+// The size of the task of a reduction (reduce or transform_reduce) of 20000
+// floats in chunks of 200 with std::plus<> and the given conversion of the
 // elements of the ranges of Iters: medium with the factor of the scalar loop,
-// where each addition waits for the one before (9, or 9/2 with two ranges, see
-// iteration_factors::reduce), small where a datapar backend's vector kernel
-// adds the floats (see datapar_reduce_applies), which takes the time of their
-// bytes.
+// where each addition waits for the one before (9/2, or 9/4 with two ranges,
+// see iteration_factors::reduce), small where a datapar backend's vector
+// kernel adds the floats (see datapar_reduce_applies), which takes the time of
+// their bytes.
 template <typename Convert, typename... Iters>
-constexpr task_size reduce_of_10000_floats_size()
+constexpr task_size reduce_of_20000_floats_size()
 {
 #if defined(HPX_HAVE_DATAPAR)
     if constexpr (hpx::parallel::detail::datapar_reduce_applies<
@@ -176,61 +176,66 @@ void test_algorithm_sizes()
 
     // floats have the same bytes, but each addition of the scalar loop waits
     // for the one before
-    std::vector<float> const x(10000, 1.0f);
+    auto const by_200 =
+        policy.with(hpx::execution::experimental::static_chunk_size(200));
+    std::vector<float> const x(20000, 1.0f);
+    std::vector<int> const y(20000, 1);
     check_only_size(
         [&] {
-            hpx::reduce(by_100, x.begin(), x.end(), 0.0f, std::plus<>()).get();
+            hpx::reduce(by_200, x.begin(), x.end(), 0.0f, std::plus<>()).get();
         },
-        reduce_of_10000_floats_size<hpx::identity, iterator>());
+        reduce_of_20000_floats_size<hpx::identity, iterator>());
     check_only_size(
         [&] {
-            hpx::transform_reduce(by_100, x.begin(), x.end(), x.begin(), 0.0f,
+            hpx::transform_reduce(by_200, x.begin(), x.end(), x.begin(), 0.0f,
                 std::plus<>(), std::multiplies<>())
                 .get();
         },
-        reduce_of_10000_floats_size<std::multiplies<>, iterator, iterator>());
+        reduce_of_20000_floats_size<std::multiplies<>, iterator, iterator>());
     check_only_size(
         [&] {
-            hpx::transform_reduce(by_100, x.begin(), x.end(), 0.0f,
+            hpx::transform_reduce(by_200, x.begin(), x.end(), 0.0f,
                 std::plus<>(), std::negate<>())
                 .get();
         },
-        reduce_of_10000_floats_size<std::negate<>, iterator>());
+        reduce_of_20000_floats_size<std::negate<>, iterator>());
 
     // the type of the sum decides: adding ints to a float waits as well
     check_only_size(
         [&] {
-            hpx::reduce(by_100, w.begin(), w.end(), 0.0f, std::plus<>()).get();
+            hpx::reduce(by_200, y.begin(), y.end(), 0.0f, std::plus<>()).get();
         },
-        reduce_of_10000_floats_size<hpx::identity,
+        reduce_of_20000_floats_size<hpx::identity,
             std::vector<int>::iterator>());
 
     // a reduction HPX doesn't know runs the scalar loop
     check_only_size(
         [&] {
             hpx::transform_reduce(
-                by_100, x.begin(), x.end(), x.begin(), 0.0f,
+                by_200, x.begin(), x.end(), x.begin(), 0.0f,
                 [](float a, float b) { return a + b; }, std::multiplies<>())
                 .get();
         },
         task_size::medium);
 
-    // the 16 iterations of a merge with a builtin comparison, given or not
-    // (see merge_of_16_ints_size)
+    // the 64 iterations of a merge with a builtin comparison, given or not
+    // (see merge_of_64_ints_size)
+    std::vector<int> const ints(64, 1);
+    std::vector<int> merged_64(128);
     check_only_size(
         [&] {
-            hpx::merge(policy, v.begin(), v.end(), v.begin(), v.end(),
-                merged.begin(), std::less{})
+            hpx::merge(policy, ints.begin(), ints.end(), ints.begin(),
+                ints.end(), merged_64.begin(), std::less{})
                 .get();
         },
-        merge_of_16_ints_size<std::less<>>());
+        merge_of_64_ints_size<std::less<>>());
     check_only_size(
         [&] {
-            hpx::merge(
-                policy, v.begin(), v.end(), v.begin(), v.end(), merged.begin())
+            hpx::merge(policy, ints.begin(), ints.end(), ints.begin(),
+                ints.end(), merged_64.begin())
                 .get();
         },
-        merge_of_16_ints_size<hpx::parallel::detail::less>());
+        merge_of_64_ints_size<hpx::parallel::detail::less>());
 
     // a projection hides the type the comparison is called with
     check_only_size(

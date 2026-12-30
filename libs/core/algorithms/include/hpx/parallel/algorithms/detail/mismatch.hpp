@@ -41,7 +41,8 @@ namespace hpx::parallel::detail {
             ZipIterator it, std::size_t part_count, Token& tok, F&& f)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
-                [&f, &tok](auto t, std::size_t i) mutable -> void {
+                [&f, &tok](auto t,
+                    std::size_t i) mutable HPX_LAMBDA_FORCEINLINE -> void {
                     if (!hpx::invoke(f, hpx::get<0>(t), hpx::get<1>(t)))
                     {
                         tok.cancel(i);
@@ -103,8 +104,8 @@ namespace hpx::parallel::detail {
             Proj1&& proj1, Proj2&& proj2)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_count, tok,
-                [&f, &proj1, &proj2, &tok](
-                    auto t, std::size_t i) mutable -> void {
+                [&f, &proj1, &proj2, &tok](auto t,
+                    std::size_t i) mutable HPX_LAMBDA_FORCEINLINE -> void {
                     if (!hpx::invoke(f, hpx::invoke(proj1, hpx::get<0>(t)),
                             hpx::invoke(proj2, hpx::get<1>(t))))
                     {

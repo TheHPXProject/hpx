@@ -39,8 +39,8 @@ namespace hpx::parallel::detail {
         static constexpr Iterator invoke_default(
             Iterator first, Sentinel last, T const& value, Proj proj = Proj())
         {
-            return util::loop_pred<std::decay_t<ExPolicy>>(
-                first, last, [&value, &proj](auto const& curr) {
+            return util::loop_pred<std::decay_t<ExPolicy>>(first, last,
+                [&value, &proj](auto const& curr) HPX_LAMBDA_FORCEINLINE {
                     return HPX_INVOKE(proj, *curr) == value;
                 });
         }
@@ -51,12 +51,14 @@ namespace hpx::parallel::detail {
             T const& val, Proj&& proj)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&val, &proj, &tok](auto&& v, std::size_t i) -> void {
-                    if (HPX_INVOKE(proj, v) == val)
-                    {
-                        tok.cancel(i);
-                    }
-                });
+                tok,
+                [&val, &proj, &tok](auto&& v, std::size_t i)
+                    HPX_LAMBDA_FORCEINLINE -> void {
+                        if (HPX_INVOKE(proj, v) == val)
+                        {
+                            tok.cancel(i);
+                        }
+                    });
         }
     };
 
@@ -103,8 +105,8 @@ namespace hpx::parallel::detail {
         static inline constexpr Iterator invoke_default(
             Iterator first, Sentinel last, Pred pred, Proj proj = Proj())
         {
-            return util::loop_pred<ExPolicy>(
-                first, last, [&pred, &proj](auto const& curr) {
+            return util::loop_pred<ExPolicy>(first, last,
+                [&pred, &proj](auto const& curr) HPX_LAMBDA_FORCEINLINE {
                     return HPX_INVOKE(pred, HPX_INVOKE(proj, *curr));
                 });
         }
@@ -114,7 +116,8 @@ namespace hpx::parallel::detail {
             std::size_t part_count, Token& tok, F&& op, Proj&& proj)
         {
             util::const_loop_n<std::decay_t<ExPolicy>>(part_begin, part_count,
-                tok, [&op, &tok, &proj](auto const& curr) {
+                tok,
+                [&op, &tok, &proj](auto const& curr) HPX_LAMBDA_FORCEINLINE {
                     if (HPX_INVOKE(op, HPX_INVOKE(proj, *curr)))
                     {
                         tok.cancel();
@@ -128,12 +131,14 @@ namespace hpx::parallel::detail {
             Proj&& proj)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
-                    if (HPX_INVOKE(f, HPX_INVOKE(proj, v)))
-                    {
-                        tok.cancel(i);
-                    }
-                });
+                tok,
+                [&f, &proj, &tok](auto&& v, std::size_t i)
+                    HPX_LAMBDA_FORCEINLINE -> void {
+                        if (HPX_INVOKE(f, HPX_INVOKE(proj, v)))
+                        {
+                            tok.cancel(i);
+                        }
+                    });
         }
     };
 
@@ -181,8 +186,8 @@ namespace hpx::parallel::detail {
         static inline constexpr Iterator invoke_default(
             Iterator first, Sentinel last, Pred pred, Proj proj = Proj())
         {
-            return util::loop_pred<ExPolicy>(
-                first, last, [&pred, &proj](auto const& curr) {
+            return util::loop_pred<ExPolicy>(first, last,
+                [&pred, &proj](auto const& curr) HPX_LAMBDA_FORCEINLINE {
                     return !HPX_INVOKE(pred, HPX_INVOKE(proj, *curr));
                 });
         }
@@ -192,7 +197,8 @@ namespace hpx::parallel::detail {
             std::size_t part_count, Token& tok, F&& op, Proj&& proj)
         {
             util::const_loop_n<std::decay_t<ExPolicy>>(part_begin, part_count,
-                tok, [&op, &tok, &proj](auto const& curr) {
+                tok,
+                [&op, &tok, &proj](auto const& curr) HPX_LAMBDA_FORCEINLINE {
                     if (!HPX_INVOKE(op, HPX_INVOKE(proj, *curr)))
                     {
                         tok.cancel();
@@ -206,12 +212,14 @@ namespace hpx::parallel::detail {
             Proj&& proj)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&f, &proj, &tok](auto&& v, std::size_t i) -> void {
-                    if (!HPX_INVOKE(f, HPX_INVOKE(proj, v)))
-                    {
-                        tok.cancel(i);
-                    }
-                });
+                tok,
+                [&f, &proj, &tok](auto&& v, std::size_t i)
+                    HPX_LAMBDA_FORCEINLINE -> void {
+                        if (!HPX_INVOKE(f, HPX_INVOKE(proj, v)))
+                        {
+                            tok.cancel(i);
+                        }
+                    });
         }
     };
 
@@ -330,7 +338,7 @@ namespace hpx::parallel::detail {
             Iter1 curr = it;
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [=, &tok, &curr, &op, &proj1, &proj2](
-                    reference t, std::size_t i) -> void {
+                    reference t, std::size_t i) HPX_LAMBDA_FORCEINLINE -> void {
                     ++curr;
 
                     // Note: replacing the invoke() with HPX_INVOKE()
@@ -437,8 +445,8 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Proj2, proj2));
 
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
-                [cmp = HPX_MOVE(cmp), s_first, s_last, &tok](
-                    auto v, std::size_t i) mutable -> void {
+                [cmp = HPX_MOVE(cmp), s_first, s_last, &tok](auto v,
+                    std::size_t i) mutable HPX_LAMBDA_FORCEINLINE -> void {
                     for (FwdIter2 iter = s_first; iter != s_last; ++iter)
                     {
                         if (HPX_INVOKE(cmp, v, *iter))

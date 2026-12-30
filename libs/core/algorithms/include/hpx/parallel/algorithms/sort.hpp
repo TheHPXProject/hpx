@@ -734,7 +734,7 @@ namespace hpx::parallel {
                 // reads and writes (see iteration_memory_task_size), all of
                 // which follow from the configured or measured memory rates.
                 // As in merge, a comparison step is an iteration of the size
-                // task_size_of_iteration_writing gives, and the levels of the
+                // task_size_of_iteration gives, and the levels of the
                 // short ranges that sort_short_range_t of the policy kind
                 // Kind sorts take as many times less time as it handles
                 // elements in a step (sort_short_range_elements_per_step_t,
@@ -764,9 +764,10 @@ namespace hpx::parallel {
                         // vectorizing policies as well
                         T* const elements = nullptr;
                         hpx::threads::task_size_and_time const step =
-                            task_size_of_iteration_writing<
-                                hpx::execution::sequenced_policy, T*, Arg, Arg>(
-                                comparison_step_cost, comp, elements);
+                            task_size_of_iteration<
+                                hpx::execution::sequenced_policy, Arg, Arg>(
+                                comparison_step_cost, comp, elements,
+                                detail::writes(elements));
                         std::int64_t const step_time = step.time.count() > 0 ?
                             step.time.count() :
                             hpx::chrono::picoseconds(
@@ -1337,6 +1338,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename RandomIt>
         struct sort : public algorithm<sort<RandomIt>, RandomIt>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             static constexpr bool uses_legacy_futures = true;
             constexpr sort() noexcept
               : algorithm<sort, RandomIt>("sort")
