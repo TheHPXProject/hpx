@@ -142,14 +142,45 @@ namespace hpx {
         return result;
     }
 
+    namespace {
+
+        // Releases a lock for the current scope. hpx::unlock_guard can't be
+        // used, it is defined in a module that depends on this one.
+        template <typename Lock>
+        class unlock_scope
+        {
+        public:
+            explicit unlock_scope(Lock& l)
+              : l_(l)
+            {
+                l_.unlock();
+            }
+
+            unlock_scope(unlock_scope const&) = delete;
+            unlock_scope(unlock_scope&&) = delete;
+            unlock_scope& operator=(unlock_scope const&) = delete;
+            unlock_scope& operator=(unlock_scope&&) = delete;
+
+            ~unlock_scope()
+            {
+                l_.lock();
+            }
+
+        private:
+            Lock& l_;
+        };
+    }    // namespace
+
     void exception_list::add(std::exception_ptr const& e)
     {
         std::unique_lock<mutex_type> l(mtx_);
         if (exceptions_.empty())
         {
-            l.unlock();
-            hpx::exception const ex(hpx::get_error(e), hpx::get_error_what(e));
-            l.lock();
+            hpx::exception ex;
+            {
+                unlock_scope ul(l);
+                ex = hpx::exception(hpx::get_error(e), hpx::get_error_what(e));
+            }
 
             // set the error code for our base class
             static_cast<hpx::exception&>(*this) = ex;

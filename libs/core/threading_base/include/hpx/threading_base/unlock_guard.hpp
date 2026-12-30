@@ -29,24 +29,22 @@ namespace hpx {
         HPX_CXX_CORE_EXPORT template <typename Lock>
         void lock_uninterrupted(Lock& l)
         {
+            // If the thread is interrupted, lock() throws without owning the
+            // lock. It is called again only after the handler was left, a
+            // thread must not be suspended inside of it.
             bool interrupted = false;
-            auto const try_lock = [&] {
+            bool owned = false;
+            while (!owned)
+            {
                 try
                 {
                     l.lock();
-                    return true;
+                    owned = true;
                 }
                 catch (hpx::thread_interrupted const&)
                 {
                     interrupted = true;
                 }
-                return false;
-            };
-
-            // The lock is tried again only after the handler was left, a
-            // thread must not be suspended inside of it.
-            while (!try_lock())
-            {
             }
 
             if (interrupted)
