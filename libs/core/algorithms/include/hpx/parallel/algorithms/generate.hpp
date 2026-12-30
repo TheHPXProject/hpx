@@ -257,6 +257,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct generate : public algorithm<generate<FwdIter>, FwdIter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr generate() noexcept
               : algorithm<generate, FwdIter>("generate")
             {
@@ -320,6 +323,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct generate_n : public algorithm<generate_n<FwdIter>, FwdIter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr generate_n() noexcept
               : algorithm<generate_n, FwdIter>("generate_n")
             {

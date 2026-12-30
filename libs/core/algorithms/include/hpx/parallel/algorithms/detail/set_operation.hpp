@@ -114,8 +114,10 @@ namespace hpx::parallel::detail {
 
         std::size_t const step = len1 == 0 ? 0 : (len1 + cores - 1) / cores;
 
-        std::shared_ptr<buffer_type[]> buffer(
-            new buffer_type[combiner(len1, len2)]);
+        // (never negative, but compilers warn as they can't tell)
+        auto const buffer_size = combiner(len1, len2);
+        std::shared_ptr<buffer_type[]> buffer(new buffer_type[(
+            std::max) (buffer_size, std::decay_t<decltype(buffer_size)>(0))]);
         std::shared_ptr<set_chunk_data[]> chunks(new set_chunk_data[cores]);
 
         // first step, is applied to each chunk of sequence 1
@@ -149,56 +151,45 @@ namespace hpx::parallel::detail {
 
             bool const last_partition = end1 == static_cast<std::size_t>(len1);
 
-            auto start_value = HPX_INVOKE(proj1, first1[start1]);
-            // When last_partition, end1 == len1 so first1[end1] is past-the-end.
-            // Use end1-1 as a safe index; end_value is unused when last_partition.
-            auto end_value =
-                HPX_INVOKE(proj1, first1[last_partition ? end1 - 1 : end1]);
+            // Compares two elements of sequence 1 where they are: a variable
+            // initialized from one of them may hold a proxy, and assigning to
+            // it would change the sequence.
+            auto const less1 = [&](std::size_t const i, std::size_t const j) {
+                return HPX_INVOKE(f, HPX_INVOKE(proj1, first1[i]),
+                    HPX_INVOKE(proj1, first1[j]));
+            };
 
             // all but the last chunk require special handling
             if (!last_partition)
             {
                 // this chunk will be handled by the next one if all elements of
                 // this partition are equal
-                if (!HPX_INVOKE(f, start_value, end_value))
+                if (!less1(start1, end1))
                 {
                     return;
                 }
 
                 // move backwards to find the earliest element which is equal to
-                // the last element of the current chunk
-                if (end1 != 0)
+                // the first element of the next chunk
+                while (end1 != 0 && !less1(end1 - 1, end1))
                 {
-                    auto end_value1 = HPX_INVOKE(proj1, first1[end1 - 1]);
-
-                    while (!HPX_INVOKE(f, end_value1, end_value) && --end1 != 0)
-                    {
-                        end_value = HPX_MOVE(end_value1);
-                        end_value1 = HPX_INVOKE(proj1, first1[end1 - 1]);
-                    }
+                    --end1;
                 }
             }
 
             // move backwards to find the earliest element which is equal to the
             // first element of the current chunk
-            if (start1 != 0)
+            while (start1 != 0 && !less1(start1 - 1, start1))
             {
-                auto start_value1 = HPX_INVOKE(proj1, first1[start1 - 1]);
-
-                while (
-                    !HPX_INVOKE(f, start_value1, start_value) && --start1 != 0)
-                {
-                    start_value = HPX_MOVE(start_value1);
-                    start_value1 = HPX_INVOKE(proj1, first1[start1 - 1]);
-                }
+                --start1;
             }
 
             // find start and end in sequence 2
             std::size_t start2 = 0;
             if (start1 != 0)
             {
-                start2 = detail::lower_bound(
-                             first2, first2 + len2, start_value, f, proj2) -
+                start2 = detail::lower_bound(first2, first2 + len2,
+                             HPX_INVOKE(proj1, first1[start1]), f, proj2) -
                     first2;
             }
 
@@ -206,7 +197,7 @@ namespace hpx::parallel::detail {
             if (!last_partition)
             {
                 end2 = detail::lower_bound(first2 + start2, first2 + len2,
-                           end_value, f, proj2) -
+                           HPX_INVOKE(proj1, first1[end1]), f, proj2) -
                     first2;
             }
 

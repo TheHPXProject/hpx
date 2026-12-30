@@ -670,6 +670,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct stable_partition : public algorithm<stable_partition<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             static constexpr bool uses_legacy_futures = true;
 
             constexpr stable_partition() noexcept
@@ -1418,6 +1421,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct partition : algorithm<partition<FwdIter>, FwdIter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             static constexpr bool uses_legacy_futures = true;
 
             constexpr partition() noexcept

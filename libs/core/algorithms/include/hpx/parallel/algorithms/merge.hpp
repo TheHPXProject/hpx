@@ -1403,6 +1403,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Result>
         struct inplace_merge : public algorithm<inplace_merge<Result>, Result>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             static constexpr bool uses_legacy_futures = true;
 
             constexpr inplace_merge() noexcept
