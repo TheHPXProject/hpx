@@ -136,15 +136,22 @@ namespace {
         HPX_TEST_LTE(std::int64_t(0), pool.get_thread_overhead(all, false));
 
         std::atomic<bool> stop{false};
+        std::atomic<int> readers{0};
         auto const read = [&] {
-            while (!stop.load(std::memory_order_relaxed))
+            for (bool first = true; !stop.load(std::memory_order_relaxed);
+                first = false)
             {
                 for (getter_type const getter : getters)
                     HPX_TEST_LTE(std::int64_t(0), (pool.*getter)(all, true));
+                if (first)
+                    ++readers;
             }
         };
         std::thread reader1(read);
         std::thread reader2(read);
+        while (readers != 2)
+            std::this_thread::yield();
+
         for (std::size_t b = 0; b != bursts; ++b)
             run_burst(1);
         stop.store(true, std::memory_order_relaxed);
