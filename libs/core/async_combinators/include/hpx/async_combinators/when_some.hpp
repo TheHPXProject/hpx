@@ -347,6 +347,13 @@ namespace hpx::lcos::detail {
         // while the waiting thread still attaches to the other futures
         void on_future_ready(std::size_t idx)
         {
+            // The count never goes down. Once enough futures are ready, the
+            // others don't need the lock to find that out.
+            if (count_.load(std::memory_order_relaxed) == needed_count_)
+            {
+                return;
+            }
+
             std::unique_lock<mutex_type> l(mtx_);
             auto const count = count_.load(std::memory_order_relaxed);
             if (count == needed_count_)

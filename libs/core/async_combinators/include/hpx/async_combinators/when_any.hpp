@@ -332,6 +332,13 @@ namespace hpx::lcos::detail {
         // while the waiting thread still attaches to the other futures
         void on_future_ready(std::size_t idx)
         {
+            // Only the first one counts. Once the index is set it stays, so
+            // the others don't need the lock to find that out.
+            if (is_ready())
+            {
+                return;
+            }
+
             std::unique_lock l(mtx_);
             if (!is_ready())
             {
