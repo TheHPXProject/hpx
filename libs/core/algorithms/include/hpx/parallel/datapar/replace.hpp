@@ -234,11 +234,12 @@ namespace hpx { namespace parallel { namespace detail {
                                            std::unwrap_ref_decay_t<F>,
                                            value_type>)
                     {
-                        // (called with the elements after the last pack, too)
+                        // (called with the elements after the last pack, too,
+                        // where the kernels need a bool)
                         return datapar_replace_predicate<
                                    std::remove_reference_t<F>, pack_type> &&
-                            hpx::is_invocable_v<std::remove_reference_t<F>&,
-                                value_type&>;
+                            hpx::is_invocable_r_v<bool,
+                                std::remove_reference_t<F>&, value_type&>;
                     }
                 }
             }

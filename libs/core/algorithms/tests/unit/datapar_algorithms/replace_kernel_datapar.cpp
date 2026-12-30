@@ -584,15 +584,47 @@ struct other_mask
     }
 };
 
-// The kernel can't use such a mask, the elements are tested one by one.
+// a result that converts to bool only explicitly
+struct explicit_bool
+{
+    bool value;
+
+    explicit operator bool() const
+    {
+        return value;
+    }
+};
+
+// a predicate that gives such a result for an element, and a mask for a pack
 template <typename T>
-void test_other_mask()
+struct explicit_result
+{
+    T value;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        if constexpr (hpx::parallel::traits::is_vector_pack_v<V>)
+        {
+            return v < V(value);
+        }
+        else
+        {
+            return explicit_bool{v < value};
+        }
+    }
+};
+
+// The kernel can't use the results of such predicates, the elements are tested
+// one by one.
+template <typename T, template <typename> typename Pred>
+void test_other_result()
 {
     auto const test = [](auto const& policy) {
         std::vector<T> v = make_values<T>(6 * lanes_of<T> + 3);
         std::vector<T> expected = v;
         std::vector<T> c(v.size());
-        auto const marked = hpx::simd_safe(other_mask<T>{T(3)});
+        auto const marked = hpx::simd_safe(Pred<T>{T(3)});
 
         std::replace_if(
             expected.begin(), expected.end(),
@@ -779,8 +811,10 @@ int hpx_main()
     test_marked<std::uint8_t>(
         static_cast<std::uint8_t>(1), static_cast<std::uint8_t>(9));
     test_marked<double>(1.0, -2.5);
-    test_other_mask<int>();
-    test_other_mask<float>();
+    test_other_result<int, other_mask>();
+    test_other_result<float, other_mask>();
+    test_other_result<int, explicit_result>();
+    test_other_result<float, explicit_result>();
 
     test_string_literal();
     test_mutable_predicate();
