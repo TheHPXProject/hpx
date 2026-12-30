@@ -12,8 +12,10 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/functional.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -214,6 +216,60 @@ namespace {
         }
     }
 
+    // an iterator that can't be subtracted
+    struct throwing_iterator
+      : hpx::util::iterator_adaptor<throwing_iterator,
+            std::vector<std::size_t>::iterator>
+    {
+        using base_type = hpx::util::iterator_adaptor<throwing_iterator,
+            std::vector<std::size_t>::iterator>;
+
+        throwing_iterator() = default;
+        explicit throwing_iterator(std::vector<std::size_t>::iterator const it)
+          : base_type(it)
+        {
+        }
+
+    private:
+        friend class hpx::util::iterator_core_access;
+
+        [[noreturn]] std::ptrdiff_t distance_to(throwing_iterator const&) const
+        {
+            throw std::runtime_error("test");
+        }
+    };
+
+    // The exception of an iterator is stored in the future.
+    template <typename Executor>
+    void test_throwing_iterator(Executor const& exec)
+    {
+        auto v = positions(1000);
+        hpx::future<throwing_iterator> f;
+        bool caught = false;
+        try
+        {
+            f = hpx::stable_partition(
+                hpx::execution::par(hpx::execution::task).on(exec),
+                throwing_iterator(v.begin()), throwing_iterator(v.end()),
+                [](std::size_t const i) { return i % 3 == 0; });
+        }
+        catch (...)
+        {
+            HPX_TEST(false);
+            return;
+        }
+
+        try
+        {
+            f.get();
+        }
+        catch (hpx::exception_list const&)
+        {
+            caught = true;
+        }
+        HPX_TEST(caught);
+    }
+
     // A small range stays on one core, a large one doesn't.
     void test_cores()
     {
@@ -253,6 +309,9 @@ int hpx_main()
 
     test_exceptions(hpx::execution::parallel_executor());
     test_exceptions(ex::shared_suspending_fork_join_executor());
+
+    test_throwing_iterator(hpx::execution::parallel_executor());
+    test_throwing_iterator(ex::shared_suspending_fork_join_executor());
 
     test_cores();
 

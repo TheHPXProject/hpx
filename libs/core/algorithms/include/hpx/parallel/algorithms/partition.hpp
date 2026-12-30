@@ -684,7 +684,7 @@ namespace hpx::parallel {
                 }
             }
 
-            // partitions a range as chunks chunks: the left half on the calling
+            // partitions a range as chunks chunks: the left part on the calling
             // thread, the right one as a new task
             template <typename ExPolicy, typename RandIter, typename F,
                 typename Proj>
@@ -697,17 +697,21 @@ namespace hpx::parallel {
                     return partition_chunk(first, last, f, proj);
                 }
 
-                std::size_t const mid_point = size / 2;
-                chunks /= 2;
+                // (an odd number of chunks gives the right part one more)
+                std::size_t const left_chunks = chunks / 2;
+                std::size_t const right_chunks = chunks - left_chunks;
+                std::size_t const mid_point = size / chunks * left_chunks +
+                    size % chunks * left_chunks / chunks;
 
                 RandIter const mid = std::next(first, mid_point);
 
-                hpx::future<RandIter> right = execution::async_execute(
-                    policy.executor(),
-                    [policy, mid, last, size = size - mid_point, f, proj,
-                        chunks]() mutable -> RandIter {
-                        return call(policy, mid, last, size, f, proj, chunks);
-                    });
+                hpx::future<RandIter> right =
+                    execution::async_execute(policy.executor(),
+                        [policy, mid, last, size = size - mid_point, f, proj,
+                            right_chunks]() mutable -> RandIter {
+                            return call(
+                                policy, mid, last, size, f, proj, right_chunks);
+                        });
 
                 // the task has to finish before an exception leaves this
                 // function, it refers to the elements
@@ -715,8 +719,8 @@ namespace hpx::parallel {
                 RandIter left_end = first;
                 hpx::detail::try_catch_exception_ptr(
                     [&]() {
-                        left_end = call(
-                            policy, first, mid, mid_point, f, proj, chunks);
+                        left_end = call(policy, first, mid, mid_point, f, proj,
+                            left_chunks);
                     },
                     [&](std::exception_ptr error) {
                         right.wait();
@@ -766,27 +770,24 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, RandIter first,
                 Sent last, F&& f, Proj&& proj)
             {
-                using algorithm_result =
-                    util::detail::algorithm_result<ExPolicy, RandIter>;
-                using difference_type =
-                    typename std::iterator_traits<RandIter>::difference_type;
-
                 using policy_type = std::decay_t<ExPolicy>;
 
-                auto last_iter = first;
-                difference_type const size =
-                    detail::advance_and_get_distance(last_iter, last);
-                if (size == 0)
-                {
-                    return algorithm_result::get(HPX_MOVE(last_iter));
-                }
-
                 auto run =
-                    [policy = policy_type(policy), first, last_iter, size,
+                    [policy = policy_type(policy), first, last,
                         f = HPX_FORWARD(F, f),
                         proj = HPX_FORWARD(Proj, proj)]() mutable -> RandIter {
                     return hpx::detail::try_catch_exception_ptr(
                         [&]() -> RandIter {
+                            // (an iterator may throw here, too)
+                            RandIter last_iter = first;
+                            std::size_t const size =
+                                detail::advance_and_get_distance(
+                                    last_iter, last);
+                            if (size == 0)
+                            {
+                                return last_iter;
+                            }
+
                             std::size_t cores = 1;
                             std::size_t chunks = partition_chunks(policy,
                                 iteration_factors::stable_partition, first,
