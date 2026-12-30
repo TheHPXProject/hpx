@@ -28,6 +28,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -457,7 +458,10 @@ namespace hpx::parallel::execution::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The task of one worker thread: it runs the jobs of one entry after the
     // other (see index_queue_jobs_state). When it finds no ready entry it
-    // returns, unless one of its own entries became ready meanwhile.
+    // returns, unless one of its own entries became ready meanwhile. It waits
+    // for a moment if nodes with a part on every worker are still to come:
+    // spawning a new task for each step of a sequence of short ones takes
+    // longer than the steps.
     template <typename SharedState>
     struct index_queue_jobs_task
       : index_queue_worker<index_queue_jobs_task<SharedState>, SharedState>
@@ -499,6 +503,7 @@ namespace hpx::parallel::execution::detail {
                     }
                     done += state.leave(p, self);
 
+                    std::uint32_t const wide_left = layout.wide_nodes_left();
                     if (auto const found = layout.find_entry(self,
                             this->allow_stealing ||
                                 state.steal_all.load(
@@ -506,6 +511,13 @@ namespace hpx::parallel::execution::detail {
                     {
                         SharedState::layout_type::enter(
                             p, *found, this->reverse_placement);
+                        continue;
+                    }
+
+                    if (wide_left != 0 &&
+                        layout.wait_for_wide_node(
+                            wide_left, std::chrono::microseconds(10)))
+                    {
                         continue;
                     }
 
