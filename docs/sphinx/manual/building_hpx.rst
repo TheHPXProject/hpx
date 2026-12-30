@@ -699,3 +699,34 @@ settings go into a ``CMakeUserPresets.json`` next to it, for example:
            }
        ]
    }
+
+Cross-compiling for iOS
+-----------------------
+
+|hpx| provides ``cmake/toolchains/iOS.cmake`` for cross-compiling to iOS and the
+iOS Simulator on macOS. By default, it targets the ``arm64`` iOS Simulator with
+a minimum deployment target of iOS 16.4 (``HPX_IOS_SIMULATOR=ON``). To target a
+physical iOS device instead, pass ``-DHPX_IOS_SIMULATOR=OFF``.
+
+.. code-block:: sh
+
+   cmake -B build_ios_sim -G Ninja \
+       -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \
+       -DHPX_WITH_NETWORKING=OFF \
+       -DHPX_WITH_EXAMPLES=OFF \
+       -DHPX_WITH_TESTS=OFF \
+       -DHPX_WITH_MALLOC=system \
+       -DHPX_WITH_FETCH_BOOST=ON \
+       -DHPX_WITH_FETCH_ASIO=ON \
+       -DHPX_WITH_FETCH_HWLOC=ON
+   cmake --build build_ios_sim -j8
+
+If you use pre-installed dependencies instead of fetching them, add their
+installation prefixes to ``CMAKE_FIND_ROOT_PATH`` so CMake can locate them under
+the toolchain's ``ONLY`` root-path search mode.
+
+.. note::
+
+   The iOS Simulator build (``HPX_IOS_SIMULATOR=ON``) has been verified to
+   compile and link. Running an |hpx| executable in the simulator and building
+   for a physical device (``HPX_IOS_SIMULATOR=OFF``) have not yet been tested.

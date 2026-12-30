@@ -6,12 +6,14 @@
 
 # CMake toolchain file for cross-compiling HPX to iOS and iOS Simulator.
 #
-# Usage (iOS Simulator, default): cmake -B build_ios
-# -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake ...
+# ~~~
+# Usage (iOS Simulator, default):
+#   cmake -B build_ios -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake ...
 #
-# Usage (iOS device): cmake -B build_ios_device
-# -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \ -DHPX_IOS_SIMULATOR=OFF
-# ...
+# Usage (iOS device):
+#   cmake -B build_ios_device -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \
+#         -DHPX_IOS_SIMULATOR=OFF ...
+# ~~~
 
 set(CMAKE_SYSTEM_NAME iOS)
 
