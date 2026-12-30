@@ -31,20 +31,11 @@ namespace hpx::lcos::local::detail {
             {
                 interrupted = true;
             }
-            catch (hpx::exception const& e)
-            {
-                // interrupting a thread sets the request first and resumes the
-                // thread afterwards, which may reach the next attempt
-                if (!interrupted || e.get_error() != hpx::error::yield_aborted)
-                {
-                    throw;
-                }
-            }
             return false;
         };
 
-        // The lock is tried again only after the handlers were left, a thread
-        // must not be suspended inside of them.
+        // The lock is tried again only after the handler was left, a thread
+        // must not be suspended inside of it.
         while (!try_lock())
         {
         }

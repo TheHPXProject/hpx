@@ -83,49 +83,49 @@ void test_interrupted_relock(Wait const& wait, Notify const& notify)
     }
 }
 
+// Interrupt a thread that was notified, and one that is still waiting.
+template <typename Mutex, typename Wait, typename Notify>
+void test_interrupted(Wait const& wait, Notify const& notify)
+{
+    test_interrupted_relock<Mutex>(wait, notify);
+    test_interrupted_relock<Mutex>(wait, [](auto&) {});
+}
+
 int hpx_main()
 {
+    auto const wait = [](auto& cv) {
+        return [&cv](auto& l, bool&) { cv.wait(l); };
+    };
+    auto const wait_for = [](auto& cv) {
+        return [&cv](auto& l, bool&) { cv.wait_for(l, std::chrono::hours(1)); };
+    };
+    auto const wait_for_predicate = [](auto& cv) {
+        return [&cv](auto& l, bool& waiting) {
+            cv.wait_for(l, std::chrono::hours(1), [&] { return !waiting; });
+        };
+    };
+    auto const notify = [](auto& cv) {
+        return [&cv](auto&) { cv.notify_one(); };
+    };
+
     {
         hpx::lcos::local::detail::condition_variable cv;
-        test_interrupted_relock<hpx::spinlock>(
-            [&](auto& l, bool&) { cv.wait(l); },
-            [&](auto& l) { cv.notify_one_no_unlock(l); });
-        test_interrupted_relock<hpx::spinlock>(
-            [&](auto& l, bool&) {
-                cv.wait_until(l,
-                    std::chrono::steady_clock::now() + std::chrono::hours(1));
-            },
-            [&](auto& l) { cv.notify_one_no_unlock(l); });
+        auto const notify_locked = [&](auto& l) { cv.notify_one_no_unlock(l); };
+        test_interrupted<hpx::spinlock>(wait(cv), notify_locked);
+        test_interrupted<hpx::spinlock>(wait_for(cv), notify_locked);
     }
     {
         hpx::condition_variable cv;
-        test_interrupted_relock<hpx::mutex>([&](auto& l, bool&) { cv.wait(l); },
-            [&](auto&) { cv.notify_one(); });
-        test_interrupted_relock<hpx::mutex>(
-            [&](auto& l, bool&) { cv.wait_for(l, std::chrono::hours(1)); },
-            [&](auto&) { cv.notify_one(); });
-        test_interrupted_relock<hpx::mutex>(
-            [&](auto& l, bool& waiting) {
-                cv.wait_for(l, std::chrono::hours(1), [&] { return !waiting; });
-            },
-            [&](auto&) { cv.notify_one(); });
+        test_interrupted<hpx::mutex>(wait(cv), notify(cv));
+        test_interrupted<hpx::mutex>(wait_for(cv), notify(cv));
+        test_interrupted<hpx::mutex>(wait_for_predicate(cv), notify(cv));
     }
     {
         hpx::condition_variable_any cv;
-        test_interrupted_relock<hpx::spinlock>(
-            [&](auto& l, bool&) { cv.wait(l); },
-            [&](auto&) { cv.notify_one(); });
-        test_interrupted_relock<hpx::spinlock>(
-            [&](auto& l, bool&) { cv.wait_for(l, std::chrono::hours(1)); },
-            [&](auto&) { cv.notify_one(); });
-        test_interrupted_relock<hpx::spinlock>(
-            [&](auto& l, bool& waiting) {
-                cv.wait_for(l, std::chrono::hours(1), [&] { return !waiting; });
-            },
-            [&](auto&) { cv.notify_one(); });
-        test_interrupted_relock<hpx::shared_mutex>(
-            [&](auto& l, bool&) { cv.wait(l); },
-            [&](auto&) { cv.notify_one(); });
+        test_interrupted<hpx::spinlock>(wait(cv), notify(cv));
+        test_interrupted<hpx::spinlock>(wait_for(cv), notify(cv));
+        test_interrupted<hpx::spinlock>(wait_for_predicate(cv), notify(cv));
+        test_interrupted<hpx::shared_mutex>(wait(cv), notify(cv));
     }
     return hpx::local::finalize();
 }
