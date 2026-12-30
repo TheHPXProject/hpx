@@ -234,14 +234,14 @@ namespace hpx::parallel {
             }
 
             // (the first element stays where it is until the end)
-            pivot_t<Iter> pivot = *first;
+            pivot_element<Iter> const pivot(first);
 
             Iter c_first = first + 1, c_last = end - 1;
-            while (c_first < end && HPX_INVOKE(comp, *c_first, pivot))
+            while (c_first < end && HPX_INVOKE(comp, *c_first, *pivot))
             {
                 ++c_first;
             }
-            while (c_last > first && HPX_INVOKE(comp, pivot, *c_last))
+            while (c_last > first && HPX_INVOKE(comp, *pivot, *c_last))
             {
                 --c_last;
             }
@@ -251,11 +251,11 @@ namespace hpx::parallel {
                 std::ranges::iter_swap(c_first, c_last);
                 ++c_first;
                 --c_last;
-                while (c_first < end && HPX_INVOKE(comp, *c_first, pivot))
+                while (c_first < end && HPX_INVOKE(comp, *c_first, *pivot))
                 {
                     ++c_first;
                 }
-                while (c_last > first && HPX_INVOKE(comp, pivot, *c_last))
+                while (c_last > first && HPX_INVOKE(comp, *pivot, *c_last))
                 {
                     --c_last;
                 }

@@ -330,7 +330,8 @@ namespace hpx::parallel {
                                             begin + 1, last_iter,
                                             before_pivot<RandomIt,
                                                 wrapped_comp_type>{
-                                                *begin, comp},
+                                                pivot_element<RandomIt>(begin),
+                                                comp},
                                             hpx::identity_v);
 
                                 --partition_iter;
@@ -395,7 +396,9 @@ namespace hpx::parallel {
                                     .call(policy(hpx::execution::non_task),
                                         first + 1, last_iter,
                                         before_pivot<RandomIt,
-                                            wrapped_comp_type>{*first, comp},
+                                            wrapped_comp_type>{
+                                            pivot_element<RandomIt>(first),
+                                            comp},
                                         hpx::identity_v);
 
                             --partition_iter;
