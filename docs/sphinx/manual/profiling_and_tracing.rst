@@ -505,7 +505,8 @@ profiler is connected. With :option:`HPX_WITH_TRACING_LOCK_EVENTS` set to
 ``ON``, creating or destroying an ``hpx::mutex``, ``hpx::spinlock`` or
 ``hpx::util::spinlock`` registers it with Tracy. Every future holds a lock, so
 this costs time for every future, and the memory used grows with the number of
-locks created.
+locks created. Locks created while tracing is disabled (see
+:ref:`tracy_capturing`) are not registered.
 
 Instead of turning lifecycle events off, you can sample them.
 :option:`HPX_WITH_TRACING_SAMPLE_RATE` sets the default rate: with a rate of N,

@@ -145,21 +145,28 @@ namespace hpx::tracing {
 
     lock_context::lock_context(
         char const* name, void const* /* addr */) noexcept
-      : active_(detail::is_profiler_connected())
-      , impl(hpx::tracy::create(name))
+      : impl(hpx::tracy::is_enabled() ? hpx::tracy::create(name) :
+                                        hpx::tracy::lock_data{})
+      , active_(impl.context != nullptr && detail::is_profiler_connected())
     {
     }
 
     lock_context::lock_context(
         char const* prefix, char const* suffix, void const* /* addr */) noexcept
-      : active_(detail::is_profiler_connected())
-      , impl(hpx::tracy::create(std::string(prefix) + suffix))
+      : impl(hpx::tracy::is_enabled() ?
+                hpx::tracy::create(std::string(prefix) + suffix) :
+                hpx::tracy::lock_data{})
+      , active_(impl.context != nullptr && detail::is_profiler_connected())
     {
     }
 
     lock_context::~lock_context()
     {
-        hpx::tracy::destroy(impl);
+        // null: created while tracing was disabled, Tracy doesn't know it
+        if (impl.context != nullptr)
+        {
+            hpx::tracy::destroy(impl);
+        }
     }
 
     bool lock_context::before_lock() const noexcept

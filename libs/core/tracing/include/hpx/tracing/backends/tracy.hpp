@@ -232,12 +232,13 @@ namespace hpx::tracing {
     // for the life of the process, even when no profiler ever connects.
 #if defined(HPX_HAVE_TRACING_LOCK_EVENTS)
     ////////////////////////////////////////////////////////////////////////////
-    // lock_context: TracyCLockAnnounce / TracyCLockTerminate in ctor/dtor
-    // are safe whether Tracy is connected or not, so we gate only the four
-    // take/release member functions. The ctor snapshots the connected state
-    // so that a lock announced while disconnected keeps skipping its
-    // per-cycle events even if a client connects mid-lifetime -- announce
-    // and per-cycle events stay consistent.
+    // lock_context: TracyCLockAnnounce / TracyCLockTerminate in ctor/dtor are
+    // safe whether Tracy is connected or not, so only the four take/release
+    // member functions depend on the connection. The ctor snapshots the
+    // connected state so that a lock announced while disconnected keeps
+    // skipping its per-cycle events even if a client connects mid-lifetime --
+    // announce and per-cycle events stay consistent. A lock created while
+    // tracing is disabled isn't announced at all, and has no context.
     /// \cond NOINTERNAL
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] lock_context
     {
@@ -258,8 +259,8 @@ namespace hpx::tracing {
         HPX_CORE_EXPORT void after_unlock() const noexcept;
 
     private:
-        bool active_;
         hpx::tracy::lock_data impl;
+        bool active_;    // depends on impl
     };
     /// \endcond
 #endif    // HPX_HAVE_TRACING_LOCK_EVENTS

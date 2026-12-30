@@ -40,7 +40,9 @@ int main(int argc, char* argv[])
     HPX_TEST(hpx::tracing::is_tracing_enabled());
     HPX_TEST_EQ(hpx::init(argc, argv), 0);
 
-    // Each start of the runtime takes its own configuration
+    // Each start of the runtime takes its own configuration, whatever was set
+    // before
+    hpx::tracing::enable_tracing(true);
     hpx::init_params params;
     params.cfg = {"hpx.tracing.enabled=0"};
     expected = false;
