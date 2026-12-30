@@ -11,6 +11,16 @@ from inspect_to_junit import convert
 
 
 class TestInspectReport(unittest.TestCase):
+    def test_linked_check_names(self):
+        log = ('a.hpp: <a href = "a.hpp">*SPDX-Lic*</a>, '
+               '<a href = "a.hpp">*PRAGMA-ONCE*</a>\n'
+               'b.cpp: *a* on line <a href = "b.cpp#L3">3</a>\n')
+        failures = convert(StringIO(log)).getElementsByTagName('failure')
+        self.assertEqual(
+            [(f.getAttribute('file'), f.getAttribute('message')) for f in failures],
+            [('a.hpp', '*SPDX-Lic*'), ('a.hpp', '*PRAGMA-ONCE*'),
+             ('b.cpp', '*a* on line 3')])
+
     def test_summary_matches_reported_cases(self):
         for log, failures in [('', 0), ('a.cpp: *a* first, *b* second\n', 2)]:
             with self.subTest(log=log):
