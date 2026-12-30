@@ -33,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <ostream>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -40,6 +41,13 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies {
+
+    void detail::polling_role::pause_refused() const noexcept
+    {
+        std::ranges::for_each(
+            std::views::iota(std::uint32_t(0), refused_pauses_),
+            [](std::uint32_t) { HPX_SMT_PAUSE; });
+    }
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
     namespace {
@@ -112,6 +120,8 @@ namespace hpx::threads::policies {
         }
         polling_role_.data_.set(thread_queue_init.polling_workers_,
             thread_queue_init.polling_count_);
+        polling_role_.data_.set_refused_rounds(
+            thread_queue_init.polling_refused_rounds_);
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         sleep_mask_ =

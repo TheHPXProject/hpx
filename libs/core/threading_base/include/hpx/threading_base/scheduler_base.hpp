@@ -193,6 +193,10 @@ namespace hpx::threads::policies {
                             return true;
                         }
                     }
+                    if (refused_pauses_ != 0)
+                    {
+                        pause_refused();
+                    }
                     return false;
                 }
 
@@ -200,6 +204,25 @@ namespace hpx::threads::policies {
                     break;
                 }
                 return true;
+            }
+
+            /// The rounds of scheduling_policy::calibration_pauses_per_round
+            /// pauses an idle worker spins when it is refused the role
+            /// (hpx.polling_refused_rounds, 0: none). Without them its idle
+            /// round is shorter than one with a poll would be, and it steals
+            /// that much more often: work moves away from the caches it has
+            /// warmed, and the busy workers' queues see more steal attempts.
+            /// Set before the workers start.
+            void set_refused_rounds(std::uint32_t const rounds) noexcept
+            {
+                refused_pauses_ =
+                    rounds * scheduling_policy::calibration_pauses_per_round;
+            }
+
+            [[nodiscard]] std::uint32_t refused_rounds() const noexcept
+            {
+                return refused_pauses_ /
+                    scheduling_policy::calibration_pauses_per_round;
             }
 
             /// Hand the role on if the worker in the given state holds it.
@@ -242,7 +265,14 @@ namespace hpx::threads::policies {
                 return polling_role_word::holders(word);
             }
 
+            // the pauses of set_refused_rounds, out of line: the worker is
+            // idle anyway
+            HPX_CORE_EXPORT void pause_refused() const noexcept;
+
             std::atomic<polling_workers> choice_{polling_workers::all};
+            // the pauses of an idle worker refused the role (see
+            // set_refused_rounds)
+            std::uint32_t refused_pauses_ = 0;
             // polling_workers::fixed: the number of workers that poll;
             // polling_workers::load: the number of holders at most
             std::atomic<std::size_t> count_{0};

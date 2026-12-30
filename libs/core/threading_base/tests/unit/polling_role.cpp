@@ -150,6 +150,38 @@ namespace {
         HPX_TEST_EQ(role.holder_count(), std::size_t(1));
     }
 
+    // A refused idle worker spins its rounds and is still refused: the
+    // rounds change nothing about who holds the role.
+    void test_refused_rounds()
+    {
+        polling_role role;
+        auto workers = idle_workers(3);
+        role.set(polling_workers::load, 1);
+        HPX_TEST_EQ(role.refused_rounds(), std::uint32_t(0));
+        role.set_refused_rounds(4);
+        HPX_TEST_EQ(role.refused_rounds(), std::uint32_t(4));
+
+        HPX_TEST(role.may_poll(0, workers[0]));
+        std::uint32_t const generation = role.generation();
+        HPX_TEST(!role.may_poll(1, workers[1]));
+        HPX_TEST(!workers[1].holds.load());
+        HPX_TEST_EQ(role.holder_count(), std::size_t(1));
+        HPX_TEST_EQ(role.generation(), generation);
+
+        // a busy worker is refused without the rounds, as before
+        set_busy(workers[2]);
+        HPX_TEST(!role.may_poll(2, workers[2]));
+
+        // the next idle worker takes the role once it is free
+        role.release(workers[0]);
+        HPX_TEST(role.may_poll(1, workers[1]));
+        HPX_TEST_EQ(role.generation(), generation + 1);
+
+        role.set_refused_rounds(0);
+        HPX_TEST_EQ(role.refused_rounds(), std::uint32_t(0));
+        HPX_TEST(!role.may_poll(0, workers[0]));
+    }
+
     // Idle workers ask for the role and release it right away, as holders
     // that start a busy step do: never more than k hold it at once, and
     // every successful ask is one take.
@@ -206,6 +238,7 @@ int main()
     test_fixed();
     test_load();
     test_load_k();
+    test_refused_rounds();
     test_load_concurrent(1);
     test_load_concurrent(3);
 

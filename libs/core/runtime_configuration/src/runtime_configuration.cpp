@@ -173,6 +173,7 @@ namespace hpx::util {
             "max_background_threads = "
             "${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}",
             "polling_workers = ${HPX_POLLING_WORKERS:all}",
+            "polling_refused_rounds = ${HPX_POLLING_REFUSED_ROUNDS:4}",
             "max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_IDLE_LOOP_COUNT_MAX)) "}",
             "max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:" HPX_PP_STRINGIZE(

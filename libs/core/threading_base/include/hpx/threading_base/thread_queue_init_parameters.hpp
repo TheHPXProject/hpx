@@ -162,6 +162,11 @@ namespace hpx::threads::policies {
         std::size_t background_workers_ =
             (std::numeric_limits<std::size_t>::max)();
 
+        // the spin rounds of an idle worker that is refused the polling role
+        // (hpx.polling_refused_rounds), see
+        // detail::polling_role::set_refused_rounds
+        std::uint32_t polling_refused_rounds_ = 4;
+
         polling_workers polling_workers_ = polling_workers::all;
     };
 }    // namespace hpx::threads::policies

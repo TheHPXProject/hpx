@@ -189,6 +189,7 @@ The |hpx| configuration section
    numa_sensitive = 1
    max_background_threads = ${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}
    polling_workers = ${HPX_POLLING_WORKERS:all}
+   polling_refused_rounds = ${HPX_POLLING_REFUSED_ROUNDS:4}
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
    fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
@@ -336,6 +337,14 @@ The |hpx| configuration section
        of worker threads chosen here); its tuner part ``polling-rule``
        decides ``k`` while the scheduler runs (see
        :ref:`ini_hpx_scheduler_tuner`).
+   * * ``hpx.polling_refused_rounds``
+     * With ``hpx.polling_workers`` set to ``load`` or ``load=k``, an idle
+       worker thread that asks for the polling role and is refused spins this
+       many short rounds of pause instructions (16 each) before it goes on
+       looking for work. A refused idle worker thread would otherwise go
+       through its idle rounds faster than one that polls, and steal tasks
+       that much more often, which moves them away from the caches they
+       have warmed. ``0`` turns this off. By default this is ``4``.
    * * ``hpx.max_idle_loop_count``
      * This setting defines the number of consecutive scheduling loop
        iterations without work after which a worker thread goes to sleep (idle

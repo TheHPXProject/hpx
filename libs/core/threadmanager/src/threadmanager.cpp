@@ -433,6 +433,8 @@ namespace hpx::threads {
         // pool (a scheduler takes it on construction)
         std::tie(parameters.polling_workers_, parameters.polling_count_) =
             polling_workers_setting(rtcfg_);
+        parameters.polling_refused_rounds_ = get_entry_as<std::uint32_t>(
+            rtcfg_, "hpx.polling_refused_rounds", 4);
         return parameters;
     }
 
