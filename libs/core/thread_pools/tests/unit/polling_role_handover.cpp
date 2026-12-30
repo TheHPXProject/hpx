@@ -45,6 +45,7 @@ namespace {
     }
 
     // load=2: two workers hold the role at once, a third one doesn't get it
+    // (with fewer workers than the test asks for, as many as there are)
     void test_setting_reaches_the_scheduler()
     {
         auto& scheduler = this_scheduler();
@@ -53,25 +54,37 @@ namespace {
         HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
 
         std::size_t const n = hpx::get_num_worker_threads();
-        std::ranges::for_each(std::views::iota(std::size_t(0), std::size_t(3)),
+        std::size_t const asked = (std::min) (n, std::size_t(3));
+        std::ranges::for_each(std::views::iota(std::size_t(0), asked),
             [&](std::size_t const worker) {
                 scheduler.set_background_phase(
-                    worker % n, policies::background_phase::idle);
+                    worker, policies::background_phase::idle);
             });
-        HPX_TEST(scheduler.may_poll_network(0));
-        HPX_TEST(scheduler.may_poll_network(1));
-        HPX_TEST(!scheduler.may_poll_network(2));
-        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(2));
-        scheduler.release_polling_role(0);
-        scheduler.release_polling_role(1);
+        std::ranges::for_each(std::views::iota(std::size_t(0), asked),
+            [&](std::size_t const worker) {
+                HPX_TEST_EQ(scheduler.may_poll_network(worker), worker < 2);
+            });
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(),
+            (std::min) (n, std::size_t(2)));
+        std::ranges::for_each(
+            std::views::iota(std::size_t(0), (std::min) (n, std::size_t(2))),
+            [&](std::size_t const worker) {
+                scheduler.release_polling_role(worker);
+            });
         HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
 
         // one holder from here on
         scheduler.set_polling_workers(policies::polling_workers::load, 1);
     }
 
+    // (needs a second worker: with one, the holder would be this one)
     void test_holder_hands_the_role_on()
     {
+        if (hpx::get_num_worker_threads() < 2)
+        {
+            return;
+        }
+
         auto& scheduler = this_scheduler();
         HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
 
