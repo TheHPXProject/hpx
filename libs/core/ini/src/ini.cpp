@@ -900,11 +900,12 @@ namespace hpx::util {
         // Only recursive entry lookups count towards the depth limit.
         constexpr std::size_t max_expansion_depth = 64;
 
-        // HPX_NOINLINE keeps the compiler from caching the address of the
-        // thread_local variable, which is wrong after an HPX thread has moved
-        // to another worker thread (see #6540).
+        // Not inlined, and with a fence: this keeps the compiler from using the
+        // address of the thread_local variable again, which is wrong after an
+        // HPX thread has moved to another worker thread (see #6540).
         HPX_NOINLINE std::size_t& expansion_depth() noexcept
         {
+            HPX_COMPILER_FENCE;
             thread_local std::size_t depth = 0;
             return depth;
         }
