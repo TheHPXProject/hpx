@@ -384,7 +384,20 @@ namespace {
 
         std::string rel_s = rel.generic_string();
         rel_s.resize(strip_trailing_slashes(rel_s).size());
-        return search_root_git_ignored.contains(rel_s);
+        while (!rel_s.empty())
+        {
+            if (search_root_git_ignored.contains(rel_s))
+            {
+                return true;
+            }
+            auto const slash = rel_s.rfind('/');
+            if (slash == std::string::npos)
+            {
+                break;
+            }
+            rel_s.resize(slash);
+        }
+        return false;
     }
 
     void set_search_root_git_info(fs::path const& root)
@@ -1384,8 +1397,11 @@ int cpp_main(int argc_param, char* argv_param[])
     {
         ::search_root = search_root;
         set_search_root_git_info(search_root);
-        visit_all<fs::directory_iterator>(
-            search_root.filename().string(), search_root, inspectors);
+        if (!is_git_ignored(search_root))
+        {
+            visit_all<fs::directory_iterator>(
+                search_root.filename().string(), search_root, inspectors);
+        }
     }
 
     // close
