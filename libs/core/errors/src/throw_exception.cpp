@@ -44,12 +44,21 @@ namespace hpx::detail {
     }
 
     std::exception_ptr get_exception(std::error_code const& ec,
-        std::string const& /* msg */, throwmode /* mode */,
-        std::string const& func, std::string const& file, long const line,
-        std::string const& auxinfo)
+        std::string const& msg, throwmode /* mode */, std::string const& func,
+        std::string const& file, long const line, std::string const& auxinfo)
     {
+        // forward msg instead of dropping it; mode only selects the HPX
+        // category when building a code from hpx::error, and ec already
+        // carries its category. An empty msg keeps the previous behavior
+        // of reporting just the error code's message.
+        if (msg.empty())
+        {
+            return hpx::detail::get_exception(
+                hpx::exception(ec), func, file, line, auxinfo);
+        }
+
         return hpx::detail::get_exception(
-            hpx::exception(ec), func, file, line, auxinfo);
+            hpx::exception(ec, msg), func, file, line, auxinfo);
     }
 
     void throws_if(hpx::error_code& ec, error const errcode,
