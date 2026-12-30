@@ -7,7 +7,6 @@
 #include <hpx/config.hpp>
 #include <hpx/errors/exception.hpp>
 #include <hpx/errors/exception_list.hpp>
-#include <hpx/modules/thread_support.hpp>
 
 #include <exception>
 #include <mutex>
@@ -148,11 +147,9 @@ namespace hpx {
         std::unique_lock<mutex_type> l(mtx_);
         if (exceptions_.empty())
         {
-            hpx::exception ex;
-            {
-                unlock_guard<std::unique_lock<mutex_type>> ul(l);
-                ex = hpx::exception(hpx::get_error(e), hpx::get_error_what(e));
-            }
+            l.unlock();
+            hpx::exception const ex(hpx::get_error(e), hpx::get_error_what(e));
+            l.lock();
 
             // set the error code for our base class
             static_cast<hpx::exception&>(*this) = ex;

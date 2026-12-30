@@ -13,7 +13,6 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/synchronization/condition_variable.hpp>
-#include <hpx/synchronization/detail/relocking_guard.hpp>
 #include <hpx/synchronization/mutex.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
@@ -113,7 +112,7 @@ namespace hpx {
 
         // an interruption would leave the mutex locked
         std::unique_lock<mutex_type> l(mtx_, std::defer_lock);
-        lcos::local::detail::lock_uninterrupted(l);
+        hpx::detail::lock_uninterrupted(l);
 
         threads::thread_id_type const self_id = threads::get_self_id();
         if (HPX_UNLIKELY(owner_id_ != self_id))

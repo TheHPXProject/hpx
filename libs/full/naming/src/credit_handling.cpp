@@ -19,7 +19,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <hpx/naming/credit_handling.hpp>
 #include <hpx/naming/detail/loaded_gid_types.hpp>

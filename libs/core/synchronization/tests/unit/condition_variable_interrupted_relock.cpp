@@ -14,6 +14,7 @@
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/mutex.hpp>
 #include <hpx/shared_mutex.hpp>
@@ -131,6 +132,33 @@ int hpx_main()
         test_interrupted<hpx::spinlock>(wait_for(cv), notify(cv));
         test_interrupted<hpx::spinlock>(wait_for_predicate(cv), notify(cv));
         test_interrupted<hpx::shared_mutex>(wait(cv), notify(cv));
+    }
+    {
+        // the guards themselves (yield() is noexcept, it can't report an
+        // interruption)
+        std::atomic<bool> notified = false;
+        auto const notify_flag = [&](auto&) { notified = true; };
+        auto const wait_unlocked = [&](auto& l, bool&) {
+            notified = false;
+            hpx::unlock_guard ul(l);
+            while (!notified)
+            {
+                hpx::this_thread::suspend();
+            }
+        };
+        auto const wait_relocked = [&](auto& l, bool&) {
+            notified = false;
+            hpx::unlock_guard ul(l);
+            while (!notified)
+            {
+                hpx::this_thread::suspend();
+            }
+            hpx::relock_guard const rl(ul);
+        };
+        test_interrupted<hpx::mutex>(wait_unlocked, notify_flag);
+        test_interrupted<hpx::mutex>(wait_relocked, notify_flag);
+        test_interrupted<hpx::spinlock>(wait_unlocked, notify_flag);
+        test_interrupted<hpx::spinlock>(wait_relocked, notify_flag);
     }
     return hpx::local::finalize();
 }

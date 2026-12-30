@@ -16,9 +16,9 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/memory.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/detail/condition_variable.hpp>
-#include <hpx/synchronization/detail/relocking_guard.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
 #include <cstdint>
@@ -91,7 +91,7 @@ namespace hpx::detail {
 
             // (unlocking uses this too, it must not throw an interruption)
             lk = std::unique_lock<mutex_type>(state_change, std::defer_lock);
-            lcos::local::detail::lock_uninterrupted(lk);
+            hpx::detail::lock_uninterrupted(lk);
             if (state.compare_exchange_strong(s1, s, std::memory_order_acq_rel,
                     std::memory_order_relaxed))
                 return true;
