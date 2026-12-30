@@ -129,11 +129,14 @@ namespace hpx::threads::policies {
         {
             if (auto const period = part->period(); period.count() > 0)
             {
-                // a count of updates (milliseconds / milliseconds)
+                // a count of updates (milliseconds / milliseconds), at most
+                // as many as the count of updates holds
                 std::int64_t const every = (period + period_ / 2) / period_;
                 due_.push_back({part.get(),
                     static_cast<std::uint32_t>(
-                        (std::max) (every, std::int64_t(1))),
+                        std::clamp(every, std::int64_t(1),
+                            static_cast<std::int64_t>(
+                                (std::numeric_limits<std::uint32_t>::max)()))),
                     0});
             }
         }
