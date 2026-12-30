@@ -545,6 +545,7 @@ The ``hpx.tracing`` configuration section
 
    [hpx.tracing]
    sample_rate = ${HPX_TRACING_SAMPLE_RATE:1}
+   enabled = ${HPX_TRACING_ENABLED:1}
    background_work = ${HPX_TRACING_BACKGROUND_WORK:1}
 
 .. _ini_hpx_tracing:
@@ -562,6 +563,14 @@ The ``hpx.tracing`` configuration section
        ``hpx::threads::set_tracing_sample_rate(int)``, in which case each
        worker abandons its current countdown and starts a fresh one on
        the next task creation. Only present on Tracy builds
+       (``HPX_WITH_TRACY=ON``).
+   * * ``hpx.tracing.enabled``
+     * Set this to ``0`` so that |hpx| records nothing, even while a profiler is
+       connected. Zones then only cost the test of a flag. The program can
+       change it while it runs with ``hpx::tracing::enable_tracing(bool)``, for
+       instance to record only what comes after its startup. The profiler can
+       connect at any time. After disabling, tasks and locks that are being
+       recorded are recorded until they end. The default is ``1``. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
    * * ``hpx.tracing.background_work``
      * Set this to ``0`` to leave the rounds in which a worker polls out of a

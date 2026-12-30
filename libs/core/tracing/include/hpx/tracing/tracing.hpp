@@ -150,6 +150,25 @@ namespace hpx::tracing {
 
 namespace hpx::tracing {
 
+#if !defined(HPX_HAVE_TRACY)
+    // Only the Tracy backend can leave these out of a recording (see
+    // backends/tracy.hpp). With the others the calls compile and do nothing.
+    HPX_CXX_CORE_EXPORT constexpr void enable_tracing(bool) noexcept {}
+
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr bool
+    is_tracing_enabled() noexcept
+    {
+        return true;
+    }
+
+    HPX_CXX_CORE_EXPORT constexpr void trace_background_work(bool) noexcept {}
+
+    HPX_CXX_CORE_EXPORT constexpr bool is_background_work_traced() noexcept
+    {
+        return true;
+    }
+#endif
+
     namespace detail {
 
         // The background thread of a worker yields with this description after
@@ -161,11 +180,7 @@ namespace hpx::tracing {
         // Whether the rounds of background work are left out of a recording.
         HPX_CXX_CORE_EXPORT inline bool omit_background_rounds() noexcept
         {
-#if defined(HPX_HAVE_TRACY)
             return !is_background_work_traced();
-#else
-            return false;
-#endif
         }
     }    // namespace detail
 

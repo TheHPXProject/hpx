@@ -210,6 +210,21 @@ trace. Task zones that started before the connection are not recorded, and
 locks that were created before it record no lock events (lock events also need
 :option:`HPX_WITH_TRACING_LOCK_EVENTS`).
 
+To leave out a part of a program, for example a long startup, start it with
+``--hpx:ini=hpx.tracing.enabled=0`` and call
+``hpx::tracing::enable_tracing(true)`` where the recording should begin. The
+profiler can already be connected before. While tracing is disabled, a zone costs
+only the test of a flag, less than one without a connected profiler. The same as
+above holds for task zones and locks from before the call. A task that is
+running at the time of the call gets its fiber, and its zones, the next time a
+worker switches to it. If the task that makes the call opens zones itself, let
+it yield first:
+
+.. code-block:: c++
+
+   hpx::tracing::enable_tracing(true);
+   hpx::this_thread::yield();
+
 To record a short program from its start, type the address and click
 *Connect* before you start the program. The profiler keeps trying to connect
 until the program is running. Also set ``TRACY_NO_EXIT=1`` for such programs:
