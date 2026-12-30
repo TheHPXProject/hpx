@@ -172,10 +172,8 @@ static_assert(hpx::traits::has_single_member<empty_member>() ==
     !std::is_empty_v<empty_member>);
 static_assert(hpx::traits::has_struct_serialization<empty>::value);
 static_assert(hpx::traits::has_struct_serialization<empty_member>::value);
-#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
 static_assert(!hpx::traits::has_single_member<derived_from_a>());
 static_assert(!hpx::traits::has_single_member<derived_from_c>());
-#endif
 #if !defined(HPX_MSVC)
 // MSVC doesn't initialize the elements of the array separately here. This makes
 // no difference: the array is the only member, and arrays can be serialized.
@@ -308,13 +306,17 @@ struct middle_empty
 static_assert(hpx::traits::detail::arity<middle_empty>().value == 4);
 static_assert(hpx::traits::has_struct_serialization<middle_empty>::value);
 
-// On MSVC with C++ modules, is_paren_constructible is approximated by
-// brace-constructibility, which counts array elements separately, so the
-// member count cannot be checked there.
-#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
+// The elements of the array must not be counted separately.
 static_assert(hpx::traits::detail::arity<array_and_tail>().value == 2);
 static_assert(hpx::traits::has_struct_serialization<array_and_tail>::value);
-#endif
+
+struct array_and_struct
+{
+    int values[3];
+    A a;
+};
+
+static_assert(hpx::traits::detail::arity<array_and_struct>().value == 2);
 
 // The braced probe also stops at a member it cannot initialize from a single
 // braced wildcard, a reference to a non-copyable type for instance. Such a
@@ -546,14 +548,12 @@ void test_optional_members()
     HPX_TEST_EQ(middle_restored.second, middle.second);
     HPX_TEST_EQ(middle_restored.last, middle.last);
 
-#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
     array_and_tail const array_value{{1, 2, 3}, 4};
     auto array_restored = round_trip(array_value);
     HPX_TEST_EQ(array_restored.values[0], array_value.values[0]);
     HPX_TEST_EQ(array_restored.values[1], array_value.values[1]);
     HPX_TEST_EQ(array_restored.values[2], array_value.values[2]);
     HPX_TEST_EQ(array_restored.tail, array_value.tail);
-#endif
 
     with_public_members_and_constructor const constructed{7, 8};
     auto constructed_restored = round_trip(constructed);
