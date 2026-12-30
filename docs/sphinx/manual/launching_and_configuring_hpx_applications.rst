@@ -3036,7 +3036,8 @@ The predefined command line options for any application using
    values in CSV format with full names as header), ``csv-short`` (prints
    counter values in CSV format with short names provided with
    :option:`--hpx:print-counter` as :option:`--hpx:print-counter`
-   ``shortname, full-countername``
+   ``shortname, full-countername``), ``jsonl`` (prints one JSON object per line
+   for each counter).
 
 .. option:: --hpx:no-csv-header
 

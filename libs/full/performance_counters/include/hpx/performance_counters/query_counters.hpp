@@ -111,8 +111,8 @@ namespace hpx::util {
             std::vector<performance_counters::counter_info> const& infos);
 
         template <typename Stream, typename Future>
-        void print_values(Stream* output, std::vector<Future>&&,
-            std::vector<std::size_t>&& indices,
+        void print_values(Stream* output, char const* description,
+            std::vector<Future>&&, std::vector<std::size_t>&& indices,
             std::vector<performance_counters::counter_info> const& infos);
 
         template <typename Stream>
@@ -134,6 +134,15 @@ namespace hpx::util {
         template <typename Stream>
         void print_value_csv(Stream* out,
             performance_counters::counter_info const& infos,
+            performance_counters::counter_values_array const& value);
+
+        template <typename Stream>
+        void print_value_jsonl(Stream* out, char const* description,
+            performance_counters::counter_info const& info,
+            performance_counters::counter_value const& value);
+        template <typename Stream>
+        void print_value_jsonl(Stream* out, char const* description,
+            performance_counters::counter_info const& info,
             performance_counters::counter_values_array const& value);
 
         template <typename Stream>
