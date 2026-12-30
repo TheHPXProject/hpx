@@ -751,7 +751,7 @@ namespace hpx::p2300_stop_token {
         // Returns: true if this call made a stop request; otherwise false.
         //
         bool request_stop() noexcept
-          HPX_POST(!this->stop_possible() && this->stop_requested())
+          HPX_POST(this->stop_requested())
         {
             return state_.request_stop();
         }

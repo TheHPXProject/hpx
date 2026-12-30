@@ -457,7 +457,6 @@ namespace hpx::lcos::detail {
 
         // Effects: blocks until the shared state is ready.
         void wait(error_code& ec = throws) const
-        HPX_PRE(this->valid())
         {
             if (!shared_state_)
             {
