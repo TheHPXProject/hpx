@@ -58,6 +58,7 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <list>
 #include <map>
 #include <memory>
@@ -498,6 +499,62 @@ namespace {
         }
         return !endpoints || endpoints->empty();
     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+    // Finds out whether the given locality is lost: sends it a token of probe 0,
+    // which no locality hands on (see dijkstra_termination()). The future
+    // becomes ready once the send has completed or failed, with whether it
+    // failed because the locality is lost.
+    hpx::future<bool> refuses_parcels(
+        std::uint32_t const locality_id, std::uint32_t const here)
+    {
+        struct answer
+        {
+            hpx::promise<bool> lost;
+            std::atomic<bool> given = false;
+
+            void give(bool const is_lost)
+            {
+                // The flag guards only itself, the promise hands over the
+                // answer, hence relaxed.
+                if (!given.exchange(true, std::memory_order_relaxed))
+                {
+                    lost.set_value(is_lost);
+                }
+            }
+        };
+
+        auto state = std::make_shared<answer>();
+        hpx::future<bool> result = state->lost.get_future();
+
+        // post_cb may connect to the locality, which can take long: call it on
+        // a thread of its own
+        hpx::post([state = HPX_MOVE(state), locality_id, here] {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    using action_type = hpx::components::server::
+                        runtime_support::dijkstra_termination_action;
+
+                    hpx::id_type const id =
+                        hpx::naming::get_id_from_locality_id(locality_id);
+                    hpx::post_cb<action_type>(
+                        id,
+                        [state](std::error_code const& ec,
+                            hpx::parcelset::parcel const&) {
+                            state->give(
+                                hpx::parcelset::is_locality_lost_error(ec));
+                        },
+                        here, std::uint64_t(0), std::vector<std::uint32_t>(),
+                        std::vector<std::uint64_t>(), std::int64_t(1), false,
+                        false);
+                },
+                [&](std::exception_ptr const& e) {
+                    state->give(hpx::parcelset::is_locality_lost_error(e));
+                });
+        });
+        return result;
+    }
+#endif
 }    // namespace
 #endif
 
@@ -1027,6 +1084,73 @@ namespace hpx::components::server {
     }
 #endif
 
+#if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_FORCE_DISCONNECT) &&      \
+    !defined(HPX_COMPUTE_DEVICE_CODE)
+    void runtime_support::remove_lost_localities(
+        std::vector<std::uint32_t> const& ring,
+        std::vector<std::uint32_t>& suspects,
+        std::chrono::milliseconds const timeout)
+    {
+        agas::addressing_service const& agas_client = naming::get_agas_client();
+        std::uint32_t const here = get_locality_id();
+
+        // Only localities that connected late can be removed, see
+        // remove_locality()
+        std::vector<std::uint32_t> refused;
+        std::ranges::copy_if(
+            ring, std::back_inserter(refused), [&](std::uint32_t const id) {
+                return id != here &&
+                    agas_client.is_connecting(
+                        naming::get_gid_from_locality_id(id));
+            });
+
+        // Ask all of them at the same time, and keep those that are lost
+        std::vector<hpx::future<bool>> answers;
+        answers.reserve(refused.size());
+        std::ranges::transform(refused, std::back_inserter(answers),
+            [&](std::uint32_t const id) { return refuses_parcels(id, here); });
+
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        auto answer = answers.begin();
+        std::erase_if(refused, [&](std::uint32_t) {
+            hpx::future<bool>& lost = *answer++;
+            return lost.wait_until(deadline) != hpx::future_status::ready ||
+                !lost.get();
+        });
+
+        // One failed send proves nothing (see destination_confirmed_gone()),
+        // so a locality is removed only if it has refused the previous time
+        // as well.
+        auto const again =
+            std::ranges::partition(refused, [&](std::uint32_t const id) {
+                return std::ranges::find(suspects, id) == suspects.end();
+            });
+        for (std::uint32_t const id : again)
+        {
+            LRT_(warning).format(
+                "runtime_support::remove_lost_localities: locality {} was "
+                "lost while the application shuts down, removing it.",
+                id);
+
+            // It can't answer, so don't wait for it. If the removal fails, the
+            // locality is asked again.
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    hpx::error_code ec(hpx::throwmode::lightweight);
+                    remove_locality(
+                        naming::get_id_from_locality_id(id), 0.0, ec);
+                },
+                [&](std::exception_ptr const& e) {
+                    LRT_(error).format(
+                        "runtime_support::remove_lost_localities: could not "
+                        "remove locality {}: {}",
+                        id, hpx::get_error_what(e));
+                });
+        }
+        suspects = HPX_MOVE(refused);
+    }
+#endif
+
     // Kick off termination detection, this is modeled after Dijkstra's paper:
     // http://www.cs.mcgill.ca/~lli22/575/termination3.pdf.
     std::size_t runtime_support::dijkstra_termination_detection()
@@ -1128,6 +1252,13 @@ namespace hpx::components::server {
         // detail::dijkstra_count_send_timeouts().
         detail::dijkstra_send_timeout_count send_timeouts;
         bool reprobe = false;
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && !defined(HPX_COMPUTE_DEVICE_CODE)
+        // The localities that refused parcels when they were last asked, and
+        // when that was, see remove_lost_localities()
+        std::vector<std::uint32_t> suspects;
+        auto last_asked = std::chrono::steady_clock::now();
+#endif
 
         {
             do
@@ -1379,6 +1510,25 @@ namespace hpx::components::server {
                         "runtime_support::dijkstra_termination_detection: "
                         "After the completion of an unsuccessful probe, "
                         "initiate next probe.");
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && !defined(HPX_COMPUTE_DEVICE_CODE)
+                    // A locality that is lost now stays registered with AGAS,
+                    // and makes all probes unsuccessful. The application, which
+                    // removes a lost locality otherwise (supervision only
+                    // reports it), can't do that anymore. So look for such
+                    // localities if the probes go on for long.
+                    if (std::chrono::steady_clock::now() - last_asked >=
+                        start_send_timeout)
+                    {
+                        // TCP goes on trying to connect for half a second
+                        // before it reports that a locality refuses to, so a
+                        // short limit doesn't apply here.
+                        remove_lost_localities(ring, suspects,
+                            (std::max) (start_send_timeout,
+                                std::chrono::milliseconds(2000)));
+                        last_asked = std::chrono::steady_clock::now();
+                    }
+#endif
                 }
                 else if (dijkstra_color_)
                 {

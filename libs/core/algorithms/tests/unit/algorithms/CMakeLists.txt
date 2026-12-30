@@ -105,6 +105,7 @@ set(tests
     partial_sort_copy
     partition
     partition_copy
+    partition_sizes
     proxy_inputs
     radix_sort
     reduce_

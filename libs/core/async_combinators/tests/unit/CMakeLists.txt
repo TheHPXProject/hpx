@@ -19,11 +19,14 @@ set(tests
     when_all
     when_all_std_array
     when_any
+    when_any_ready_while_attaching
     when_any_std_array
     when_each
     when_some
     when_some_std_array
 )
+
+set(when_any_ready_while_attaching_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
