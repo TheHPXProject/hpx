@@ -919,7 +919,8 @@ namespace hpx::parallel::execution::detail {
         entry_end_ = entry_start_ + workers;
         if (mask_words != 0)
         {
-            mask_start_ = reinterpret_cast<std::size_t*>(entry_end_ + workers);
+            mask_start_ = static_cast<std::size_t*>(
+                array_at(starts_at + 2 * sizeof(std::uint32_t) * workers));
         }
 
         // Each worker's entry and ready_mask_ blocks start on cache lines of
