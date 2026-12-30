@@ -15,6 +15,7 @@ set(tests
     decode_chunks_index_bounds
     device_conduit
     fast_path_fallback
+    flush_background_work
     inactive_parcelport_endpoint
     locality_fenced
     needs_preprocessing_internal
@@ -39,6 +40,14 @@ if(HPX_WITH_PARCELPORT_COUNTERS)
       60
       ARGS
       --hpx:ini=hpx.parcel.conduit_host_chunks=0
+  )
+endif()
+
+# stops one of its processes, and looks into /proc
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND tests disconnect_frozen_peer)
+  set(disconnect_frozen_peer_PARAMETERS LOCALITIES 3 THREADS_PER_LOCALITY 2
+                                        TIMEOUT 150
   )
 endif()
 
@@ -102,11 +111,14 @@ add_hpx_unit_test(
 # no effect on headers that were compiled before, as part of the HPX module or
 # as precompiled headers.
 set_target_properties(
-  resend_queued_parcels_test resend_queued_parcels_immediate_test
-  PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
+  flush_background_work_test resend_queued_parcels_test
+  resend_queued_parcels_immediate_test PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
 )
 
 if(HPX_WITH_CXX_MODULES)
+  target_compile_definitions(
+    flush_background_work_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
   target_compile_definitions(
     resend_queued_parcels_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
   )
