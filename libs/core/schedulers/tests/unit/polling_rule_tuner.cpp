@@ -5,10 +5,10 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The tuner part polling-rule decides k of load=k (hpx.polling_workers) from
-// the polls of the holders and the vacancies of the polling role:
-// derive_polling_k on windows given by hand, the part on counters, a role word
-// and polls driven by hand (no runtime), the part combined with adaptive-spin
-// and record in two orders, its entries, and the part in the tuned scheduler.
+// the polls of the holders of the polling role: derive_polling_k on windows
+// given by hand, the part on counters, holders and polls driven by hand (no
+// runtime), the part combined with adaptive-spin and record in two orders, its
+// entries, and the part in the tuned scheduler.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -33,7 +33,6 @@
 
 namespace policies = hpx::threads::policies;
 using rule = policies::polling_rule_tuner;
-using word = policies::detail::polling_role_word;
 
 namespace {
 
@@ -43,15 +42,14 @@ namespace {
     // a window of four updates with so many polls and holders per update,
     // saturated in the given number of them
     rule::window make_window(std::uint64_t const polls,
-        std::uint64_t const holders, std::uint64_t const vacancies = 0,
-        std::uint32_t const saturated = 4)
+        std::uint64_t const holders, std::uint32_t const saturated = 4)
     {
-        return rule::window{polls * 4, holders * 4, vacancies, 4, saturated};
+        return rule::window{polls * 4, holders * 4, 4, saturated};
     }
 
     void test_derive()
     {
-        rule::margins const m{0.75, 0.9, 2.0, 10.0};
+        rule::margins const m{0.75, 0.9, 2.0};
         // a free holder polls 1000 times per update
         double const f = 1000.0;
 
@@ -97,24 +95,13 @@ namespace {
         HPX_TEST_EQ(
             rule::derive_polling_k(make_window(1000, 1), 1, 16, m, f), 1u);
 
-        // the role empty more than 4 * 10 times: one more holder, up to
-        // k_max, saturated or not, however often they polled
-        HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(1000, 1, 41), 1, 4, m, f), 2u);
-        HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(1000, 1, 40), 1, 4, m, f), 1u);
-        HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(0, 0, 41, 0), 2, 4, m, 0.0), 3u);
-        HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(0, 4, 2000), 4, 4, m, f), 4u);
-
         // not saturated (at least k holders in fewer than three quarters of
         // the updates): k limits nothing, it stays; in three of four the
         // polls decide
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(400, 1, 0, 2), 2, 16, m, f), 2u);
+            rule::derive_polling_k(make_window(400, 1, 2), 2, 16, m, f), 2u);
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(400, 1, 0, 3), 1, 16, m, f), 5u);
+            rule::derive_polling_k(make_window(400, 1, 3), 1, 16, m, f), 5u);
 
         // without the polls of a free holder, or without holders, the polls
         // decide nothing
@@ -128,7 +115,7 @@ namespace {
 
     ///////////////////////////////////////////////////////////////////////
     // The settings and counters of a scheduler of num_workers workers, with
-    // a role word and the holders' polls driven by hand.
+    // the holders of the role and their polls driven by hand.
     constexpr std::size_t num_workers = 8;
 
     struct scheduler_state
@@ -160,15 +147,10 @@ namespace {
             polls += n;
         }
 
-        // the holders now, and so many more takes and vacancies
-        void set_role(std::uint32_t const holders, std::uint32_t const takes,
-            std::uint32_t const vacancies = 0)
+        // the holders now
+        void set_role(std::uint32_t const holders)
         {
-            std::uint64_t const current = role.load();
-            role.store(
-                (current & ~static_cast<std::uint64_t>(word::max_holders)) +
-                holders + takes * word::one_take +
-                vacancies * word::one_vacancy);
+            role.store(holders);
         }
 
         [[nodiscard]] std::uint32_t k() const
@@ -178,7 +160,7 @@ namespace {
 
         policies::scheduler_tuning_parameters parameters;
         policies::scheduler_tuning_counters counters;
-        std::atomic<std::uint64_t> role{0};
+        std::atomic<std::uint32_t> role{0};
         std::atomic<std::uint32_t> polls{0};
         std::size_t polling_workers =
             policies::scheduler_tuning_parameters::npos;
@@ -213,7 +195,7 @@ namespace {
             {
                 for (int i = 0; i != 4; ++i)
                 {
-                    s.set_role(8, 0);
+                    s.set_role(8);
                     s.add_polls(8000);
                     part.update(s.counters, s.parameters);
                 }
@@ -233,7 +215,7 @@ namespace {
             {
                 for (int i = 0; i != 4; ++i)
                 {
-                    s.set_role(holders, 0);
+                    s.set_role(holders);
                     s.add_polls(1000 * holders);
                     part.update(s.counters, s.parameters);
                 }
@@ -241,7 +223,7 @@ namespace {
             }
             for (int i = 0; i != 4; ++i)
             {
-                s.set_role(8, 0);
+                s.set_role(8);
                 s.add_polls(8000);
                 part.update(s.counters, s.parameters);
             }
@@ -258,14 +240,14 @@ namespace {
             part.update(s.counters, s.parameters);
             for (int i = 0; i != 4; ++i)
             {
-                s.set_role(1, 0);
+                s.set_role(1);
                 s.add_polls(1000);
                 part.update(s.counters, s.parameters);
             }
             HPX_TEST_EQ(s.k(), std::uint32_t(1));
             for (int i = 0; i != 40; ++i)
             {
-                s.set_role(s.k(), 0);
+                s.set_role(s.k());
                 s.add_polls(400 * s.k());
                 part.update(s.counters, s.parameters);
                 if (i == 3)
@@ -286,43 +268,11 @@ namespace {
             part.update(s.counters, s.parameters);
             for (int i = 0; i != 4; ++i)
             {
-                s.set_role(1, 0);
+                s.set_role(1);
                 s.add_polls(1000);
                 part.update(s.counters, s.parameters);
             }
             HPX_TEST_EQ(part.free_polls(), 1000.0);
-        }
-
-        // at k = 1, empty 11 times in each of four updates (more than 4 *
-        // 10 in the window): k = 2; 10 times in each: k stays
-        for (std::uint32_t const vacancies : {11u, 10u})
-        {
-            scheduler_state s;
-            rule part(std::chrono::milliseconds(10));
-            part.attach(s.parameters);
-            part.update(s.counters, s.parameters);
-            for (int i = 0; i != 4; ++i)
-            {
-                s.set_role(1, 50, vacancies);
-                part.update(s.counters, s.parameters);
-            }
-            HPX_TEST_EQ(s.k(), vacancies == 11u ? 2u : 1u);
-        }
-
-        // the vacancies wrap around at 2^16: the counts across the wrap are
-        // right
-        {
-            scheduler_state s;
-            s.set_role(0, 0, 0xfff0u);
-            rule part(std::chrono::milliseconds(10));
-            part.attach(s.parameters);
-            part.update(s.counters, s.parameters);
-            for (int i = 0; i != 4; ++i)
-            {
-                s.set_role(1, 50, 11);
-                part.update(s.counters, s.parameters);
-            }
-            HPX_TEST_EQ(s.k(), std::uint32_t(2));
         }
 
         // starts at load=k as configured, at most polling-rule.max
@@ -346,9 +296,12 @@ namespace {
             rule part(std::chrono::milliseconds(10));
             part.attach(s.parameters);
             HPX_TEST_EQ(s.k(), std::uint32_t(3));
+            // free holders, then holders kept from polling by their tasks:
+            // the rule would raise k, but not above the setting's largest
             for (int i = 0; i != 40; ++i)
             {
-                s.set_role(1, 50, 50);
+                s.set_role(3);
+                s.add_polls(i < 8 ? 3000 : 300);
                 part.update(s.counters, s.parameters);
             }
             HPX_TEST_EQ(s.k(), std::uint32_t(3));
@@ -362,7 +315,7 @@ namespace {
             HPX_TEST_EQ(part.period().count(), 0);
         }
 
-        // without the role word the updates do nothing
+        // without a role to watch the updates do nothing
         {
             policies::scheduler_tuning_parameters parameters(num_workers);
             std::size_t const id =
@@ -405,8 +358,8 @@ namespace {
         std::vector<std::pair<std::uint32_t, float>> seen;
         for (std::uint32_t i = 0; i != 40; ++i)
         {
-            // long idle periods on every worker, and a role that is empty
-            // often, then held by free holders
+            // long idle periods on every worker, and holders that are free,
+            // then kept from polling by their tasks, then free again
             for (std::size_t w = 0; w != num_workers; ++w)
             {
                 for (int n = 0; n != 4; ++n)
@@ -415,8 +368,8 @@ namespace {
                         w, policies::scheduler_step_counter::woken_up, 9);
                 }
             }
-            s.set_role(s.k(), i < 20 ? 200 : 0, i < 20 ? 50 : 0);
-            s.add_polls(i < 20 ? 0 : 1000 * s.k());
+            s.set_role(s.k());
+            s.add_polls((i >= 4 && i < 20 ? 100 : 1000) * s.k());
             tuner.update(s.counters, s.parameters);
             seen.emplace_back(s.k(), s.parameters.get<float>(0, spin));
         }
@@ -427,8 +380,8 @@ namespace {
     {
         auto const seen = run_parts(false);
         HPX_TEST(seen == run_parts(true));
-        // the rule raised k while the role was empty and lowered it once
-        // the holders were free
+        // the rule raised k while the holders were kept from polling and
+        // lowered it once they were free
         auto const most = std::max_element(seen.begin(), seen.end())->first;
         HPX_TEST_LT(static_cast<std::uint32_t>(1), most);
         HPX_TEST_LT(seen.back().first, most);
@@ -466,8 +419,6 @@ namespace {
         HPX_TEST(fails("polling-rule.lower_after", "0"));
         HPX_TEST(!fails("polling-rule.lower_after", "2"));
         HPX_TEST(fails("polling-rule.max", "-1"));
-        HPX_TEST(fails("polling-rule.vacant", "-1"));
-        HPX_TEST(!fails("polling-rule.vacant", "0"));
         HPX_TEST(!fails("polling-rule.max", "2"));
 
         // the parts of a list

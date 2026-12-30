@@ -33,8 +33,6 @@ namespace hpx::threads::policies {
         std::uint64_t polls = 0;
         /// the holders at each update, summed (s)
         std::uint64_t holders = 0;
-        /// takes of the role that found no holder (v)
-        std::uint64_t vacancies = 0;
         /// the updates in the window
         std::uint32_t samples = 0;
         /// the updates at which at least k workers held the role
@@ -45,13 +43,11 @@ namespace hpx::threads::policies {
     /// no tasks): below busy f per holder the holders are kept from polling
     /// by their tasks, at free f or more they wait for the network (busy <
     /// free); target f is how often the holders together should poll.
-    /// Above vacant vacancies per update the role is empty too often.
     HPX_CXX_CORE_EXPORT struct polling_rule_margins
     {
         double busy = 0.75;
         double free = 0.9;
         double target = 2.0;
-        double vacant = 10.0;
     };
 
     /// A tuner part (see scheduler_tuner_part) that sets k of load=k, the
@@ -70,14 +66,12 @@ namespace hpx::threads::policies {
     /// Every update it reads, from the counters only (no clock, nothing on
     /// the hot path): the polls of the network by the holders since the last
     /// update (p; a holder keeps the role while it runs tasks and polls
-    /// between them), the takes of the role that found no holder (v, the
-    /// vacancies: each ended a time in which no worker polled), and the
-    /// holders at the update (s). It sums them over a window of updates and
-    /// decides once per window (see derive_polling_k), then starts the next
-    /// window. The polls per update of a free holder (f) are the most polls
-    /// per holder and update it has seen in a window: a holder that runs
-    /// tasks polls less often, one that doesn't polls as often as the
-    /// network lets it.
+    /// between them) and the holders at the update (s). It sums them over a
+    /// window of updates and decides once per window (see
+    /// derive_polling_k), then starts the next window. The polls per update
+    /// of a free holder (f) are the most polls per holder and update it has
+    /// seen in a window: a holder that runs tasks polls less often, one that
+    /// doesn't polls as often as the network lets it.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT polling_rule_tuner final
       : public scheduler_tuner_part
     {
@@ -112,12 +106,10 @@ namespace hpx::threads::policies {
             scheduler_tuning_parameters& parameters) override;
 
         /// The k after a window w at k, at most k_max, with f the polls per
-        /// update of a free holder. With W = w.samples, it raises k by one
-        /// when vacancies > W * vacant: the role was empty so often that the
-        /// network went unpolled. Otherwise, if the holders were saturated
-        /// (at least k of them in at least three quarters of the updates),
-        /// with P = polls / W (the polls per update) and q = polls / holders
-        /// (the polls per update and holder):
+        /// update of a free holder. If the holders were saturated (at least k
+        /// of them in at least three quarters of the updates), with W =
+        /// w.samples, P = polls / W (the polls per update) and q = polls /
+        /// holders (the polls per update and holder):
         ///  - when q < busy * f and P < target * f (the holders' tasks keep
         ///    them from polling and together they poll too rarely) it raises
         ///    k to the holders that poll target * f times at q each,
@@ -156,7 +148,6 @@ namespace hpx::threads::policies {
 
         // the readings at the last update, none before the first
         std::uint32_t last_polls_ = 0;
-        std::uint16_t last_vacancies_ = 0;
         bool first_ = true;
 
         window window_;

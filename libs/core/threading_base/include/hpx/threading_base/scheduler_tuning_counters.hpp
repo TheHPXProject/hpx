@@ -220,46 +220,6 @@ namespace hpx::threads::policies {
         ran_out
     };
 
-    namespace detail {
-
-        /// The word of the polling role of polling_workers::load (see
-        /// scheduler_base::set_polling_workers): the holders in its low 16
-        /// bits, the takes (the generation, modulo 2^32) in the next 32
-        /// bits, and the vacancies (modulo 2^16) in its high 16 bits: the
-        /// takes that found no holder, each of which ended a time in which
-        /// no worker polled. The carry of the takes adds one vacancy every
-        /// 2^32 takes, too few to matter to a tuner.
-        HPX_CXX_CORE_EXPORT struct polling_role_word
-        {
-            /// The most holders the word counts.
-            static constexpr std::uint32_t max_holders = 0xffffu;
-
-            static constexpr std::uint64_t one_holder = 1;
-            static constexpr std::uint64_t one_take =
-                static_cast<std::uint64_t>(1) << 16;
-            static constexpr std::uint64_t one_vacancy =
-                static_cast<std::uint64_t>(1) << 48;
-
-            [[nodiscard]] static constexpr std::uint32_t holders(
-                std::uint64_t const word) noexcept
-            {
-                return static_cast<std::uint32_t>(word & max_holders);
-            }
-
-            [[nodiscard]] static constexpr std::uint32_t takes(
-                std::uint64_t const word) noexcept
-            {
-                return static_cast<std::uint32_t>(word >> 16);
-            }
-
-            [[nodiscard]] static constexpr std::uint16_t vacancies(
-                std::uint64_t const word) noexcept
-            {
-                return static_cast<std::uint16_t>(word >> 48);
-            }
-        };
-    }    // namespace detail
-
     /// Counters of the events of a scheduler, kept per worker. A worker's
     /// counters are written only by that worker, with relaxed loads and
     /// stores on lines of their own, so counting costs no atomic
@@ -385,16 +345,16 @@ namespace hpx::threads::policies {
                 });
         }
 
-        /// Let a tuner see the polling role: its word (see
-        /// detail::polling_role_word) and how often its holders polled the
-        /// network (polls(context), modulo 2^32, if given). The scheduler
-        /// owns both, and they have to outlive the counters. Called by a
-        /// scheduler with a polling role before its tuner is attached.
-        void watch_polling_role(std::atomic<std::uint64_t> const& word,
+        /// Let a tuner see the polling role: how many workers hold it
+        /// (holders) and how often they polled the network (polls(context),
+        /// modulo 2^32, if given). The scheduler owns both, and they have to
+        /// outlive the counters. Called by a scheduler with a polling role
+        /// before its tuner is attached.
+        void watch_polling_role(std::atomic<std::uint32_t> const& holders,
             std::uint32_t (*polls)(void const*) noexcept = nullptr,
             void const* context = nullptr) noexcept
         {
-            polling_role_ = &word;
+            polling_role_ = &holders;
             polling_role_polls_ = polls;
             polling_role_context_ = context;
         }
@@ -410,30 +370,7 @@ namespace hpx::threads::policies {
         {
             return polling_role_ == nullptr ?
                 0 :
-                detail::polling_role_word::holders(
-                    polling_role_->load(std::memory_order_relaxed));
-        }
-
-        /// How often a worker took the polling role, modulo 2^32 (the
-        /// difference of two readings is the takes between them), 0 without
-        /// a role.
-        [[nodiscard]] std::uint32_t polling_role_takes() const noexcept
-        {
-            return polling_role_ == nullptr ?
-                0 :
-                detail::polling_role_word::takes(
-                    polling_role_->load(std::memory_order_relaxed));
-        }
-
-        /// How often a worker took the polling role when no worker held it,
-        /// modulo 2^16 (the difference of two readings, as a std::uint16_t,
-        /// is the vacancies between them), 0 without a role.
-        [[nodiscard]] std::uint16_t polling_role_vacancies() const noexcept
-        {
-            return polling_role_ == nullptr ?
-                0 :
-                detail::polling_role_word::vacancies(
-                    polling_role_->load(std::memory_order_relaxed));
+                polling_role_->load(std::memory_order_relaxed);
         }
 
         /// How often the holders of the polling role polled the network,
@@ -474,9 +411,9 @@ namespace hpx::threads::policies {
         std::vector<util::aligned_line_data<worker_counters>> values_;
         util::aligned_line_data<counter_values> external_;
 
-        // the word of the scheduler's polling role, if it has one, and the
-        // polls of its holders
-        std::atomic<std::uint64_t> const* polling_role_ = nullptr;
+        // the holders of the scheduler's polling role, if it has one, and
+        // their polls
+        std::atomic<std::uint32_t> const* polling_role_ = nullptr;
         std::uint32_t (*polling_role_polls_)(void const*) noexcept = nullptr;
         void const* polling_role_context_ = nullptr;
     };

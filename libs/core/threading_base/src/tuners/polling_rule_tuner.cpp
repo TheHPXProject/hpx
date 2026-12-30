@@ -31,8 +31,7 @@ namespace hpx::threads::policies {
       , lower_after_(lower_after)
     {
         HPX_ASSERT(period.count() > 0 && updates > 0 && m.busy >= 0.0 &&
-            m.busy < m.free && m.target >= 0.0 && m.vacant >= 0.0 &&
-            lower_after > 0);
+            m.busy < m.free && m.target >= 0.0 && lower_after > 0);
     }
 
     std::span<std::string_view const> polling_rule_tuner::settings()
@@ -81,10 +80,8 @@ namespace hpx::threads::policies {
             return;
         }
 
-        // the counters wrap around: the differences are taken in their own
-        // width
+        // the counter wraps around: the difference is taken in its own width
         std::uint32_t const polls = counters.polling_role_polls();
-        std::uint16_t const vacancies = counters.polling_role_vacancies();
 
         // the first update only reads: the counts since the start include
         // the startup of the runtime
@@ -92,7 +89,6 @@ namespace hpx::threads::policies {
         {
             first_ = false;
             last_polls_ = polls;
-            last_vacancies_ = vacancies;
             return;
         }
 
@@ -100,15 +96,12 @@ namespace hpx::threads::policies {
         std::uint32_t const holders = counters.polling_role_holders();
         window_.polls += static_cast<std::uint32_t>(polls - last_polls_);
         window_.holders += holders;
-        window_.vacancies +=
-            static_cast<std::uint16_t>(vacancies - last_vacancies_);
         ++window_.samples;
         if (holders >= k)
         {
             ++window_.saturated;
         }
         last_polls_ = polls;
-        last_vacancies_ = vacancies;
 
         if (window_.samples < updates_)
             return;
@@ -148,16 +141,6 @@ namespace hpx::threads::policies {
         if (w.samples == 0 || k == 0)
             return k;
 
-        double const updates = static_cast<double>(w.samples);
-
-        // the role was empty so often that the network went unpolled: one
-        // more holder covers the times between a release and the next take
-        if (k < k_max &&
-            (static_cast<double>(w.vacancies) > updates * m.vacant))
-        {
-            return k + 1;
-        }
-
         // at least k holders in at least three quarters of the updates
         bool const saturated = static_cast<std::uint64_t>(w.saturated) * 4 >=
             static_cast<std::uint64_t>(w.samples) * 3;
@@ -165,7 +148,8 @@ namespace hpx::threads::policies {
             return k;
 
         // the polls per update, and per update and holder
-        double const polls = static_cast<double>(w.polls) / updates;
+        double const polls =
+            static_cast<double>(w.polls) / static_cast<double>(w.samples);
         double const per_holder =
             static_cast<double>(w.polls) / static_cast<double>(w.holders);
         double const target = m.target * f;

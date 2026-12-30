@@ -837,7 +837,6 @@ defaults, they are set with a ``!`` after the key, for instance
    busy = ${HPX_SCHEDULER_TUNER_POLLING_RULE_BUSY:0.75}
    free = ${HPX_SCHEDULER_TUNER_POLLING_RULE_FREE:0.9}
    target = ${HPX_SCHEDULER_TUNER_POLLING_RULE_TARGET:2}
-   vacant = ${HPX_SCHEDULER_TUNER_POLLING_RULE_VACANT:10}
    max = ${HPX_SCHEDULER_TUNER_POLLING_RULE_MAX:0}
    lower_after = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOWER_AFTER:4}
 
@@ -922,10 +921,6 @@ defaults, they are set with a ``!`` after the key, for instance
      * ``polling-rule``: how often the holders together poll at least per
        update, in the polls of a free holder (at least ``0``). The default
        is ``2``.
-   * * ``hpx.scheduler_tuner.polling-rule.vacant``
-     * ``polling-rule``: the vacancies of the polling role per update (the
-       takes that found no holder) above which it lets one more worker
-       thread hold the role (at least ``0``). The default is ``10``.
    * * ``hpx.scheduler_tuner.polling-rule.max``
      * ``polling-rule``: the most worker threads it lets hold the role at
        once. If ``0`` (the default), the number of worker threads of the
@@ -943,15 +938,11 @@ largest ``k`` (the worker threads that do background work, or
 decides ``k`` whatever ``hpx.polling_workers`` chose. Every update it reads
 how often the holders polled the network since the last one (a holder keeps
 the role while it runs tasks and polls between them, and hands it on at its
-next busy step or before it sleeps), how many takes of the role found no
-holder (the vacancies: each ended a time in which no worker thread polled),
-and how many workers hold the role; nothing on the paths where the scheduler
-decides, and no clock. The polls per update of a free holder, one that runs
-no tasks, are the most polls per holder and update it has seen in a window.
-Once per window it raises ``k`` by one if there were more vacancies than the
-updates times ``polling-rule.vacant``: the role was empty so often that the
-network went unpolled. Otherwise, if at least ``k`` workers held the role in
-three quarters of the updates, and each holder polled less than
+next busy step or before it sleeps) and how many workers hold the role;
+nothing on the paths where the scheduler decides, and no clock. The polls per
+update of a free holder, one that runs no tasks, are the most polls per
+holder and update it has seen in a window. Once per window, if at least
+``k`` workers held the role in three quarters of the updates, and each holder polled less than
 ``polling-rule.busy`` times as often as a free holder and all of them together
 less than ``polling-rule.target`` times as often (their tasks keep them from
 polling), it raises ``k`` in one step to the holders that poll

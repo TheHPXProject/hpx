@@ -122,10 +122,10 @@ namespace hpx::threads::policies {
                     polling_workers::load, polling_workers_synced_);
             }
 
-            // the tuner may decide the holders from how often they poll and
-            // how often the role is empty (the polling-rule part)
+            // the tuner may decide the holders from how often they poll (the
+            // polling-rule part)
             this->rules_.watch_polling_role(
-                this->get_polling_role_word(),
+                this->get_polling_role_holders(),
                 [](void const* scheduler) noexcept {
                     return static_cast<scheduler_base const*>(scheduler)
                         ->get_polling_role_polls();

@@ -110,27 +110,22 @@ namespace hpx::threads::policies {
 
         /// The choice of the workers of a scheduler that may poll the network
         /// (see scheduler_base::may_poll_network), and the polling role of
-        /// polling_workers::load: up to k workers hold it at once. One word
-        /// counts the holders, the takes (the generation: the takes between
-        /// two readings are the hand overs) and the vacancies (the takes that
-        /// found no holder), see polling_role_word; a holder knows from its
-        /// own polling_worker_state that it holds the role.
+        /// polling_workers::load: up to k workers hold it at once. One atomic
+        /// counts the holders; a holder knows from its own
+        /// polling_worker_state that it holds the role.
         HPX_CXX_CORE_EXPORT class polling_role
         {
         public:
             /// Choose which workers may poll (see polling_workers): all, the
             /// first count of them, or up to count at a time by load (0
-            /// means 1, at most polling_role_word::max_holders). The holders
-            /// keep the role; more of them than a new count allows hand it on
-            /// as they release it.
+            /// means 1). The holders keep the role; more of them than a new
+            /// count allows hand it on as they release it.
             void set(
                 polling_workers const choice, std::size_t count = 0) noexcept
             {
                 if (choice == polling_workers::load)
                 {
-                    count = std::clamp(count, static_cast<std::size_t>(1),
-                        static_cast<std::size_t>(
-                            polling_role_word::max_holders));
+                    count = (std::max) (count, static_cast<std::size_t>(1));
                 }
                 count_.store(count, std::memory_order_relaxed);
                 choice_.store(choice, std::memory_order_relaxed);
@@ -168,36 +163,7 @@ namespace hpx::threads::policies {
                         state.count_poll();
                         return true;
                     }
-                    std::uint64_t current =
-                        word_.load(std::memory_order_relaxed);
-                    std::size_t const k = count();
-                    if (state.phase.load(std::memory_order_relaxed) ==
-                        background_phase::busy)
-                    {
-                        return holders_in(current) < k;
-                    }
-                    while (holders_in(current) < k)
-                    {
-                        // a take that finds no holder ends a vacancy
-                        std::uint64_t const taken = current +
-                            polling_role_word::one_holder +
-                            polling_role_word::one_take +
-                            (holders_in(current) == 0 ?
-                                    polling_role_word::one_vacancy :
-                                    0);
-                        if (word_.compare_exchange_weak(
-                                current, taken, std::memory_order_relaxed))
-                        {
-                            state.holds.store(true, std::memory_order_relaxed);
-                            state.count_poll();
-                            return true;
-                        }
-                    }
-                    if (refused_pauses_ != 0)
-                    {
-                        pause_refused();
-                    }
-                    return false;
+                    return ask(state);
                 }
 
                 case polling_workers::all:
@@ -231,43 +197,32 @@ namespace hpx::threads::policies {
                 if (state.holds.load(std::memory_order_relaxed))
                 {
                     state.holds.store(false, std::memory_order_relaxed);
-                    word_.fetch_sub(polling_role_word::one_holder,
-                        std::memory_order_relaxed);
+                    holders_.fetch_sub(1, std::memory_order_relaxed);
                 }
             }
 
             /// How many workers hold the role.
             [[nodiscard]] std::size_t holder_count() const noexcept
             {
-                return holders_in(word_.load(std::memory_order_relaxed));
+                return holders_.load(std::memory_order_relaxed);
             }
 
-            /// How often a worker took the role, modulo 2^32: the difference
-            /// of two readings is the number of hand overs between them.
-            [[nodiscard]] std::uint32_t generation() const noexcept
-            {
-                return polling_role_word::takes(
-                    word_.load(std::memory_order_relaxed));
-            }
-
-            /// The word itself (see polling_role_word), for the tuner (see
+            /// The holder count itself, for the tuner (see
             /// scheduler_tuning_counters::watch_polling_role).
-            [[nodiscard]] std::atomic<std::uint64_t> const& word()
+            [[nodiscard]] std::atomic<std::uint32_t> const& holders()
                 const noexcept
             {
-                return word_;
+                return holders_;
             }
 
         private:
-            [[nodiscard]] static std::size_t holders_in(
-                std::uint64_t const word) noexcept
-            {
-                return polling_role_word::holders(word);
-            }
-
-            // the pauses of set_refused_rounds, out of line: the worker is
-            // idle anyway
-            HPX_CORE_EXPORT void pause_refused() const noexcept;
+            // may_poll for a worker that doesn't hold the role, out of line:
+            // in a busy step whether fewer than count workers hold it, in an
+            // idle step the take, or the pauses of set_refused_rounds if it
+            // is refused (the worker is idle anyway); keeps the code that
+            // scheduling_loop inlines to the checks of the choice and of
+            // holds
+            HPX_CORE_EXPORT bool ask(polling_worker_state& state) noexcept;
 
             std::atomic<polling_workers> choice_{polling_workers::all};
             // the pauses of an idle worker refused the role (see
@@ -276,8 +231,8 @@ namespace hpx::threads::policies {
             // polling_workers::fixed: the number of workers that poll;
             // polling_workers::load: the number of holders at most
             std::atomic<std::size_t> count_{0};
-            // the holders, the takes and the vacancies, see polling_role_word
-            std::atomic<std::uint64_t> word_{0};
+            // the workers that hold the role
+            std::atomic<std::uint32_t> holders_{0};
         };
     }    // namespace detail
 
@@ -978,19 +933,12 @@ namespace hpx::threads::policies {
             return polling_role_.data_.holder_count();
         }
 
-        /// How often a worker took the polling role, modulo 2^32 (see
-        /// detail::polling_role::generation): the difference of two readings
-        /// is the number of hand overs between them.
-        [[nodiscard]] std::uint32_t get_polling_role_generation() const noexcept
+        /// The holder count of the polling role, for the tuner (see
+        /// scheduler_tuning_counters::watch_polling_role).
+        [[nodiscard]] std::atomic<std::uint32_t> const&
+        get_polling_role_holders() const noexcept
         {
-            return polling_role_.data_.generation();
-        }
-
-        /// The word of the polling role (see detail::polling_role_word).
-        [[nodiscard]] std::atomic<std::uint64_t> const& get_polling_role_word()
-            const noexcept
-        {
-            return polling_role_.data_.word();
+            return polling_role_.data_.holders();
         }
 
         // almost all schedulers support direct execution

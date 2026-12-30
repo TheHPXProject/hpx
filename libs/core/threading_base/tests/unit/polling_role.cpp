@@ -7,8 +7,8 @@
 // The choice of the workers that may poll the network and the polling role of
 // polling_workers::load (scheduler_base::may_poll_network), without a runtime:
 // which workers may poll by choice and phase, that up to k idle workers hold
-// the role until they release it, that the generation counts the takes, and
-// that more than k workers never hold it at once.
+// the role until they release it, that a holder counts its polls, and that
+// more than k workers never hold it at once.
 
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <ranges>
 #include <thread>
 #include <vector>
@@ -74,14 +75,14 @@ namespace {
         auto workers = idle_workers(4);
         role.set(polling_workers::load);
         HPX_TEST_EQ(role.count(), std::size_t(1));
-        std::uint32_t const generation = role.generation();
 
-        // an idle worker takes the free role and keeps it
+        // an idle worker takes the free role and keeps it; each answer that
+        // lets it poll is one poll
         HPX_TEST(role.may_poll(1, workers[1]));
         HPX_TEST(workers[1].holds.load());
         HPX_TEST_EQ(role.holder_count(), std::size_t(1));
         HPX_TEST(role.may_poll(1, workers[1]));
-        HPX_TEST_EQ(role.generation(), generation + 1);
+        HPX_TEST_EQ(workers[1].polls.load(), std::uint32_t(2));
 
         // nobody else polls while it holds the role, idle or busy
         HPX_TEST(!role.may_poll(2, workers[2]));
@@ -99,9 +100,10 @@ namespace {
         HPX_TEST(role.may_poll(3, workers[3]));
         HPX_TEST_EQ(role.holder_count(), std::size_t(0));
 
-        // the next idle worker takes it: one more take
+        // the next idle worker takes it
         HPX_TEST(role.may_poll(2, workers[2]));
-        HPX_TEST_EQ(role.generation(), generation + 2);
+        HPX_TEST(workers[2].holds.load());
+        HPX_TEST_EQ(role.holder_count(), std::size_t(1));
 
         // another choice keeps the holder until it releases the role
         role.set(polling_workers::all);
@@ -162,11 +164,10 @@ namespace {
         HPX_TEST_EQ(role.refused_rounds(), std::uint32_t(4));
 
         HPX_TEST(role.may_poll(0, workers[0]));
-        std::uint32_t const generation = role.generation();
         HPX_TEST(!role.may_poll(1, workers[1]));
         HPX_TEST(!workers[1].holds.load());
+        HPX_TEST_EQ(workers[1].polls.load(), std::uint32_t(0));
         HPX_TEST_EQ(role.holder_count(), std::size_t(1));
-        HPX_TEST_EQ(role.generation(), generation);
 
         // a busy worker is refused without the rounds, as before
         set_busy(workers[2]);
@@ -175,7 +176,7 @@ namespace {
         // the next idle worker takes the role once it is free
         role.release(workers[0]);
         HPX_TEST(role.may_poll(1, workers[1]));
-        HPX_TEST_EQ(role.generation(), generation + 1);
+        HPX_TEST(workers[1].holds.load());
 
         role.set_refused_rounds(0);
         HPX_TEST_EQ(role.refused_rounds(), std::uint32_t(0));
@@ -184,7 +185,7 @@ namespace {
 
     // Idle workers ask for the role and release it right away, as holders
     // that start a busy step do: never more than k hold it at once, and
-    // every successful ask is one take.
+    // every successful ask is one poll of the worker that asked.
     void test_load_concurrent(std::size_t const k)
     {
         constexpr std::size_t num_workers = 6;
@@ -193,7 +194,6 @@ namespace {
         polling_role role;
         role.set(polling_workers::load, k);
         auto workers = idle_workers(num_workers);
-        std::uint32_t const generation = role.generation();
 
         std::atomic<std::size_t> polling{0};
         std::atomic<bool> too_many{false};
@@ -226,8 +226,11 @@ namespace {
         HPX_TEST(!too_many.load());
         HPX_TEST_LT(std::size_t(0), polls.load());
         HPX_TEST_EQ(role.holder_count(), std::size_t(0));
-        HPX_TEST_EQ(static_cast<std::size_t>(static_cast<std::uint32_t>(
-                        role.generation() - generation)),
+        HPX_TEST_EQ(
+            std::accumulate(workers.begin(), workers.end(), std::size_t(0),
+                [](std::size_t const sum, polling_worker_state const& state) {
+                    return sum + state.polls.load();
+                }),
             polls.load());
     }
 }    // namespace

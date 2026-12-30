@@ -42,11 +42,29 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies {
 
-    void detail::polling_role::pause_refused() const noexcept
+    bool detail::polling_role::ask(polling_worker_state& state) noexcept
     {
+        std::uint32_t current = holders_.load(std::memory_order_relaxed);
+        std::size_t const k = count();
+        if (state.phase.load(std::memory_order_relaxed) ==
+            background_phase::busy)
+        {
+            return current < k;
+        }
+        while (current < k)
+        {
+            if (holders_.compare_exchange_weak(
+                    current, current + 1, std::memory_order_relaxed))
+            {
+                state.holds.store(true, std::memory_order_relaxed);
+                state.count_poll();
+                return true;
+            }
+        }
         std::ranges::for_each(
             std::views::iota(std::uint32_t(0), refused_pauses_),
             [](std::uint32_t) { HPX_SMT_PAUSE; });
+        return false;
     }
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)

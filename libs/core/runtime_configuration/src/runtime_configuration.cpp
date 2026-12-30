@@ -368,17 +368,15 @@ namespace hpx::util {
             // free holder's polls) below which the holders' tasks keep them
             // from polling and from which they wait for the network, how
             // often the holders together poll at least (in a free holder's
-            // polls), the vacancies of the role per update above which it
-            // raises the holders, the most holders it chooses (0: the
-            // workers that do background work), and the windows in a row
-            // that ask for fewer holders before it lowers them
+            // polls), the most holders it chooses (0: the workers that do
+            // background work), and the windows in a row that ask for fewer
+            // holders before it lowers them
             "[hpx.scheduler_tuner.polling-rule]",
             "period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}",
             "window = ${HPX_SCHEDULER_TUNER_POLLING_RULE_WINDOW:4}",
             "busy = ${HPX_SCHEDULER_TUNER_POLLING_RULE_BUSY:0.75}",
             "free = ${HPX_SCHEDULER_TUNER_POLLING_RULE_FREE:0.9}",
             "target = ${HPX_SCHEDULER_TUNER_POLLING_RULE_TARGET:2}",
-            "vacant = ${HPX_SCHEDULER_TUNER_POLLING_RULE_VACANT:10}",
             "max = ${HPX_SCHEDULER_TUNER_POLLING_RULE_MAX:0}",
             "lower_after = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOWER_AFTER:4}",
 

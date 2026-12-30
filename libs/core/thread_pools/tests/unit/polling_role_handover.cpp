@@ -74,8 +74,6 @@ namespace {
     {
         auto& scheduler = this_scheduler();
         HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(0));
-        std::uint32_t const generation =
-            scheduler.get_polling_role_generation();
 
         // a thread on another worker than this one takes the role as that
         // worker would in an idle step of its background work (the worker runs
@@ -96,7 +94,7 @@ namespace {
             return self;
         }).get();
         HPX_TEST_EQ(holder, other);
-        HPX_TEST_EQ(scheduler.get_polling_role_generation(), generation + 1);
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(1));
 
         // the holder keeps the role while it is awake and idle; it releases
         // it when its processing unit is suspended, and another worker can
@@ -109,7 +107,7 @@ namespace {
         scheduler.set_background_phase(here, policies::background_phase::idle);
         HPX_TEST(scheduler.may_poll_network(here));
         HPX_TEST(scheduler.holds_polling_role(here));
-        HPX_TEST_EQ(scheduler.get_polling_role_generation(), generation + 2);
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), std::size_t(1));
         HPX_TEST(!scheduler.may_poll_network(holder));
         scheduler.release_polling_role(here);
         hpx::threads::resume_processing_unit(pool, holder).get();

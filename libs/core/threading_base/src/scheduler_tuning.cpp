@@ -345,8 +345,6 @@ namespace hpx::threads::policies {
         //           network, in a free holder's polls (0.9, more than busy)
         //   target  how often the holders together poll at least, in a free
         //           holder's polls (2)
-        //   vacant  vacancies of the role per update above which it raises
-        //           k (10)
         //   max     the largest k (0: the workers that do background work)
         //   lower_after  the windows in a row that ask for fewer holders
         //           before it lowers k (4, at least 1)
@@ -360,8 +358,7 @@ namespace hpx::threads::policies {
             };
             polling_rule_margins const m{margin("polling-rule.busy", 0.75f),
                 margin("polling-rule.free", 0.9f),
-                margin("polling-rule.target", 2.0f),
-                margin("polling-rule.vacant", 10.0f)};
+                margin("polling-rule.target", 2.0f)};
             if (!(m.busy < m.free))
             {
                 HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
