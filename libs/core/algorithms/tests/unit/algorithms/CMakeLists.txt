@@ -99,6 +99,7 @@ set(tests
     move_only_elements
     nth_element
     none_of
+    one_core_results
     parallel_sort
     partial_sort
     partial_sort_copy
