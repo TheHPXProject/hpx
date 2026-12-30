@@ -157,12 +157,16 @@ int main(int argc, char* argv[])
 {
     hpx::local::init_params init_args;
     init_args.cfg = {"hpx.polling_workers=load=2"};
-    // suspending a processing unit needs elasticity
+    // suspending a processing unit needs elasticity; without idle backoff,
+    // as a worker that goes to sleep releases the role and the test takes and
+    // checks it by hand
     init_args.rp_callback = [](auto& rp, auto const&) {
         rp.create_thread_pool("default",
             hpx::resource::scheduling_policy::local_priority_fifo,
-            policies::scheduler_mode::default_ |
-                policies::scheduler_mode::enable_elasticity);
+            static_cast<policies::scheduler_mode>(
+                (policies::scheduler_mode::default_ |
+                    policies::scheduler_mode::enable_elasticity) &
+                ~policies::scheduler_mode::enable_idle_backoff));
     };
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
     return hpx::util::report_errors();
