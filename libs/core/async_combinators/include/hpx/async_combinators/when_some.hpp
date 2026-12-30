@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013 Agustin Berge
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -284,16 +284,14 @@ namespace hpx::lcos::detail {
                     {
                         shared_state->set_on_completed(util::deferred_call(
                             &detail::when_some<Sequence>::on_future_ready,
-                            when_.shared_from_this(), idx_,
-                            hpx::execution_base::this_thread::agent()));
+                            when_.shared_from_this(), idx_));
                         ++idx_;
 
                         return;
                     }
                 }
 
-                when_.on_future_ready(
-                    idx_, hpx::execution_base::this_thread::agent());
+                when_.on_future_ready(idx_);
             }
             ++idx_;
         }
@@ -345,32 +343,21 @@ namespace hpx::lcos::detail {
         using mutex_type = hpx::spinlock;
 
     public:
-        void on_future_ready(
-            std::size_t idx, hpx::execution_base::agent_ref ctx)
+        // Invoked for each future that becomes ready, on any thread, possibly
+        // while the waiting thread still attaches to the other futures
+        void on_future_ready(std::size_t idx)
         {
+            std::unique_lock<mutex_type> l(mtx_);
+            auto const count = count_.load(std::memory_order_relaxed);
+            if (count == needed_count_)
             {
-                std::lock_guard<mutex_type> l(mtx_);
-                auto const count = count_.load(std::memory_order_relaxed);
-                if (count == needed_count_)
-                {
-                    return;
-                }
-                values_.indices.push_back(idx);
-                count_.store(count + 1, std::memory_order_relaxed);
-                if (count + 1 != needed_count_)
-                {
-                    return;
-                }
+                return;
             }
-
-            if (ctx != hpx::execution_base::this_thread::agent())
+            values_.indices.push_back(idx);
+            count_.store(count + 1, std::memory_order_relaxed);
+            if (count + 1 == needed_count_)
             {
-                ctx.resume();
-            }
-            else
-            {
-                goal_reached_on_calling_thread_.store(
-                    true, std::memory_order_release);
+                cond_.notify_all(HPX_MOVE(l));
             }
         }
 
@@ -388,7 +375,6 @@ namespace hpx::lcos::detail {
           : values_(HPX_MOVE(values))
           , count_(0)
           , needed_count_(n)
-          , goal_reached_on_calling_thread_(false)
         {
         }
 
@@ -401,18 +387,15 @@ namespace hpx::lcos::detail {
             // when_some checks this before it starts this task
             HPX_ASSERT(count >= needed_count_);
 
-            // if all the requested futures are already set, our
-            // callback above has already been called often enough, otherwise
-            // we suspend ourselves
-            if (!goal_reached_on_calling_thread_.load(
-                    std::memory_order_acquire))
+            // Wait until enough futures are ready. Looking at the count and
+            // starting to wait has to be one step (under the lock), or this
+            // may miss the last future, see when_any.
+            std::unique_lock<mutex_type> l(mtx_);
+            while (count_.load(std::memory_order_relaxed) != needed_count_)
             {
-                // wait for any of the futures to return to become ready
-                hpx::execution_base::this_thread::suspend(
-                    "hpx::lcos::detail::when_some::operator()");
+                cond_.wait(l, "hpx::lcos::detail::when_some::operator()");
             }
 
-            std::lock_guard<mutex_type> l(mtx_);
             HPX_ASSERT(values_.indices.size() == needed_count_);
 
             return HPX_MOVE(values_);
@@ -422,7 +405,7 @@ namespace hpx::lcos::detail {
         when_some_result<Sequence> values_;
         std::atomic<std::size_t> count_;
         std::size_t needed_count_;
-        std::atomic<bool> goal_reached_on_calling_thread_;
+        hpx::lcos::local::detail::condition_variable cond_;
     };
 }    // namespace hpx::lcos::detail
 

@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2013 Agustin Berge
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -142,10 +142,8 @@ namespace hpx {
 #else    // DOXYGEN
 
 #include <hpx/config.hpp>
-#include <hpx/assert.hpp>
 #include <hpx/async_combinators/when_any.hpp>
 #include <hpx/modules/datastructures.hpp>
-#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -158,6 +156,7 @@ namespace hpx {
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -244,9 +243,7 @@ namespace hpx::lcos::detail {
         std::enable_if_t<hpx::traits::is_future_v<Future>> operator()(
             Future& future) const
         {
-            std::size_t index = when_.index_.load(std::memory_order_seq_cst);
-
-            if (index == when_any_result<Sequence>::index_error())
+            if (!when_.is_ready())
             {
                 using shared_state_ptr =
                     hpx::traits::detail::shared_state_ptr_for_t<Future>;
@@ -266,17 +263,13 @@ namespace hpx::lcos::detail {
                     {
                         shared_state->set_on_completed(util::deferred_call(
                             &detail::when_any<Sequence>::on_future_ready,
-                            when_.shared_from_this(), idx_,
-                            hpx::execution_base::this_thread::agent()));
+                            when_.shared_from_this(), idx_));
                         ++idx_;
                         return;
                     }
                 }
 
-                if (when_.index_.compare_exchange_strong(index, idx_))
-                {
-                    when_.goal_reached_on_calling_thread_ = true;
-                }
+                when_.on_future_ready(idx_);
             }
             ++idx_;
         }
@@ -327,22 +320,23 @@ namespace hpx::lcos::detail {
       : std::enable_shared_from_this<when_any<Sequence>>    //-V690
     {
     public:
-        void on_future_ready(
-            std::size_t idx, hpx::execution_base::agent_ref ctx)
+        // Whether one of the futures is ready. Only avoids work that isn't
+        // needed anymore, so it doesn't synchronize anything.
+        bool is_ready() const noexcept
         {
-            std::size_t index_not_initialized =
+            return index_.load(std::memory_order_relaxed) !=
                 when_any_result<Sequence>::index_error();
-            if (index_.compare_exchange_strong(index_not_initialized, idx))
+        }
+
+        // Invoked for each future that becomes ready, on any thread, possibly
+        // while the waiting thread still attaches to the other futures
+        void on_future_ready(std::size_t idx)
+        {
+            std::unique_lock l(mtx_);
+            if (!is_ready())
             {
-                // reactivate waiting thread only if it's not the executing
-                if (ctx != hpx::execution_base::this_thread::agent())
-                {
-                    ctx.resume();
-                }
-                else
-                {
-                    goal_reached_on_calling_thread_ = true;
-                }
+                index_.store(idx, std::memory_order_relaxed);
+                cond_.notify_all(HPX_MOVE(l));
             }
         }
 
@@ -359,7 +353,6 @@ namespace hpx::lcos::detail {
         explicit when_any(argument_type&& lazy_values) noexcept
           : lazy_values_(HPX_MOVE(lazy_values))
           , index_(when_any_result<Sequence>::index_error())
-          , goal_reached_on_calling_thread_(false)
         {
         }
 
@@ -368,27 +361,31 @@ namespace hpx::lcos::detail {
             // set callback functions to executed when future is ready
             set_on_completed_callback(*this);
 
-            // if one of the requested futures is already set, our
-            // callback above has already been called often enough, otherwise
-            // we suspend ourselves
-            if (!goal_reached_on_calling_thread_)
+            // Wait until one of the futures is ready. Looking at the index and
+            // starting to wait has to be one step (under the lock). A future
+            // that becomes ready while this thread attaches to the others
+            // would be missed otherwise: resuming this thread does nothing if
+            // it is pending at that moment, as it is while it waits for the
+            // lock of a future that many threads attach to.
             {
-                // wait for any of the futures to return to become ready
-                hpx::execution_base::this_thread::suspend(
-                    "hpx::lcos::detail::when_any::operator()");
+                std::unique_lock l(mtx_);
+                while (!is_ready())
+                {
+                    cond_.wait(l, "hpx::lcos::detail::when_any::operator()");
+                }
             }
 
-            // that should not happen
-            HPX_ASSERT(
-                index_.load() != when_any_result<Sequence>::index_error());
-
-            lazy_values_.index = index_.load();
+            lazy_values_.index = index_.load(std::memory_order_relaxed);
             return HPX_MOVE(lazy_values_);
         }
 
         when_any_result<Sequence> lazy_values_;
+
+        // the first future that became ready, written under the lock
         std::atomic<std::size_t> index_;
-        bool goal_reached_on_calling_thread_;
+
+        hpx::spinlock mtx_ = hpx::spinlock("when_any");
+        hpx::lcos::local::detail::condition_variable cond_;
     };
 }    // namespace hpx::lcos::detail
 
