@@ -488,8 +488,9 @@ namespace hpx::serialization {
 
             if (HPX_UNLIKELY(disable_data_chunking()))
             {
-                // device memory must not be copied on the host
-                HPX_ASSERT(memory == chunk_memory::host);
+                // device memory must not be copied on the host, the
+                // preprocessing archive only counts the bytes
+                HPX_ASSERT(memory == chunk_memory::host || is_preprocessing());
 
                 // The preprocessing archive has no chunk list, so it counts
                 // the data of a chunk that the archive it precedes sends
