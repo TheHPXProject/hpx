@@ -19,6 +19,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <forward_list>
 #include <functional>
@@ -270,6 +271,64 @@ namespace {
         HPX_TEST(caught);
     }
 
+    // a forward iterator that throws after a number of steps
+    struct throwing_forward_iterator
+      : hpx::util::iterator_adaptor<throwing_forward_iterator,
+            std::vector<std::size_t>::iterator, void, std::forward_iterator_tag>
+    {
+        using base_type = hpx::util::iterator_adaptor<throwing_forward_iterator,
+            std::vector<std::size_t>::iterator, void,
+            std::forward_iterator_tag>;
+
+        throwing_forward_iterator() = default;
+        throwing_forward_iterator(std::vector<std::size_t>::iterator const it,
+            std::atomic<int>& steps_left)
+          : base_type(it)
+          , steps_left_(&steps_left)
+        {
+        }
+
+    private:
+        friend class hpx::util::iterator_core_access;
+
+        void increment()
+        {
+            if (--*steps_left_ < 0)
+            {
+                throw std::runtime_error("test");
+            }
+            ++this->base_reference();
+        }
+
+        std::atomic<int>* steps_left_ = nullptr;
+    };
+
+    // The sizes are found without going through the elements once more: after
+    // the end was found, the first step is one of the algorithm itself, whose
+    // exceptions are reported.
+    template <typename Executor>
+    void test_throwing_steps(Executor const& exec)
+    {
+        for (int const more : {1, 5, 9})
+        {
+            auto v = positions(10);
+            std::atomic<int> steps_left(10 + more);
+            bool caught = false;
+            try
+            {
+                hpx::partition(hpx::execution::par.on(exec),
+                    throwing_forward_iterator(v.begin(), steps_left),
+                    throwing_forward_iterator(v.end(), steps_left),
+                    [](std::size_t) { return true; });
+            }
+            catch (hpx::exception_list const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+        }
+    }
+
     // A small range stays on one core, a large one doesn't.
     void test_cores()
     {
@@ -310,6 +369,8 @@ int hpx_main()
     test_exceptions(hpx::execution::parallel_executor());
     test_exceptions(ex::shared_suspending_fork_join_executor());
 
+    test_throwing_steps(hpx::execution::parallel_executor());
+    test_throwing_steps(ex::shared_suspending_fork_join_executor());
     test_throwing_iterator(hpx::execution::parallel_executor());
     test_throwing_iterator(ex::shared_suspending_fork_join_executor());
 

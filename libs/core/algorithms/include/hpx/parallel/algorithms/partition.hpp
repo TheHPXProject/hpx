@@ -600,16 +600,28 @@ namespace hpx::parallel {
             std::size_t& cores)
         {
             // (only the size of the function is used)
-            auto const iteration = hpx::threads::detail::with_task_size(
-                [](FwdIter, std::size_t) {},
-                task_size_of_iteration<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>>(
-                    cost, pred, updates(first)));
+            auto const iteration =
+                hpx::threads::detail::with_task_size([](auto, std::size_t) {},
+                    task_size_of_iteration<ExPolicy,
+                        task_size_argument_t<FwdIter, Proj>>(
+                        cost, pred, updates(first)));
 
-            auto const shape = util::detail::get_bulk_iteration_shape(
-                policy, iteration, first, count, cores);
-            return static_cast<std::size_t>(
-                std::distance(shape.begin(), shape.end()));
+            auto const chunks = [&](auto it) {
+                auto const shape = util::detail::get_bulk_iteration_shape(
+                    policy, iteration, it, count, cores);
+                return static_cast<std::size_t>(
+                    std::distance(shape.begin(), shape.end()));
+            };
+            if constexpr (hpx::traits::is_random_access_iterator_v<FwdIter>)
+            {
+                return chunks(first);
+            }
+            else
+            {
+                // the chunks of other iterators can't be counted without
+                // going through the elements
+                return chunks(hpx::util::counting_iterator<std::size_t>(0));
+            }
         }
 
         // Runs f, the work of an algorithm that gets one core, through the
