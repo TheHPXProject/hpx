@@ -48,6 +48,7 @@ set(tests
     set_operations_8064
     set_operations_8637
     sort_depth_limit_fallback
+    spin_sort_throwing_comparator
     stable_merge_2964
     static_chunker_2282
     transform_inclusive_scan_4786
