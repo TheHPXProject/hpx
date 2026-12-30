@@ -14,14 +14,14 @@ if(NOT TARGET tracy::tracy)
     )
   else()
     hpx_info(
-      "Tracy will be fetched using CMake's FetchContent (HPX_WITH_TRACY_TAG=${HPX_WITH_TRACY_TAG})"
+      "Tracy will be fetched using CMake's FetchContent (HPX_WITH_TRACY_REPOSITORY=${HPX_WITH_TRACY_REPOSITORY}, HPX_WITH_TRACY_TAG=${HPX_WITH_TRACY_TAG})"
     )
   endif()
 
   include(FetchContent)
   fetchcontent_declare(
     tracy
-    GIT_REPOSITORY https://github.com/wolfpld/tracy
+    GIT_REPOSITORY ${HPX_WITH_TRACY_REPOSITORY}
     GIT_TAG ${HPX_WITH_TRACY_TAG}
     GIT_SHALLOW TRUE
   )

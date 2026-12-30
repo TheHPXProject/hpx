@@ -158,7 +158,8 @@ namespace hpx::parcelset::policies::mailbox {
         // serialized (their chunks must not interleave in the shared
         // per-(sender,destination) rx ring).  Only connections that hold
         // their destination's reservation are in the queue; the others wait
-        // per destination (see add()).  Does not block.
+        // per destination (see add()).  Does not block, except for what the
+        // handlers of a finished connection do.
         bool background_work() noexcept
         {
             connection_ptr connection;
@@ -179,16 +180,26 @@ namespace hpx::parcelset::policies::mailbox {
             // in flight is re-queued with the reservation held.
             bool const finished = connection->poll_send();
 
-            std::unique_lock l(connections_mtx_);
-            if (finished)
             {
+                std::unique_lock l(connections_mtx_);
+                if (!finished)
+                {
+                    connections_.push_back(HPX_MOVE(connection));
+                    return true;
+                }
                 connection->reserved_dst_ = false;
                 hand_over(connection->dst());
-                pending_.fetch_sub(1, std::memory_order_acq_rel);
-                return true;
             }
 
-            connections_.push_back(HPX_MOVE(connection));
+            // The handlers run only now that the destination is free again:
+            // they may take long, or suspend (e.g. waiting for AGAS after the
+            // message has failed). Meanwhile, other threads can send to the
+            // destination (if the transport allows several at a time), and if
+            // it is gone, it can be started over (see reset_gone_peers in
+            // peer_reset.hpp). The connection stays pending until its handlers
+            // have run, as do_stop() waits for them.
+            connection->finish();
+            pending_.fetch_sub(1, std::memory_order_acq_rel);
             return true;
         }
 

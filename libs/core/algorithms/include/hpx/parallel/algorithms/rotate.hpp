@@ -351,6 +351,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct rotate : algorithm<rotate<IterPair>, IterPair>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr rotate() noexcept
               : algorithm<rotate, IterPair>("rotate")
             {

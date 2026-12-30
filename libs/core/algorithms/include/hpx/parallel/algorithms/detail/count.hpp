@@ -39,8 +39,8 @@ namespace hpx::parallel::detail {
         invoke_default(Iter first, Sent last, Pred& pred, Proj& proj)
         {
             typename std::iterator_traits<Iter>::difference_type result = 0;
-            util::const_loop(
-                ExPolicy{}, first, last, [&](auto const& curr) mutable {
+            util::const_loop(ExPolicy{}, first, last,
+                [&](auto const& curr) mutable HPX_LAMBDA_FORCEINLINE {
                     result += traits::count_bits(
                         HPX_INVOKE(pred, HPX_INVOKE(proj, *curr)));
                 });
@@ -54,8 +54,8 @@ namespace hpx::parallel::detail {
             Iter part_begin, std::size_t part_size, Pred& pred, Proj& proj)
         {
             typename std::iterator_traits<Iter>::difference_type result = 0;
-            util::const_loop_n<ExPolicy>(
-                part_begin, part_size, [&](auto const& curr) mutable {
+            util::const_loop_n<ExPolicy>(part_begin, part_size,
+                [&](auto const& curr) mutable HPX_LAMBDA_FORCEINLINE {
                     result += traits::count_bits(
                         HPX_INVOKE(pred, HPX_INVOKE(proj, *curr)));
                 });

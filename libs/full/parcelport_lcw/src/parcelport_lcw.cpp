@@ -1,5 +1,5 @@
 //  Copyright (c) 2025 Jiakun Yan
-//  Copyright (c) 2007-2013 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014-2015 Thomas Heller
 //  Copyright (c)      2020 Google
 //
@@ -41,6 +41,18 @@
 #include <vector>
 
 namespace hpx::parcelset::policies::lcw {
+
+    namespace {
+
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE unsigned int& tls_rand_seed()
+        {
+            HPX_COMPILER_FENCE;
+            static thread_local unsigned int seed = rand();
+            return seed;
+        }
+    }    // namespace
 
     parcelset::locality parcelport::here()
     {
@@ -156,7 +168,9 @@ namespace hpx::parcelset::policies::lcw {
         base_type::send_early_parcel(dest, HPX_MOVE(p));
     }
 
-    bool parcelport::do_background_work(
+    // Not inlined, as do_stop() calls this in a loop in which it suspends (see
+    // #6540)
+    HPX_NOINLINE bool parcelport::do_background_work(
         std::size_t num_thread, parcelport_background_mode mode)
     {
         static thread_local bool devices_to_progress_initialized = false;
@@ -400,8 +414,7 @@ namespace hpx::parcelset::policies::lcw {
         }
         case config_t::progress_strategy_t::random:
         {
-            static thread_local unsigned int tls_rand_seed = rand();
-            auto device = devices[rand_r(&tls_rand_seed) % devices.size()];
+            auto device = devices[rand_r(&tls_rand_seed()) % devices.size()];
             ret = util::lcw_environment::do_progress(device.device) || ret;
             break;
         }
@@ -411,15 +424,17 @@ namespace hpx::parcelset::policies::lcw {
         return ret;
     }
 
-    parcelport::device_t& parcelport::get_tls_device()
+    // Not inlined, and with a fence: a task that was suspended can
+    // continue on another worker, and has to use that one's (see #6540)
+    HPX_NOINLINE parcelport::device_t& parcelport::get_tls_device()
     {
+        HPX_COMPILER_FENCE;
         static thread_local std::size_t tls_device_idx = -1;
 
         if (HPX_UNLIKELY(!is_initialized ||
                 hpx::threads::get_self_id() == hpx::threads::invalid_thread_id))
         {
-            static thread_local unsigned int tls_rand_seed = rand();
-            return devices[rand_r(&tls_rand_seed) % devices.size()];
+            return devices[rand_r(&tls_rand_seed()) % devices.size()];
         }
         if (tls_device_idx == std::size_t(-1))
         {

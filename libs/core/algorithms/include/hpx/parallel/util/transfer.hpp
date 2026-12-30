@@ -284,8 +284,11 @@ namespace hpx::parallel::util {
             {
                 while (first != last)
                 {
-                    // NOLINTNEXTLINE(bugprone-macro-repeated-side-effects)
-                    *dest++ = std::ranges::iter_move(first++);
+                    // (iter_move(first++) doesn't find an iter_move that takes
+                    // a reference to the iterator)
+                    *dest = std::ranges::iter_move(first);
+                    ++first;
+                    ++dest;
                 }
 
                 return in_out_result<InIter, OutIter>{
@@ -460,6 +463,14 @@ namespace hpx::parallel::util {
     namespace detail {
 
         // Customization point for optimizing move_n operations
+        // (memmove would bypass an iter_move of the source)
+        HPX_CXX_CORE_EXPORT template <typename InIter, typename OutIter>
+        using uninit_move_category_t = std::conditional_t<
+            hpx::traits::has_custom_iter_move_v<std::decay_t<InIter>>,
+            hpx::traits::general_pointer_tag,
+            hpx::traits::pointer_copy_category_t<std::decay_t<InIter>,
+                std::decay_t<OutIter>>>;
+
         HPX_CXX_CORE_EXPORT template <typename Category, typename Enable>
         struct uninit_move_n_helper
         {
@@ -523,9 +534,7 @@ namespace hpx::parallel::util {
     HPX_FORCEINLINE constexpr in_out_result<InIter, OutIter> uninit_move_n(
         InIter first, std::size_t count, OutIter dest)
     {
-        using category =
-            hpx::traits::pointer_copy_category_t<std::decay_t<InIter>,
-                std::decay_t<OutIter>>;
+        using category = detail::uninit_move_category_t<InIter, OutIter>;
         return detail::uninit_move_n_helper<category>::call(
             hpx::execution::seq, first, count, dest);
     }
@@ -535,9 +544,7 @@ namespace hpx::parallel::util {
     HPX_FORCEINLINE constexpr in_out_result<InIter, OutIter> uninit_move_n(
         ExPolicy&& policy, InIter first, std::size_t count, OutIter dest)
     {
-        using category =
-            hpx::traits::pointer_copy_category_t<std::decay_t<InIter>,
-                std::decay_t<OutIter>>;
+        using category = detail::uninit_move_category_t<InIter, OutIter>;
         return detail::uninit_move_n_helper<category>::call(
             HPX_FORWARD(ExPolicy, policy), first, count, dest);
     }

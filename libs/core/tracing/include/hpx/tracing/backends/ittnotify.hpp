@@ -140,6 +140,19 @@ namespace hpx::tracing {
         std::optional<util::itt::task> task_;
     };
 
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    /// ITT has no fibers, and the background work is a task of its own.
+    HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_fiber_region
+    {
+        /// Constructs a no-op background fiber region scope.
+        constexpr explicit background_fiber_region(
+            fiber_region_init_data const&, std::size_t) noexcept
+        {
+        }
+    };
+
     ////////////////////////////////////////////////////////////////////////////
     /// Scoped ITT marker for a suspended fiber.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
@@ -553,6 +566,18 @@ namespace hpx::tracing {
         std::uint64_t tag_msb, std::uint64_t tag_lsb,
         std::uint64_t source_locality_id,
         std::uint64_t source_thread_id) noexcept;
+
+    /// \brief Parcel-created signal: parcel initialized for sending, emitted
+    ///        once by the locality that created it.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_created(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb, char const* action_name,
+        std::uint64_t target_locality_id,
+        std::uint64_t parent_thread_id) noexcept;
+
+    /// \brief Parcel-action-done signal: the action of a received parcel has
+    ///        run inline, on the thread that handled the parcel.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_action_done(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept;
 #else
     /// \brief Parcel-send signal: parcel handed to parcelport
     ///        (no-op stub for ITTNotify).
@@ -575,6 +600,22 @@ namespace hpx::tracing {
         std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/,
         std::uint64_t /*source_locality_id*/,
         std::uint64_t /*source_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-created signal: parcel initialized for sending
+    ///        (no-op stub for ITTNotify).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_created(std::uint64_t /*tag_msb*/,
+        std::uint64_t /*tag_lsb*/, char const* /*action_name*/,
+        std::uint64_t /*target_locality_id*/,
+        std::uint64_t /*parent_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-action-done signal: direct action of a received parcel
+    ///        has run (no-op stub for ITTNotify).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_action_done(
+        std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/) noexcept
     {
     }
 #endif

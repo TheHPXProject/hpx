@@ -780,6 +780,10 @@ namespace hpx::parcelset::policies::tcp {
                 io_service, get_max_inbound_message_size(), *this);
 
             acceptor_->open(ep.protocol());
+            // A locality launched by this one would keep the port in use
+            // after this one has ended, and connect to its own copy of this
+            // socket instead of being refused.
+            util::set_close_on_exec(acceptor_->native_handle());
             if (dual_stack)
             {
                 // accept IPv4 connections as well (as IPv4-mapped IPv6
@@ -1500,6 +1504,10 @@ namespace hpx::parcelset::policies::tcp {
         {
             // handle this incoming connection
             std::shared_ptr<receiver> c(receiver_conn);
+
+            // before do_stop knows this connection: it could close the socket
+            // meanwhile, and its handle may then belong to something else
+            util::set_close_on_exec(c->socket().native_handle());
 
             bool stopping = false;
             {

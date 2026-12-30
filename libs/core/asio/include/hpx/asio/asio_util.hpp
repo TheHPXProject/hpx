@@ -71,8 +71,21 @@ namespace hpx::util {
         return {};
     }
 
+    /// \brief Keeps programs started by this process from inheriting the given
+    ///        socket.
+    ///
+    /// Otherwise the socket stays open as long as such a program runs, also if
+    /// this process has ended: the port of a listening socket stays in use,
+    /// and connects to it still succeed although nobody accepts them.
+    ///
+    /// Asio can't open or accept a socket this way in one step. A program that
+    /// another thread starts right between that and this call inherits the
+    /// socket nevertheless.
+    HPX_CORE_EXPORT void set_close_on_exec(
+        ::asio::ip::tcp::socket::native_handle_type s) noexcept;
+
     /// \brief Opens the given socket for a connection attempt to the given
-    ///        endpoint.
+    ///        endpoint. Programs started by this process don't inherit it.
     ///
     /// On Windows, a connection attempt to a port nobody listens on is reset
     /// by the target, but the SYN is retransmitted after the reset (twice by

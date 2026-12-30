@@ -85,6 +85,7 @@ if(HPX_WITH_SUPERVISION)
         force_disconnect
         force_disconnect_late_locality
         force_disconnect_self_disconnecting
+        force_disconnect_timeout
         unhandled_send_error
         force_disconnect_unreachable_peers
         termination_detection_gap
@@ -139,6 +140,16 @@ if(HPX_WITH_SUPERVISION)
     set(force_disconnect_self_disconnecting_FLAGS
         DEPENDENCIES process_component
     )
+
+    set(force_disconnect_timeout_PARAMETERS
+        RUN_SERIAL
+        TIMEOUT 180
+        --launch=$<TARGET_FILE:force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(force_disconnect_timeout_FLAGS DEPENDENCIES process_component)
 
     set(unhandled_send_error_PARAMETERS
         RUN_SERIAL
@@ -266,6 +277,9 @@ if(HPX_WITH_SUPERVISION
       PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
     target_compile_definitions(
+      force_disconnect_timeout_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+    target_compile_definitions(
       unhandled_send_error_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
     target_compile_definitions(
@@ -290,6 +304,10 @@ if(HPX_WITH_SUPERVISION
   )
   add_hpx_pseudo_dependencies(
     tests.unit.modules.init_runtime.force_disconnect_self_disconnecting
+    force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.init_runtime.force_disconnect_timeout
     force_disconnect_worker
   )
   add_hpx_pseudo_dependencies(

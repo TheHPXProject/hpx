@@ -1,4 +1,4 @@
-//  Copyright (c) 2023-2025 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -244,7 +244,17 @@ namespace hpx::threads::detail {
                 hpx::tracing::task_executing(thrdptr);
 
                 // invoke background thread
-                thrd_stat = (*thrdptr)(context_storage);
+                {
+                    // It is a task like the others: it can suspend in the
+                    // middle of its work, for example in a direct action, and
+                    // then continues in the scheduling loop, possibly on
+                    // another worker. So its zones go on its fiber, too.
+                    [[maybe_unused]] hpx::tracing::background_fiber_region fctx(
+                        threads::get_fiber_region_init_data(thrdptr),
+                        num_thread);
+
+                    thrd_stat = (*thrdptr)(context_storage);
+                }
 
                 if (thread_id_ref_type next = thrd_stat.move_next_thread();
                     next && next != background_thread)

@@ -664,7 +664,8 @@ namespace hpx::parallel {
                     else
                         dest = val.out;
                     util::const_loop_n<loop_policy_type>(part_begin, part_size,
-                        [&dest](zip_iterator it) mutable {
+                        [&dest](
+                            zip_iterator it) mutable HPX_LAMBDA_FORCEINLINE {
                             if (get<1>(*it))
                                 *dest++ = get<0>(*it);
                         });

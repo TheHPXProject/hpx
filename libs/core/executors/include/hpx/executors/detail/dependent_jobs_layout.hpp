@@ -154,10 +154,10 @@ namespace hpx::parallel::execution::detail {
     // own is released (see release), the shares of a fork-join region poll.
     //
     // All arrays are in one allocation. The block of entries of each worker,
-    // its ready mask (for multi-level graphs), and its data start on cache
-    // lines of their own. The entries and mask words of a block are packed
-    // apart from padding between workers. Each bit in ready_mask_ marks an
-    // entry whose node has all predecessors finished; bits are set before
+    // its ready mask (if there is one, see allocate), and its data start on
+    // cache lines of their own. The entries and mask words of a block are
+    // packed apart from padding between workers. Each bit in ready_mask_ marks
+    // an entry whose node has all predecessors finished; bits are set before
     // waking workers and cleared with fetch_and when an entry is found empty.
     template <typename Graph>
     class dependent_jobs_layout
@@ -224,8 +224,10 @@ namespace hpx::parallel::execution::detail {
         }
 
         // Lay the entries out over the given number of workers, and set up
-        // the counters of the nodes and the data of the workers.
-        void lay_out(std::uint32_t workers);
+        // the counters of the nodes and the data of the workers. The layout
+        // has ready masks only if a worker has at least min_mask_entries
+        // entries.
+        void lay_out(std::uint32_t workers, std::uint32_t min_mask_entries = 1);
 
         std::uint32_t workers() const noexcept
         {
@@ -385,15 +387,26 @@ namespace hpx::parallel::execution::detail {
                 std::uint32_t const owner = owners_[successor];
                 if (owner != all_workers)
                 {
-                    set_ready_bit(owner, node_entry_[successor]);
+                    if (ready_mask_ != nullptr)
+                    {
+                        set_ready_bit(owner, node_entry_[successor]);
+                    }
                     wake(owner);
                     continue;
                 }
-                std::size_t const base =
-                    static_cast<std::size_t>(node_entry_[successor]) * workers_;
+                std::uint32_t const* local_entries = nullptr;
+                if (ready_mask_ != nullptr)
+                {
+                    local_entries = wide_entries_ +
+                        static_cast<std::size_t>(node_entry_[successor]) *
+                            workers_;
+                }
                 for (std::uint32_t w = 0; w != workers_; ++w)
                 {
-                    set_ready_bit(w, wide_entries_[base + w]);
+                    if (local_entries != nullptr)
+                    {
+                        set_ready_bit(w, local_entries[w]);
+                    }
                     wake(w);
                 }
             }
@@ -485,7 +498,8 @@ namespace hpx::parallel::execution::detail {
 
         // Allocate the arrays: the entries of the workers, given the number
         // of entries of each worker in counts and the number of wide nodes.
-        void allocate(std::uint32_t const* counts, std::uint32_t wide_nodes);
+        void allocate(std::uint32_t const* counts, std::uint32_t wide_nodes,
+            std::uint32_t min_mask_entries);
 
         Graph const& graph_;
         std::uint32_t workers_ = 0;
@@ -496,7 +510,8 @@ namespace hpx::parallel::execution::detail {
 
         entry* entries_ = nullptr;
         // Per-worker 64-bit word bitmask of ready entries for multi-level
-        // graphs (nullptr for single-level and per_worker_graph).
+        // graphs (nullptr for single-level and per_worker_graph, and if the
+        // workers have too few entries, see lay_out).
         std::atomic<std::uint64_t>* ready_mask_ = nullptr;
         std::size_t* mask_start_ = nullptr;
         std::uint32_t* node_entry_ = nullptr;
@@ -750,8 +765,8 @@ namespace hpx::parallel::execution::detail {
     }
 
     template <typename Graph>
-    void dependent_jobs_layout<Graph>::allocate(
-        std::uint32_t const* counts, std::uint32_t const wide_nodes)
+    void dependent_jobs_layout<Graph>::allocate(std::uint32_t const* counts,
+        std::uint32_t const wide_nodes, std::uint32_t const min_mask_entries)
     {
         static_assert(std::is_trivially_destructible_v<entry> &&
             std::is_trivially_destructible_v<padded_worker_data> &&
@@ -769,7 +784,8 @@ namespace hpx::parallel::execution::detail {
         std::uint32_t const nodes = graph_.nodes();
         std::uint32_t const workers = workers_;
 
-        bool const use_mask = !one_node_per_worker && !single_level_;
+        bool const use_mask = !one_node_per_worker && !single_level_ &&
+            *std::max_element(counts, counts + workers) >= min_mask_entries;
 
         // the block of each worker starts on a cache line of its own
         // (counted in std::uint64_t, the padding may overflow a 32-bit
@@ -799,7 +815,8 @@ namespace hpx::parallel::execution::detail {
 
         // the arrays, the first two (plus ready_mask_ when present) on cache
         // lines of their own (the allocation is aligned for std::max_align_t
-        // only); counted in std::uint64_t, the total may not fit a 32-bit size_t
+        // only); counted in std::uint64_t, the total may not fit a 32-bit
+        // std::size_t
         std::uint64_t total = 0;
         auto const place = [&total](std::uint64_t const align,
                                std::uint64_t const bytes) {
@@ -936,7 +953,8 @@ namespace hpx::parallel::execution::detail {
     }
 
     template <typename Graph>
-    void dependent_jobs_layout<Graph>::lay_out(std::uint32_t const workers)
+    void dependent_jobs_layout<Graph>::lay_out(
+        std::uint32_t const workers, std::uint32_t const min_mask_entries)
     {
         HPX_ASSERT(workers != 0);
         workers_ = workers;
@@ -1003,7 +1021,7 @@ namespace hpx::parallel::execution::detail {
             count += wide_nodes;
         }
 
-        allocate(counts.data(), wide_nodes);
+        allocate(counts.data(), wide_nodes, min_mask_entries);
         std::copy_n(owners, nodes, owners_);
 
         // the entries, in level order

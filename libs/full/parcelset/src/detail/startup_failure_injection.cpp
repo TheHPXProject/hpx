@@ -30,8 +30,11 @@ namespace hpx::parcelset::detail {
             std::fflush(stderr);
         }
 
-        bool& thread_local_in_flight() noexcept
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE bool& thread_local_in_flight() noexcept
         {
+            HPX_COMPILER_FENCE;
             static thread_local bool in_flight = false;
             return in_flight;
         }

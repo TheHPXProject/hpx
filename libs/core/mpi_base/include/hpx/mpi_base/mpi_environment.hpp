@@ -99,11 +99,11 @@ namespace hpx::util {
         static void check_mpi_error(
             scoped_try_lock& l, hpx::source_location const& sl, int error);
 
-        // The highest order bit is used for acknowledgement messages
+        // The highest bit all tags supported by MPI can have is used for
+        // acknowledgement messages (MPI_ACK_TAG), the tags of all other
+        // messages are smaller than that (at most MPI_MAX_TAG)
         static int MPI_MAX_TAG;
-
-        constexpr static unsigned int MPI_ACK_MASK = 0xC000;
-        constexpr static unsigned int MPI_ACK_TAG = 0x4000;
+        static int MPI_ACK_TAG;
 
     private:
         static mutex_type mtx_;

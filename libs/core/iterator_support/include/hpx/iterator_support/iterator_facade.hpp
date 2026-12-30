@@ -166,13 +166,15 @@ namespace hpx::util {
                 return *static_cast<Derived*>(this);
             }
 
-            HPX_HOST_DEVICE constexpr Derived const& derived() const noexcept
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Derived const& derived()
+                const noexcept
             {
                 return *static_cast<Derived const*>(this);
             }
 
         public:
-            HPX_HOST_DEVICE constexpr decltype(auto) operator*() const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) operator*()
+                const
                 noexcept(noexcept(iterator_core_access::dereference<reference>(
                     std::declval<Derived>())))
             {
@@ -187,8 +189,9 @@ namespace hpx::util {
                 return arrow_dispatch<Reference>::call(*this->derived());
             }
 
-            HPX_HOST_DEVICE Derived& operator++() noexcept(noexcept(
-                iterator_core_access::increment(std::declval<Derived&>())))
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived& operator++() noexcept(
+                noexcept(
+                    iterator_core_access::increment(std::declval<Derived&>())))
             {
                 Derived& this_ = this->derived();
                 iterator_core_access::increment(this_);
@@ -218,8 +221,9 @@ namespace hpx::util {
 
             HPX_HOST_DEVICE iterator_facade_base() = default;
 
-            HPX_HOST_DEVICE Derived& operator--() noexcept(noexcept(
-                iterator_core_access::decrement(std::declval<Derived&>())))
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived& operator--() noexcept(
+                noexcept(
+                    iterator_core_access::decrement(std::declval<Derived&>())))
             {
                 Derived& this_ = this->derived();
                 iterator_core_access::decrement(this_);
@@ -398,7 +402,8 @@ namespace hpx::util {
                 }
             }
 
-            HPX_HOST_DEVICE Derived& operator+=(difference_type n) noexcept(
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived&
+            operator+=(difference_type n) noexcept(
                 noexcept(iterator_core_access::advance(
                     std::declval<Derived&>(), std::declval<difference_type>())))
             {
@@ -407,7 +412,8 @@ namespace hpx::util {
                 return this_;
             }
 
-            HPX_HOST_DEVICE constexpr Derived operator+(difference_type n) const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Derived operator+(
+                difference_type n) const
                 noexcept(noexcept(iterator_core_access::advance(
                     std::declval<Derived&>(), std::declval<difference_type>())))
             {
@@ -415,7 +421,8 @@ namespace hpx::util {
                 return result += n;
             }
 
-            HPX_HOST_DEVICE Derived& operator-=(difference_type n) noexcept(
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived&
+            operator-=(difference_type n) noexcept(
                 noexcept(iterator_core_access::advance(std::declval<Derived&>(),
                     -std::declval<difference_type>())))
             {
@@ -424,7 +431,8 @@ namespace hpx::util {
                 return this_;
             }
 
-            HPX_HOST_DEVICE constexpr Derived operator-(difference_type n) const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Derived operator-(
+                difference_type n) const
                 noexcept(noexcept(
                     iterator_core_access::advance(std::declval<Derived&>(),
                         -std::declval<difference_type>())))
@@ -755,7 +763,7 @@ namespace hpx::util {
     HPX_CXX_CORE_EXPORT template <typename Derived, typename T,
         typename Category, typename Reference, typename Distance,
         typename Pointer>
-    HPX_HOST_DEVICE constexpr std::enable_if_t<
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr std::enable_if_t<
         std::is_same_v<typename Derived::iterator_category,
             std::random_access_iterator_tag>,
         Derived>
@@ -772,7 +780,7 @@ namespace hpx::util {
     HPX_CXX_CORE_EXPORT template <typename Derived, typename T,
         typename Category, typename Reference, typename Distance,
         typename Pointer>
-    HPX_HOST_DEVICE constexpr std::enable_if_t<
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr std::enable_if_t<
         std::is_same_v<typename Derived::iterator_category,
             std::random_access_iterator_tag>,
         Derived>

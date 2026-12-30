@@ -47,7 +47,7 @@ namespace hpx {
     /// \returns  The \a shift_right algorithm returns \a FwdIter.
     ///           The \a shift_right algorithm returns an iterator to the
     ///           beginning of the resulting range. Specifically:
-    ///           If \a n is 0 or \a n >= (last - first), does nothing and
+    ///           If \a n <= 0 or \a n >= (last - first), does nothing and
     ///           returns \a first and \a last respectively.
     ///           Otherwise returns \a first + n.
     ///
@@ -101,7 +101,7 @@ namespace hpx {
     ///           returns \a FwdIter otherwise.
     ///           The \a shift_right algorithm returns an iterator to the
     ///           beginning of the resulting range. Specifically:
-    ///           If \a n is 0, does nothing and returns \a first.
+    ///           If \a n <= 0, does nothing and returns \a first.
     ///           If \a n >= (last - first), does nothing and returns \a last.
     ///           Otherwise returns \a first + n.
     ///
@@ -121,6 +121,7 @@ namespace hpx {
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/pack_traversal.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/copy.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
@@ -161,13 +162,16 @@ namespace hpx::parallel {
             auto fin = first;
             auto const dist = static_cast<std::size_t>(
                 detail::advance_and_get_distance(fin, last));
-            bool const noop = static_cast<std::size_t>(n) >= dist;
-            // C++20 [alg.shift]: n==0 -> do nothing, return first;
-            //                    n>=dist -> do nothing, return last.
+            bool const non_positive = std::cmp_less_equal(+n, 0);
+            bool const noop = non_positive || std::cmp_greater_equal(+n, dist);
+            // C++20 [alg.shift]: n <= 0 -> do nothing, return first;
+            //                    n >= dist -> do nothing, return last.
             // Both degenerate cases collapse to empty-range reverses below.
             FwdIter const rev1_end = noop ? first : std::next(first, dist - n);
             FwdIter const rev2_end = noop ? first : fin;
-            FwdIter const ret = noop ? fin : std::next(first, n);
+            FwdIter const ret = non_positive ? first :
+                noop                         ? fin :
+                                               std::next(first, n);
 
             if constexpr (!has_scheduler_executor)
             {
@@ -239,8 +243,19 @@ namespace hpx::parallel {
             if constexpr (is_category<FwdIter, std::bidirectional_iterator_tag>)
             {
                 auto mid = std::next(first, dist - n);
-                return std::move_backward(
-                    HPX_MOVE(first), HPX_MOVE(mid), HPX_MOVE(last));
+                if constexpr (hpx::traits::has_custom_iter_move_v<FwdIter>)
+                {
+                    while (mid != first)
+                    {
+                        *--last = std::ranges::iter_move(--mid);
+                    }
+                    return last;
+                }
+                else
+                {
+                    return std::move_backward(
+                        HPX_MOVE(first), HPX_MOVE(mid), HPX_MOVE(last));
+                }
             }
             else
             {
@@ -252,7 +267,7 @@ namespace hpx::parallel {
                 {
                     if (lead == last)
                     {
-                        std::move(HPX_MOVE(first), HPX_MOVE(trail), result);
+                        util::move(HPX_MOVE(first), HPX_MOVE(trail), result);
                         return result;
                     }
                 }
@@ -264,8 +279,9 @@ namespace hpx::parallel {
                     {
                         if (lead == last)
                         {
-                            trail = std::move(mid, result, HPX_MOVE(trail));
-                            std::move(HPX_MOVE(first), HPX_MOVE(mid),
+                            trail =
+                                util::move(mid, result, HPX_MOVE(trail)).out;
+                            util::move(HPX_MOVE(first), HPX_MOVE(mid),
                                 HPX_MOVE(trail));
                             return result;
                         }
@@ -278,6 +294,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter2>
         struct shift_right : public algorithm<shift_right<FwdIter2>, FwdIter2>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr shift_right() noexcept
               : algorithm<shift_right, FwdIter2>("shift_right")
             {
@@ -290,13 +309,13 @@ namespace hpx::parallel {
             {
                 auto dist =
                     static_cast<std::size_t>(detail::distance(first, last));
-                // C++20 [alg.shift]: if n is 0, do nothing and return first.
-                if (n == 0)
+                // C++20 [alg.shift]: if n <= 0, do nothing and return first.
+                if (std::cmp_less_equal(+n, 0))
                 {
                     return first;
                 }
                 // C++20 [alg.shift]: if n >= dist, do nothing and return last.
-                if (static_cast<std::size_t>(n) >= dist)
+                if (std::cmp_greater_equal(+n, dist))
                 {
                     return std::next(first, dist);
                 }

@@ -421,6 +421,13 @@ namespace hpx::parallel::detail {
         return false;
     }
 
+    // unique moves the elements it keeps, its kernel would bypass an iter_move
+    // of the iterators (unique_copy copies them).
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+    inline constexpr bool datapar_unique_in_place_applies_v =
+        !hpx::traits::has_custom_iter_move_v<Iter> &&
+        datapar_unique_applies<ExPolicy, Iter, Pred, Proj>();
+
     ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policies take the kernels where the iterator allows it,
     // the others where datapar_unique_applies accepts the call, with
@@ -428,7 +435,7 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent, typename Pred, typename Proj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
+            datapar_unique_in_place_applies_v<ExPolicy, InIter, Pred, Proj>)
     constexpr InIter hpx_invoke(sequential_unique_t<ExPolicy>, InIter first,
         Sent last, Pred&& pred, Proj&& proj)
     {
@@ -441,7 +448,8 @@ namespace hpx::parallel::detail {
         else if constexpr (
             hpx::parallel::util::detail::iterator_datapar_compatible<InIter,
                 traits::policy_datapar_backend_t<ExPolicy>>::value &&
-            hpx::traits::is_contiguous_iterator_v<InIter>)
+            hpx::traits::is_contiguous_iterator_v<InIter> &&
+            !hpx::traits::has_custom_iter_move_v<InIter>)
         {
             return datapar_unique<ExPolicy>::call(
                 first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
@@ -501,7 +509,8 @@ namespace hpx::parallel::detail {
     // loop (iteration_factors::unique; see parts_iteration_cost); for
     // unique and for the parts of unique_copy.
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
-        requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
+        requires(
+            datapar_unique_in_place_applies_v<ExPolicy, InIter, Pred, Proj>)
     struct parts_iteration_cost<sequential_unique_t<ExPolicy>, InIter, Pred,
         Proj>
     {
