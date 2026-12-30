@@ -89,6 +89,7 @@ if(HPX_WITH_SUPERVISION)
         unhandled_send_error
         force_disconnect_unreachable_peers
         termination_detection_gap
+        termination_detection_lost_locality
         termination_detection_ring_change
     )
 
@@ -185,6 +186,19 @@ if(HPX_WITH_SUPERVISION)
         --hpx:ini=hpx.parcel.bootstrap=tcp
     )
     set(termination_detection_gap_FLAGS DEPENDENCIES process_component)
+
+    # termination detection with localities that are lost once it runs
+    set(termination_detection_lost_locality_PARAMETERS
+        RUN_SERIAL
+        TIMEOUT 180
+        --launch=$<TARGET_FILE:force_disconnect_worker>
+        # Force use of the TCP parcelport
+        --hpx:ini=hpx.parcel.tcp.priority=1000
+        --hpx:ini=hpx.parcel.bootstrap=tcp
+    )
+    set(termination_detection_lost_locality_FLAGS DEPENDENCIES
+                                                  process_component
+    )
 
     # termination detection with a locality going away between its rounds
     set(termination_detection_ring_change_PARAMETERS
@@ -290,6 +304,10 @@ if(HPX_WITH_SUPERVISION
       termination_detection_gap_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
     target_compile_definitions(
+      termination_detection_lost_locality_test
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+    target_compile_definitions(
       termination_detection_ring_change_test
       PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
     )
@@ -323,6 +341,10 @@ if(HPX_WITH_SUPERVISION
     force_disconnect_worker
   )
   add_hpx_pseudo_dependencies(
+    tests.unit.modules.init_runtime.termination_detection_lost_locality
+    force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
     tests.unit.modules.init_runtime.termination_detection_ring_change
     force_disconnect_worker
   )
@@ -332,6 +354,9 @@ if(HPX_WITH_SUPERVISION
   # above doesn't do
   if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
     add_dependencies(termination_detection_gap_test force_disconnect_worker)
+    add_dependencies(
+      termination_detection_lost_locality_test force_disconnect_worker
+    )
     add_dependencies(
       termination_detection_ring_change_test force_disconnect_worker
     )
