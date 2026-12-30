@@ -1513,11 +1513,10 @@ namespace hpx::components::server {
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && !defined(HPX_COMPUTE_DEVICE_CODE)
                     // A locality that is lost now stays registered with AGAS,
-                    // and makes all probes unsuccessful: supervision, which
-                    // would remove it, ends before termination detection
-                    // starts, as its loops would keep the localities from
-                    // becoming passive. So look for such localities if the
-                    // probes go on for long.
+                    // and makes all probes unsuccessful. The application, which
+                    // removes a lost locality otherwise (supervision only
+                    // reports it), can't do that anymore. So look for such
+                    // localities if the probes go on for long.
                     if (std::chrono::steady_clock::now() - last_asked >=
                         start_send_timeout)
                     {
