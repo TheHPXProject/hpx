@@ -87,6 +87,18 @@ namespace hpx::tracing {
         }
     };
 
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_fiber_region
+    {
+        /// Constructs a no-op background fiber region scope.
+        constexpr explicit background_fiber_region(
+            fiber_region_init_data const&, std::size_t) noexcept
+        {
+        }
+    };
+
     ////////////////////////////////////////////////////////////////////////////
     /// No-op scope marking a fiber suspension.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region

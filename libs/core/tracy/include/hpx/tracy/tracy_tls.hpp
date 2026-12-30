@@ -65,6 +65,15 @@ namespace hpx::tracy {
         // to count the zones it opens on top of the task's zone.
         HPX_CORE_EXPORT void set_in_fiber(bool) noexcept;
 
+        // Whether the current profiler connection has seen this worker enter
+        // the fiber it is in. If not (the profiler has connected again since),
+        // nothing may be sent for the fiber: Tracy stops the recording if a
+        // fiber is left, or a zone ended, that it doesn't know.
+        HPX_CORE_EXPORT bool is_fiber_recorded() noexcept;
+
+        // The connection that has seen this worker enter its fiber, 0 for none
+        HPX_CORE_EXPORT void set_fiber_connection(std::uint64_t) noexcept;
+
         // Open/close a zone on the fiber's zone stack so that the fiber track
         // is visible in Tracy.  Must be called after/before
         // TracyFiberEnter/Leave.

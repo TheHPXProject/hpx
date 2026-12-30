@@ -57,8 +57,8 @@ namespace hpx::tracing {
     // fiber_region
 
     hpx::tracy::fiber_region fiber_region::create_tracy_fiber_region(
-        fiber_region_init_data const& data,
-        std::size_t const num_thread) noexcept
+        fiber_region_init_data const& data, std::size_t const num_thread,
+        bool const on_demand) noexcept
     {
         // fiber_name is null if the profiler connected after the task's name
         // was looked up; that task enters a fiber from its next switch on.
@@ -70,18 +70,33 @@ namespace hpx::tracing {
         // color on the fiber track in Tracy.
         auto const color =
             static_cast<std::size_t>(num_thread + 1) * 0x9e3779b9;
-        return hpx::tracy::fiber_region(fiber_name, data.name, color, enabled);
+        return hpx::tracy::fiber_region(fiber_name, data.name, color, enabled,
+            data.is_stackless, on_demand);
     }
 
     fiber_region::fiber_region(fiber_region_init_data const& data,
         std::size_t const num_thread) noexcept
       : impl(detail::is_profiler_connected() ?
                 create_tracy_fiber_region(data, num_thread) :
-                hpx::tracy::fiber_region(nullptr, nullptr, 0, false))
+                hpx::tracy::fiber_region(
+                    nullptr, nullptr, 0, false, data.is_stackless))
     {
     }
 
     fiber_region::~fiber_region() = default;
+
+    background_fiber_region::background_fiber_region(
+        fiber_region_init_data const& data,
+        std::size_t const num_thread) noexcept
+      : impl(detail::is_profiler_connected() ?
+                fiber_region::create_tracy_fiber_region(
+                    data, num_thread, true) :
+                hpx::tracy::fiber_region(
+                    nullptr, nullptr, 0, false, data.is_stackless))
+    {
+    }
+
+    background_fiber_region::~background_fiber_region() = default;
 
     ////////////////////////////////////////////////////////////////////////////
     // fiber_suspend_region -- inner impl runs suspend/resume unconditionally,

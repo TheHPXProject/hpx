@@ -84,7 +84,10 @@ stores thread descriptions, so task names need no further CMake options (see
 You do not need to install Tracy first. At configure time, CMake downloads the
 Tracy client sources from `github.com/wolfpld/tracy
 <https://github.com/wolfpld/tracy>`_ and builds them together with |hpx|. The
-option ``HPX_WITH_TRACY_TAG`` selects the Tracy version (default ``v0.14.1``).
+option ``HPX_WITH_TRACY_TAG`` selects the Tracy version (default ``v0.14.1``),
+and ``HPX_WITH_TRACY_REPOSITORY`` another repository, for example a fork that
+also records the events of an accelerator. The fork has to be based on a
+version of Tracy that |hpx| supports (0.14).
 For builds without network access, point ``FETCHCONTENT_SOURCE_DIR_TRACY`` at a
 local Tracy source tree of the same version, and CMake uses it instead of the
 download.
@@ -136,8 +139,9 @@ version.
    $ cmake -B capture/build -S capture -DCMAKE_BUILD_TYPE=Release
    $ cmake --build capture/build --config Release --parallel
 
-If you set ``HPX_WITH_TRACY_TAG`` to another tag, clone that tag instead, so
-the profiler and |hpx| use the same Tracy version.
+If you set ``HPX_WITH_TRACY_REPOSITORY`` or ``HPX_WITH_TRACY_TAG``, clone that
+repository and tag instead, so the profiler and |hpx| use the same Tracy
+version.
 
 This builds ``tracy-profiler``, the graphical viewer, and ``tracy-capture`` and
 ``tracy-capture-daemon``, two command line tools that record traces to files.
@@ -530,9 +534,72 @@ enabled, they do nothing.
 * ``HPX_TRACING_PAUSE()`` and ``HPX_TRACING_RESUME()`` pause and resume the
   data collection of an ITT tool. They do nothing with the other backends.
 
+Names
+~~~~~
+
 Use a string literal for ``name`` in both calls. Tracy uses the address of the
 string to tell frames apart, and for ``HPX_TRACING_MARK_EVENT`` the ITT backend
 reads the name only the first time a call site runs.
+
+Code that is only used with Tracy can also compute the name of a zone, for
+example to show which of several operations a loop runs. Tracy copies the name
+when the zone opens, so the string does not have to outlive the call:
+
+.. code-block:: c++
+
+   for (auto const& op : operations)
+   {
+       HPX_TRACING_MARK_EVENT(op.name().c_str());
+       op.run();
+   }
+
+With ITT, all zones of this loop would have the name of the first operation.
+
+Zones in tasks that wait
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+With Tracy, a zone can stay open while its task is suspended, for example in
+``future::get()`` or while it waits for an ``hpx::mutex``. In a task that has a
+fiber row, the zone is on that row, and not on the row of the worker. It stays
+open there until the scope ends, also if the task continues on another worker.
+The time the task was suspended is a zone of its own inside it, named after the
+reason. The length of a zone is therefore the time that has passed, including
+the waiting, and not the time a worker was busy with it.
+
+.. code-block:: c++
+
+   hpx::future<void> f = hpx::async([] {
+       HPX_TRACING_MARK_EVENT("update");       // both parts and the wait
+       {
+           HPX_TRACING_MARK_EVENT("receive");  // mostly waiting
+           receive_halo().get();
+       }
+       compute();
+   });
+
+A task that already runs when the profiler connects has no fiber row yet. It
+gets one the next time a worker switches to it, for example after it was
+suspended. The zones it opens before that are not recorded. The zones of
+stackless tasks, which never suspend, are on the row of the worker.
+
+The ITT backend has no rows for tasks, and records the start and the end of
+such an event on the thread that runs the task at that moment. With ITT, end an
+event before the task waits.
+
+Zones of a task have to be nested: the one opened last has to end first. The
+macro ensures this, as its zones end with their scopes. A zone belongs to the
+task that opened it. To measure something that starts in one task and ends in
+another, open a zone in each of them.
+
+How much to instrument
+~~~~~~~~~~~~~~~~~~~~~~
+
+|hpx| already shows a task as a zone, with its description as the name. If your
+zone would cover a whole task, name the task instead (see
+:ref:`tracy_task_names`). Zones of your own are most useful for the parts of a
+long task. In code that runs very often, put the zone around the loop and not
+inside it: while a profiler is connected, every zone sends its start, its name
+and its end.
 
 The examples ``work_stealing_smoke``, ``causal_chain_smoke``,
 ``causal_exception_smoke`` and ``background_work_smoke`` in

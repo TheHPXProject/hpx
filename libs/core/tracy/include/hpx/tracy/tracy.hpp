@@ -40,20 +40,53 @@ namespace hpx::tracy {
 
         HPX_CORE_EXPORT void enter_fiber(char const* fiber_name,
             char const* zone_name = nullptr, std::size_t color = 0) noexcept;
+        // Also forgets a fiber that is still pending
         HPX_CORE_EXPORT void leave_fiber() noexcept;
+
+        // The fiber to enter once the task needs it (enter_pending_fiber)
+        HPX_CORE_EXPORT void set_pending_fiber(char const* fiber_name,
+            char const* zone_name, std::size_t color) noexcept;
+        HPX_CORE_EXPORT void enter_pending_fiber() noexcept;
+        HPX_CORE_EXPORT bool is_fiber_pending() noexcept;
+
+        // Leaves a fiber that was entered on demand until the task needs it
+        // again. Returns false, and does nothing, for any other fiber.
+        HPX_CORE_EXPORT bool make_fiber_pending() noexcept;
+
+        // Set while a worker runs a task that could have a fiber but was
+        // switched in while no profiler was connected. If one connects
+        // meanwhile, the zones the task opens are left out until then.
+        HPX_CORE_EXPORT void set_in_task_without_fiber(bool) noexcept;
 
     }    // namespace detail
 
     HPX_CXX_CORE_EXPORT struct fiber_region
     {
+        // is_stackless: the task never has a fiber. As it never suspends, its
+        // zones can go on the row of the worker.
+        // on_demand: enter the fiber only once the task opens a zone, or ends
+        // or continues one it has opened earlier.
         explicit fiber_region(char const* fiber_name,
             char const* zone_name = nullptr, std::size_t const color = 0,
-            bool const enabled = true) noexcept
+            bool const enabled = true, bool const is_stackless = false,
+            bool const on_demand = false) noexcept
           : active(enabled)
+          , without_fiber(!enabled && !is_stackless)
         {
             if (active)
             {
-                detail::enter_fiber(fiber_name, zone_name, color);
+                if (on_demand)
+                {
+                    detail::set_pending_fiber(fiber_name, zone_name, color);
+                }
+                else
+                {
+                    detail::enter_fiber(fiber_name, zone_name, color);
+                }
+            }
+            else if (without_fiber)
+            {
+                detail::set_in_task_without_fiber(true);
             }
         }
 
@@ -63,10 +96,20 @@ namespace hpx::tracy {
             {
                 detail::leave_fiber();
             }
+            else if (without_fiber)
+            {
+                detail::set_in_task_without_fiber(false);
+            }
         }
+
+        fiber_region(fiber_region const&) = delete;
+        fiber_region(fiber_region&&) = delete;
+        fiber_region& operator=(fiber_region const&) = delete;
+        fiber_region& operator=(fiber_region&&) = delete;
 
     private:
         bool active;
+        bool without_fiber;
     };
 
     // Tracy reads a plot name after the call returns, so a char const* name
