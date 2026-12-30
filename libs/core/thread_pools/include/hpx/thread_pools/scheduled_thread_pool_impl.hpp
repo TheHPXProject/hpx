@@ -1360,6 +1360,10 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. The result is then zero.
+        exec_total = (std::min) (exec_total, tfunc_total);
+
         return static_cast<std::int64_t>((static_cast<double>(tfunc_total) -
                                              static_cast<double>(exec_total)) *
             timestamp_scale_);

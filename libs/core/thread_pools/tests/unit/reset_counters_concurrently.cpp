@@ -104,6 +104,7 @@ namespace {
             &pool_type::get_thread_phase_duration,
             &pool_type::get_thread_overhead,
             &pool_type::get_thread_phase_overhead,
+            &pool_type::get_cumulative_thread_overhead,
 #if defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
             &pool_type::avg_creation_idle_rate,
             &pool_type::avg_cleanup_idle_rate,
