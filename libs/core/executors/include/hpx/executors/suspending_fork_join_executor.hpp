@@ -1002,14 +1002,109 @@ namespace hpx::execution::experimental {
             }
         }
 
+        // Where the shares of a dependent_region wait for jobs. A share spins
+        // for a while, then it parks (suspends) until another share wakes it.
+        //
+        // Nothing is lost between the two: a share marks itself as parked
+        // before it looks for jobs a last time, and a share that made jobs
+        // available looks for parked shares after that. All of these
+        // operations are sequentially consistent (the release of a node as
+        // well, see dependent_jobs_layout::ready), so either the first one
+        // sees the jobs or the second one sees it parked.
+        //
+        // Only shares that are running wake others, and the region waits for
+        // them: the state is alive while they use it.
+        //
+        // The places are set up when the first share of a region parks, and
+        // kept for other regions after that: most regions end before a share
+        // parks, and an allocation for each region would show in the short
+        // ones.
+        HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT dependent_shares_parking
+        {
+        public:
+            dependent_shares_parking(std::uint32_t const shares,
+                std::chrono::nanoseconds const spin_duration) noexcept
+              : shares_(shares)
+              , spin_duration_(spin_duration)
+            {
+            }
+
+            dependent_shares_parking(dependent_shares_parking const&) = delete;
+            dependent_shares_parking(dependent_shares_parking&&) = delete;
+            dependent_shares_parking& operator=(
+                dependent_shares_parking const&) = delete;
+            dependent_shares_parking& operator=(
+                dependent_shares_parking&&) = delete;
+
+            ~dependent_shares_parking();
+
+            // Wait until done returns true. Throws if the calling thread was
+            // interrupted or aborted while it was suspended.
+            void wait(std::uint32_t self, hpx::function_ref<bool()> done);
+
+            // Wake the given share, or another one if it isn't parked: it
+            // may be busy for a long time.
+            void wake(std::uint32_t const share) noexcept
+            {
+                if (num_parked_.load(std::memory_order_seq_cst) != 0)
+                {
+                    wake_parked(share);
+                }
+            }
+
+            // Wake all parked shares, in a tree: a woken share wakes the ones
+            // of its part before it goes on (see wake_range).
+            void wake_all() noexcept
+            {
+                if (num_parked_.load(std::memory_order_seq_cst) != 0)
+                {
+                    wake_range(0, shares_);
+                }
+            }
+
+        private:
+            // As for the start of a region (see
+            // suspending_fork_join_shared_data::wake_tree_width).
+            static constexpr std::uint32_t wake_tree_width = 4;
+
+            struct parking_place;
+            struct parking_places;
+            struct kept_places;
+
+            static parking_places* take_places(std::uint32_t shares);
+            static void keep_places(parking_places* places) noexcept;
+
+            parking_place& place(std::uint32_t share) const noexcept;
+
+            bool park(parking_place& place, hpx::function_ref<bool()> done);
+            void wake_parked(std::uint32_t share) noexcept;
+            void wake_range(std::uint32_t first, std::uint32_t last) noexcept;
+            bool try_wake(parking_place& place, std::uint32_t wake_first = 0,
+                std::uint32_t wake_last = 0) noexcept;
+
+            // set before the first share counts as parked
+            std::atomic<parking_places*> places_{nullptr};
+            std::uint32_t shares_;
+            std::chrono::nanoseconds spin_duration_;
+
+            [[maybe_unused]] char padding_[threads::get_cache_line_size()];
+
+            // The number of parked shares, read by every release: it changes
+            // only when a share parks or is woken.
+            std::atomic<std::uint32_t> num_parked_{0};
+
+            [[maybe_unused]] char end_padding_[threads::get_cache_line_size()];
+        };
+
         // The state of suspending_fork_join_executor's
         // bulk_sync_execute_dependent: the jobs of the graph laid out over
         // the shares of one region (see dependent_jobs_layout). Each share is
         // a worker of the layout: it takes jobs from its own entries and
-        // steals from the others, and polls until all jobs have run. A job
-        // that throws doesn't end the region: the jobs that haven't started
-        // are counted as done without running, and the first exception is
-        // rethrown on the calling thread.
+        // steals from the others, and waits for more (see
+        // dependent_shares_parking) until all jobs have run. A job that throws
+        // doesn't end the region: the jobs that haven't started are counted as
+        // done without running, and the first exception is rethrown on the
+        // calling thread.
         //
         // It doesn't depend on the type of the function that runs the jobs,
         // which only the body knows (see graph_body).
@@ -1021,10 +1116,12 @@ namespace hpx::execution::experimental {
                 hpx::parallel::execution::detail::dependent_jobs_layout<Graph>;
 
             template <typename Body>
-            dependent_region(
-                Graph const& graph, Body& body_, std::uint32_t const shares)
+            dependent_region(Graph const& graph, Body& body_,
+                std::uint32_t const shares,
+                std::chrono::nanoseconds const spin_duration)
               : layout(graph)
               , finish(graph.jobs())
+              , parking(shares, spin_duration)
             {
                 body.set_body(body_);
 
@@ -1105,26 +1202,60 @@ namespace hpx::execution::experimental {
                         layout.take_rest(p);
                     }
 
-                    // The shares poll: nobody needs to be woken. A share
-                    // that made a node ready goes on with it: with its own
-                    // entry of the node if it has one (a node that has a part
-                    // on every worker), with the entry of its owner
+                    // A share that made a node ready goes on with it: with
+                    // its own entry of the node if it has one (a node that has
+                    // a part on every worker), with the entry of its owner
                     // otherwise. The other shares would only find it with
                     // their next search, which takes long with many workers.
+                    // A share is woken for each of the other entries that got
+                    // ready, once all of them are: the owners of the first few,
+                    // or all shares if there are more.
+                    constexpr std::uint32_t max_owners = 4;
+                    std::uint32_t owners[max_owners] = {};
+                    std::uint32_t num_ready = 0;
                     std::uint32_t ready_owner = layout_type::no_entry;
+                    auto const wake_later = [&](std::uint32_t const owner) {
+                        if (num_ready < max_owners)
+                        {
+                            owners[num_ready] = owner;
+                        }
+                        ++num_ready;
+                    };
                     if (std::uint32_t const count = layout.leave(p,
                             [&](std::uint32_t const owner) {
-                                if (ready_owner == layout_type::no_entry ||
-                                    owner == self)
+                                if (ready_owner == layout_type::no_entry)
                                 {
                                     ready_owner = owner;
+                                }
+                                else if (owner == self)
+                                {
+                                    wake_later(
+                                        std::exchange(ready_owner, owner));
+                                }
+                                else
+                                {
+                                    wake_later(owner);
                                 }
                             });
                         count != 0 &&
                         finish.remaining.fetch_sub(
                             count, std::memory_order_acq_rel) == count)
                     {
-                        finish.done.store(true, std::memory_order_release);
+                        // seq_cst, see dependent_shares_parking
+                        finish.done.store(true, std::memory_order_seq_cst);
+                        parking.wake_all();
+                    }
+
+                    if (num_ready > max_owners)
+                    {
+                        parking.wake_all();
+                    }
+                    else
+                    {
+                        std::for_each_n(
+                            owners, num_ready, [&](std::uint32_t const owner) {
+                                parking.wake(owner);
+                            });
                     }
 
                     if (ready_owner != layout_type::no_entry)
@@ -1132,7 +1263,7 @@ namespace hpx::execution::experimental {
                         if (auto const next =
                                 layout.find_entry_of(ready_owner, self))
                         {
-                            layout_type::enter(p, *next);
+                            enter(p, *next);
                             continue;
                         }
                     }
@@ -1142,7 +1273,21 @@ namespace hpx::execution::experimental {
                     {
                         return {};
                     }
-                    layout_type::enter(p, *found);
+                    enter(p, *found);
+                }
+            }
+
+            // Make an entry the current one of a share. If it has more jobs
+            // than this share runs next, another share is woken to help, which
+            // does the same: a node may have fewer jobs than there are shares,
+            // all in one entry.
+            void enter(typename layout_type::position& p,
+                std::pair<std::uint32_t, bool> const found) noexcept
+            {
+                layout_type::enter(p, found);
+                if (layout[found.first].range.has_several())
+                {
+                    parking.wake(layout_type::no_entry);
                 }
             }
 
@@ -1150,16 +1295,14 @@ namespace hpx::execution::experimental {
             //
             // Nothing ready: wait for a release of another share, or for the
             // end. The other shares run on cores of their own, so a release
-            // usually comes soon, while this yields. A job may block, though
-            // (a remote read of a segmented iterator waits for its reply),
-            // and the thread it waits for may have a lower priority than this
-            // one and run on the same core: a thread that only yields goes
-            // back into its queue at once and keeps that thread from running.
-            // So this suspends for a short time after a few rounds of
-            // yielding (see hpx::util::yield_while). A yield or a suspension
-            // throws an interruption of the calling thread: it becomes the
-            // region's exception (which skips the jobs that haven't started),
-            // and the share goes on polling until the region is done.
+            // usually comes soon, while this spins. It may take long, though:
+            // a job may even block (a remote read of a segmented iterator
+            // waits for its reply), and wait for a thread that can only run on
+            // this core. So this suspends after a while, until a share has
+            // jobs for it. A suspension throws an interruption of the calling
+            // thread: it becomes the region's exception (which skips the jobs
+            // that haven't started), and the share goes on waiting until the
+            // region is done.
             hpx::optional<std::pair<std::uint32_t, bool>> wait_for_entry(
                 std::uint32_t const self) noexcept
             {
@@ -1168,18 +1311,15 @@ namespace hpx::execution::experimental {
                 {
                     try
                     {
-                        hpx::util::yield_while(
-                            [&] {
-                                if (finish.done.load(std::memory_order_acquire))
-                                {
-                                    return false;
-                                }
-                                found =
-                                    layout.find_entry(self, true, &finish.done);
-                                return !found;
-                            },
-                            "suspending_fork_join_executor::"
-                            "bulk_sync_execute_dependent");
+                        // seq_cst, see dependent_shares_parking
+                        parking.wait(self, [&] {
+                            if (finish.done.load(std::memory_order_seq_cst))
+                            {
+                                return true;
+                            }
+                            found = layout.find_entry(self, true, &finish.done);
+                            return found.has_value();
+                        });
                         return found;
                     }
                     catch (...)
@@ -1235,6 +1375,8 @@ namespace hpx::execution::experimental {
                 char done_end_padding[threads::get_cache_line_size()];
             };
             padded_end finish;
+
+            dependent_shares_parking parking;
 
             // never yields: a yield could throw an interruption out of the
             // noexcept store_exception
@@ -1730,7 +1872,8 @@ namespace hpx::execution::experimental {
             hpx::parallel::execution::detail::graph_body<
                 std::remove_reference_t<F>&, std::remove_reference_t<Ts>&...>
             body(f, ts...);
-            detail::dependent_region<Graph> state(graph, body, width);
+            detail::dependent_region<Graph> state(
+                graph, body, width, spin_duration_);
             detail::dependent_region_shares<Graph> const shares{&state};
 
             // The region ends with the release of the last job: shares that

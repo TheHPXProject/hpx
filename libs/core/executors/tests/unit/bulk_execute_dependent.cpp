@@ -782,6 +782,88 @@ void test_independent(Executor const& exec, std::string const& name)
     HPX_TEST_EQ(changed.load(), std::size_t(0));
 }
 
+// Jobs of late nodes wait for each other, after steps that take longer than
+// the threads of the executor spin: the threads that wait for these nodes have
+// suspended, and as many of them as there are jobs have to be woken.
+template <typename Executor>
+void test_long_steps(Executor const& exec, std::string const& name)
+{
+    auto const cores = static_cast<size_type>(hpx::get_num_worker_threads());
+    if (cores < 3)
+    {
+        return;
+    }
+    std::cout << name << ", long steps" << std::endl;
+
+    // Each round: a long job, then nodes whose jobs together keep all but one
+    // core busy: in one node, in one node for each core, or in a node of one
+    // job and one of the others.
+    dependency_graph g;
+    std::vector<size_type> last_round;
+    std::vector<size_type> meeting_of;
+    size_type meetings = 0;
+    constexpr size_type long_job = static_cast<size_type>(-1);
+    for (int round = 0; round != 12; ++round)
+    {
+        size_type const root = g.add_node(1, last_round);
+        meeting_of.push_back(long_job);
+        last_round.clear();
+        if (round % 3 == 0)
+        {
+            last_round.push_back(g.add_node(cores - 1, {root}));
+        }
+        else if (round % 3 == 1)
+        {
+            std::generate_n(std::back_inserter(last_round), cores - 1,
+                [&] { return g.add_node(1, {root}); });
+        }
+        else
+        {
+            last_round.push_back(g.add_node(1, {root}));
+            last_round.push_back(g.add_node(cores - 2, {root}));
+        }
+        meeting_of.resize(meeting_of.size() + cores - 1, meetings);
+        ++meetings;
+    }
+    g.finish();
+    HPX_TEST_EQ(meeting_of.size(), std::size_t(g.jobs()));
+
+    std::vector<std::atomic<size_type>> arrived(meetings);
+    std::vector<std::atomic<int>> runs(g.jobs());
+    std::atomic<bool> timed_out{false};
+    hpx::parallel::execution::bulk_sync_execute_dependent(
+        exec,
+        [&](size_type const job) {
+            ++runs[job];
+            auto const now = std::chrono::steady_clock::now();
+            if (meeting_of[job] == long_job)
+            {
+                auto const end = now + std::chrono::microseconds(300);
+                // a wait, not a loop over data: no algorithm fits
+                while (std::chrono::steady_clock::now() < end)
+                {
+                }
+                return;
+            }
+
+            auto& count = arrived[meeting_of[job]];
+            ++count;
+            auto const deadline = now + std::chrono::seconds(10);
+            while (count.load() != cores - 1 && !timed_out)
+            {
+                if (std::chrono::steady_clock::now() > deadline)
+                {
+                    timed_out = true;
+                }
+                hpx::execution_base::this_thread::yield();
+            }
+        },
+        g);
+    HPX_TEST(!timed_out.load());
+    HPX_TEST(std::ranges::all_of(
+        runs, [](std::atomic<int> const& n) { return n.load() == 1; }));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -819,6 +901,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_small_nodes(
         hpx::execution::experimental::shared_suspending_fork_join_executor(),
         "shared_suspending_fork_join_executor");
+    {
+        namespace ex = hpx::execution::experimental;
+        test_long_steps(ex::suspending_fork_join_executor(),
+            "suspending_fork_join_executor");
+        test_long_steps(ex::shared_suspending_fork_join_executor(),
+            "shared_suspending_fork_join_executor");
+        // the threads suspend at once
+        test_long_steps(
+            ex::suspending_fork_join_executor(
+                hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_,
+                ex::suspending_fork_join_executor::loop_schedule::static_,
+                std::chrono::nanoseconds(0)),
+            "suspending_fork_join_executor without spinning");
+    }
     test_wrapped_cores();
     test_forwarding();
 
