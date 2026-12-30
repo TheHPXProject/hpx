@@ -488,6 +488,14 @@ namespace hpx::threads::policies {
         return parts;
     }
 
+    std::string idle_tuning_tuner(std::string_view const names)
+    {
+        auto const parts = scheduler_tuner_part_names(names);
+        return std::ranges::find(parts, "adaptive-spin") != parts.end() ?
+            "adaptive-spin" :
+            "static";
+    }
+
     std::unique_ptr<scheduler_tuner> create_scheduler_tuner(
         std::string_view const names, scheduler_tuner_context const& context)
     {

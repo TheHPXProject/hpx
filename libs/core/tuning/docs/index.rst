@@ -244,7 +244,8 @@ least ``tuner_rule_options::min_spin_weight`` (0.1), since on a machine where
 spinning takes nothing from busy cores the tuner would otherwise spin through
 every step. For the other tuners it returns nothing. The
 table of settings writes a tuner's setting into the row of its scheduler and
-tuner (``hpx.idle_tuning.<scheduler>.<tuner>.wake_cost``), where the runtime
+tuner (``hpx.idle_tuning.<scheduler>.<tuner>.adaptive-spin.wake_cost``, the
+tuner ``adaptive-spin`` for every list of parts with it), where the runtime
 gives it to the tuner in place of ``hpx.scheduler_tuner.adaptive-spin.wake_cost``.
 
 The cap of the fast idle rounds, ``hpx.fast_idle_cap_time``, is measured per

@@ -1090,8 +1090,10 @@ A pool takes the entries of
 setting; for the ``local-priority-tuned-fifo`` scheduler also its starting
 ``hpx.idle_backoff_rounds_scale`` and its tuner's entries
 (``hpx.scheduler_tuner.<key>``). The scheduler is named as
-:option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
-``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
+:option:`--hpx:queuing` names it; the tuner is ``adaptive-spin`` for the
+``local-priority-tuned-fifo`` scheduler if that is one of the parts of
+``hpx.scheduler_tuner``, whatever the others, ``static`` otherwise, and
+``none`` for all other schedulers. The
 section is empty by default, so that every pool uses the plain settings. Values
 that are not a number or are negative are ignored. The entries are usually
 given in a configuration file (:option:`--hpx:config`); on the command line
@@ -1128,8 +1130,9 @@ they are new entries and need the ``!`` that forces one, for instance
        that isn't a number is an error.
    * * ``hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<number of workers>].<key>``
      * The value of this property replaces ``hpx.scheduler_tuner.<key>`` for
-       the tuner of the pools it applies to, for instance ``wake_cost`` and
-       ``spin_weight`` of the ``adaptive-spin`` tuner (see
+       the tuner of the pools it applies to, for instance
+       ``adaptive-spin.wake_cost`` and ``adaptive-spin.spin_weight`` of the
+       ``adaptive-spin`` tuner (see
        :ref:`ini_hpx_scheduler_tuner`). Unlike the other entries it is taken
        as it is written, so a value the tuner can't read is an error.
 

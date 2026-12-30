@@ -457,6 +457,13 @@ namespace hpx::threads::policies {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string_view>
     scheduler_tuner_part_names(std::string_view names);
 
+    /// The tuner that names the rows of the idle tuning table
+    /// (hpx.idle_tuning.<scheduler>.<tuner>) of the tuned scheduler for the
+    /// given list of parts (see hpx.scheduler_tuner): "adaptive-spin" if it
+    /// is one of the parts, whatever the others, "static" otherwise.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string idle_tuning_tuner(
+        std::string_view names);
+
     /// Create the tuner with the parts named in the given comma separated
     /// list, in any order, for the given context ("static" or an empty list:
     /// no part; "adaptive-spin", "record" and "null" are always available).

@@ -195,15 +195,18 @@ int main()
                 .find("fast_idle_cap_time 4321, the row of 1 "
                       "workers says") != std::string::npos);
 
-    // 7: the tuned scheduler with the adaptive tuner: the tool writes the
-    // row of that scheduler and tuner with the tuner's settings (the wake
-    // cost), and the check finds the tuner started from them
+    // 7: the tuned scheduler with the adaptive tuner among its parts: the
+    // tool writes the row of that scheduler and tuner (adaptive-spin, as the
+    // runtime reads it for any list with that part) with the tuner's
+    // settings (the wake cost), and the check finds the tuner started from
+    // them
     std::string const adaptive = directory + "/idle_e2e_adaptive.ini";
     std::string const adaptive_report = directory + "/idle_e2e_adaptive.json";
     steps.add("7: adaptive-spin, written",
         run_tool(hpx::util::format(
             "--idle --repeats 3 --idle-runs 2 --configuration "
-            "local-priority-tuned-fifo:adaptive-spin --output {} --report {}",
+            "local-priority-tuned-fifo:adaptive-spin,null --output {} "
+            "--report {}",
             in_quotes(adaptive), in_quotes(adaptive_report))) == 0);
     std::string const adaptive_text = read_file(adaptive);
     steps.add("7: adaptive-spin, the row of the scheduler and tuner",

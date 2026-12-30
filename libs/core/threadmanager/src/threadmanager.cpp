@@ -230,13 +230,9 @@ namespace hpx::threads {
             if (policy ==
                 resource::scheduling_policy::local_priority_tuned_fifo)
             {
-                std::string const names = hpx::util::get_entry_as<std::string>(
-                    cfg, "hpx.scheduler_tuner", "static");
-                auto const parts = policies::scheduler_tuner_part_names(names);
-                tuner = std::find(parts.begin(), parts.end(),
-                            "adaptive-spin") != parts.end() ?
-                    "adaptive-spin" :
-                    "static";
+                tuner = policies::idle_tuning_tuner(
+                    hpx::util::get_entry_as<std::string>(
+                        cfg, "hpx.scheduler_tuner", "static"));
             }
             return std::string("hpx.idle_tuning.") + scheduler + "." + tuner;
         }

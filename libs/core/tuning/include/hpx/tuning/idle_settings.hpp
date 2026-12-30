@@ -86,7 +86,9 @@ namespace hpx::tuning {
     /// The settings of the given tuner of the local-priority-tuned-fifo
     /// scheduler for the given measurements, under the keys the tuner reads
     /// (hpx.scheduler_tuner.<key>); the runtime takes them from the idle
-    /// tuning table's row of the scheduler and the tuner. For
+    /// tuning table's row of the scheduler and the tuner. The tuner is the
+    /// one that names the row (hpx::threads::policies::idle_tuning_tuner:
+    /// "adaptive-spin" for every list of parts with it), not the list. For
     /// "adaptive-spin":
     ///
     /// - hpx.scheduler_tuner.adaptive-spin.wake_cost: the cost of a wake up
