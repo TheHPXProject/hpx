@@ -175,7 +175,11 @@ namespace hpx::threads::policies {
                 // A polling sentinel spins only if do_some_work has reset its
                 // count: its backoff starts over, and so does the time below.
                 // Otherwise a spin that finds work would be counted twice.
-                data.sentinel_timed = false;
+                if constexpr (Rules::counts)
+                {
+                    sentinel_timing_data_[num_thread].data_.sentinel_timed =
+                        false;
+                }
 #endif
                 spinning_workers_.data_.fetch_add(1, std::memory_order_relaxed);
                 auto const has_own_work = [&] {
@@ -260,16 +264,17 @@ namespace hpx::threads::policies {
                     // period by the time it took.
                     if constexpr (Rules::counts)
                     {
-                        if (!data.sentinel_timed)
+                        auto& timing = sentinel_timing_data_[num_thread].data_;
+                        if (!timing.sentinel_timed)
                         {
-                            data.sentinel_idle_before =
+                            timing.sentinel_idle_before =
                                 rules.sleeps_at_once(num_thread) ?
                                 static_cast<double>(count) *
                                     static_cast<double>(step.period.count()) :
                                 rules.idle_time_before_step(num_thread, count);
-                            data.sentinel_start =
+                            timing.sentinel_start =
                                 std::chrono::steady_clock::now();
-                            data.sentinel_timed = true;
+                            timing.sentinel_timed = true;
                         }
                     }
                     data.polling_sentinel = true;

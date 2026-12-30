@@ -444,12 +444,23 @@ namespace hpx::threads::detail {
 
                 // a tuner may count where the idle period ended (before the
                 // backoff count is reset)
+#if defined(HPX_HAVE_NETWORKING)
+                bool const was_polling_sentinel =
+                    scheduler.is_polling_sentinel(num_thread);
+                scheduler.on_found_work(
+                    num_thread, idle_loop_count, was_polling_sentinel);
+#else
                 scheduler.on_found_work(num_thread, idle_loop_count);
+#endif
                 idle_loop_count = 0;
                 ++busy_loop_count;
 
                 // stop do_some_work from notifying this (now busy) worker
+#if defined(HPX_HAVE_NETWORKING)
+                scheduler.reset_idle_backoff(num_thread, was_polling_sentinel);
+#else
                 scheduler.reset_idle_backoff(num_thread);
+#endif
 
                 may_exit = false;
 

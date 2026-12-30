@@ -119,6 +119,9 @@ namespace hpx::threads::policies {
                 thread_queue_init.idle_backoff_steal_check_interval_ *
                 spin_rounds_per_us_))))
       , wait_count_data_(num_threads)
+#if defined(HPX_HAVE_NETWORKING)
+      , sentinel_timing_data_(num_threads)
+#endif
 #endif
       , suspend_mtxs_(num_threads)
       , suspend_conds_(num_threads)
