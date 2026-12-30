@@ -425,6 +425,15 @@ namespace hpx::performance_counters::server {
 
         hpx::performance_counters::counter_value value;
 
+        // nothing to tell before the base counter has had a valid value
+        if (!has_base_value_)
+        {
+            value.status_ = counter_status::invalid_data;
+            value.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
+            value.count_ = ++invocation_count_;
+            return value;
+        }
+
         prev_value_.value_ = static_cast<std::int64_t>(value_->get_value());
         prev_value_.status_ = counter_status::new_data;
         prev_value_.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
@@ -452,6 +461,10 @@ namespace hpx::performance_counters::server {
         if (!evaluate_base_counter(base_value))
             return false;
 
+        // a value that is invalid is left out
+        if (!status_is_valid(base_value.status_))
+            return true;
+
         // simply average the measured base counter values since it got queried
         // for the last time
         counter_value value;
@@ -469,6 +482,7 @@ namespace hpx::performance_counters::server {
             // accumulate new value
             std::lock_guard<mutex_type> l(mtx_);
             value_->add_value(static_cast<double>(base_value.value_));
+            has_base_value_ = true;
         }
         return true;
     }
@@ -528,7 +542,7 @@ namespace hpx::performance_counters::server {
         performance_counters::performance_counter c(base_counter_id_);
         value = c.get_counter_value(launch::sync, reset_base_counter_);
 
-        if (!has_prev_value_)
+        if (!has_prev_value_ && status_is_valid(value.status_))
         {
             has_prev_value_ = true;
             prev_value_ = value;
@@ -565,10 +579,12 @@ namespace hpx::performance_counters::server {
             {
                 // acquire the current value of the base counter
                 counter_value base_value;
-                if (evaluate_base_counter(base_value))
+                if (evaluate_base_counter(base_value) &&
+                    status_is_valid(base_value.status_))
                 {
                     std::lock_guard<mutex_type> l(mtx_);
                     value_->add_value(static_cast<double>(base_value.value_));
+                    has_base_value_ = true;
                     prev_value_ = base_value;
                 }
 
@@ -625,7 +641,8 @@ namespace hpx::performance_counters::server {
             new detail::counter_type_from_statistic<Statistic>(parameter2_));
 
         // start off with last base value
-        value_->add_value(static_cast<double>(prev_value_.value_));
+        if (has_base_value_)
+            value_->add_value(static_cast<double>(prev_value_.value_));
     }
 
     template <typename Statistic>

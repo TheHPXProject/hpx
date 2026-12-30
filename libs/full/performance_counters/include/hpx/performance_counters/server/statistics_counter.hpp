@@ -108,6 +108,7 @@ namespace hpx::performance_counters::server {
         std::unique_ptr<detail::counter_type_from_statistic_base> value_;
         counter_value prev_value_;
         bool has_prev_value_;
+        bool has_base_value_ = false;    // value_ had a valid value
 
         std::size_t parameter1_, parameter2_;
         bool reset_base_counter_;

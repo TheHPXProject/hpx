@@ -9,6 +9,8 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/lock_registration.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/performance_counters.hpp>
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -20,11 +22,14 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -42,9 +47,18 @@ namespace hpx::performance_counters::sensors {
         constexpr std::chrono::milliseconds read_timeout{100};
     }    // namespace
 
-    sensor_reader::sensor_reader(std::string path)
+    sensor_reader::sensor_reader(
+        std::string path, std::optional<std::int64_t> limit)
       : state_(std::make_shared<state>())
+      , limit_(limit)
     {
+        if (limit_)
+        {
+            guard_ = get_guard(path);
+            LPCS_(info).format("reading {} ends for good at the first value "
+                               "that is missing or above {} uW",
+                path, *limit_);
+        }
         state_->path = HPX_MOVE(path);
         thread_ = std::thread(&sensor_reader::run, state_);
     }
@@ -66,6 +80,31 @@ namespace hpx::performance_counters::sensors {
         }
     }
 
+    std::shared_ptr<sensor_reader::guard> sensor_reader::get_guard(
+        std::string const& path)
+    {
+        // Kept until the process ends: a new counter, or a runtime started
+        // again, must not read a device that has failed before.
+        static hpx::spinlock mtx;
+        static std::map<std::string, std::shared_ptr<guard>> guards;
+
+        // the directories in /sys/class/hwmon are links
+        std::error_code ec;
+        std::string key = std::filesystem::canonical(path, ec).string();
+        if (ec)
+        {
+            key = path;
+        }
+
+        std::lock_guard<hpx::spinlock> l(mtx);
+        std::shared_ptr<guard>& result = guards[key];
+        if (!result)
+        {
+            result = std::make_shared<guard>();
+        }
+        return result;
+    }
+
     void sensor_reader::run(std::shared_ptr<state> s)
     {
         // The thread that made this one is a worker, bound to its core. Here
@@ -82,7 +121,7 @@ namespace hpx::performance_counters::sensors {
                 return;
             }
 
-            // Once the value is set, read() may store the next promise.
+            // Once the value is set, read_in_time() may store the next promise.
             hpx::promise<value_type> result = HPX_MOVE(s->result);
 
             value_type value;
@@ -104,7 +143,7 @@ namespace hpx::performance_counters::sensors {
         }
     }
 
-    std::optional<std::int64_t> sensor_reader::read()
+    sensor_reader::value_type sensor_reader::read_in_time()
     {
         hpx::shared_future<value_type> reading;
         {
@@ -124,21 +163,56 @@ namespace hpx::performance_counters::sensors {
         }
         return reading.get();
     }
+
+    std::optional<std::int64_t> sensor_reader::current_value()
+    {
+        if (!limit_)
+        {
+            return read_in_time();
+        }
+
+        // held while waiting on purpose, the wait ends after read_timeout
+        std::unique_lock<hpx::mutex> l(guard_->mtx);
+        [[maybe_unused]] hpx::util::ignore_while_checking il(&l);
+        if (guard_->given_up)
+        {
+            return std::nullopt;
+        }
+
+        // Taken back only for a valid value, so that an exception counts as
+        // none.
+        guard_->given_up = true;
+
+        value_type const value = read_in_time();
+        if (value && *value >= 0 && *value <= *limit_)
+        {
+            guard_->given_up = false;
+            return value;
+        }
+
+        // keeps a thread that comes too late from reading after all
+        state_->stop.store(true, std::memory_order_relaxed);
+
+        LPCS_(warning).format("{} isn't read any more: {}", state_->path,
+            value ? "impossible value " + std::to_string(*value) + " uW" :
+                    std::string("no value in time"));
+        return std::nullopt;
+    }
 }    // namespace hpx::performance_counters::sensors
 
 namespace hpx::performance_counters::sensors::server {
 
-    power_sensor::power_sensor(
-        counter_info const& info, std::string const& path)
+    power_sensor::power_sensor(counter_info const& info,
+        std::string const& path, std::optional<std::int64_t> limit)
       : base_performance_counter<power_sensor>(info)
-      , reader_(std::in_place, path)
+      , reader_(std::in_place, path, limit)
     {
     }
 
     counter_value power_sensor::get_counter_value(bool /* reset */)
     {
         std::optional<std::int64_t> const power =
-            reader_ ? reader_->read() : std::nullopt;
+            reader_ ? reader_->current_value() : std::nullopt;
 
         // An older value isn't repeated if there is none: it would look like
         // a measurement.

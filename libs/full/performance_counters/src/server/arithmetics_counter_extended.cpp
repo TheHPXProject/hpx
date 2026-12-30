@@ -134,30 +134,44 @@ namespace hpx::performance_counters::server {
         using accumulator_type = boost::accumulators::accumulator_set<double,
             boost::accumulators::stats<Statistic>>;
 
+        // values that are invalid are left out
         accumulator_type accum;
+        counter_value result;
+        result.status_ = counter_status::invalid_data;
         for (counter_value const& base_value : base_values)
         {
+            if (!status_is_valid(base_value.status_))
+                continue;
+
+            // the result has the scaling of the first value
+            if (!status_is_valid(result.status_))
+                result = base_value;
+
             accum(base_value.get_value<double>());
         }
-        double value = detail::statistic_get_value<Statistic>::call(accum);
 
-        if (base_values[0].scale_inverse_ &&
-            static_cast<double>(base_values[0].scaling_) != 1.0)    //-V550
+        if (status_is_valid(result.status_))
         {
-            base_values[0].value_ = static_cast<std::int64_t>(
-                value * static_cast<double>(base_values[0].scaling_));
-        }
-        else
-        {
-            base_values[0].value_ = static_cast<std::int64_t>(
-                value / static_cast<double>(base_values[0].scaling_));
+            double const value =
+                detail::statistic_get_value<Statistic>::call(accum);
+
+            if (result.scale_inverse_ &&
+                static_cast<double>(result.scaling_) != 1.0)    //-V550
+            {
+                result.value_ = static_cast<std::int64_t>(
+                    value * static_cast<double>(result.scaling_));
+            }
+            else
+            {
+                result.value_ = static_cast<std::int64_t>(
+                    value / static_cast<double>(result.scaling_));
+            }
         }
 
-        base_values[0].time_ =
-            static_cast<std::int64_t>(hpx::get_system_uptime());
-        base_values[0].count_ = counters_.get_invocation_count();
+        result.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
+        result.count_ = counters_.get_invocation_count();
 
-        return base_values[0];
+        return result;
     }
 
     template <typename Statistic>

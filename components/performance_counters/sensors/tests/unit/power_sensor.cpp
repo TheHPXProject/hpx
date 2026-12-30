@@ -21,8 +21,10 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <fcntl.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -56,16 +58,33 @@ pc::counter_value query(pc::performance_counter const& counter)
     return counter.get_counter_value(hpx::launch::sync);
 }
 
-// On a busy machine a value can be late. Not used where there must be none.
+// On a busy machine a value can be late, and statistics counters have one only
+// after the next interval. Not used where there must be none.
 std::int64_t query_value(pc::performance_counter const& counter)
 {
     pc::counter_value value = query(counter);
     for (int i = 0; i != 50 && !pc::status_is_valid(value.status_); ++i)
     {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
         value = query(counter);
     }
     HPX_TEST(pc::status_is_valid(value.status_));
     return value.value_;
+}
+
+void test_error(std::string const& name)
+{
+    bool caught = false;
+    try
+    {
+        pc::performance_counter const counter(name);
+        query(counter);
+    }
+    catch (hpx::exception const&)
+    {
+        caught = true;
+    }
+    HPX_TEST_MSG(caught, name.c_str());
 }
 
 void test_value(std::string const& device, fs::path const& file)
@@ -134,19 +153,167 @@ void test_still_hanging()
     HPX_TEST(query(counter).status_ == pc::counter_status::invalid_data);
 }
 
-void test_error(std::string const& name)
+// Counters on top of this one leave out values that are invalid, or are invalid
+// themselves.
+void test_statistics(std::string const& statistic, std::int64_t expected)
 {
-    bool caught = false;
-    try
+    fs::path const file = top / "hwmon0" / "power1_input";
+    write(file, "none");
+
+    pc::performance_counter const counter(
+        "/statistics{" + counter_name("current") + "}/" + statistic);
+    HPX_TEST(query(counter).status_ == pc::counter_status::invalid_data);
+
+    write(file, "500");
+    HPX_TEST_EQ(query_value(counter), 500);
+
+    // invalid values would count as 0
+    write(file, "none");
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
+    HPX_TEST_EQ(query_value(counter), expected);
+
+    counter.stop(hpx::launch::sync);
+}
+
+void test_arithmetics()
+{
+    fs::path const first = top / "hwmon0" / "power1_input";
+    fs::path const second = top / "hwmon1" / "power1_average";
+    std::string const names =
+        counter_name("current") + "," + counter_name("average");
+
+    pc::performance_counter const add("/arithmetics/add@" + names);
+    pc::performance_counter const mean("/arithmetics/mean@" + names);
+
+    write(first, "100");
+    write(second, "300");
+    HPX_TEST_EQ(query_value(add), 400);
+
+    // valid with one of the two values as well, if the other one is late
+    std::int64_t value = query_value(mean);
+    for (int i = 0; i != 50 && value != 200; ++i)
     {
-        pc::performance_counter const counter(name);
-        query(counter);
+        value = query_value(mean);
     }
-    catch (hpx::exception const&)
+    HPX_TEST_EQ(value, 200);
+
+    // a sum needs all of them, a mean doesn't
+    write(first, "none");
+    HPX_TEST(query(add).status_ == pc::counter_status::invalid_data);
+    HPX_TEST_EQ(query_value(mean), 300);
+
+    write(second, "none");
+    HPX_TEST(query(mean).status_ == pc::counter_status::invalid_data);
+
+    // a wildcard that matches nothing
+    pc::performance_counter const none("/arithmetics/add@/nothing/*");
+    HPX_TEST(query(none).status_ == pc::counter_status::invalid_data);
+}
+
+// With a limit the first time without a valid value is the last read.
+void test_limit(std::string const& device, std::string const& text)
+{
+    add_device(device, device + "-name");
+    fs::path const file = top / device / "power1_input";
+    write(file, "1000000000");
+
+    hpx::set_config_entry("hpx.sensors.max_power", "1000");
+    pc::performance_counter const counter(counter_name(device + "-name"));
+    pc::performance_counter const other(counter_name(device));
+    other.get_id();    // waits until it exists
+    pc::counter_value const value = query(counter);
+    hpx::set_config_entry("hpx.sensors.max_power", "0");
+
+    // on a busy machine this could have been late already
+    if (pc::status_is_valid(value.status_))
     {
-        caught = true;
+        HPX_TEST_EQ(value.value_, std::int64_t(1000000000));
     }
-    HPX_TEST_MSG(caught, name.c_str());
+
+    if (text.empty())
+    {
+        // no answer
+        fs::remove(file);
+        HPX_TEST_EQ(::mkfifo(file.c_str(), 0600), 0);
+    }
+    else
+    {
+        write(file, text);
+    }
+    HPX_TEST(query(counter).status_ == pc::counter_status::invalid_data);
+
+    // neither this counter nor one that names the device by its directory
+    write(file, "5");
+    HPX_TEST(query(other).status_ == pc::counter_status::invalid_data);
+    for (int i = 0; i != 3; ++i)
+    {
+        HPX_TEST(query(counter).status_ == pc::counter_status::invalid_data);
+    }
+}
+
+// Nor is there another read if several queries come at the same time, for two
+// counters that name the same device in different ways.
+void test_limit_concurrent(int number)
+{
+    std::string const directory = "both" + std::to_string(number);
+    add_device(directory, directory + "-name");
+    fs::path const file = top / directory / "power1_input";
+    write(file, "-1");
+
+    hpx::set_config_entry("hpx.sensors.max_power", "1000");
+    pc::performance_counter const counters[] = {
+        pc::performance_counter(counter_name(directory)),
+        pc::performance_counter(counter_name(directory + "-name"))};
+    for (auto const& counter : counters)
+    {
+        counter.get_id();    // waits until it exists
+    }
+    hpx::set_config_entry("hpx.sensors.max_power", "0");
+
+    // the kernel tells how often the file is opened
+    int const fd = ::inotify_init1(IN_NONBLOCK);
+    if (fd == -1)
+    {
+        return;    // other programs may use all that a user can have
+    }
+    HPX_TEST_NEQ(::inotify_add_watch(fd, file.c_str(), IN_OPEN | IN_CLOSE), -1);
+
+    std::vector<hpx::future<pc::counter_value>> values;
+    for (int i = 0; i != 8; ++i)
+    {
+        values.push_back(counters[i % 2].get_counter_value());
+    }
+    for (auto& value : values)
+    {
+        HPX_TEST(value.get().status_ == pc::counter_status::invalid_data);
+    }
+
+    int opened = 0;
+    alignas(inotify_event) char buffer[4096];
+    for (ssize_t size; (size = ::read(fd, buffer, sizeof(buffer))) > 0;)
+    {
+        for (ssize_t pos = 0; pos < size;)
+        {
+            auto const* event =
+                reinterpret_cast<inotify_event const*>(buffer + pos);
+            opened += (event->mask & IN_OPEN) != 0;
+            pos += static_cast<ssize_t>(sizeof(inotify_event) + event->len);
+        }
+    }
+    ::close(fd);
+
+    // none yet if the machine is so busy that the only read is late
+    HPX_TEST_LTE(opened, 1);
+}
+
+void test_wrong_limit()
+{
+    for (char const* limit : {"1000W", "-1", "", "1e3"})
+    {
+        hpx::set_config_entry("hpx.sensors.max_power", limit);
+        test_error(counter_name("hwmon4"));
+    }
+    hpx::set_config_entry("hpx.sensors.max_power", "0");
 }
 
 int hpx_main()
@@ -158,20 +325,43 @@ int hpx_main()
     add_device("hwmon3", "twice");
     add_device("hwmon4", "twice");
     add_device("hwmon6", "without");
+    // only one of them tells its power, whatever the order
+    add_device("hwmon7", "mixed");
+    add_device("hwmon8", "mixed");
+    add_device("hwmon9", "mixed");
     write(top / "hwmon0" / "power1_input", "1");
     write(top / "hwmon1" / "power1_average", "1");
     write(top / "hwmon3" / "power1_input", "1");
     write(top / "hwmon4" / "power1_input", "1");
+    write(top / "hwmon8" / "power1_input", "1");
 
     test_value("current", top / "hwmon0" / "power1_input");
     test_value("average", top / "hwmon1" / "power1_average");
 
     test_value("hwmon3", top / "hwmon3" / "power1_input");
 
+    test_value("mixed", top / "hwmon8" / "power1_input");
+
     test_error(counter_name("twice"));
     test_error(counter_name("without"));
     test_error(counter_name("unknown"));
     test_error("/sensors{locality#0/total}/power");
+
+    test_statistics("average@5", 500);
+    test_statistics("min@5", 500);
+    test_statistics("rolling_average@5,3", 500);
+    test_arithmetics();
+
+    test_limit("limit1", "1000000001");
+    test_limit("limit2", "4293967296");    // all bits set, times 1000000
+    test_limit("limit3", "-1");
+    test_limit("limit4", "none");
+    test_limit("limit5", "");
+    for (int i = 0; i != 10; ++i)
+    {
+        test_limit_concurrent(i);
+    }
+    test_wrong_limit();
 
     test_no_answer();
     test_still_hanging();

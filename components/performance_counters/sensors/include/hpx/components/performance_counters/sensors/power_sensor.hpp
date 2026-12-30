@@ -33,7 +33,10 @@ namespace hpx::performance_counters::sensors {
     class sensor_reader
     {
     public:
-        explicit sensor_reader(std::string path);
+        // If there is a limit, a value above it isn't a value, and no reader of
+        // this process with a limit starts another read of the same file once
+        // one gave none: the device may have failed.
+        sensor_reader(std::string path, std::optional<std::int64_t> limit);
 
         sensor_reader(sensor_reader const&) = delete;
         sensor_reader(sensor_reader&&) = delete;
@@ -45,7 +48,7 @@ namespace hpx::performance_counters::sensors {
         // Returns the current value, or nothing if the file can't be read or
         // the device doesn't answer in time. While a read is outstanding, this
         // reader doesn't start another one. Has to be called on an HPX thread.
-        std::optional<std::int64_t> read();
+        std::optional<std::int64_t> current_value();
 
     private:
         using value_type = std::optional<std::int64_t>;
@@ -60,9 +63,24 @@ namespace hpx::performance_counters::sensors {
             hpx::promise<value_type> result;
         };
 
+        // What all readers of a file with a limit have in common, for instance
+        // those of counters that name the same device in different ways.
+        struct guard
+        {
+            // held during a read, so that the next one is started only after
+            // the value of the one before was looked at
+            hpx::mutex mtx;
+            bool given_up = false;    // don't read any more
+        };
+
+        static std::shared_ptr<guard> get_guard(std::string const& path);
         static void run(std::shared_ptr<state> s);
 
+        value_type read_in_time();
+
         std::shared_ptr<state> state_;
+        std::optional<std::int64_t> limit_;
+        std::shared_ptr<guard> guard_;    // only if there is a limit
         hpx::spinlock mtx_;
         hpx::shared_future<value_type> reading_;    // the last read started
         std::thread thread_;
@@ -79,7 +97,8 @@ namespace hpx::performance_counters::sensors::server {
         // Components have to be default constructible.
         power_sensor() = default;
 
-        power_sensor(counter_info const& info, std::string const& path);
+        power_sensor(counter_info const& info, std::string const& path,
+            std::optional<std::int64_t> limit);
 
         counter_value get_counter_value(bool reset);
 

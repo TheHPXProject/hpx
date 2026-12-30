@@ -15,10 +15,13 @@
 
 #include <hpx/components/performance_counters/sensors/power_sensor.hpp>
 
+#include <charconv>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <system_error>
 
@@ -54,25 +57,25 @@ namespace hpx::performance_counters::sensors {
                 continue;
             }
 
-            if (!found.empty())
-            {
-                HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                    "sensors::find_power_file",
-                    "more than one device is named '{}', use the name of its "
-                    "directory in {} instead",
-                    device, top);
-                return {};
-            }
-
-            // drivers have either the current power or an average of it
+            // Drivers have either the current power or an average of it. A
+            // device without either isn't the one that is meant.
             for (char const* sensor : {"power1_input", "power1_average"})
             {
                 std::error_code exists_ec;
-                if (fs::exists(it->path() / sensor, exists_ec))
+                if (!fs::exists(it->path() / sensor, exists_ec))
+                    continue;
+
+                if (!found.empty())
                 {
-                    found = (it->path() / sensor).string();
-                    break;
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "sensors::find_power_file",
+                        "more than one device is named '{}', use the name of "
+                        "its directory in {} instead",
+                        device, top);
+                    return {};
                 }
+                found = (it->path() / sensor).string();
+                break;
             }
         }
 
@@ -84,6 +87,33 @@ namespace hpx::performance_counters::sensors {
             return {};
         }
         return found;
+    }
+
+    // Returns the power above which a value can't be right, in microwatts, or
+    // nothing if there is no such limit. A setting that isn't understood is an
+    // error, a limit must not be missing without notice.
+    std::optional<std::int64_t> get_power_limit(error_code& ec)
+    {
+        std::string const watts =
+            hpx::get_config_entry("hpx.sensors.max_power", "0");
+
+        std::int64_t limit = 0;
+        char const* const end = watts.data() + watts.size();
+        auto const [last, error] = std::from_chars(watts.data(), end, limit);
+        if (error != std::errc() || last != end || limit < 0 || limit > 1000000)
+        {
+            HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                "sensors::get_power_limit",
+                "hpx.sensors.max_power has to be a number of watts: '{}'",
+                watts);
+            return std::nullopt;
+        }
+
+        if (&ec != &throws)
+            ec = make_success_code();
+        if (limit == 0)
+            return std::nullopt;
+        return limit * 1000000;
     }
 
     // Creates /sensors{locality#N/total}/power@<device>
@@ -117,6 +147,10 @@ namespace hpx::performance_counters::sensors {
         if (ec)
             return naming::invalid_gid;
 
+        std::optional<std::int64_t> const limit = get_power_limit(ec);
+        if (ec)
+            return naming::invalid_gid;
+
         counter_info complemented_info = info;
         complement_counter_info(complemented_info, info, ec);
         if (ec)
@@ -127,7 +161,7 @@ namespace hpx::performance_counters::sensors {
             using counter_type = components::component<server::power_sensor>;
             naming::gid_type const id =
                 components::server::construct<counter_type>(
-                    complemented_info, path);
+                    complemented_info, path, limit);
 
             if (&ec != &throws)
                 ec = make_success_code();
