@@ -148,14 +148,15 @@ void call_and_get_ptr(
     hpx::naming::address cached;
     HPX_TEST(!hpx::agas::resolve_cached(id.get_gid(), cached) ||
         cached.locality_ == hpx::find_here().get_gid());
-    HPX_TEST(hpx::agas::resolve(hpx::launch::sync, id).locality_ ==
+    HPX_TEST_EQ(hpx::agas::resolve(hpx::launch::sync, id).locality_,
         hpx::find_here().get_gid());
 
     // not before a wrongly discarded instance would be gone
     hpx::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     HPX_TEST_EQ(num_alive(), 1);
-    HPX_TEST(hpx::get_ptr<test_server>(hpx::launch::sync, id) != nullptr);
+    HPX_TEST_NEQ(
+        hpx::get_ptr<test_server>(hpx::launch::sync, id).get(), nullptr);
     HPX_TEST_EQ(call_action()(id), hpx::find_here());
 }
 HPX_PLAIN_ACTION(call_and_get_ptr, call_and_get_ptr_action)

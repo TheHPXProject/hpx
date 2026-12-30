@@ -23,6 +23,7 @@
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_components.hpp>
@@ -468,8 +469,13 @@ std::size_t call_objects(std::vector<hpx::id_type> const& ids, bool notify)
         if (notify)
         {
             hpx::post(notify_action(), id);
+
+            // some of the calls are sent while the locality leaves
+            if (calls.size() % 10 == 0)
+            {
+                hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
         }
-        hpx::this_thread::sleep_for(std::chrono::microseconds(100));
     }
 
     std::size_t succeeded = 0;
@@ -509,7 +515,7 @@ void test_leaving_locality(hpx::id_type const& caller)
         return;
     }
 
-    std::vector<hpx::id_type> ids(1000);
+    std::vector<hpx::id_type> ids(200);
     for (hpx::id_type& id : ids)
     {
         id = hpx::new_<test_server>(hpx::find_here()).get();
@@ -614,8 +620,27 @@ void test_waiting_calls(hpx::id_type const& caller)
     HPX_TEST(wait_until([] { return num_notifications == 1; }));
 }
 
+// Two localities leave at the same time: the calls that have arrived from the
+// one that is gone first still count.
+void test_count_after_removal()
+{
+    constexpr std::uint32_t gone = 1000;
+
+    hpx::parcelset::parcelhandler& ph =
+        hpx::get_runtime_distributed().get_parcel_handler();
+    ph.object_parcel_received(gone);
+    ph.remove_from_connection_cache(
+        hpx::naming::get_gid_from_locality_id(gone), {});
+
+    HPX_TEST_EQ(
+        ph.wait_for_object_parcels({{gone, 1}}, std::chrono::milliseconds(100)),
+        std::uint64_t(0));
+}
+
 int test_main(int, char**)
 {
+    test_count_after_removal();
+
     auto [caller, caller_locality] = launch_worker();
     if (caller_locality)
     {

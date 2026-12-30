@@ -498,6 +498,8 @@ void test_dispatch_migratable_outdated_address(
     {
         HPX_TEST_EQ(f.get(), 1);
     }
+    HPX_TEST_EQ(hpx::agas::resolve(hpx::launch::sync, counter).locality_,
+        remote_locality.get_gid());
 
     hpx::supervision::remove_target(
         hpx::launch::sync, remote_locality, remote_locality);

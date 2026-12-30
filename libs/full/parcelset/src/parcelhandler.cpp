@@ -754,11 +754,6 @@ namespace hpx::parcelset {
         agas::remove_resolved_locality(gid, forced);
 
         {
-            std::lock_guard<mutex_type> l(object_parcels_mtx_);
-            object_parcels_.erase(naming::get_locality_id_from_gid(gid));
-        }
-
-        {
             std::uint32_t const id = naming::get_locality_id_from_gid(gid);
             std::lock_guard<mutex_type> l(destinations_mtx_);
             destinations_.erase(

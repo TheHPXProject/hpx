@@ -156,7 +156,7 @@ namespace hpx::agas {
     resolve_locality(naming::gid_type const& gid, error_code& ec = throws);
 
     HPX_CXX_EXPORT HPX_EXPORT void remove_resolved_locality(
-        naming::gid_type const& gid, bool forced);
+        naming::gid_type const& gid, bool forced = false);
 #endif
 
     ///////////////////////////////////////////////////////////////////////////

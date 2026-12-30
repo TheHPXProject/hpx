@@ -120,7 +120,13 @@ namespace hpx::agas::server {
         // for the object would wait forever. The loss is recorded before
         // those migrations are ended, which happens under this lock: either
         // the loss is seen here, or this migration is ended with the others.
-        if (parcelset::detail::was_locality_lost(locality_id))
+        bool lost = false;
+        {
+            // this may have to wait for another lock for a moment
+            [[maybe_unused]] util::ignore_while_checking const il(&l);
+            lost = parcelset::detail::was_locality_lost(locality_id);
+        }
+        if (lost)
         {
             l.unlock();
 
@@ -278,8 +284,14 @@ namespace hpx::agas::server {
         // the locality the object is migrated from still has the object, it
         // keeps it and ends the migration instead (the new instance is lost
         // with the target locality anyway).
-        if (parcelset::detail::was_locality_lost(
-                naming::get_locality_id_from_gid(g.prefix)))
+        bool lost = false;
+        {
+            // as in begin_migration
+            [[maybe_unused]] util::ignore_while_checking const il(&l);
+            lost = parcelset::detail::was_locality_lost(
+                naming::get_locality_id_from_gid(g.prefix));
+        }
+        if (lost)
         {
             l.unlock();
 

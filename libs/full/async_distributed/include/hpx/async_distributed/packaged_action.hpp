@@ -184,7 +184,10 @@ namespace hpx::lcos {
             // outstanding_call::track_object).
             if (naming::detail::is_migratable(id.get_gid()))
             {
-                return {naming::invalid_locality_id, id.get_gid()};
+                return {addr ?
+                        naming::get_locality_id_from_gid(addr.locality_) :
+                        naming::invalid_locality_id,
+                    id.get_gid()};
             }
 
             if (addr)
@@ -208,9 +211,11 @@ namespace hpx::lcos {
             // this has to happen before the parcel is sent
             if (destination.object)
             {
-                // the parcel goes to the cached address, if there is one
-                std::uint32_t sent_to = naming::invalid_locality_id;
+                // without a given address the parcel goes to the cached one,
+                // if there is one
+                std::uint32_t sent_to = destination.locality;
                 if (naming::address addr;
+                    sent_to == naming::invalid_locality_id &&
                     agas::resolve_cached(destination.object, addr))
                 {
                     sent_to = naming::get_locality_id_from_gid(addr.locality_);
