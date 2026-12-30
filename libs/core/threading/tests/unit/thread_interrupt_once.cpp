@@ -10,6 +10,7 @@
 
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
 
 #include <atomic>
@@ -23,12 +24,19 @@ void test_running_thread()
 
     hpx::thread t([&] {
         running = true;
-        while (!hpx::this_thread::interruption_requested())
-        {
-        }
-
         try
         {
+            // runs most of the time, but lets the other thread in if that one
+            // waits for the same core (yield() is noexcept, this may notice the
+            // interruption already)
+            for (int i = 1; !hpx::this_thread::interruption_requested(); ++i)
+            {
+                if (i % 10000 == 0)
+                {
+                    hpx::this_thread::suspend(
+                        hpx::threads::thread_schedule_state::pending);
+                }
+            }
             hpx::this_thread::interruption_point();
         }
         catch (hpx::thread_interrupted const&)
@@ -96,11 +104,7 @@ int hpx_main()
 {
     for (int i = 0; i != 500; ++i)
     {
-        // (the thread doesn't yield before it is interrupted by another one)
-        if (hpx::get_os_thread_count() > 1)
-        {
-            test_running_thread();
-        }
+        test_running_thread();
         test_suspending_thread(std::chrono::nanoseconds(i % 50 * 40));
     }
     return hpx::local::finalize();
