@@ -65,8 +65,13 @@ else()
       )
       if(NOT Hwloc_BUILD_INSTALLED)
         if("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS")
+          if("${CMAKE_OSX_SYSROOT}" MATCHES "[Ii][Pp]hone[Ss]imulator")
+            set(_hwloc_ios_version_flag "-mios-simulator-version-min")
+          else()
+            set(_hwloc_ios_version_flag "-miphoneos-version-min")
+          endif()
           set(_hwloc_configure_cmd
-              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --host=aarch64-apple-darwin --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} --disable-shared --enable-static CC=\"${CMAKE_C_COMPILER}\" CFLAGS=\"-arch ${CMAKE_OSX_ARCHITECTURES} -isysroot ${CMAKE_OSX_SYSROOT} -mios-simulator-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}\" && make -j && make install"
+              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --host=aarch64-apple-darwin --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} --disable-shared --enable-static CC=\"${CMAKE_C_COMPILER}\" CFLAGS=\"-arch ${CMAKE_OSX_ARCHITECTURES} -isysroot ${CMAKE_OSX_SYSROOT} ${_hwloc_ios_version_flag}=${CMAKE_OSX_DEPLOYMENT_TARGET}\" && make -j && make install"
           )
         else()
           set(_hwloc_configure_cmd
