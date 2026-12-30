@@ -191,6 +191,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/set_operation.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -211,42 +212,50 @@ namespace hpx::parallel {
     // set_intersection
     namespace detail {
 
-        HPX_CXX_CORE_EXPORT template <typename Iter1, typename Sent1,
-            typename Iter2, typename Sent2, typename Iter3, typename Comp,
-            typename Proj1, typename Proj2>
-        constexpr parallel::util::in_in_out_result<Iter1, Iter2, Iter3>
-        sequential_set_intersection(Iter1 first1, Sent1 last1, Iter2 first2,
-            Sent2 last2, Iter3 dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
+        HPX_CXX_CORE_EXPORT template <typename Policy>
+        struct sequential_set_intersection_t final
+          : hpx::detail::tag_dispatch<sequential_set_intersection_t<Policy>,
+                hpx::detail::no_base>
         {
-            while (first1 != last1 && first2 != last2)
+            template <typename Iter1, typename Sent1, typename Iter2,
+                typename Sent2, typename Iter3, typename Comp, typename Proj1,
+                typename Proj2>
+            static constexpr parallel::util::in_in_out_result<Iter1, Iter2,
+                Iter3>
+            invoke_default(Iter1 first1, Sent1 last1, Iter2 first2, Sent2 last2,
+                Iter3 dest, Comp&& comp, Proj1&& proj1, Proj2&& proj2)
             {
-                // keep the elements alive, the projections may return references
-                // to them even if the iterators return temporaries
-                auto&& element1 = *first1;
-                auto&& element2 = *first2;
-                auto&& value1 = HPX_INVOKE(
-                    proj1, HPX_FORWARD(decltype(element1), element1));
-                auto&& value2 = HPX_INVOKE(
-                    proj2, HPX_FORWARD(decltype(element2), element2));
+                while (first1 != last1 && first2 != last2)
+                {
+                    // keep the elements alive, the projections may return references
+                    // to them even if the iterators return temporaries
+                    auto&& element1 = *first1;
+                    auto&& element2 = *first2;
+                    auto&& value1 = HPX_INVOKE(
+                        proj1, HPX_FORWARD(decltype(element1), element1));
+                    auto&& value2 = HPX_INVOKE(
+                        proj2, HPX_FORWARD(decltype(element2), element2));
 
-                if (HPX_INVOKE(comp, value1, value2))
-                {
-                    ++first1;
-                }
-                else
-                {
-                    if (!HPX_INVOKE(comp, value2, value1))
+                    if (HPX_INVOKE(comp, value1, value2))
                     {
-                        *dest++ = *first1++;
+                        ++first1;
                     }
-                    ++first2;
+                    else
+                    {
+                        if (!HPX_INVOKE(comp, value2, value1))
+                        {
+                            *dest++ = *first1++;
+                        }
+                        ++first2;
+                    }
                 }
+                return {first1, first2, dest};
             }
-            return {first1, first2, dest};
-        }
+        };
 
         // the operation for a chunk of the inputs (see set_operation)
-        HPX_CXX_CORE_EXPORT struct set_intersection_operation
+        HPX_CXX_CORE_EXPORT template <typename Policy>
+        struct set_intersection_operation
         {
             static constexpr std::size_t max_results(
                 std::size_t const len1, std::size_t const len2) noexcept
@@ -260,9 +269,9 @@ namespace hpx::parallel {
                 Iter2 last2, Iter3 dest, F&& f, Proj1&& proj1,
                 Proj2&& proj2) const
             {
-                return sequential_set_intersection(first1, last1, first2, last2,
-                    dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                    HPX_FORWARD(Proj2, proj2))
+                return sequential_set_intersection_t<Policy>{}(first1, last1,
+                    first2, last2, dest, HPX_FORWARD(F, f),
+                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2))
                     .out;
             }
         };
@@ -284,9 +293,10 @@ namespace hpx::parallel {
             sequential(ExPolicy, Iter1 first1, Sent1 last1, Iter2 first2,
                 Sent2 last2, Iter3 dest, F&& f, Proj1&& proj1, Proj2&& proj2)
             {
-                auto result = sequential_set_intersection(first1, last1, first2,
-                    last2, dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                    HPX_FORWARD(Proj2, proj2));
+                auto result =
+                    sequential_set_intersection_t<policy_kind_t<ExPolicy>>{}(
+                        first1, last1, first2, last2, dest, HPX_FORWARD(F, f),
+                        HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
 
                 // the loop stops as soon as one input is exhausted, but the
                 // returned input iterators must point to the end of both
@@ -326,7 +336,12 @@ namespace hpx::parallel {
                     }
                 }
 
-                return set_operation<set_intersection_operation>(
+                using kernel_policy =
+                    std::conditional_t<std::sized_sentinel_for<Sent1, Iter1> &&
+                            std::sized_sentinel_for<Sent2, Iter2>,
+                        policy_kind_t<ExPolicy>,
+                        policy_kind_t<decltype(hpx::execution::seq)>>;
+                return set_operation<set_intersection_operation<kernel_policy>>(
                     HPX_FORWARD(ExPolicy, policy), first1, last1, first2, last2,
                     dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
                     HPX_FORWARD(Proj2, proj2));

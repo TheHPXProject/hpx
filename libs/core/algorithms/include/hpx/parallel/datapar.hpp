@@ -39,6 +39,7 @@
 #include <hpx/parallel/datapar/reverse.hpp>
 #include <hpx/parallel/datapar/scan.hpp>
 #include <hpx/parallel/datapar/search.hpp>
+#include <hpx/parallel/datapar/set_intersection.hpp>
 #include <hpx/parallel/datapar/sort.hpp>
 #include <hpx/parallel/datapar/swap_ranges.hpp>
 #include <hpx/parallel/datapar/transfer.hpp>
