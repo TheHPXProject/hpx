@@ -70,9 +70,13 @@ namespace hpx::threads::detail {
                         }
                     }
 
-                    // Force yield...
+                    // Force yield... A task that was given back to the
+                    // scheduler doesn't poll any more: its last yield isn't
+                    // the end of a round and stays in a recording.
                     hpx::execution_base::this_thread::yield(
-                        hpx::tracing::detail::background_work_round);
+                        *background_running ?
+                            hpx::tracing::detail::background_work_round :
+                            "background_work (given back)");
                 }
 
                 return {thread_schedule_state::terminated, invalid_thread_id};
