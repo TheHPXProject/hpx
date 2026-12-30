@@ -12,10 +12,12 @@
 #include <hpx/program_options.hpp>
 
 #include <cstddef>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 using hpx::program_options::options_description;
@@ -73,6 +75,18 @@ void add_entry(jacobi_smp::crs_matrix<double>& M, std::size_t& row,
 
 namespace jacobi_smp {
 
+    // unlike stream extraction, std::strtod also reads inf and nan
+    bool read_double(std::istream& file, double& value)
+    {
+        std::string token;
+        if (!(file >> token))
+            return false;
+
+        char* end = nullptr;
+        value = std::strtod(token.c_str(), &end);
+        return *end == '\0';
+    }
+
     // read the next value, skipping white space and '%' comment lines
     template <typename T>
     bool read_value(std::istream& file, T& value)
@@ -81,7 +95,11 @@ namespace jacobi_smp {
         {
             file.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
         }
-        return static_cast<bool>(file >> value);
+
+        if constexpr (std::is_same_v<T, double>)
+            return read_double(file, value);
+        else
+            return static_cast<bool>(file >> value);
     }
 
     void read_matrix(std::istream& file, crs_matrix<double>& A,
@@ -114,7 +132,7 @@ namespace jacobi_smp {
 
     void read_vector(std::istream& file, std::vector<double>& b)
     {
-        for (double v = 0.0; file >> v; /**/)
+        for (double v = 0.0; read_double(file, v); /**/)
         {
             b.push_back(v);
         }
