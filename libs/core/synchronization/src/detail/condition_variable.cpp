@@ -17,6 +17,7 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/detail/condition_variable.hpp>
+#include <hpx/synchronization/detail/relocking_guard.hpp>
 #include <hpx/synchronization/no_mutex.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
@@ -380,7 +381,7 @@ namespace hpx::lcos::local::detail {
             // A non-HPX thread may consume a wakeup left by an earlier wait.
             // Keep suspending until its own queue entry has been removed. HPX
             // threads retain the single-suspension behavior required by #7490.
-            unlock_guard<std::unique_lock<mutex_type>> ul(lock);
+            relocking_guard<std::unique_lock<mutex_type>> ul(lock);
 
             // Also if suspending throws (interruption or abort), publish that
             // this waiter has left before the lock is taken again.
@@ -437,7 +438,7 @@ namespace hpx::lcos::local::detail {
         threads::thread_restart_state result;
         {
             // suspend this thread
-            unlock_guard<std::unique_lock<mutex_type>> ul(lock);
+            relocking_guard<std::unique_lock<mutex_type>> ul(lock);
 
             // also if sleeping throws (interruption, abort, the condition),
             // before the lock is taken again
@@ -510,7 +511,7 @@ namespace hpx::lcos::local::detail {
             front->resuming_.store(true, std::memory_order_relaxed);
 
             // unlock while notifying thread as this can suspend
-            unlock_guard<std::unique_lock<Mutex>> unlock(lock);
+            relocking_guard<std::unique_lock<Mutex>> unlock(lock);
 
             // the last access to the entry, after the waiter was resumed (or
             // resuming it failed), before the lock is taken again
@@ -522,7 +523,8 @@ namespace hpx::lcos::local::detail {
             // into an abort itself. The lock is not held here, so the waiter
             // may already have left wait_until() on its own (timeout). A
             // forced ctx.abort() would then hit whatever suspension point the
-            // thread is in next (e.g. the spinlock backoff in ~unlock_guard)
+            // thread is in next (e.g. the spinlock backoff in
+            // ~relocking_guard)
             // and throw yield_aborted from there.
             resume_waiter(
                 front->left_, ctx, id, threads::thread_priority::default_);

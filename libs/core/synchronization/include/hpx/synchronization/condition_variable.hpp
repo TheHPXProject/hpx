@@ -21,6 +21,7 @@
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/detail/condition_variable.hpp>
+#include <hpx/synchronization/detail/relocking_guard.hpp>
 #include <hpx/synchronization/mutex.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 #include <hpx/synchronization/stop_token.hpp>
@@ -219,7 +220,8 @@ namespace hpx {
             [[maybe_unused]] util::ignore_all_while_checking const ignore_lock;
 
             std::unique_lock<mutex_type> l(data->mtx_);
-            unlock_guard<std::unique_lock<Mutex>> unlock(lock);
+            lcos::local::detail::relocking_guard<std::unique_lock<Mutex>>
+                unlock(lock);
 
             // The following ensures that the inner lock will be unlocked
             // before the outer to avoid deadlock (fixes issue #3608)
@@ -325,7 +327,8 @@ namespace hpx {
             [[maybe_unused]] util::ignore_all_while_checking const ignore_lock;
 
             std::unique_lock<mutex_type> l(data->mtx_);
-            unlock_guard<std::unique_lock<Mutex>> unlock(lock);
+            lcos::local::detail::relocking_guard<std::unique_lock<Mutex>>
+                unlock(lock);
 
             // The following ensures that the inner lock will be unlocked
             // before the outer to avoid deadlock (fixes issue #3608)
@@ -358,7 +361,8 @@ namespace hpx {
             [[maybe_unused]] util::ignore_all_while_checking const ignore_lock;
 
             std::unique_lock<mutex_type> l(data->mtx_);
-            unlock_guard<std::unique_lock<Mutex>> unlock(lock);
+            lcos::local::detail::relocking_guard<std::unique_lock<Mutex>>
+                unlock(lock);
 
             // The following ensures that the inner lock will be unlocked
             // before the outer to avoid deadlock (fixes issue #3608)
@@ -370,7 +374,7 @@ namespace hpx {
                 [&, pred = HPX_MOVE(wait_cond)]() {
                     // re-acquire the outer lock to make sure that the
                     // user-supplied predicate is protected
-                    relock_guard<std::unique_lock<Mutex>> relock(unlock);
+                    std::lock_guard<std::unique_lock<Mutex>> relock(lock);
                     return pred();
                 },
                 "condition_variable::wait_until_pred", ec);
@@ -749,7 +753,7 @@ namespace hpx {
             [[maybe_unused]] util::ignore_all_while_checking const ignore_lock;
 
             std::unique_lock<mutex_type> l(data->mtx_);
-            unlock_guard<Lock> unlock(lock);
+            lcos::local::detail::relocking_guard<Lock> unlock(lock);
 
             // The following ensures that the inner lock will be unlocked
             // before the outer to avoid deadlock (fixes issue #3608)
@@ -865,7 +869,7 @@ namespace hpx {
             [[maybe_unused]] util::ignore_all_while_checking const ignore_lock;
 
             std::unique_lock<mutex_type> l(data->mtx_);
-            unlock_guard<Lock> unlock(lock);
+            lcos::local::detail::relocking_guard<Lock> unlock(lock);
 
             // The following ensures that the inner lock will be unlocked
             // before the outer to avoid deadlock (fixes issue #3608)
@@ -1120,7 +1124,7 @@ namespace hpx {
                     stop_requested = stoken.stop_requested();
                     if (!stop_requested)
                     {
-                        unlock_guard<Lock> unlock(lock);
+                        lcos::local::detail::relocking_guard<Lock> unlock(lock);
 
                         // The following ensures that the inner lock will be
                         // unlocked before the outer to avoid deadlock (fixes
@@ -1219,7 +1223,7 @@ namespace hpx {
                     should_stop = stoken.stop_requested();
                     if (!should_stop)
                     {
-                        unlock_guard<Lock> unlock(lock);
+                        lcos::local::detail::relocking_guard<Lock> unlock(lock);
 
                         // The following ensures that the inner lock will be
                         // unlocked before the outer to avoid deadlock (fixes
@@ -1234,7 +1238,7 @@ namespace hpx {
                                     // re-acquire the outer lock to make sure
                                     // that the user-supplied predicate is
                                     // protected
-                                    relock_guard<Lock> relock(unlock);
+                                    std::lock_guard<Lock> relock(lock);
                                     return pred();
                                 },
                                 "condition_variable::wait_until_stoken", ec);
