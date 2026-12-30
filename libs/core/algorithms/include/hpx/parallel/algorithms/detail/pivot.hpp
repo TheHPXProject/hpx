@@ -85,13 +85,21 @@ namespace hpx::parallel::detail {
         std::ranges::iter_swap(first, itaux);
     }
 
-    // The pivot while the elements after it are compared with it: a copy if
-    // that's cheap (it can stay in a register), otherwise the element itself,
-    // which stays where it is until they are partitioned (and may be of a type
-    // that can't be copied).
+    // Whether to copy the pivot: if that's cheap (it can stay in a register) or
+    // the iterator returns a proxy (which may convert to an element only as an
+    // rvalue).
+    HPX_CXX_CORE_EXPORT template <typename Iter,
+        typename Value = std::iter_value_t<Iter>,
+        typename Reference = std::iter_reference_t<Iter>>
+    inline constexpr bool copy_pivot_v = std::is_trivially_copyable_v<Value> ||
+        (!std::is_lvalue_reference_v<Reference> &&
+            std::is_convertible_v<Reference, Value>);
+
+    // The pivot while the elements after it are compared with it: a copy or the
+    // element itself, which stays where it is until they are partitioned (and
+    // may be of a type that can't be copied).
     HPX_CXX_CORE_EXPORT template <typename Iter>
-    using pivot_t = std::conditional_t<
-        std::is_trivially_copyable_v<std::iter_value_t<Iter>>,
+    using pivot_t = std::conditional_t<copy_pivot_v<Iter>,
         std::iter_value_t<Iter> const, std::iter_reference_t<Iter>>;
 
     // Whether an element goes before the pivot.
@@ -102,9 +110,9 @@ namespace hpx::parallel::detail {
         Comp& comp;
 
         template <typename T>
-        constexpr auto operator()(T const& elem) const
+        constexpr auto operator()(T&& elem) const
         {
-            return HPX_INVOKE(comp, elem, pivot);
+            return HPX_INVOKE(comp, HPX_FORWARD(T, elem), pivot);
         }
     };
 }    // namespace hpx::parallel::detail

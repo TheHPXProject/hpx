@@ -284,8 +284,11 @@ namespace hpx::parallel::util {
             {
                 while (first != last)
                 {
-                    // NOLINTNEXTLINE(bugprone-macro-repeated-side-effects)
-                    *dest++ = std::ranges::iter_move(first++);
+                    // (iter_move(first++) doesn't find an iter_move that takes
+                    // a reference to the iterator)
+                    *dest = std::ranges::iter_move(first);
+                    ++first;
+                    ++dest;
                 }
 
                 return in_out_result<InIter, OutIter>{

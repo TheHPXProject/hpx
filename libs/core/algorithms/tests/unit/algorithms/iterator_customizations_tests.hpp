@@ -297,9 +297,18 @@ namespace customizations {
         // (the order of the elements is not specified)
         test_elements<Tag>(
             [&](auto first, auto last, auto, auto*) {
+                auto const sorted_values = [&] {
+                    std::vector<int> values(size(first, last));
+                    std::transform(first, last, values.begin(),
+                        [](auto const& v) { return value_of(v); });
+                    std::sort(values.begin(), values.end());
+                    return values;
+                };
+                auto const values = sorted_values();
                 auto const middle = hpx::partition(policy, first, last, pred);
                 HPX_TEST(std::all_of(first, middle, pred));
                 HPX_TEST(std::none_of(middle, last, pred));
+                HPX_TEST(sorted_values() == values);
                 return std::size_t(0);
             },
             [](auto*, auto*, auto*, auto*) { return std::size_t(0); });

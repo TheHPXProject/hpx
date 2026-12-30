@@ -4,7 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The algorithms that reorder a range only need elements that can be moved.
+// The algorithms that reorder a range only need elements that can be moved, and
+// work with iterators whose proxies convert to an element only as rvalues.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -15,8 +16,10 @@
 #include <compare>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct move_only
@@ -124,6 +127,149 @@ void test_move_only(ExPolicy const& policy, std::size_t size)
     }
 }
 
+// An iterator to strings that returns proxies.
+struct proxy_iterator
+{
+    struct reference
+    {
+        explicit reference(std::string* p) noexcept
+          : p(p)
+        {
+        }
+        reference(reference const&) = default;
+        ~reference() = default;
+
+        // (assigns the element)
+        reference& operator=(reference const& rhs)
+        {
+            if (this != &rhs)
+            {
+                *p = *rhs.p;
+            }
+            return *this;
+        }
+        operator std::string() &&
+        {
+            return *p;
+        }
+        reference const& operator=(std::string value) const
+        {
+            *p = std::move(value);
+            return *this;
+        }
+        friend void swap(reference lhs, reference rhs) noexcept
+        {
+            std::swap(*lhs.p, *rhs.p);
+        }
+
+        std::string* p;
+    };
+
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = std::string;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+
+    reference operator*() const
+    {
+        return reference(p);
+    }
+    reference operator[](difference_type n) const
+    {
+        return reference(p + n);
+    }
+
+    proxy_iterator& operator++()
+    {
+        ++p;
+        return *this;
+    }
+    proxy_iterator operator++(int)
+    {
+        return {p++};
+    }
+    proxy_iterator& operator--()
+    {
+        --p;
+        return *this;
+    }
+    proxy_iterator operator--(int)
+    {
+        return {p--};
+    }
+    proxy_iterator& operator+=(difference_type n)
+    {
+        p += n;
+        return *this;
+    }
+    proxy_iterator& operator-=(difference_type n)
+    {
+        p -= n;
+        return *this;
+    }
+
+    friend proxy_iterator operator+(proxy_iterator it, difference_type n)
+    {
+        return {it.p + n};
+    }
+    friend proxy_iterator operator+(difference_type n, proxy_iterator it)
+    {
+        return {it.p + n};
+    }
+    friend proxy_iterator operator-(proxy_iterator it, difference_type n)
+    {
+        return {it.p - n};
+    }
+    friend difference_type operator-(proxy_iterator lhs, proxy_iterator rhs)
+    {
+        return lhs.p - rhs.p;
+    }
+
+    friend bool operator==(proxy_iterator, proxy_iterator) = default;
+    friend auto operator<=>(proxy_iterator, proxy_iterator) = default;
+
+    std::string* p = nullptr;
+};
+
+static_assert(std::random_access_iterator<proxy_iterator>);
+
+template <typename ExPolicy>
+void test_proxies(ExPolicy const& policy, std::size_t size)
+{
+    std::vector<std::string> elements(size);
+    std::generate(elements.begin(), elements.end(), [i = 0]() mutable {
+        return std::to_string(i++ * std::size_t(7919) % 10007);
+    });
+    std::vector<std::string> sorted = elements;
+    std::sort(sorted.begin(), sorted.end());
+
+    auto const less = [](std::string const& lhs, std::string const& rhs) {
+        return lhs < rhs;
+    };
+    auto const n = static_cast<std::ptrdiff_t>(size / 3);
+    // (the parallel partial_sort uses sort, which passes the proxies on as
+    // lvalues)
+    if constexpr (!hpx::is_parallel_execution_policy_v<ExPolicy>)
+    {
+        auto c = elements;
+        proxy_iterator const first{c.data()};
+        hpx::partial_sort(policy, first, first + n,
+            first + static_cast<std::ptrdiff_t>(size), less);
+        HPX_TEST(std::equal(c.begin(), c.begin() + n, sorted.begin()));
+        std::sort(c.begin(), c.end());
+        HPX_TEST(c == sorted);
+    }
+    {
+        auto c = elements;
+        proxy_iterator const first{c.data()};
+        hpx::nth_element(policy, first, first + n,
+            first + static_cast<std::ptrdiff_t>(size), less);
+        HPX_TEST(c[size / 3] == sorted[size / 3]);
+        std::sort(c.begin(), c.end());
+        HPX_TEST(c == sorted);
+    }
+}
+
 int hpx_main()
 {
     // (short ranges, and one the parallel algorithms partition)
@@ -133,6 +279,9 @@ int hpx_main()
         test_move_only(hpx::execution::seq, size);
         test_move_only(hpx::execution::par, size);
         test_move_only(hpx::execution::par_unseq, size);
+
+        test_proxies(hpx::execution::seq, size);
+        test_proxies(hpx::execution::par, size);
     }
     return hpx::local::finalize();
 }
