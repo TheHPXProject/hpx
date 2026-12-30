@@ -17,6 +17,7 @@ set(runtime_distributed_headers
     hpx/runtime_distributed/copy_component.hpp
     hpx/runtime_distributed/detail/assigned_cores.hpp
     hpx/runtime_distributed/detail/dijkstra_termination_token.hpp
+    hpx/runtime_distributed/detail/startup_limit.hpp
     hpx/runtime_distributed.hpp
     hpx/runtime_distributed/find_all_localities.hpp
     hpx/runtime_distributed/find_here.hpp
@@ -49,6 +50,7 @@ set(runtime_distributed_compat_headers
 set(runtime_distributed_sources
     applier.cpp
     big_boot_barrier.cpp
+    detail/startup_limit.cpp
     get_locality_name.cpp
     locality_interface.cpp
     runtime_support.cpp
@@ -67,6 +69,7 @@ add_hpx_module(
   ADD_TO_GLOBAL_HEADER
     "hpx/runtime_distributed/detail/assigned_cores.hpp"
     "hpx/runtime_distributed/detail/dijkstra_termination_token.hpp"
+    "hpx/runtime_distributed/detail/startup_limit.hpp"
   COMPAT_HEADERS ${runtime_distributed_compat_headers}
   DEPENDENCIES hpx_core
   MODULE_DEPENDENCIES

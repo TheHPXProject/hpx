@@ -177,7 +177,9 @@ set(task_size_single_loop_SOURCES
     task_size_single_loop/merge.cpp
     task_size_single_loop/minmax.cpp
     task_size_single_loop/mismatch.cpp
+    task_size_single_loop/neighbours.cpp
     task_size_single_loop/partition.cpp
+    task_size_single_loop/rates.cpp
     task_size_single_loop/reduce.cpp
     task_size_single_loop/remove.cpp
     task_size_single_loop/replace.cpp
@@ -229,6 +231,22 @@ add_hpx_performance_test(
        --loops=all
        --executor=shared_suspending_fork_join
        --elements=4096
+       --time_per_case_ms=0
+       --min_reps=1
+       --max_reps=1
+       --warmup_ms=0
+)
+
+# The loops at other copy rates: again only to see that it runs
+add_hpx_performance_test(
+  "modules.algorithms" task_size_single_loop_rates
+  EXECUTABLE task_size_single_loop
+  PSEUDO_DEPS_NAME task_size_single_loop
+  THREADS_PER_LOCALITY 4
+  ARGS --rates
+       --loops=all
+       --executor=shared_suspending_fork_join
+       --elements=16384
        --time_per_case_ms=0
        --min_reps=1
        --max_reps=1

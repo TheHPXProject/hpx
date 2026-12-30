@@ -233,10 +233,13 @@ namespace hpx::components::stubs {
             hpx::id_type const& gid, bool pre_startup);
 
         /// \brief Shutdown the given runtime system
+        ///
+        /// See server::runtime_support::shutdown() for the parameters.
         static hpx::future<void> shutdown_async(hpx::id_type const& targetid,
-            double timeout = -1, bool force_disconnect = false);
+            double timeout = -1, bool force_disconnect = false,
+            double notify_timeout = -1);
         static void shutdown(hpx::id_type const& targetgid, double timeout = -1,
-            bool force_disconnect = false);
+            bool force_disconnect = false, double notify_timeout = -1);
 
         /// \brief Shutdown the runtime systems of all localities
         static void shutdown_all(

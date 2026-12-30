@@ -84,6 +84,7 @@ set(tests
     is_partitioned
     is_sorted
     is_sorted_until
+    iterator_customizations
     lexicographical_compare
     make_heap
     max_element
@@ -91,9 +92,11 @@ set(tests
     merge_move_iterator
     min_element
     minmax_element
+    minmax_element_copies
     mismatch
     mismatch_binary
     move
+    move_only_elements
     nth_element
     none_of
     parallel_sort
@@ -101,6 +104,7 @@ set(tests
     partial_sort_copy
     partition
     partition_copy
+    proxy_inputs
     radix_sort
     reduce_
     reduce_by_key
@@ -127,6 +131,7 @@ set(tests
     set_intersection
     set_symmetric_difference
     set_union
+    shared_elements
     shift_left
     shift_right
     sort

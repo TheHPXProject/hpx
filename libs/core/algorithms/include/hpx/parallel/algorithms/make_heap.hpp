@@ -266,10 +266,11 @@ namespace hpx::parallel {
                 return;
             }
 
-            typename std::iterator_traits<RndIter>::value_type top = *start;
+            typename std::iterator_traits<RndIter>::value_type top =
+                std::ranges::iter_move(start);
             do
             {
-                *start = *child_i;
+                *start = std::ranges::iter_move(child_i);
                 start = child_i;
 
                 if ((len - 2) / 2 < child)
@@ -289,7 +290,7 @@ namespace hpx::parallel {
             } while (!HPX_INVOKE(
                 comp, HPX_INVOKE(proj, *child_i), HPX_INVOKE(proj, top)));
 
-            *start = top;
+            *start = HPX_MOVE(top);
         }
 
         HPX_CXX_CORE_EXPORT template <typename RndIter, typename Comp,
@@ -328,6 +329,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct make_heap : public algorithm<make_heap<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr make_heap() noexcept
               : algorithm<make_heap, Iter>("make_heap")
             {

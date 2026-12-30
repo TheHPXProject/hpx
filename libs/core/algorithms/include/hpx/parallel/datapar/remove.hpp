@@ -13,6 +13,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/remove.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/datapar/count.hpp>
@@ -71,15 +72,17 @@ namespace hpx::parallel::detail {
     // backend puts into packs of 2 to 64 lanes. The policies other than the
     // vectorpack ones need a backend with fast pack operations
     // (datapar_policy_takes_kernel_v) that compresses them (without that the
-    // element-wise loop is as fast). Step 2 of the parallel algorithm calls
-    // no predicate and needs no more.
+    // element-wise loop is as fast). The kernels would bypass an iter_move of
+    // the iterators. Step 2 of the parallel algorithm calls no predicate and
+    // needs no more.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
     constexpr bool datapar_remove_range_applies() noexcept
     {
         // (nested, the value type is named only for contiguous iterators, the
         // packs only for value types the backend puts into packs)
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
-            hpx::traits::is_contiguous_iterator_v<Iter>)
+            hpx::traits::is_contiguous_iterator_v<Iter> &&
+            !hpx::traits::has_custom_iter_move_v<Iter>)
         {
             using value_type = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<

@@ -85,6 +85,22 @@ int force_disconnect_from_here(hpx::id_type const& locality)
 }
 HPX_PLAIN_ACTION(force_disconnect_from_here, force_disconnect_from_here_action)
 
+// The same, giving the locality only the given time to shut down
+int force_disconnect_within_from_here(
+    hpx::id_type const& locality, int const timeout_ms)
+{
+    hpx::error_code ec(hpx::throwmode::lightweight);
+    int const result = hpx::force_disconnect(
+        locality, std::chrono::milliseconds(timeout_ms), ec);
+    if (result != 0 && !ec)
+    {
+        return -1;
+    }
+    return ec.value();
+}
+HPX_PLAIN_ACTION(
+    force_disconnect_within_from_here, force_disconnect_within_from_here_action)
+
 // Used to call another locality from this one instead of the console. Returns
 // zero if the call returned target's id, -1 if it got no answer within
 // timeout_ms, -2 if it returned another id, or the error it failed with.

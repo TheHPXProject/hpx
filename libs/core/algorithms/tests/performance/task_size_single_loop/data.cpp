@@ -27,6 +27,7 @@ namespace single_loop {
       , rest(n)
       , chars_a(n, 'a')
       , chars_b(n, 'a')
+      , ones(n, 1.0)
       , coin(n)
       , boxed_c(n)
       , boxed_rest(n)
@@ -63,6 +64,7 @@ namespace single_loop {
         input const reads = l.properties.reads;
         std::vector<double> const& values_read = reads == input::coin ? d.coin :
             reads == input::sorted_halves                             ? d.b :
+            reads == input::ones                                      ? d.ones :
                                                                         d.a;
 
         double sum = std::accumulate(d.chars_a.begin(), d.chars_a.end(), 0.0);
@@ -73,7 +75,7 @@ namespace single_loop {
                 [](double const x, boxed const& y) { return x + y.value; });
         }
         for (auto const* values :
-            {&d.rest, &d.values_a, &d.b, &d.c, &values_read})
+            {&d.rest, &d.values_a, &d.b, &d.c, &d.ones, &values_read})
             sum = std::accumulate(values->begin(), values->end(), sum);
         double const volatile sink = sum;
         (void) sink;
@@ -107,6 +109,7 @@ namespace single_loop {
                 d.b.begin() + first);
             std::fill(d.chars_a.begin() + first, d.chars_a.begin() + last, 'a');
             std::fill(d.chars_b.begin() + first, d.chars_b.begin() + last, 'a');
+            std::fill(d.ones.begin() + first, d.ones.begin() + last, 1.0);
             std::copy(d.values_coin.begin() + first,
                 d.values_coin.begin() + last, d.coin.begin() + first);
         });
