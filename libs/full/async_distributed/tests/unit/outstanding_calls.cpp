@@ -236,6 +236,23 @@ void test_destination(hpx::id_type const& target)
     HPX_TEST(destination.object == migratable.get_gid());
 }
 
+void test_reopened_peer(hpx::id_type const& target)
+{
+    namespace ps = hpx::parcelset::detail;
+    auto const peer = hpx::naming::get_locality_id_from_id(target);
+    ps::locality_rejoined(peer, 5);
+    auto const old_generation = ps::locality_generation(peer);
+    HPX_TEST(ps::locality_lost(peer, 5, old_generation));
+
+    ps::locality_rejoined(peer, 0);
+    auto const current_generation = ps::locality_generation(peer);
+    HPX_TEST(!ps::locality_lost(peer, 5, old_generation));
+    HPX_TEST(!ps::was_locality_lost(peer));
+    HPX_TEST(ps::locality_lost(peer, 0, current_generation));
+    HPX_TEST(ps::was_locality_lost(peer));
+    ps::locality_rejoined(peer, 1);
+}
+
 int hpx_main()
 {
     std::vector<hpx::id_type> const localities = hpx::find_remote_localities();
@@ -243,6 +260,7 @@ int hpx_main()
     if (localities.size() == 1)
     {
         hpx::id_type const& target = localities.front();
+        test_reopened_peer(target);
         test_destination(target);
         test_failing_post(target);
         test_waiting_continuations(target);

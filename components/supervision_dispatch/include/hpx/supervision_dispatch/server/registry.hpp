@@ -110,6 +110,7 @@ namespace hpx::supervision::server {
     {
     public:
         registry();
+        ~registry();
 
         /// Joins a peer locality and creates or reuses its local supervision
         /// state.
@@ -283,7 +284,8 @@ namespace hpx::supervision::server {
         // notifications while that very entry is still in peers_ (see
         // peer_entry::mirror_sequence).
         std::pair<hpx::id_type, hpx::id_type> register_observers(
-            hpx::id_type const& peer_locality, std::uint64_t generation);
+            hpx::id_type const& peer_locality, std::uint64_t generation,
+            std::uint64_t reservation);
 
         // Evicts a peer that has reached a terminal lifecycle event: erases its
         // entry from peers_, unregisters its lifecycle_observer and
@@ -340,23 +342,9 @@ namespace hpx::supervision::server {
         /// \param preserve_terminal_state If true, leave peer_locality's
         ///        local supervision state in place instead of removing it.
         static void cleanup_peer(hpx::id_type const& peer_locality,
-            hpx::id_type const& lifecycle_observer,
+            std::uint64_t reservation, hpx::id_type const& lifecycle_observer,
             hpx::id_type const& activity_observer,
             bool preserve_terminal_state);
-
-        /// \brief Undoes what a failed join() did to the state this locality
-        ///        keeps for \p peer_locality, before its reservation is
-        ///        released.
-        ///
-        /// \param peer_locality The peer whose join failed.
-        /// \param epoch The epoch the join started in that state.
-        /// \param fence The join started \p epoch over the tombstone of a
-        ///        fenced peer: fence the peer in it, so that the tombstone
-        ///        stays.
-        /// \param remove There was no record of the peer before the join:
-        ///        remove the state the join created.
-        static void undo_failed_join(hpx::id_type const& peer_locality,
-            std::uint64_t epoch, bool fence, bool remove);
 
     private:
         /// Unregisters the observers of a peer that evict_fenced() removed
@@ -369,7 +357,7 @@ namespace hpx::supervision::server {
         /// \param lifecycle_observer The lifecycle observer id to unregister.
         /// \param activity_observer The activity observer id to unregister.
         static void cleanup_failed_peer(hpx::id_type const& peer_locality,
-            hpx::id_type const& lifecycle_observer,
+            std::uint64_t reservation, hpx::id_type const& lifecycle_observer,
             hpx::id_type const& activity_observer);
 
         /// Unregisters the registry name (see registry_name()) of a peer
@@ -392,6 +380,10 @@ namespace hpx::supervision::server {
               : peer_locality(peer_locality)
             {
             }
+
+            // Manager generation acquired by this registry's join; release
+            // and mirror operations apply only to that generation.
+            std::uint64_t reservation = 0;
 
             /// The locality that owns this peer's. Surfaced read-only via
             /// peer_snapshot::peer_locality.

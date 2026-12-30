@@ -61,6 +61,13 @@ namespace hpx::supervision {
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
         hpx::error_code& ec) const
     {
+        return publish_registry_event(target, ev, epoch, 0, ec);
+    }
+
+    publish_result supervision_manager::publish_registry_event(
+        hpx::id_type const& target, event ev, std::uint64_t epoch,
+        std::uint64_t reservation, hpx::error_code& ec) const
+    {
         if (!server_)
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
@@ -71,7 +78,8 @@ namespace hpx::supervision {
 
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
-                auto const result = server_->publish_event(target, ev, epoch);
+                auto const result = server_->publish_registry_event(
+                    target, ev, epoch, reservation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
@@ -86,7 +94,8 @@ namespace hpx::supervision {
     server::supervision_manager::tracked_publication
     supervision_manager::publish_event_tracked(hpx::id_type const& target,
         event const ev, std::uint64_t const epoch, hpx::error_code& ec,
-        bool const overtake) const
+        bool const overtake, std::uint64_t reservation,
+        std::optional<std::uint64_t> probe_generation) const
     {
         using tracked_publication =
             server::supervision_manager::tracked_publication;
@@ -102,8 +111,8 @@ namespace hpx::supervision {
 
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
-                auto result =
-                    server_->publish_event_tracked(target, ev, epoch, overtake);
+                auto result = server_->publish_event_tracked(
+                    target, ev, epoch, overtake, reservation, probe_generation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
@@ -120,7 +129,7 @@ namespace hpx::supervision {
 
     publish_result supervision_manager::publish_heartbeat(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        hpx::error_code& ec) const
+        hpx::error_code& ec, std::uint64_t reservation) const
     {
         if (!server_)
         {
@@ -133,7 +142,7 @@ namespace hpx::supervision {
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
                 auto const result =
-                    server_->publish_heartbeat(target, ev, epoch);
+                    server_->publish_heartbeat(target, ev, epoch, reservation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
@@ -147,7 +156,7 @@ namespace hpx::supervision {
 
     publish_result supervision_manager::publish_event_no_notify(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        hpx::error_code& ec) const
+        hpx::error_code& ec, std::uint64_t reservation) const
     {
         if (!server_)
         {
@@ -160,8 +169,8 @@ namespace hpx::supervision {
 
         return hpx::detail::try_catch_exception_ptr(
             [&]() {
-                auto const result =
-                    server_->publish_event_no_notify(target, ev, epoch);
+                auto const result = server_->publish_event_no_notify(
+                    target, ev, epoch, reservation);
                 if (&ec != &throws)
                     ec = make_success_code();
                 return result;
@@ -324,6 +333,44 @@ namespace hpx::supervision {
             [&](std::exception_ptr const& ep) {
                 HPX_RETHROWS_IF(ec, ep,
                     "hpx::supervision::supervision_manager::remove_target");
+            });
+    }
+
+    bool supervision_manager::commit_registry_target(hpx::id_type const& target,
+        std::uint64_t reservation, std::uint64_t epoch) const
+    {
+        return server_->commit_registry_target(target, reservation, epoch);
+    }
+
+    bool supervision_manager::fail_exclusive_registry_target(
+        hpx::id_type const& target, std::uint64_t reservation,
+        std::uint64_t epoch) const
+    {
+        return server_->fail_exclusive_registry_target(
+            target, reservation, epoch);
+    }
+
+    std::optional<lifecycle_state> supervision_manager::acquire_registry_target(
+        hpx::id_type const& target, std::uint64_t& reservation) const
+    {
+        return server_->acquire_registry_target(target, reservation);
+    }
+
+    void supervision_manager::release_registry_target(
+        hpx::id_type const& target, std::uint64_t reservation,
+        bool preserve_record, hpx::error_code& ec) const
+    {
+        hpx::detail::try_catch_exception_ptr(
+            [&]() {
+                server_->release_registry_target(
+                    target, reservation, preserve_record);
+                if (&ec != &throws)
+                    ec = make_success_code();
+            },
+            [&](std::exception_ptr const& ep) {
+                HPX_RETHROWS_IF(ec, ep,
+                    "hpx::supervision::supervision_manager::release_registry_"
+                    "target");
             });
     }
 

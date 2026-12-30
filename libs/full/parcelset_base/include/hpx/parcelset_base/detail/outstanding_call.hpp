@@ -169,6 +169,14 @@ namespace hpx::parcelset::detail {
     HPX_CXX_EXPORT HPX_EXPORT bool locality_lost(
         std::uint32_t locality_id, std::uint64_t epoch);
 
+    // A shadow can be removed explicitly and reopened at the same epoch.
+    // Capture the generation when accepting a fence under the lifecycle
+    // lock, then report the loss outside that lock only for that generation.
+    HPX_CXX_EXPORT HPX_EXPORT std::uint64_t locality_generation(
+        std::uint32_t locality_id);
+    HPX_CXX_EXPORT HPX_EXPORT bool locality_lost(std::uint32_t locality_id,
+        std::uint64_t epoch, std::uint64_t generation);
+
     // Add a function to be invoked by locality_lost for each lost locality.
     // AGAS ends the migrations started by the lost locality with it, for
     // instance, which nobody would end anymore otherwise.

@@ -48,6 +48,11 @@ namespace hpx::supervision {
         publish_result publish_event(hpx::id_type const& target, event ev,
             std::uint64_t epoch = 0, hpx::error_code& ec = throws) const;
 
+        /// Publish a self-join event synchronously with its registry reservation.
+        publish_result publish_registry_event(hpx::id_type const& target,
+            event ev, std::uint64_t epoch, std::uint64_t reservation,
+            hpx::error_code& ec) const;
+
         /// \cond NOINTERNAL
         /// \brief Records a lifecycle event for target like publish_event(),
         ///        and returns once it is recorded; the observers are notified
@@ -69,7 +74,9 @@ namespace hpx::supervision {
         ///          (valid only if it was applied).
         server::supervision_manager::tracked_publication publish_event_tracked(
             hpx::id_type const& target, event ev, std::uint64_t epoch,
-            hpx::error_code& ec = throws, bool overtake = false) const;
+            hpx::error_code& ec = throws, bool overtake = false,
+            std::uint64_t reservation = 0,
+            std::optional<std::uint64_t> probe_generation = {}) const;
         /// \endcond
 
         /// \brief Publishes a non-terminal event as a sign of life of
@@ -90,7 +97,8 @@ namespace hpx::supervision {
         ///
         /// \returns The result of applying \p ev to target's state.
         publish_result publish_heartbeat(hpx::id_type const& target, event ev,
-            std::uint64_t epoch, hpx::error_code& ec = throws) const;
+            std::uint64_t epoch, hpx::error_code& ec = throws,
+            std::uint64_t reservation = 0) const;
 
         /// \brief Mutates target's supervision state the same way
         ///        publish_event() does, resolving any pending
@@ -110,10 +118,12 @@ namespace hpx::supervision {
         /// \param epoch Epoch associated with \p ev.
         /// \param ec Error code receiving the operation result.
         ///
+        /// \param reservation Registry generation that owns the mirror, or
+        ///                    zero for an independent publication.
         /// \returns The result of applying \p ev to target's state.
         publish_result publish_event_no_notify(hpx::id_type const& target,
-            event ev, std::uint64_t epoch = 0,
-            hpx::error_code& ec = throws) const;
+            event ev, std::uint64_t epoch = 0, hpx::error_code& ec = throws,
+            std::uint64_t reservation = 0) const;
 
         lifecycle_state query_state(
             hpx::id_type const& target, hpx::error_code& ec = throws) const;
@@ -132,6 +142,32 @@ namespace hpx::supervision {
         /// \param ec Error code receiving the operation result.
         void remove_target(
             hpx::id_type const& target, hpx::error_code& ec = throws) const;
+
+        /// Reserve the shared local shadow for a registry entry before
+        /// registering its observers. Repeated joins of that entry share
+        /// the reservation.
+        /// Return the observed lifecycle and write its reservation generation.
+        /// Explicit removal invalidates that generation. Subsequent entries
+        /// acquire the replacement independently of older entries.
+        std::optional<lifecycle_state> acquire_registry_target(
+            hpx::id_type const& target, std::uint64_t& reservation) const;
+
+        /// A successful join supersedes a pending rollback of its epoch.
+        /// Returns false if explicit removal invalidated the reservation.
+        bool commit_registry_target(hpx::id_type const& target,
+            std::uint64_t reservation, std::uint64_t epoch) const;
+
+        /// Fence the failed join only while it is the peer's sole registry.
+        bool fail_exclusive_registry_target(hpx::id_type const& target,
+            std::uint64_t reservation, std::uint64_t epoch) const;
+
+        /// Release a registry entry's reservation. The last release removes
+        /// a nonterminal shadow. Rollback can preserve a record that
+        /// predated the first reservation. Terminal shadows retain the last
+        /// epoch for a later rejoin.
+        void release_registry_target(hpx::id_type const& target,
+            std::uint64_t reservation, bool preserve_record,
+            hpx::error_code& ec = throws) const;
 
         // Register an agent to be notified of activation/deactivation
         // transitions across all targets tracked by this locality's supervision
