@@ -71,7 +71,8 @@ namespace hpx::threads::detail {
                     }
 
                     // Force yield...
-                    hpx::execution_base::this_thread::yield("background_work");
+                    hpx::execution_base::this_thread::yield(
+                        hpx::tracing::detail::background_work_round);
                 }
 
                 return {thread_schedule_state::terminated, invalid_thread_id};
@@ -241,7 +242,13 @@ namespace hpx::threads::detail {
                 background_exec_time_wrapper bg_exec_time(bg_work_duration);
 #endif    // HPX_HAVE_BACKGROUND_THREAD_COUNTERS
 
-                hpx::tracing::task_executing(thrdptr);
+                // This is a round of polling (or, rarely, the rest of one that
+                // yielded in the middle). A background thread that was
+                // suspended is run by the scheduler instead.
+                if (!hpx::tracing::detail::omit_background_rounds())
+                {
+                    hpx::tracing::task_executing(thrdptr);
+                }
 
                 // invoke background thread
                 {

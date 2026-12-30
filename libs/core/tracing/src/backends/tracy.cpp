@@ -116,11 +116,28 @@ namespace hpx::tracing {
 
     ////////////////////////////////////////////////////////////////////////////
     // background_work_region -- inner impl always emits start/stop_region, so
-    // we forward the connected state explicitly.
+    // we forward explicitly whether the zone is wanted.
+
+    namespace {
+
+        // relaxed: nothing else depends on when a worker sees the change
+        std::atomic<bool> background_work_traced{true};
+    }    // namespace
+
+    void trace_background_work(bool const enable) noexcept
+    {
+        background_work_traced.store(enable, std::memory_order_relaxed);
+    }
+
+    bool is_background_work_traced() noexcept
+    {
+        return background_work_traced.load(std::memory_order_relaxed);
+    }
 
     background_work_region::background_work_region(
         std::size_t const num_thread) noexcept
-      : impl(num_thread, detail::is_profiler_connected())
+      : impl(num_thread,
+            is_background_work_traced() && detail::is_profiler_connected())
     {
     }
 

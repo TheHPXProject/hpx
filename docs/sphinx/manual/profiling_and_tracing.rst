@@ -248,7 +248,9 @@ thread phase, which counts how many times the task has run so far. Without
 ``HPX_WITH_THREAD_DEBUG_INFO`` the phase is always 0.
 
 The scheduler also opens teal zones named ``hpx::background_work`` while a
-worker does background work, such as polling the network. Blue zones mark
+worker does background work, such as polling the network. In a program that
+mostly waits these are most of the recording; start it with
+``--hpx:ini=hpx.tracing.background_work=0`` to leave them out. Blue zones mark
 points of interest inside |hpx| and come from ``HPX_TRACING_MARK_EVENT``, for
 example ``idle_callback`` and ``do_some_work`` in the scheduler,
 ``fork_join_executor::bulk_sync_execute``, ``do_work_chunk`` in the bulk

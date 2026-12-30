@@ -150,6 +150,25 @@ namespace hpx::tracing {
 
 namespace hpx::tracing {
 
+    namespace detail {
+
+        // The background thread of a worker yields with this description after
+        // each round of polling. It is recognized by its address, a yield in
+        // the middle of the work has another one.
+        HPX_CXX_CORE_EXPORT inline constexpr char background_work_round[] =
+            "background_work";
+
+        // Whether the rounds of background work are left out of a recording.
+        HPX_CXX_CORE_EXPORT inline bool omit_background_rounds() noexcept
+        {
+#if defined(HPX_HAVE_TRACY)
+            return !is_background_work_traced();
+#else
+            return false;
+#endif
+        }
+    }    // namespace detail
+
     template <typename ThreadData>
     constexpr void task_created([[maybe_unused]] ThreadData* thrdptr,
         [[maybe_unused]] void const* parent_task_id = nullptr) noexcept
