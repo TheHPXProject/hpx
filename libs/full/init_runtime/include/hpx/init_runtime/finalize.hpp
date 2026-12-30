@@ -468,6 +468,31 @@ namespace hpx {
     ///
     HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(
         hpx::id_type const& locality, hpx::error_code& ec = throws);
+
+    /// \brief Force disconnecting the given locality from the application.
+    ///
+    /// Does the same as \a hpx::force_disconnect(hpx::id_type const&,
+    /// hpx::error_code&), but waits at most for the given time for the locality
+    /// to acknowledge its shutdown.
+    ///
+    /// \param locality The locality to remove from the distributed connection
+    ///        caches
+    /// \param shutdown_timeout The time to wait for the locality to run its
+    ///        (pre-)shutdown functions. Zero (or less) doesn't wait at all: use
+    ///        this if the process of the locality is known to have ended. A
+    ///        locality that still runs is asked to shut down in this case as
+    ///        well, but it may be removed before the request has reached it.
+    /// \param ec [in,out] this represents the error status on exit, if this
+    ///           is pre-initialized to \a hpx#throws the function will throw on
+    ///           error instead.
+    ///
+    /// \returns  This function will always return zero if successful, -1 otherwise.
+    ///
+    /// \note     The time doesn't limit how long the remaining localities take
+    ///           to be told, for which the function waits a few seconds at most.
+    HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(hpx::id_type const& locality,
+        hpx::chrono::steady_duration shutdown_timeout,
+        hpx::error_code& ec = throws);
 #endif
 
     /// \brief Stop the runtime system
