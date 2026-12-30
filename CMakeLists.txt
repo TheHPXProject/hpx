@@ -1288,6 +1288,10 @@ hpx_option(
 
 if(HPX_WITH_TRACY)
   hpx_option(
+    HPX_WITH_TRACY_REPOSITORY STRING "Tracy repository"
+    "https://github.com/wolfpld/tracy" CATEGORY "Profiling"
+  )
+  hpx_option(
     HPX_WITH_TRACY_TAG STRING "Tracy repository tag or branch" "v0.14.1"
     CATEGORY "Profiling"
   )

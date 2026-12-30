@@ -119,6 +119,8 @@ namespace hpx::tracing {
         bool is_stackless = false;
     };
 
+    HPX_CXX_CORE_EXPORT struct background_fiber_region;
+
     /// Scoped Tracy region for a fiber.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT fiber_region
     {
@@ -130,9 +132,26 @@ namespace hpx::tracing {
 
     private:
         static hpx::tracy::fiber_region create_tracy_fiber_region(
-            fiber_region_init_data const& data,
+            fiber_region_init_data const& data, std::size_t num_thread,
+            bool on_demand = false) noexcept;
+
+        friend struct background_fiber_region;
+
+        hpx::tracy::fiber_region impl;
+    };
+
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT background_fiber_region
+    {
+        /// Prepares the fiber region on the specified worker.
+        explicit background_fiber_region(fiber_region_init_data const& data,
             std::size_t num_thread) noexcept;
 
+        ~background_fiber_region();
+
+    private:
         hpx::tracy::fiber_region impl;
     };
 
