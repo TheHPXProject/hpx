@@ -18,6 +18,7 @@
 
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -287,10 +288,12 @@ int main()
             in_quotes(default_tuner)) == 0);
     std::string const default_text = read_file(default_tuner);
     // the runtime's default tuner: ${HPX_SCHEDULER_TUNER:static}, the
-    // environment being the children's too
+    // environment being the children's too; its row is the one the runtime
+    // reads for it (adaptive-spin for a list with it, else static)
     char const* const env_tuner = std::getenv("HPX_SCHEDULER_TUNER");
     std::string const expected_tuner =
-        env_tuner != nullptr && *env_tuner != '\0' ? env_tuner : "static";
+        hpx::threads::policies::idle_tuning_tuner(
+            env_tuner != nullptr && *env_tuner != '\0' ? env_tuner : "static");
     steps.add("10: the row of the runtime's default tuner",
         default_text.find(
             hpx::util::format("[hpx.idle_tuning.local-priority-tuned-fifo.{}]",
