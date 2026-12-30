@@ -61,7 +61,7 @@ foreach(test ${threading_tests})
     FOLDER "Tests/Unit/Modules/Core/Threading"
   )
 
-  add_hpx_unit_test("modules.threading" ${test})
+  add_hpx_unit_test("modules.threading" ${test} ${${test}_PARAMETERS})
 
 endforeach()
 
