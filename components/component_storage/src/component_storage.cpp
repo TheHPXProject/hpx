@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <utility>
 #include <vector>
@@ -145,84 +146,131 @@ namespace hpx { namespace components {
         {
             using server_type = server::component_storage;
 
-            // First the new ids for all of them
             std::vector<hpx::future<server::restored_ids>> allocated;
             allocated.reserve(storages.size());
-            for (component_storage const& storage : storages)
-            {
-                allocated.push_back(
-                    hpx::async<server_type::allocate_restored_action>(
-                        storage.get_id()));
-            }
-            hpx::wait_all(allocated);
+            std::vector<component_storage> active;
+            active.reserve(storages.size());
 
-            // A component saved with several of the checkpoints keeps the id
-            // of the first storage. The others are deleted with the ids that
-            // are dropped here.
             server::restored_ids result;
-            for (auto& f : allocated)
+            try
             {
-                result.merge(f.get());
-            }
+                // First the new ids for all of them
+                for (component_storage const& storage : storages)
+                {
+                    allocated.push_back(
+                        hpx::async<server_type::allocate_restored_action>(
+                            storage.get_id()));
+                }
+                hpx::wait_all(allocated);
 
-            for (auto const& [saved, id] : translations)
-            {
-                if (result.contains(saved))
+                // A component saved with several of the checkpoints keeps the
+                // id of the first storage. The others are deleted with the
+                // ids that are dropped here.
+                std::exception_ptr alloc_error;
+                for (std::size_t i = 0; i != allocated.size(); ++i)
+                {
+                    try
+                    {
+                        result.merge(allocated[i].get());
+                        active.push_back(storages[i]);
+                    }
+                    catch (...)
+                    {
+                        if (!alloc_error)
+                        {
+                            alloc_error = std::current_exception();
+                        }
+                    }
+                }
+                if (alloc_error)
+                {
+                    std::rethrow_exception(alloc_error);
+                }
+
+                for (auto const& [saved, id] : translations)
+                {
+                    if (result.contains(saved))
+                    {
+                        HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                            "hpx::components::bind_restored",
+                            "a translation is given for {}, which is part of "
+                            "the checkpoint",
+                            saved);
+                    }
+                }
+                translations.merge(result);
+
+                // Nothing changes in any of them, unless all references can be
+                // translated (each storage checks its own components only).
+                std::vector<
+                    hpx::future<std::vector<server::external_reference>>>
+                    checks;
+                checks.reserve(storages.size());
+                for (component_storage const& storage : storages)
+                {
+                    checks.push_back(
+                        hpx::async<server_type::untranslated_action>(
+                            storage.get_id(), translations));
+                }
+                hpx::wait_all(checks);
+                std::size_t missing = 0;
+                server::external_reference first;
+                for (auto& f : checks)
+                {
+                    auto untranslated = f.get();
+                    if (!untranslated.empty() && missing == 0)
+                    {
+                        first = HPX_MOVE(untranslated.front());
+                    }
+                    missing += untranslated.size();
+                }
+                if (missing != 0)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                         "hpx::components::bind_restored",
-                        "a translation is given for {}, which is part of the "
-                        "checkpoint",
-                        saved);
+                        "{} id(s) the restored components refer to can't be "
+                        "translated, e.g. {} ({}) (see "
+                        "server::component_storage::untranslated)",
+                        missing, first.id, server::describe(first));
                 }
-            }
-            translations.merge(result);
 
-            // Nothing changes in any of them, unless all references can be
-            // translated (each storage checks its own components only).
-            std::vector<hpx::future<std::vector<server::external_reference>>>
-                checks;
-            checks.reserve(storages.size());
-            for (component_storage const& storage : storages)
-            {
-                checks.push_back(hpx::async<server_type::untranslated_action>(
-                    storage.get_id(), translations));
-            }
-            hpx::wait_all(checks);
-            std::size_t missing = 0;
-            server::external_reference first;
-            for (auto& f : checks)
-            {
-                auto untranslated = f.get();
-                if (!untranslated.empty() && missing == 0)
+                std::vector<hpx::future<void>> bound;
+                bound.reserve(storages.size());
+                for (component_storage const& storage : storages)
                 {
-                    first = HPX_MOVE(untranslated.front());
+                    bound.push_back(
+                        hpx::async<server_type::bind_restored_action>(
+                            storage.get_id(), translations));
                 }
-                missing += untranslated.size();
+                hpx::wait_all(bound);
+                for (auto& f : bound)
+                {
+                    f.get();
+                }
+                return result;
             }
-            if (missing != 0)
+            catch (...)
             {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "hpx::components::bind_restored",
-                    "{} id(s) the restored components refer to can't be "
-                    "translated, e.g. {} ({}) (see "
-                    "server::component_storage::untranslated)",
-                    missing, first.id, server::describe(first));
+                hpx::wait_all_nothrow(allocated);
+                std::vector<hpx::future<void>> aborted;
+                aborted.reserve(active.size());
+                for (component_storage const& storage : active)
+                {
+                    try
+                    {
+                        aborted.push_back(
+                            hpx::async<server_type::abort_restored_action>(
+                                storage.get_id()));
+                    }
+                    // NOLINTNEXTLINE(bugprone-empty-catch)
+                    catch (...)
+                    {
+                    }
+                }
+                hpx::wait_all_nothrow(aborted);
+                result.abandon();
+                throw;
             }
-
-            std::vector<hpx::future<void>> bound;
-            bound.reserve(storages.size());
-            for (component_storage const& storage : storages)
-            {
-                bound.push_back(hpx::async<server_type::bind_restored_action>(
-                    storage.get_id(), translations));
-            }
-            hpx::wait_all(bound);
-            for (auto& f : bound)
-            {
-                f.get();
-            }
-            return result;
         }
     }    // namespace
 

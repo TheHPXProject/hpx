@@ -19,11 +19,13 @@
 #include <hpx/modules/checkpoint.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -663,6 +665,73 @@ void test_named_localities(hpx::id_type const& here, hpx::id_type const& there)
     recreate(a);
 }
 
+void test_abort_group(hpx::id_type const& here)
+{
+    component_storage const first = hpx::new_<component_storage>(here);
+    component_storage const second = hpx::new_<component_storage>(here);
+
+    hpx::id_type const a = make_node(here, "a");
+    hpx::id_type const b = make_node(here, "b");
+    refer(a, {a});
+    refer(b, {a, b});
+    store(a, first);
+    store(b, second);
+
+    hpx::util::checkpoint const saved_first =
+        hpx::util::save_checkpoint(hpx::launch::sync, first);
+    hpx::util::checkpoint const saved_second =
+        hpx::util::save_checkpoint(hpx::launch::sync, second);
+
+    std::vector<component_storage> const attempt{
+        restore(saved_first), restore(saved_second)};
+
+    std::atomic<int> calls{0};
+    hpx::components::testing::set_restore_hook([&calls]() {
+        if (++calls == 2)
+        {
+            throw std::runtime_error("restore hook");
+        }
+    });
+
+    bool caught = false;
+    try
+    {
+        hpx::components::bind_restored(attempt).get();
+    }
+    catch (...)
+    {
+        caught = true;
+    }
+    hpx::components::testing::set_restore_hook({});
+    HPX_TEST(caught);
+    HPX_TEST_EQ(calls.load(), 2);
+
+    for (component_storage const& storage : attempt)
+    {
+        HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
+        HPX_TEST_EQ(
+            storage.take_checkpoint().get().components.size(), std::size_t(0));
+    }
+
+    std::vector<component_storage> const restored{
+        restore(saved_first), restore(saved_second)};
+    restored_ids const ids = hpx::components::bind_restored(restored).get();
+    HPX_TEST_EQ(ids.size(), std::size_t(2));
+    hpx::id_type const ra = restored_of(ids, a);
+    hpx::id_type const rb = restored_of(ids, b);
+    recreate(ra);
+    recreate(rb);
+    check_refs(ra, {ra});
+    check_refs(rb, {ra, rb});
+
+    refer(ra, {});
+    refer(rb, {});
+    recreate(a);
+    refer(a, {});
+    recreate(b);
+    refer(b, {});
+}
+
 void test_restored_ids(hpx::id_type const& here)
 {
     hpx::id_type const a = make_node(here, "a");
@@ -709,6 +778,7 @@ int hpx_main()
         test_named_localities(here, there);
     }
     test_refused(here);
+    test_abort_group(here);
     test_restored_ids(here);
     return hpx::finalize();
 }

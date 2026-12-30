@@ -49,6 +49,13 @@ namespace hpx::components::testing {
     /// empty function removes it.
     HPX_MIGRATE_TO_STORAGE_EXPORT void set_store_hook(
         hpx::function<void(store_stage)> hook);
+
+    /// Install a function that is called on the locality of a component
+    /// storage at the end of bind_restored, before its changes are committed.
+    /// For testing only: an exception thrown by the function is sent back
+    /// instead of the answer of the storage. An empty function removes it.
+    HPX_MIGRATE_TO_STORAGE_EXPORT void set_restore_hook(
+        hpx::function<void()> hook);
 }    // namespace hpx::components::testing
 
 namespace hpx::components::server {
@@ -387,6 +394,12 @@ namespace hpx::components::server {
         // migrate_from_storage.
         void bind_restored(restored_ids const& translations);
 
+        // Drop everything a restore attempt has created in this storage and
+        // release the credits of the components bound so far. The ids
+        // returned by allocate_restored have to be abandoned by the caller
+        // (see restored_ids::abandon).
+        void abort_restored();
+
         // Return the number of stored components.
         std::size_t size() const;
 
@@ -411,6 +424,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, allocate_restored)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, untranslated)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, bind_restored)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, abort_restored)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, take_checkpoint)
 
     private:
