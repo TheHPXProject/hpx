@@ -1350,7 +1350,8 @@ namespace hpx::execution::experimental {
             // The two fields that all shares change or poll, each on a cache
             // line of its own, so that the reads above don't wait for their
             // changes. (The state lives on the caller's stack: it is padded,
-            // not aligned to cache lines.)
+            // not aligned to cache lines. By two lines, as processors may
+            // fetch the neighbor of a line with it.)
             struct padded_end
             {
                 explicit padded_end(std::uint32_t const jobs) noexcept
@@ -1358,13 +1359,13 @@ namespace hpx::execution::experimental {
                 {
                 }
 
-                char remaining_padding[threads::get_cache_line_size()];
+                char remaining_padding[2 * threads::get_cache_line_size()];
 
                 // The jobs that haven't been released yet (run or skipped),
                 // changed by every share that leaves an entry.
                 std::atomic<std::uint32_t> remaining;
 
-                char done_padding[threads::get_cache_line_size()];
+                char done_padding[2 * threads::get_cache_line_size()];
 
                 // Set by the release that brings remaining to 0: the waiting
                 // shares (see wait_for_entry) and their searches (see
@@ -1372,7 +1373,7 @@ namespace hpx::execution::experimental {
                 // region_body::work_done). Written once, read by all shares.
                 std::atomic<bool> done{false};
 
-                char done_end_padding[threads::get_cache_line_size()];
+                char done_end_padding[2 * threads::get_cache_line_size()];
             };
             padded_end finish;
 
