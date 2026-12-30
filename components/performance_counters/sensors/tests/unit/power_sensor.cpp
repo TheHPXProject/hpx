@@ -186,10 +186,22 @@ void test_scaling(std::string const& operation)
     pc::counter_value const expected = query(counter);
     HPX_TEST(pc::status_is_valid(expected.status_));
 
-    for (char const* text : {"100", "none", "100"})
+    // Whether the sensor's value is in the result: its number is much larger
+    // than the uptime in seconds
+    auto const has_sensor = [&](pc::counter_value const& value) {
+        return value.get_value<double>() >= (operation == "count" ? 2.0 : 1e6);
+    };
+
+    for (bool const valid : {true, false, true})
     {
-        write(file, text);
-        pc::counter_value const value = query(counter);
+        write(file, valid ? "100000000" : "none");
+
+        // on a busy machine the value can be late, and is left out then
+        pc::counter_value value = query(counter);
+        for (int i = 0; i != 50 && has_sensor(value) != valid; ++i)
+            value = query(counter);
+
+        HPX_TEST_EQ(has_sensor(value), valid);
         HPX_TEST(pc::status_is_valid(value.status_));
         HPX_TEST_EQ(value.scaling_, expected.scaling_);
         HPX_TEST_EQ(value.scale_inverse_, expected.scale_inverse_);

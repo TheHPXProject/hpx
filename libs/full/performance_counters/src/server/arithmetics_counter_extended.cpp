@@ -166,20 +166,19 @@ namespace hpx::performance_counters::server {
                 result.scale_inverse_ = scale_inverse_;
             }
 
-            double const value =
-                detail::statistic_get_value<Statistic>::call(accum);
-
-            if (result.scale_inverse_ &&
-                static_cast<double>(result.scaling_) != 1.0)    //-V550
-            {
-                result.value_ = static_cast<std::int64_t>(
-                    value * static_cast<double>(result.scaling_));
-            }
+            double value = detail::statistic_get_value<Statistic>::call(accum);
+            if (result.scale_inverse_)
+                value *= static_cast<double>(result.scaling_);
             else
-            {
-                result.value_ = static_cast<std::int64_t>(
-                    value / static_cast<double>(result.scaling_));
-            }
+                value /= static_cast<double>(result.scaling_);
+
+            // A large value may not fit with the scaling of another counter.
+            // 2^63 is the first one that is too large. NaN fails as well.
+            constexpr double limit = 9223372036854775808.0;
+            if (value >= -limit && value < limit)
+                result.value_ = static_cast<std::int64_t>(value);
+            else
+                result.status_ = counter_status::invalid_data;
         }
 
         result.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());

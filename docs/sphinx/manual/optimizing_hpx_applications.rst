@@ -3533,6 +3533,30 @@ system and application performance.
        underlying counter should be reset during evaluation ``1`` or not ``0``.
        The default value is ``0``.
 
+.. list-table:: Performance counter ``/statistics/percentile``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/statistics/percentile``
+   * * Counter instance formatting
+     * Any full performance counter name. The referenced performance counter is
+       queried at fixed time intervals as specified by the first parameter.
+   * * Description
+     * Returns the value that the given percentage of the values queried from
+       the underlying counter (the one specified as the instance name) don't
+       exceed, to within 1 %. For instance, ``99`` tells where the largest
+       percent of the values begins, ``1`` where the smallest percent ends. All
+       values since the start or the last reset of the counter count.
+   * * Parameters
+     * Any parameter will be interpreted as a list of up to three comma
+       separated (integer) values, where the first is the time interval (in
+       milliseconds) at which the underlying counter should be queried. If no
+       value is specified, the counter will assume ``1000`` [ms] as the default.
+       The second value is the percentile, an integer from ``1`` to ``100``.
+       The default value for this is ``99``. The third value can be either ``0``
+       or ``1`` and specifies whether the underlying counter should be reset
+       during evaluation ``1`` or not ``0``. The default value is ``0``.
+
 .. list-table:: Performance counter ``/statistics/max``
    :widths: 20 80
 

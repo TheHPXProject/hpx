@@ -32,7 +32,6 @@ namespace hpx::performance_counters::server {
         {
             virtual ~counter_type_from_statistic_base() = default;
 
-            virtual bool need_reset() const = 0;
             virtual double get_value() = 0;
             virtual void add_value(double value) = 0;
         };
@@ -107,7 +106,8 @@ namespace hpx::performance_counters::server {
 
         std::unique_ptr<detail::counter_type_from_statistic_base> value_;
         counter_value prev_value_;
-        bool has_base_value_ = false;    // there was a valid base value
+        bool has_base_value_ = false;     // there was a valid base value
+        double last_base_value_ = 0.0;    // the latest one of these
 
         std::size_t parameter1_, parameter2_;
         bool reset_base_counter_;
