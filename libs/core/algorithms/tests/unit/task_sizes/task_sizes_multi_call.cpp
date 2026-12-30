@@ -470,21 +470,29 @@ void test_kernel_costs()
         detail::parts_iteration_cost_v<detail::sequential_is_heap_until_t<kind>,
             iterator, lambda_type, hpx::identity>;
 
-    // the vectorpack policies search packs where the iterator allows it
-    using simd_kind = detail::policy_kind_t<hpx::execution::par_simd_policy>;
+    // the vectorpack policies search packs where the iterator allows it, but
+    // packs of one element as the element-wise loop does
+    auto const find_cost = []<typename Policy, typename Iter>(
+                               Policy const&, Iter) {
+        return detail::parts_iteration_cost_v<
+            detail::sequential_find_t<detail::policy_kind_t<Policy>>, Iter,
+            double, hpx::identity>;
+    };
+    using hpx::execution::par_fixed_size_simd;
     HPX_TEST(same_factor(
-        detail::parts_iteration_cost_v<detail::sequential_find_t<simd_kind>,
-            iterator, double, hpx::identity>,
-        factors::find_kernel));
+        find_cost(par_fixed_size_simd<4>, iterator()), factors::find_kernel));
     HPX_TEST(same_factor(
-        detail::parts_iteration_cost_v<detail::sequential_find_t<simd_kind>,
-            std::deque<double>::iterator, double, hpx::identity>,
+        find_cost(par_fixed_size_simd<1>, iterator()), factors::find));
+    HPX_TEST(same_factor(
+        find_cost(par_fixed_size_simd<4>, std::deque<double>::iterator()),
         factors::find));
 
 #if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     // EVE has the kernels for doubles on every target it supports
     HPX_TEST(same_factor(adjacent_find_cost, factors::adjacent_find_kernel));
     HPX_TEST(same_factor(is_heap_cost, factors::is_heap_kernel));
+    HPX_TEST(same_factor(
+        find_cost(hpx::execution::par_simd, iterator()), factors::find_kernel));
 #endif
     HPX_TEST(same_factor(adjacent_find_cost, factors::adjacent_find_kernel) ||
         same_factor(adjacent_find_cost, factors::adjacent_find));

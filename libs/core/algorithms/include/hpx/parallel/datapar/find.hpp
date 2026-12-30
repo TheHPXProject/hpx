@@ -172,22 +172,28 @@ namespace hpx::parallel::detail {
 
     // Whether find called with ExPolicy loads packs from the range: where
     // datapar_find_applies accepts the call, and with the vectorpack policies
-    // from every range whose iterators allow it (they compare the elements of
-    // other ranges, for instance of a std::deque, one by one).
+    // where const_loop_find_n does (it compares the elements of other ranges,
+    // for instance of a std::deque, one by one).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter, typename T,
         typename Proj = hpx::identity>
-    inline constexpr bool datapar_find_loads_packs_v =
-        datapar_find_applies<ExPolicy, Iter, T, Proj>() ||
-        (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
-            util::detail::iterator_datapar_loadable_v<Iter> &&
-            util::detail::iterator_datapar_compatible_v<Iter,
-                traits::policy_datapar_backend_t<ExPolicy>>);
+    constexpr bool datapar_find_loads_packs() noexcept
+    {
+        if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        {
+            return util::detail::const_loop_find_n_uses_packs<Iter,
+                traits::policy_datapar_packs_t<ExPolicy>>();
+        }
+        else
+        {
+            return datapar_find_applies<ExPolicy, Iter, T, Proj>();
+        }
+    }
 
     // Where the parts load packs, an iteration has the kernel's cost
     // (iteration_factors::find_kernel) instead of that of the element-wise
     // loop (iteration_factors::find; see parts_iteration_cost).
     template <typename ExPolicy, typename Iter, typename T, typename Proj>
-        requires(datapar_find_loads_packs_v<ExPolicy, Iter, T, Proj>)
+        requires(datapar_find_loads_packs<ExPolicy, Iter, T, Proj>())
     struct parts_iteration_cost<sequential_find_t<ExPolicy>, Iter, T, Proj>
     {
         static constexpr iteration_factors::iteration_cost value =
