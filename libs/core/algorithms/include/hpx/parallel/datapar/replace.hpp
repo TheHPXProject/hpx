@@ -127,6 +127,24 @@ namespace hpx { namespace parallel { namespace detail {
         }
     };
 
+    // The predicate the kernels call in place of f with the policies other than
+    // the vectorpack ones: for a comparison bound to a value the one for packs
+    // (see datapar_bound_comparison), a predicate marked with hpx::simd_safe as
+    // it is.
+    template <typename T, typename F>
+    constexpr decltype(auto) datapar_replace_pack_predicate(F&& f)
+    {
+        if constexpr (datapar_bound_comparison_v<F, T>)
+        {
+            return datapar_bound_comparison<std::decay_t<F>, T>::pack_predicate(
+                HPX_FORWARD(F, f));
+        }
+        else
+        {
+            return HPX_FORWARD(F, f);
+        }
+    }
+
     // Whether replace_if called with ExPolicy, one of the policies other
     // than the vectorpack ones, on a range of InIter runs the datapar kernel
     // with datapar_kernel_policy_t<ExPolicy>, comparing and storing packs of
@@ -145,7 +163,9 @@ namespace hpx { namespace parallel { namespace detail {
     //  - a comparison bound to a value (datapar_bound_comparison_v, for
     //    instance hpx::bind_front(std::less<>(), value) with a value of the
     //    element type or hpx::bind_back(std::equal_to<T>(), value) with the
-    //    element type T) whose predicate for packs accepts them.
+    //    element type T) whose predicate for packs accepts them, or
+    //  - a predicate marked with hpx::simd_safe that gives the mask of a pack,
+    //    which is called as it is passed.
     // Other predicates keep the element-wise loop: what they do with packs
     // can't be known. The kernel stores whole packs, the elements that don't
     // change with their own value, as it does for the vectorpack policies.
@@ -200,6 +220,16 @@ namespace hpx { namespace parallel { namespace detail {
                             util::detail::iterator_datapar_compatible_v<InIter,
                                 traits::policy_datapar_backend_t<ExPolicy>>;
                     }
+                    else if constexpr (hpx::traits::is_simd_safe_v<
+                                           std::unwrap_ref_decay_t<F>,
+                                           value_type>)
+                    {
+                        // (called with the elements after the last pack, too)
+                        return datapar_unary_pack_predicate<
+                                   std::remove_reference_t<F>, pack_type> &&
+                            hpx::is_invocable_v<std::remove_reference_t<F>&,
+                                value_type&>;
+                    }
                 }
             }
         }
@@ -249,11 +279,9 @@ namespace hpx { namespace parallel { namespace detail {
             }
             else
             {
-                // a comparison bound to a value (see
-                // datapar_bound_comparison)
                 return datapar_replace_if::call<kernel_policy>(first, end,
-                    datapar_bound_comparison<std::decay_t<F>,
-                        value_type>::pack_predicate(HPX_FORWARD(F, f)),
+                    datapar_replace_pack_predicate<value_type>(
+                        HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
                     hpx::traits::identity_projection_for(
                         HPX_FORWARD(Proj, proj)));
@@ -458,12 +486,10 @@ namespace hpx { namespace parallel { namespace detail {
             }
             else
             {
-                // a comparison bound to a value (see
-                // datapar_bound_comparison)
                 return datapar_replace_copy_if::call<kernel_policy>(first, last,
                     dest,
-                    datapar_bound_comparison<std::decay_t<F>,
-                        value_type>::pack_predicate(HPX_FORWARD(F, f)),
+                    datapar_replace_pack_predicate<value_type>(
+                        HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
                     hpx::traits::identity_projection_for(
                         HPX_FORWARD(Proj, proj)));

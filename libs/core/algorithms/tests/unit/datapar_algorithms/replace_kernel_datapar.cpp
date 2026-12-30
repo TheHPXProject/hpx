@@ -160,6 +160,43 @@ static_assert(!if_kernel<seq_policy, double,
 static_assert(!if_kernel<seq_policy, float,
     bound_front_t<std::ranges::greater_equal, float>>);
 
+// predicates marked with hpx::simd_safe, that give the mask of a pack
+struct is_less_than_one
+{
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        return v < V(1);
+    }
+};
+using marked_predicate = decltype(hpx::simd_safe(is_less_than_one{}));
+
+// marked, but gives a bool for a pack
+struct gives_bool
+{
+    template <typename V>
+    bool operator()(V const&) const
+    {
+        return true;
+    }
+};
+
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_STD_SIMD) ||                              \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_RVV)
+static_assert(if_kernel<seq_policy, int, marked_predicate>);
+static_assert(if_kernel<par_policy, double, marked_predicate>);
+#endif
+static_assert(!if_kernel<seq_policy, int, is_less_than_one>);
+static_assert(
+    !if_kernel<seq_policy, int, decltype(hpx::simd_safe(gives_bool{}))>);
+// the conversion of the new value stays the assignment's
+static_assert(
+    !detail::datapar_replace_applies<seq_policy, std::vector<int>::iterator,
+        std::vector<int>::iterator, marked_predicate, double, hpx::identity>());
+
 // not for other predicates, even ones that compare: typed comparisons of
 // other types (they convert the elements), values of other types for
 // transparent comparisons (the comparison converts them), several bound
@@ -472,6 +509,58 @@ void test_bound(T value, T new_value)
     }
 }
 
+// a predicate marked with hpx::simd_safe, that counts its calls
+template <typename T>
+struct counted_less_than
+{
+    T value;
+    std::size_t* calls;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        ++*calls;
+        return v < V(value);
+    }
+};
+
+template <typename T>
+struct hpx::traits::is_simd_safe<counted_less_than<T>, T> : std::true_type
+{
+};
+
+template <typename T>
+void test_marked(T value, T new_value)
+{
+    for (std::size_t size : {std::size_t(0), std::size_t(1), lanes_of<T>,
+             6 * lanes_of<T> + 3, std::size_t(100003)})
+    {
+        auto const pred = [value](auto const& v) {
+            return v < std::decay_t<decltype(v)>(value);
+        };
+        test_if_values(make_values<T>(size), hpx::simd_safe(pred), new_value);
+    }
+
+    // the kernel calls it with packs, copying as well
+    constexpr std::size_t size = 100 * lanes_of<T>;
+    std::vector<T> v = make_values<T>(size);
+    std::vector<T> c(size);
+    std::size_t calls = 0;
+    counted_less_than<T> const counted{value, &calls};
+    bool const kernel =
+        if_kernel<hpx::execution::sequenced_policy, T, counted_less_than<T>>;
+
+    hpx::replace_copy_if(
+        hpx::execution::seq, v.begin(), v.end(), c.begin(), counted, new_value);
+    HPX_TEST_EQ(calls < size, kernel && lanes_of<T> != 1);
+
+    calls = 0;
+    hpx::replace_if(
+        hpx::execution::seq, v.begin(), v.end(), counted, new_value);
+    HPX_TEST_EQ(calls < size, kernel && lanes_of<T> != 1);
+    HPX_TEST(same_bytes(v, c));
+}
+
 template <typename T, typename Old, typename New>
 void test_value(Old old_value, New new_value)
 {
@@ -638,6 +727,12 @@ int hpx_main()
         static_cast<std::uint8_t>(1), static_cast<std::uint8_t>(9));
     test_bound<double>(1.0, -2.5);
     test_bound<float>(std::numeric_limits<float>::quiet_NaN(), 4.0f);
+
+    // replace_if with predicates marked with hpx::simd_safe
+    test_marked<int>(1, 7);
+    test_marked<std::uint8_t>(
+        static_cast<std::uint8_t>(1), static_cast<std::uint8_t>(9));
+    test_marked<double>(1.0, -2.5);
 
     test_string_literal();
     test_mutable_predicate();
