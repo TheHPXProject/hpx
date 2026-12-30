@@ -122,12 +122,11 @@ void test_results(Policy const& policy, std::size_t const count)
 
 // The sync_execute of the fork_join_executor takes only functions returning
 // void, these loops don't use it.
-void test_fork_join_executor()
+template <typename Executor>
+void test_executor(Executor const& exec)
 {
-    auto const policy =
-        hpx::execution::par
-            .on(hpx::execution::experimental::fork_join_executor())
-            .with(hpx::execution::experimental::num_cores(1));
+    auto const policy = hpx::execution::par.on(exec).with(
+        hpx::execution::experimental::num_cores(1));
     std::vector<int> v(100);
     std::iota(v.begin(), v.end(), 1);
 
@@ -181,7 +180,9 @@ int hpx_main()
     }
     test_exceptions(par);
 
-    test_fork_join_executor();
+    test_executor(hpx::execution::experimental::fork_join_executor());
+    test_executor(hpx::execution::experimental::scheduler_executor(
+        hpx::execution::experimental::thread_pool_scheduler()));
 
     return hpx::local::finalize();
 }
