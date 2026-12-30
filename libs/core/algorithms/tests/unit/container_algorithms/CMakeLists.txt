@@ -14,6 +14,7 @@ set(tests
     adjacentfind_binary_exception_range
     adjacentfind_range
     adjacentfind_exception_range
+    adl_range_access
     all_of_range
     any_of_range
     contains_range

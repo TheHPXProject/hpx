@@ -474,9 +474,10 @@ namespace hpx::ranges {
                 "Requires at least input iterator.");
 
             return hpx::parallel::detail::lexicographical_compare().call(
-                hpx::execution::seq, std::begin(rng1), std::end(rng1),
-                std::begin(rng2), std::end(rng2), HPX_MOVE(pred),
-                HPX_MOVE(proj1), HPX_MOVE(proj2));
+                hpx::execution::seq, std::ranges::begin(rng1),
+                std::ranges::end(rng1), std::ranges::begin(rng2),
+                std::ranges::end(rng2), HPX_MOVE(pred), HPX_MOVE(proj1),
+                HPX_MOVE(proj2));
         }
 
         template <typename ExPolicy, typename Rng1, typename Rng2,
