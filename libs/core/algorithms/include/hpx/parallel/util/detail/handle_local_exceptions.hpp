@@ -50,6 +50,10 @@ namespace hpx::parallel::util::detail {
             {
                 throw;
             }
+            catch (exception_list const&)
+            {
+                throw;
+            }
             catch (...)
             {
                 throw exception_list(e);
@@ -57,6 +61,8 @@ namespace hpx::parallel::util::detail {
 #endif
         }
 
+        // The executors throw exception lists as well, their elements are added
+        // one by one.
         static void call([[maybe_unused]] std::exception_ptr const& e,
             [[maybe_unused]] std::list<std::exception_ptr>& errors)    //-V826
         {
@@ -70,6 +76,10 @@ namespace hpx::parallel::util::detail {
             catch (std::bad_alloc const&)
             {
                 throw;
+            }
+            catch (exception_list const& el)
+            {
+                errors.insert(errors.end(), el.begin(), el.end());
             }
             catch (...)
             {
@@ -375,15 +385,11 @@ namespace hpx::parallel::util::detail {
                     std::exception_ptr e = f.get_exception_ptr();
                     try
                     {
-                        std::rethrow_exception(e);
+                        call(e, errors);
                     }
                     catch (std::bad_alloc const&)
                     {
                         bad_alloc_exception = e;
-                    }
-                    catch (...)
-                    {
-                        errors.push_back(e);
                     }
                     has_exception = true;
                 }
@@ -453,25 +459,13 @@ namespace hpx::parallel::util::detail {
                 if (f.has_exception())
                 {
                     std::exception_ptr e = f.get_exception_ptr();
-                    bool store_exception = false;
                     try
                     {
-                        std::rethrow_exception(e);
+                        call(e, errors);
                     }
                     catch (std::bad_alloc const&)
                     {
                         bad_alloc_exception = e;
-                    }
-                    catch (...)
-                    {
-                        store_exception = true;
-                    }
-
-                    // store the exception outside of the catch(...) block to
-                    // avoid problems caused by suspending threads
-                    if (store_exception)
-                    {
-                        errors.push_back(e);
                     }
                 }
             }

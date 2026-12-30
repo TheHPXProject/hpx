@@ -37,6 +37,7 @@ set(tests
     ends_with
     equal
     equal_binary
+    exception_list_elements
     exclusive_scan
     exclusive_scan2
     exclusive_scan_exception
