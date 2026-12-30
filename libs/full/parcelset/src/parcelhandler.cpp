@@ -45,10 +45,12 @@
 #include <hpx/parcelset/reschedule_send.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -58,9 +60,6 @@
 #include <system_error>
 #include <utility>
 #include <vector>
-#if defined(HPX_HAVE_PARCEL_PROFILING)
-#include <chrono>
-#endif
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -752,7 +751,12 @@ namespace hpx::parcelset {
                 naming::get_locality_id_from_gid(gid));
         }
 
-        agas::remove_resolved_locality(gid);
+        agas::remove_resolved_locality(gid, forced);
+
+        {
+            std::lock_guard<mutex_type> l(object_parcels_mtx_);
+            object_parcels_.erase(naming::get_locality_id_from_gid(gid));
+        }
 
         {
             std::uint32_t const id = naming::get_locality_id_from_gid(gid);
@@ -772,6 +776,66 @@ namespace hpx::parcelset {
             detail::locality_lost(naming::get_locality_id_from_gid(gid));
         }
 #endif
+    }
+
+    std::uint64_t parcelhandler::stop_object_parcels(
+        std::uint32_t const locality_id)
+    {
+        std::lock_guard<mutex_type> l(object_parcels_mtx_);
+        object_parcels& parcels = object_parcels_[locality_id];
+        parcels.leaving = true;
+        return parcels.sent;
+    }
+
+    bool parcelhandler::count_object_parcel(std::uint32_t const locality_id)
+    {
+        std::lock_guard<mutex_type> l(object_parcels_mtx_);
+        object_parcels& parcels = object_parcels_[locality_id];
+        if (parcels.leaving)
+        {
+            return false;
+        }
+        ++parcels.sent;
+        return true;
+    }
+
+    void parcelhandler::object_parcel_received(std::uint32_t const source)
+    {
+        std::lock_guard<mutex_type> l(object_parcels_mtx_);
+        ++object_parcels_[source].received;
+    }
+
+    std::uint64_t parcelhandler::wait_for_object_parcels(
+        std::map<std::uint32_t, std::uint64_t> const& expected,
+        std::chrono::steady_clock::duration const timeout)
+    {
+        std::uint64_t missing = (std::numeric_limits<std::uint64_t>::max)();
+        auto last_arrival = std::chrono::steady_clock::now();
+        while (true)
+        {
+            std::uint64_t still_missing = 0;
+            {
+                std::lock_guard<mutex_type> l(object_parcels_mtx_);
+                for (auto const& [source, count] : expected)
+                {
+                    std::uint64_t const received =
+                        object_parcels_[source].received;
+                    still_missing += count - (std::min) (count, received);
+                }
+            }
+
+            auto const now = std::chrono::steady_clock::now();
+            if (still_missing < missing)
+            {
+                missing = still_missing;
+                last_arrival = now;
+            }
+            if (missing == 0 || now - last_arrival >= timeout)
+            {
+                return missing;
+            }
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
 
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
@@ -1601,14 +1665,52 @@ namespace hpx::parcelset {
                 // id fills in the new address
                 p.addr() = naming::address();
 
+                std::uint32_t const sender = p.counted_by();
+                p.set_counted_by(naming::invalid_locality_id);
+
                 f = detail::route_write_handler(
                     p, &detail::parcel_route_handler);
                 agas::route(
                     parcel(p), HPX_MOVE(f), threads::thread_priority::normal);
+
+                if (sender != naming::invalid_locality_id)
+                {
+                    get_parcel_handler().object_parcel_received(sender);
+                }
             },
             [&](std::exception_ptr const& ep) {
                 detail::complete_with_error(p, f, ep);
             });
+    }
+
+    bool route_if_disconnected(parcel& p, write_handler_type& f)
+    {
+        // only parcels for objects that can be migrated are counted
+        std::uint32_t const id = p.destination_locality_id();
+        if (p.counted_by() == naming::invalid_locality_id ||
+            !locality_was_disconnected(id))
+        {
+            return false;
+        }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // the caller gets an error already if that locality was lost
+        if (detail::was_locality_lost(id))
+        {
+            return false;
+        }
+#endif
+
+        // the ids in the arguments are prepared again when it is routed
+        serialization::detail::preprocess_gid_types::return_credits(
+            p.move_split_gids());
+
+        p.addr() = naming::address();
+        p.set_counted_by(naming::invalid_locality_id);
+
+        f = detail::route_write_handler(p, f);
+        agas::route(parcel(p), HPX_MOVE(f));
+        return true;
     }
 
     bool parcelhandler::initialize_parcel(parcel& p)
@@ -1616,8 +1718,27 @@ namespace hpx::parcelset {
         [[maybe_unused]] bool const is_new = init_parcel(p);
 
         naming::address& addr = p.addr();
-        bool const resolved_locally =
+        bool resolved_locally =
             addr || agas::resolve_local(p.destination(), addr);
+
+        std::uint32_t const here = agas::get_locality_id();
+        if (naming::gid_type const& id = p.destination(); resolved_locally &&
+            naming::detail::is_migratable(id) &&
+            p.destination_locality_id() != here)
+        {
+            // Don't use a cached address on a locality that is about to leave,
+            // the parcel is routed then. The locality managing the id knows
+            // the current address.
+            if (count_object_parcel(p.destination_locality_id()))
+            {
+                p.set_counted_by(here);
+            }
+            else if (naming::get_locality_id_from_gid(id) != here)
+            {
+                addr = naming::address();
+                resolved_locally = false;
+            }
+        }
 
 #if defined(HPX_HAVE_PARCEL_PROFILING)
         // Report a parcel that was given a new id. A parcel that is routed

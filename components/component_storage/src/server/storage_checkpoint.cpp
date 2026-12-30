@@ -38,7 +38,7 @@ namespace hpx::components::server {
 
         // Removes the credits, but keeps what AGAS needs to know about the id:
         // it waits for the end of a migration only for ids marked as
-        // migratable, and the addresses of those must not be cached.
+        // migratable.
         naming::gid_type without_credits(naming::gid_type gid) noexcept
         {
             return naming::detail::

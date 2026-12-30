@@ -93,7 +93,8 @@ namespace hpx::agas::detail {
     std::shared_ptr<parcelset::endpoints_type const> (*resolve_locality)(
         naming::gid_type const& gid, error_code& ec) = nullptr;
 
-    void (*remove_resolved_locality)(naming::gid_type const& gid) = nullptr;
+    void (*remove_resolved_locality)(
+        naming::gid_type const& gid, bool forced) = nullptr;
 #endif
 
     ///////////////////////////////////////////////////////////////////////////

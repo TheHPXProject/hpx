@@ -405,7 +405,10 @@ namespace hpx::agas {
             naming::gid_type const& gid, error_code& ec = throws);
 
         /// \brief remove given locality from locality cache
-        void remove_resolved_locality(naming::gid_type const& gid);
+        void remove_resolved_locality(naming::gid_type const& gid, bool forced);
+
+        /// \brief remove all cached addresses on the given locality
+        void remove_cache_entries_of_locality(std::uint32_t locality_id);
 
         /// \brief Get locality locality_id of the console locality.
         ///

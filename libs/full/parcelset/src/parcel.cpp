@@ -76,6 +76,7 @@ namespace hpx::parcelset::detail {
       , creation_time_(rhs.creation_time_)
 #endif
       , has_continuation_(rhs.has_continuation_)
+      , counted_by_(rhs.counted_by_)
     {
         rhs.source_id_ = naming::invalid_gid;
         rhs.dest_ = naming::invalid_gid;
@@ -99,6 +100,7 @@ namespace hpx::parcelset::detail {
         creation_time_ = rhs.creation_time_;
 #endif
         has_continuation_ = rhs.has_continuation_;
+        counted_by_ = rhs.counted_by_;
 
         rhs.source_id_ = naming::invalid_gid;
         rhs.dest_ = naming::invalid_gid;
@@ -124,6 +126,7 @@ namespace hpx::parcelset::detail {
 #endif
 
         ar >> has_continuation_;
+        ar >> counted_by_;
     }
 
     void parcel_data::serialize(
@@ -140,6 +143,7 @@ namespace hpx::parcelset::detail {
 #endif
 
         ar << has_continuation_;
+        ar << counted_by_;
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -443,6 +447,16 @@ namespace hpx::parcelset::detail {
     }
 #endif
 
+    std::uint32_t parcel::counted_by() const
+    {
+        return data_.counted_by_;
+    }
+
+    void parcel::set_counted_by(std::uint32_t const locality_id)
+    {
+        data_.counted_by_ = locality_id;
+    }
+
     bool parcel::does_termination_detection() const
     {
         return action_ ? action_->does_termination_detection() : false;
@@ -579,6 +593,19 @@ namespace hpx::parcelset::detail {
                 receive_device->device = -1;
             }
         }
+
+        // The parcel was received, and its action is scheduled
+        void count_object_parcel(parcel_data const& data)
+        {
+            if (data.counted_by_ == naming::invalid_locality_id)
+            {
+                return;
+            }
+            if (parcelhandler* ph = get_parcel_handler_ptr(); ph != nullptr)
+            {
+                ph->object_parcel_received(data.counted_by_);
+            }
+        }
     }    // namespace
 
     bool parcel::load_schedule_into(parcelset::parcel& p,
@@ -695,11 +722,22 @@ namespace hpx::parcelset::detail {
 #endif
 
         // a direct action that is deferred isn't scheduled yet
-        return deferred_schedule ? loaded::kept : loaded::scheduled;
+        if (deferred_schedule)
+        {
+            return loaded::kept;
+        }
+
+        count_object_parcel(data_);
+        return loaded::scheduled;
     }
 
     // The action holds the continuation. A parcel whose action was
     // scheduled has handed the continuation on, a reset parcel has no action.
+    naming::gid_type parcel::continuation_id() const
+    {
+        return action_ ? action_->get_continuation_id() : naming::invalid_gid;
+    }
+
     bool parcel::trigger_continuation_error(std::exception_ptr const& e)
     {
         return action_ && action_->trigger_continuation_error(e);
@@ -758,6 +796,7 @@ namespace hpx::parcelset::detail {
                 data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());
         }
 #endif
+        count_object_parcel(data_);
         return false;
     }
 

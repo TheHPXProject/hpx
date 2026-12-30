@@ -197,20 +197,7 @@ namespace hpx {
                     hpx::detail::access_exception(ec));
             }
 
-            // The address is used below without checking whether the object
-            // still lives there: don't take the one of a migratable object from
-            // the cache.
-            hpx::id_type resolve_id = id;
-            if (naming::detail::is_migratable(gid))
-            {
-                naming::gid_type uncached_gid =
-                    naming::detail::get_stripped_gid_except_dont_cache(gid);
-                naming::detail::set_dont_store_in_cache(uncached_gid);
-                resolve_id = hpx::id_type(
-                    uncached_gid, hpx::id_type::management_type::unmanaged);
-            }
-
-            auto result = agas::resolve_async(resolve_id);
+            auto result = agas::resolve_async(id);
             if (result.has_value())
             {
                 try

@@ -17,6 +17,7 @@
 #include <hpx/supervision_dispatch.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 
 // Fixture: a plain action whose invocation count is observable, used as the
@@ -463,6 +464,45 @@ void test_dispatch_migratable_follows_migration(
         hpx::launch::sync, remote_locality, remote_locality);
 }
 
+void set_cached_address(
+    hpx::id_type const& id, hpx::naming::address const& addr)
+{
+    hpx::agas::update_cache_entry(id.get_gid(), addr);
+}
+HPX_PLAIN_ACTION(set_cached_address, set_cached_address_action)
+
+// The locality a component has migrated to may still have the old address in
+// its cache. The fenced call must not be sent around forever.
+void test_dispatch_migratable_outdated_address(
+    hpx::id_type const& remote_locality)
+{
+    hpx::id_type const counter =
+        hpx::new_<migratable_counter>(hpx::find_here()).get();
+    hpx::naming::address const old_address =
+        hpx::agas::resolve(hpx::launch::sync, counter);
+
+    hpx::components::migrate<migratable_counter>(counter, remote_locality)
+        .get();
+    set_cached_address_action()(remote_locality, counter, old_address);
+
+    constexpr std::uint64_t epoch = 0;
+    reach_running_at_epoch(remote_locality, remote_locality, epoch);
+
+    hpx::future<int> f =
+        hpx::supervision::dispatch_work<migratable_counter_count_action>(
+            counter, epoch);
+    bool const returned =
+        f.wait_for(std::chrono::seconds(30)) == hpx::future_status::ready;
+    HPX_TEST(returned);
+    if (returned)
+    {
+        HPX_TEST_EQ(f.get(), 1);
+    }
+
+    hpx::supervision::remove_target(
+        hpx::launch::sync, remote_locality, remote_locality);
+}
+
 // ============================================================================
 // Main Test Entry Point
 // ============================================================================
@@ -493,6 +533,7 @@ int hpx_main()
         test_dispatch_migratable_not_fenced_by_home(locality);
         test_dispatch_migratable_fenced_where_it_lives(locality);
         test_dispatch_migratable_follows_migration(locality);
+        test_dispatch_migratable_outdated_address(locality);
     }
     return hpx::finalize();
 }

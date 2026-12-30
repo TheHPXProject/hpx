@@ -35,8 +35,8 @@ struct test_server
     {
     }
 
-    // Components which are migrated need to be copy and move constructible
-    test_server(test_server const& rhs) = default;
+    // Components which are migrated need to be move constructible
+    test_server(test_server const&) = delete;
     test_server(test_server&& rhs) noexcept
       : value_(rhs.value_)
     {

@@ -139,9 +139,18 @@ hpx::id_type call_object(hpx::id_type const& id)
 }
 HPX_PLAIN_ACTION(call_object, call_object_action)
 
-// Calls the object from the locality this runs on, where the object lives
-void call_and_get_ptr(hpx::id_type const& id)
+// Runs where the object lives, an update with its old address arrives late
+void call_and_get_ptr(
+    hpx::id_type const& id, hpx::naming::address const& old_address)
 {
+    hpx::agas::update_cache_entry(id.get_gid(), old_address);
+
+    hpx::naming::address cached;
+    HPX_TEST(!hpx::agas::resolve_cached(id.get_gid(), cached) ||
+        cached.locality_ == hpx::find_here().get_gid());
+    HPX_TEST(hpx::agas::resolve(hpx::launch::sync, id).locality_ ==
+        hpx::find_here().get_gid());
+
     // not before a wrongly discarded instance would be gone
     hpx::this_thread::sleep_for(std::chrono::milliseconds(50));
 
@@ -157,22 +166,26 @@ void test_cached_address(hpx::id_type const& there)
 {
     {
         hpx::id_type const id = hpx::new_<test_server>(hpx::find_here()).get();
+        hpx::naming::address const first =
+            hpx::agas::resolve(hpx::launch::sync, id);
 
         std::size_t const calls = call_until_cached_action()(there, id);
         HPX_TEST_NEQ(calls, static_cast<std::size_t>(0));
 
         // the locality 'there' has an outdated address of the object now
         hpx::components::migrate<test_server>(id, there).get();
-        call_and_get_ptr_action()(there, id);
+        call_and_get_ptr_action()(there, id, first);
 
         // The same after it was away. A locality the object has left caches
         // the new address, too.
         hpx::components::migrate<test_server>(id, hpx::find_here()).get();
+        hpx::naming::address const second =
+            hpx::agas::resolve(hpx::launch::sync, id);
         std::size_t const more_calls = call_until_cached_action()(there, id);
         HPX_TEST_NEQ(more_calls, static_cast<std::size_t>(0));
         HPX_TEST_EQ(call_object_action()(there, id), hpx::find_here());
         hpx::components::migrate<test_server>(id, there).get();
-        call_and_get_ptr_action()(there, id);
+        call_and_get_ptr_action()(there, id, second);
 
         HPX_TEST_EQ(num_calls_action()(id), calls + more_calls + 3);
     }

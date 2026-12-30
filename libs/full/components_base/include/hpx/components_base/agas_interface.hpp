@@ -156,7 +156,7 @@ namespace hpx::agas {
     resolve_locality(naming::gid_type const& gid, error_code& ec = throws);
 
     HPX_CXX_EXPORT HPX_EXPORT void remove_resolved_locality(
-        naming::gid_type const& gid);
+        naming::gid_type const& gid, bool forced);
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
@@ -211,6 +211,9 @@ namespace hpx::agas {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // These return the current address of an object that can be migrated, they
+    // always ask the locality managing its id. It may migrate afterwards, use
+    // hpx::get_ptr to pin it.
     HPX_CXX_EXPORT HPX_EXPORT hpx::future_or_value<naming::address>
     resolve_async(hpx::id_type const& id);
 
@@ -226,6 +229,8 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT bool resolve_local(naming::gid_type const& gid,
         naming::address& addr, error_code& ec = throws);
 
+    // The address may be outdated if the object can be migrated. That is fine
+    // for calling it: the parcel is forwarded then.
     HPX_CXX_EXPORT HPX_EXPORT bool resolve_cached(
         naming::gid_type const& gid, naming::address& addr);
 

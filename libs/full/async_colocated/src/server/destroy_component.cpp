@@ -27,12 +27,19 @@ namespace hpx::components::server {
     void destroy_component(
         naming::gid_type const& gid, naming::address const& addr_)
     {
+        // the cached address of a migratable component may be outdated
+        naming::gid_type id = gid;
+        if (naming::detail::is_migratable(id))
+        {
+            naming::detail::set_dont_store_in_cache(id);
+        }
+
         naming::address addr(addr_);
         // The component lives here. This compares the whole gid of its host:
         // a component living in another component on this locality, e.g. a
         // storage, is deleted by that one (see below).
         if (addr.locality_ == agas::get_locality() ||
-            agas::is_local_address_cached(gid, addr))
+            agas::is_local_address_cached(id, addr))
         {
             // Check if component was migrated, we are not interested in pinning
             // the object as it is supposed to be destroyed anyway - that is, no
@@ -66,7 +73,7 @@ namespace hpx::components::server {
             // and retry once if it moved.
             naming::address current;
             error_code ec(throwmode::lightweight);
-            if (agas::resolve_local(gid, current, ec) && !ec &&
+            if (agas::resolve_local(id, current, ec) && !ec &&
                 current.address_ != addr.address_)
             {
                 destroy_component(gid, current);

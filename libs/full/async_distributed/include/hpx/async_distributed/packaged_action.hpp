@@ -208,7 +208,14 @@ namespace hpx::lcos {
             // this has to happen before the parcel is sent
             if (destination.object)
             {
-                shared_state.track_object(destination.object);
+                // the parcel goes to the cached address, if there is one
+                std::uint32_t sent_to = naming::invalid_locality_id;
+                if (naming::address addr;
+                    agas::resolve_cached(destination.object, addr))
+                {
+                    sent_to = naming::get_locality_id_from_gid(addr.locality_);
+                }
+                shared_state.track_object(destination.object, sent_to);
             }
             else if (destination.locality != agas::get_locality_id())
             {

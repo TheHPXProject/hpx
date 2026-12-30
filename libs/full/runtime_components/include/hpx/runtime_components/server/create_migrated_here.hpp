@@ -59,17 +59,12 @@ namespace hpx::components::server {
         void discard_uncommitted_migration(naming::gid_type const& gid,
             naming::address const& addr, Data const& data)
         {
-            // The locality managing the id has to be asked, the cache may still
-            // hold an address from before this migration.
-            naming::gid_type uncached_gid = gid;
-            naming::detail::set_dont_store_in_cache(uncached_gid);
-
             naming::address current;
             try
             {
                 current = agas::resolve(launch::sync,
-                    hpx::id_type(uncached_gid,
-                        hpx::id_type::management_type::unmanaged));
+                    hpx::id_type(
+                        gid, hpx::id_type::management_type::unmanaged));
             }
             catch (...)
             {

@@ -55,6 +55,7 @@ namespace hpx::parcelset::detail {
 #endif
 
         bool has_continuation_;
+        std::uint32_t counted_by_ = naming::invalid_locality_id;
     };
 
     // actual parcel implementation
@@ -145,6 +146,10 @@ namespace hpx::parcelset::detail {
 
         bool schedule_action(std::size_t num_thread) override;
 
+        std::uint32_t counted_by() const override;
+        void set_counted_by(std::uint32_t locality_id) override;
+
+        naming::gid_type continuation_id() const override;
         bool trigger_continuation_error(std::exception_ptr const& e) override;
         bool trigger_destination_error(std::exception_ptr const& e) override;
 

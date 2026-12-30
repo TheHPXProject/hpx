@@ -77,7 +77,7 @@ namespace hpx::components {
     /// involving \a target's AGAS.
     ///
     /// The sequence is:
-    ///  1. allocate the id here, marked migratable and not cached, like
+    ///  1. allocate the id here, marked migratable, like
     ///     migration_support::get_base_gid does for a locally created
     ///     instance,
     ///  2. create the instance on \a target under that id, without binding it

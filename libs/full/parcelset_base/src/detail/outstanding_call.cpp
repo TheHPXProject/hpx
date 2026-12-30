@@ -31,8 +31,8 @@ namespace hpx::parcelset::detail {
     namespace {
 
         // The calls are spread over several lists, as every remote call is
-        // added to and removed from one. The address of a call selects its
-        // list, the data of an entry is the first call of the list.
+        // added to and removed from one (see outstanding_call::list_key). The
+        // data of an entry is the first call of the list.
         using call_lists = hpx::spinlock_pool<outstanding_call,
             HPX_HAVE_SPINLOCK_POOL_NUM, outstanding_call*>;
 
@@ -182,14 +182,14 @@ namespace hpx::parcelset::detail {
         link();
     }
 
-    void outstanding_call::track_object(naming::gid_type const& object)
+    void outstanding_call::track_object(
+        naming::gid_type const& object, std::uint32_t const sent_to)
     {
         HPX_ASSERT(!tracked_);
 
-        // The call is not related to a locality directly. The credits of the
-        // id are not needed, its internal bits are (they tell AGAS that the
-        // object can be migrated).
-        locality_id_ = naming::invalid_locality_id;
+        // The credits of the id are not needed, its internal bits are (they
+        // tell AGAS that the object can be migrated).
+        locality_id_ = sent_to;
         object_ = object;
         naming::detail::strip_credits_from_gid(object_);
         link();
@@ -200,7 +200,7 @@ namespace hpx::parcelset::detail {
         tracked_ = true;
         add_call_reference();
 
-        auto& list = call_lists::entry_for(this);
+        auto& list = call_lists::entry_for(list_key());
         std::unique_lock<hpx::spinlock> l(list.mtx);
         next_ = list.data;
         if (next_ != nullptr)
@@ -253,7 +253,7 @@ namespace hpx::parcelset::detail {
         }
 
         {
-            auto& list = call_lists::entry_for(this);
+            auto& list = call_lists::entry_for(list_key());
             std::lock_guard<hpx::spinlock> l(list.mtx);
             if (!linked_)
             {
@@ -267,11 +267,12 @@ namespace hpx::parcelset::detail {
         return true;
     }
 
-    bool outstanding_call::claim_abandoned() noexcept
+    bool outstanding_call::claim_abandoned(
+        std::uint32_t const locality_id, bool const object_lives_there) noexcept
     {
-        auto& list = call_lists::entry_for(this);
+        auto& list = call_lists::entry_for(list_key());
         std::lock_guard<hpx::spinlock> l(list.mtx);
-        if (!linked_)
+        if (!linked_ || (!object_lives_there && locality_id_ != locality_id))
         {
             return false;
         }
@@ -353,8 +354,10 @@ namespace hpx::parcelset::detail {
         std::uint32_t const locality_id, std::exception_ptr const& e)
     {
         // The reference held by the list goes with the call once it is
-        // claimed here.
-        if (call->object_lives_on(locality_id) && call->claim_abandoned())
+        // claimed here. Asking for the object first gives the news that the
+        // call was forwarded some time to arrive.
+        bool const lives_there = call->object_lives_on(locality_id);
+        if (call->claim_abandoned(locality_id, lives_there))
         {
             complete_abandoned_call(call, e);
         }
@@ -408,7 +411,7 @@ namespace hpx::parcelset::detail {
         // The calls bound to the lost locality are completed right away.
         outstanding_call::abandon(
             [locality_id](outstanding_call const* call) {
-                return call->locality_id_ == locality_id;
+                return !call->object_ && call->locality_id_ == locality_id;
             },
             &make_abandoned_exception);
 
@@ -450,6 +453,27 @@ namespace hpx::parcelset::detail {
                     // be completed. This releases the reference.
                     outstanding_call::abandon_object_call(call, locality_id, e);
                 });
+        }
+    }
+
+    void call_was_forwarded(naming::gid_type const& reply_id,
+        naming::gid_type const& object, std::uint32_t const locality_id)
+    {
+        naming::gid_type const reply =
+            naming::detail::get_stripped_gid(reply_id);
+        naming::gid_type const id = naming::detail::get_stripped_gid(object);
+
+        auto& list = call_lists::entry_for(outstanding_call::list_key(reply));
+        std::lock_guard<hpx::spinlock> l(list.mtx);
+        for (outstanding_call* call = list.data; call != nullptr;
+            call = call->next_)
+        {
+            if (call->reply_id_ == reply && call->object_ &&
+                naming::detail::get_stripped_gid(call->object_) == id)
+            {
+                call->locality_id_ = locality_id;
+                return;
+            }
         }
     }
 

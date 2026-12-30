@@ -607,7 +607,7 @@ namespace hpx::agas {
     }
 
     void addressing_service::remove_resolved_locality(
-        naming::gid_type const& gid)
+        naming::gid_type const& gid, [[maybe_unused]] bool const forced)
     {
         std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
         if (auto const it = resolved_localities_.find(gid);
@@ -618,19 +618,32 @@ namespace hpx::agas {
 
         l.unlock();
 
-        // An object that was migrated away before the locality left lives on,
-        // its id must not be resolved to that locality anymore. The ids managed
-        // by the locality itself can't be resolved anymore anyway.
-        if (caching_)
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // done once the loss is recorded, see parcelset::detail::locality_lost
+        if (forced)
         {
-            std::uint32_t const id = naming::get_locality_id_from_gid(gid);
-            std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
-            gva_cache_->erase([id](std::pair<gva_cache_key, gva> const& p) {
-                return naming::get_locality_id_from_gid(p.second.prefix) ==
-                    id &&
-                    naming::get_locality_id_from_gid(p.first.get_gid()) != id;
-            });
+            return;
         }
+#endif
+        remove_cache_entries_of_locality(naming::get_locality_id_from_gid(gid));
+    }
+
+    void addressing_service::remove_cache_entries_of_locality(
+        std::uint32_t const locality_id)
+    {
+        if (!caching_)
+        {
+            return;
+        }
+
+        // the ids managed by that locality are lost with it, keep them
+        std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
+        gva_cache_->erase([&](std::pair<gva_cache_key, gva> const& p) {
+            return naming::get_locality_id_from_gid(p.second.prefix) ==
+                locality_id &&
+                naming::get_locality_id_from_gid(p.first.get_gid()) !=
+                locality_id;
+        });
     }
 
     bool addressing_service::get_console_locality(
@@ -1410,8 +1423,9 @@ namespace hpx::agas {
         }
 #endif
 
-        // Try the cache.
-        if (caching_)
+        // Try the cache. It may have an old address of a migratable object,
+        // only calls can deal with that.
+        if (caching_ && !naming::detail::is_migratable(gid))
         {
             naming::address addr;
             error_code ec;
@@ -2227,12 +2241,14 @@ namespace hpx::agas {
             {
                 std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
 #if defined(HPX_HAVE_NETWORKING)
-                // The update may arrive after the locality has left (see
-                // remove_resolved_locality).
-                if (std::uint32_t const target =
-                        naming::get_locality_id_from_gid(g.prefix);
-                    target != naming::get_locality_id_from_gid(gid) &&
-                    parcelset::locality_was_disconnected(target))
+                // The locality may have left or crashed in the meantime
+                std::uint32_t const target =
+                    naming::get_locality_id_from_gid(g.prefix);
+                bool gone = parcelset::locality_was_disconnected(target);
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+                gone = gone || parcelset::detail::was_locality_lost(target);
+#endif
+                if (gone && target != naming::get_locality_id_from_gid(gid))
                 {
                     if (&ec != &throws)
                         ec = make_success_code();
@@ -2267,6 +2283,24 @@ namespace hpx::agas {
                             gid, count, idbase.get_gid(), idbase.get_count());
                     }
                 }
+            }
+
+            // The object may have come to this locality in the meantime, the
+            // address is outdated then.
+            bool outdated = false;
+            {
+                std::lock_guard<mutex_type> lock(migrated_objects_mtx_);
+                if (auto const it = migrated_objects_table_.find(gid);
+                    it != migrated_objects_table_.end() &&
+                    it->second != nullptr)
+                {
+                    outdated = g.prefix != get_local_locality() ||
+                        g.lva() != it->second;
+                }
+            }
+            if (outdated)
+            {
+                remove_cache_entry(id);
             }
 
             if (&ec != &throws)

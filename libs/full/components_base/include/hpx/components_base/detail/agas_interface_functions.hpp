@@ -103,7 +103,7 @@ namespace hpx::agas::detail {
             naming::gid_type const& gid, error_code& ec);
 
     HPX_CXX_EXPORT extern HPX_EXPORT void (*remove_resolved_locality)(
-        naming::gid_type const& gid);
+        naming::gid_type const& gid, bool forced);
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
