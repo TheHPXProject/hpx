@@ -258,6 +258,29 @@ namespace {
             HPX_TEST_EQ(s.k(), std::uint32_t(5));
         }
 
+        // a window with an update without a holder doesn't set the polls of
+        // a free holder: its polls would count for fewer holders than polled
+        {
+            scheduler_state s;
+            rule part(std::chrono::milliseconds(10));
+            part.attach(s.parameters);
+            part.update(s.counters, s.parameters);
+            for (std::uint32_t const holders : {1u, 1u, 1u, 1u})
+            {
+                s.set_role(holders);
+                s.add_polls(1000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(part.free_polls(), 1000.0);
+            for (std::uint32_t const holders : {1u, 0u, 0u, 0u})
+            {
+                s.set_role(holders);
+                s.add_polls(1000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(part.free_polls(), 1000.0);
+        }
+
         // the polls wrap around at 2^32: the counts across the wrap are
         // right
         {

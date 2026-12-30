@@ -947,7 +947,8 @@ the role while it runs tasks and polls between them, and hands it on at its
 next busy step or before it sleeps) and how many workers hold the role;
 nothing on the paths where the scheduler decides, and no clock. The polls per
 update of a free holder, one that runs no tasks, are the most polls per
-holder and update it has seen in a window. Once per window, if at least
+holder and update it has seen in a window in which a worker held the role at
+every update. Once per window, if at least
 ``k`` workers held the role in three quarters of the updates, and each holder polled less than
 ``polling-rule.busy`` times as often as a free holder and all of them together
 less than ``polling-rule.target`` times as often (their tasks keep them from

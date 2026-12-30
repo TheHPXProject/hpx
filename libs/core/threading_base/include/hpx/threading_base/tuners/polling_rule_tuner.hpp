@@ -37,6 +37,8 @@ namespace hpx::threads::policies {
         std::uint32_t samples = 0;
         /// the updates at which at least k workers held the role
         std::uint32_t saturated = 0;
+        /// the updates at which no worker held the role
+        std::uint32_t vacant = 0;
     };
 
     /// The margins, in polls per update of a free holder (f, one that runs
@@ -70,8 +72,12 @@ namespace hpx::threads::policies {
     /// window of updates and decides once per window (see
     /// derive_polling_k), then starts the next window. The polls per update
     /// of a free holder (f) are the most polls per holder and update it has
-    /// seen in a window: a holder that runs tasks polls less often, one that
-    /// doesn't polls as often as the network lets it.
+    /// seen in a window with a holder at every update: a holder that runs
+    /// tasks polls less often, one that doesn't polls as often as the
+    /// network lets it. The holders are read at the updates and the polls
+    /// counted between them, so a window with an update without a holder
+    /// counts polls of holders it doesn't see, and would set f too high for
+    /// good.
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT polling_rule_tuner final
       : public scheduler_tuner_part
     {

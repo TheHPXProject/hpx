@@ -101,14 +101,20 @@ namespace hpx::threads::policies {
         {
             ++window_.saturated;
         }
+        if (holders == 0)
+        {
+            ++window_.vacant;
+        }
         last_polls_ = polls;
 
         if (window_.samples < updates_)
             return;
 
         // a free holder polls as often as the network lets it: the most
-        // polls per holder and update seen
-        if (window_.holders != 0)
+        // polls per holder and update seen, in windows with a holder at
+        // every update (in others the polls of a holder that released the
+        // role before an update count without it)
+        if (window_.holders != 0 && window_.vacant == 0)
         {
             free_polls_ = (std::max) (free_polls_,
                 static_cast<double>(window_.polls) /
