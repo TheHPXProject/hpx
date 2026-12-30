@@ -79,6 +79,7 @@ set(tests
     is_heap_until
     iota
     includes
+    includes_datapar
     inclusive_scan
     inclusive_scan_exception
     inplace_merge

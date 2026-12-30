@@ -164,6 +164,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/upper_lower_bound.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
@@ -268,6 +269,26 @@ namespace hpx::parallel {
             return true;
         }
 
+        struct includes_no_cancellation
+        {
+            constexpr bool was_cancelled() const noexcept
+            {
+                return false;
+            }
+        };
+
+        HPX_CXX_CORE_EXPORT template <typename Policy>
+        struct sequential_includes_t final
+          : hpx::detail::tag_dispatch<sequential_includes_t<Policy>,
+                hpx::detail::no_base>
+        {
+            template <typename... Args>
+            static constexpr bool invoke_default(Args&&... args)
+            {
+                return sequential_includes(HPX_FORWARD(Args, args)...);
+            }
+        };
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct includes : public algorithm<includes, bool>
         {
@@ -283,9 +304,9 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1,
                 Proj2&& proj2)
             {
-                return sequential_includes(first1, last1, first2, last2,
-                    HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                    HPX_FORWARD(Proj2, proj2));
+                return sequential_includes_t<policy_kind_t<ExPolicy>>{}(first1,
+                    last1, first2, last2, HPX_FORWARD(F, f),
+                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
             }
 
             template <typename ExPolicy, typename Iter1, typename Sent1,
@@ -382,8 +403,21 @@ namespace hpx::parallel {
                         }
                     }
 
-                    if (!sequential_includes(low, high, part_begin, part_end, f,
-                            proj1, proj2, tok))
+                    using kernel =
+                        sequential_includes_t<policy_kind_t<ExPolicy>>;
+                    bool contains;
+                    if constexpr (std::sized_sentinel_for<Sent1, Iter1> &&
+                        std::sized_sentinel_for<Sent2, Iter2>)
+                    {
+                        contains = kernel{}(low, high, part_begin, part_end, f,
+                            proj1, proj2, tok);
+                    }
+                    else
+                    {
+                        contains = kernel::invoke_default(low, high, part_begin,
+                            part_end, f, proj1, proj2, tok);
+                    }
+                    if (!contains)
                     {
                         tok.cancel();
                     }

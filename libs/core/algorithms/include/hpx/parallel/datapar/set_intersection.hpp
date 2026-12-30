@@ -24,7 +24,7 @@ namespace hpx::parallel::detail {
 
     template <typename Policy, typename I1, typename S1, typename I2,
         typename S2, typename Comp, typename P1, typename P2>
-    constexpr bool set_intersection_simd_eligible() noexcept
+    constexpr bool sorted_prefix_simd_eligible() noexcept
     {
         using value_type = std::iter_value_t<I1>;
         using backend = traits::policy_datapar_backend_t<Policy>;
@@ -56,13 +56,14 @@ namespace hpx::parallel::detail {
     // The caller has already advanced one element on this side. Consume
     // only keys strictly before the opposing key.
     template <typename Pack, bool UseSimd = true, typename Iter, typename Sent,
-        typename T>
-    HPX_FORCEINLINE void skip_sorted_prefix(Iter& first, Sent last, T key)
+        typename T, typename KeepGoing>
+    HPX_FORCEINLINE void skip_sorted_prefix(
+        Iter& first, Sent last, T key, KeepGoing keep_going)
     {
         using difference_type = std::iter_difference_t<Iter>;
         constexpr auto width =
             static_cast<difference_type>(traits::vector_pack_size_v<Pack>);
-        while (first != last && *first < key)
+        while (first != last && *first < key && keep_going())
         {
             if (last - first >= width && first[width - 1] < key)
             {
@@ -95,11 +96,13 @@ namespace hpx::parallel::detail {
             auto const key2 = *first2;
             if (key1 < key2)
             {
-                skip_sorted_prefix<Pack, UseSimd>(++first1, last1, key2);
+                skip_sorted_prefix<Pack, UseSimd>(
+                    ++first1, last1, key2, [] { return true; });
             }
             else if (key2 < key1)
             {
-                skip_sorted_prefix<Pack, UseSimd>(++first2, last2, key1);
+                skip_sorted_prefix<Pack, UseSimd>(
+                    ++first2, last2, key1, [] { return true; });
             }
             else
             {
@@ -114,8 +117,7 @@ namespace hpx::parallel::detail {
         typename I2, typename S2, typename Out, typename Comp, typename P1,
         typename P2>
         requires(hpx::is_vectorpack_execution_policy_v<Policy> &&
-            set_intersection_simd_eligible<Policy, I1, S1, I2, S2, Comp, P1,
-                P2>())
+            sorted_prefix_simd_eligible<Policy, I1, S1, I2, S2, Comp, P1, P2>())
     constexpr util::in_in_out_result<I1, I2, Out> hpx_invoke(
         sequential_set_intersection_t<Policy>, I1 first1, S1 last1, I2 first2,
         S2 last2, Out dest, Comp&& comp, P1&& proj1, P2&& proj2)
