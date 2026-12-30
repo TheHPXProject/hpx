@@ -53,32 +53,61 @@ namespace hpx::parallel::detail {
         return false;
     }
 
-    template <typename Pack, typename Iter, typename Sent, typename T>
-    HPX_FORCEINLINE void advance_set_intersection(
-        Iter& first, Sent last, T key, bool consecutive)
+    // The caller has already advanced one element on this side. Consume
+    // only keys strictly before the opposing key.
+    template <typename Pack, bool UseSimd = true, typename Iter, typename Sent,
+        typename T>
+    HPX_FORCEINLINE void skip_sorted_prefix(Iter& first, Sent last, T key)
     {
         using difference_type = std::iter_difference_t<Iter>;
         constexpr auto width =
             static_cast<difference_type>(traits::vector_pack_size_v<Pack>);
-
-        // Alternating mismatches take the scalar path. The endpoint proves
-        // a whole pack can be skipped without loading it.
-        if (!consecutive || last - first < width)
+        while (first != last && *first < key)
         {
+            if (last - first >= width && first[width - 1] < key)
+            {
+                first += width;
+                continue;
+            }
+            if constexpr (UseSimd && width > 2)
+            {
+                if (last - first >= width && first[1] < key)
+                {
+                    auto const values =
+                        traits::vector_pack_load<Pack, T>::unaligned(first);
+                    first += static_cast<difference_type>(
+                        traits::find_first_of(!(values < Pack(key))));
+                    return;
+                }
+            }
             ++first;
         }
-        else if (first[width - 1] < key)
+    }
+
+    template <typename Pack, bool UseSimd = true, typename I1, typename S1,
+        typename I2, typename S2, typename Out>
+    constexpr util::in_in_out_result<I1, I2, Out> guarded_set_intersection(
+        I1 first1, S1 last1, I2 first2, S2 last2, Out dest)
+    {
+        while (first1 != last1 && first2 != last2)
         {
-            first += width;
+            auto const key1 = *first1;
+            auto const key2 = *first2;
+            if (key1 < key2)
+            {
+                skip_sorted_prefix<Pack, UseSimd>(++first1, last1, key2);
+            }
+            else if (key2 < key1)
+            {
+                skip_sorted_prefix<Pack, UseSimd>(++first2, last2, key1);
+            }
+            else
+            {
+                *dest++ = *first1++;
+                ++first2;
+            }
         }
-        else
-        {
-            auto const values =
-                traits::vector_pack_load<Pack, T>::unaligned(first);
-            // The first lane is earlier and the last is equal or later.
-            first += static_cast<difference_type>(
-                traits::find_first_of(!(values < Pack(key))));
-        }
+        return {first1, first2, dest};
     }
 
     HPX_CXX_CORE_EXPORT template <typename Policy, typename I1, typename S1,
@@ -101,35 +130,8 @@ namespace hpx::parallel::detail {
         using pack =
             traits::datapar_pack_t<traits::policy_datapar_packs_t<Policy>,
                 std::iter_value_t<I1>>;
-        enum class side
-        {
-            none,
-            first,
-            second
-        };
-        auto previous = side::none;
-        while (first1 != last1 && first2 != last2)
-        {
-            if (*first1 < *first2)
-            {
-                advance_set_intersection<pack>(
-                    first1, last1, *first2, previous == side::first);
-                previous = side::first;
-            }
-            else if (*first2 < *first1)
-            {
-                advance_set_intersection<pack>(
-                    first2, last2, *first1, previous == side::second);
-                previous = side::second;
-            }
-            else
-            {
-                *dest++ = *first1++;
-                ++first2;
-                previous = side::none;
-            }
-        }
-        return {first1, first2, dest};
+        return guarded_set_intersection<pack>(
+            first1, last1, first2, last2, dest);
     }
 }    // namespace hpx::parallel::detail
 

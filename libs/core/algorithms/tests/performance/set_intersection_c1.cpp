@@ -42,9 +42,17 @@ T const* skip(T const* first, T const* last, T key)
     }
 }
 
-template <bool Vector, typename T>
+template <bool Vector, typename T, bool Guarded = false>
 T* intersect(T const* a, T const* ae, T const* b, T const* be, T* out)
 {
+    if constexpr (Guarded)
+    {
+        using pack = traits::datapar_pack_t<
+            traits::policy_datapar_packs_t<decltype(ex::simd)>, T>;
+        return hpx::parallel::detail::guarded_set_intersection<pack, false>(
+            a, ae, b, be, out)
+            .out;
+    }
     while (a != ae && b != be)
     {
         if (*a < *b)
@@ -62,7 +70,7 @@ T* intersect(T const* a, T const* ae, T const* b, T const* be, T* out)
 
 // Use HPX's set partitioner for both experimental parallel callbacks so
 // partition cuts, scratch buffers and result assembly match the public API.
-template <bool Vector, typename Policy, typename T>
+template <bool Vector, bool Guarded = false, typename Policy, typename T>
 T* intersect_parallel(Policy policy, T* a, T* ae, T* b, T* be, T* out)
 {
     auto offset = [](std::ptrdiff_t left, std::ptrdiff_t right) {
@@ -74,7 +82,8 @@ T* intersect_parallel(Policy policy, T* a, T* ae, T* b, T* be, T* out)
         {
             T* out;
         };
-        return result{intersect<Vector, T>(first1, last1, first2, last2, dest)};
+        return result{
+            intersect<Vector, T, Guarded>(first1, last1, first2, last2, dest)};
     };
     return hpx::parallel::detail::set_operation(policy, a, ae, b, be, out,
         hpx::parallel::detail::less{}, hpx::identity_v, hpx::identity_v, offset,
@@ -167,6 +176,10 @@ void run(std::size_t n, int iterations, bool parallel)
             measure("unguarded", iterations, out, expected, [&] {
                 return intersect<true>(a.data(), ae, b.data(), be, dest);
             });
+            measure("guarded-endpoint", iterations, out, expected, [&] {
+                return intersect<false, T, true>(
+                    a.data(), ae, b.data(), be, dest);
+            });
             measure("guarded", iterations, out, expected,
                 [&] { return hpx_call(ex::simd); });
         }
@@ -185,6 +198,10 @@ void run(std::size_t n, int iterations, bool parallel)
                 return intersect_parallel<true>(
                     ex::par.on(pool), a.data(), ae, b.data(), be, dest);
             });
+            measure("pool-guarded-endpoint", iterations, out, expected, [&] {
+                return intersect_parallel<false, true>(
+                    ex::par.on(pool), a.data(), ae, b.data(), be, dest);
+            });
             measure("pool-guarded", iterations, out, expected,
                 [&] { return hpx_call(ex::par_simd.on(pool)); });
             measure("fork-scalar", iterations, out, expected,
@@ -195,6 +212,10 @@ void run(std::size_t n, int iterations, bool parallel)
             });
             measure("fork-unguarded", iterations, out, expected, [&] {
                 return intersect_parallel<true>(
+                    ex::par.on(fork), a.data(), ae, b.data(), be, dest);
+            });
+            measure("fork-guarded-endpoint", iterations, out, expected, [&] {
+                return intersect_parallel<false, true>(
                     ex::par.on(fork), a.data(), ae, b.data(), be, dest);
             });
             measure("fork-guarded", iterations, out, expected,
