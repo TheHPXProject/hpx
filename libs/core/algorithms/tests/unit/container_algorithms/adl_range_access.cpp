@@ -23,18 +23,37 @@ struct adl_range
     Iter first;
     Iter last;
 
-    friend Iter begin(adl_range const& r)
+    friend Iter begin(adl_range& r)
     {
         return r.first;
     }
 
-    friend Iter end(adl_range const& r)
+    friend Iter end(adl_range& r)
     {
         return r.last;
     }
 };
 
 static_assert(std::ranges::range<adl_range<int*>>);
+
+// Deducing the sentinel from a member end must not require a member begin.
+struct mixed_range
+{
+    int* first;
+    int* last;
+
+    friend int* begin(mixed_range& r)
+    {
+        return r.first;
+    }
+
+    int* end() const noexcept
+    {
+        return last;
+    }
+};
+
+static_assert(std::ranges::range<mixed_range>);
 
 template <typename... Policy>
 void test_scans(Policy... policy)
@@ -43,26 +62,27 @@ void test_scans(Policy... policy)
     adl_range r{input.begin(), input.end()};
     std::array<int, 3> out{};
     auto const twice = [](int x) { return 2 * x; };
-    auto const check = [&](auto result, std::array<int, 3> expected) {
+    auto const check_scan = [&](auto result, std::array<int, 3> expected) {
         HPX_TEST(result.in == input.end());
         HPX_TEST(result.out == out.end());
         HPX_TEST(out == expected);
     };
 
-    check(
+    check_scan(
         hpx::ranges::exclusive_scan(policy..., r, out.begin(), 1), {{1, 2, 4}});
-    check(hpx::ranges::inclusive_scan(policy..., r, out.begin()), {{1, 3, 6}});
-    check(hpx::ranges::inclusive_scan(
-              policy..., r, out.begin(), std::plus<>{}, 1),
+    check_scan(
+        hpx::ranges::inclusive_scan(policy..., r, out.begin()), {{1, 3, 6}});
+    check_scan(hpx::ranges::inclusive_scan(
+                   policy..., r, out.begin(), std::plus<>{}, 1),
         {{2, 4, 7}});
-    check(hpx::ranges::transform_exclusive_scan(
-              policy..., r, out.begin(), 1, std::plus<>{}, twice),
+    check_scan(hpx::ranges::transform_exclusive_scan(
+                   policy..., r, out.begin(), 1, std::plus<>{}, twice),
         {{1, 3, 7}});
-    check(hpx::ranges::transform_inclusive_scan(
-              policy..., r, out.begin(), std::plus<>{}, twice),
+    check_scan(hpx::ranges::transform_inclusive_scan(
+                   policy..., r, out.begin(), std::plus<>{}, twice),
         {{2, 6, 12}});
-    check(hpx::ranges::transform_inclusive_scan(
-              policy..., r, out.begin(), std::plus<>{}, twice, 1),
+    check_scan(hpx::ranges::transform_inclusive_scan(
+                   policy..., r, out.begin(), std::plus<>{}, twice, 1),
         {{3, 7, 13}});
 }
 
@@ -92,14 +112,14 @@ void test_algorithms(Policy... policy)
     HPX_TEST_EQ(a[2], 6);
 }
 
-template <typename... Policy>
+template <typename Range, typename... Policy>
 void test_uninitialized(Policy... policy)
 {
     std::array<int, 3> input{{1, 2, 3}};
-    adl_range src{input.begin(), input.end()};
+    Range src{input.data(), input.data() + input.size()};
     std::allocator<int> alloc;
     auto* storage = alloc.allocate(input.size());
-    adl_range dest{storage, storage + input.size()};
+    Range dest{storage, storage + input.size()};
 
     auto const copied = hpx::ranges::uninitialized_copy(policy..., src, dest);
     HPX_TEST(copied.in == src.last);
@@ -134,8 +154,10 @@ int hpx_main()
     test_scans(hpx::execution::par);
     test_algorithms();
     test_algorithms(hpx::execution::par);
-    test_uninitialized();
-    test_uninitialized(hpx::execution::par);
+    test_uninitialized<adl_range<int*>>();
+    test_uninitialized<adl_range<int*>>(hpx::execution::par);
+    test_uninitialized<mixed_range>();
+    test_uninitialized<mixed_range>(hpx::execution::par);
     return hpx::local::finalize();
 }
 
