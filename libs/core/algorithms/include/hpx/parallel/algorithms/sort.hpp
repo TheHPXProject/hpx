@@ -253,7 +253,9 @@ namespace hpx::parallel {
             }
             while (c_first < c_last)
             {
-                std::ranges::iter_swap(c_first++, c_last--);
+                std::ranges::iter_swap(c_first, c_last);
+                ++c_first;
+                --c_last;
                 while (c_first < last && comp(*c_first, val))
                 {
                     ++c_first;

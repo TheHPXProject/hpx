@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 
@@ -29,7 +30,9 @@ namespace hpx::parallel::detail {
     {
         for (/* */; count != 0; --count)
         {
-            std::ranges::iter_swap(first++, --last);
+            --last;
+            std::ranges::iter_swap(first, last);
+            ++first;
         }
     }
 
@@ -84,6 +87,21 @@ namespace hpx::parallel::detail {
                     static_cast<std::iter_difference_t<BidirIter>>(
                         global_index),
                 part_size);
+        }
+    };
+
+    // The same for iterators without random access: the parts are given as zip
+    // iterators, of iterators to the first half and reverse iterators to the
+    // second half.
+    HPX_CXX_CORE_EXPORT struct reverse_zip_iteration
+    {
+        template <typename Iter>
+        constexpr void operator()(
+            Iter part_begin, std::size_t part_size, std::size_t) const
+        {
+            auto iters = part_begin.get_iterator_tuple();
+            sequential_reverse_n_helper(
+                hpx::get<0>(iters), hpx::get<1>(iters).base(), part_size);
         }
     };
 }    // namespace hpx::parallel::detail
