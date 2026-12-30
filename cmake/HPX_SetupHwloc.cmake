@@ -64,10 +64,17 @@ else()
           "${FETCHCONTENT_BASE_DIR}/hwloc_installed"
       )
       if(NOT Hwloc_BUILD_INSTALLED)
+        if("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS")
+          set(_hwloc_configure_cmd
+              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --host=aarch64-apple-darwin --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} --disable-shared --enable-static CC=\"${CMAKE_C_COMPILER}\" CFLAGS=\"-arch ${CMAKE_OSX_ARCHITECTURES} -isysroot ${CMAKE_OSX_SYSROOT} -mios-simulator-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}\" && make -j && make install"
+          )
+        else()
+          set(_hwloc_configure_cmd
+              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} && make -j && make install"
+          )
+        endif()
         execute_process(
-          COMMAND
-            sh -c
-            "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} && make -j && make install"
+          COMMAND sh -c "${_hwloc_configure_cmd}"
           RESULT_VARIABLE _hwloc_build_result
         )
         if(NOT _hwloc_build_result EQUAL 0)
@@ -90,7 +97,12 @@ else()
         ${HWLOC_ROOT}/include
         CACHE INTERNAL ""
     )
-    if(APPLE)
+    if("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS")
+      set(Hwloc_LIBRARY
+          ${HWLOC_ROOT}/lib/libhwloc.a
+          CACHE INTERNAL ""
+      )
+    elseif(APPLE)
       set(Hwloc_LIBRARY
           ${HWLOC_ROOT}/lib/libhwloc.dylib
           CACHE INTERNAL ""
