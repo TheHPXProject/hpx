@@ -76,16 +76,30 @@ inline constexpr scan_range scan_ranges[] = {
     {1, 0, 1, 1, 1},
 };
 
+// input and output are partitioned the same
+inline constexpr scan_range equal_scan_ranges[] = {
+    {13, 0, 0, 4, 4},
+    {200, 0, 0, 3, 3},
+    // scan starts in the middle of a segment
+    {13, 2, 2, 4, 4},
+    // every segment holds a single element
+    {4, 0, 0, 4, 4},
+    // all elements are in the same segment
+    {5, 0, 0, 1, 1},
+    {1, 0, 0, 1, 1},
+};
+
 // Run the given segmented scan and compare the outcome with the expected values
-template <typename T, typename Scan>
+template <typename T, typename Result, typename Scan>
 void test_scan(char const* name, scan_range const& range,
-    std::vector<T> const& values, std::vector<T> const& expected, Scan&& scan)
+    std::vector<T> const& values, std::vector<Result> const& expected,
+    Scan&& scan)
 {
     std::vector<hpx::id_type> const localities = hpx::find_all_localities();
 
     hpx::partitioned_vector<T> in(range.in_offset + range.size,
         hpx::container_layout(range.in_partitions, localities));
-    hpx::partitioned_vector<T> out(range.out_offset + range.size,
+    hpx::partitioned_vector<Result> out(range.out_offset + range.size,
         hpx::container_layout(range.out_partitions, localities));
 
     for (std::size_t i = 0; i != range.size; ++i)
@@ -100,7 +114,7 @@ void test_scan(char const* name, scan_range const& range,
     else
         HPX_TEST(result == out.end());
 
-    std::vector<T> actual(range.size);
+    std::vector<Result> actual(range.size);
     for (std::size_t i = 0; i != range.size; ++i)
         actual[i] = out.get_value(hpx::launch::sync, range.out_offset + i);
 
