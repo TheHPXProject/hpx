@@ -182,7 +182,8 @@ namespace customizations {
             }
             return std::move(*it.p);
         }
-        friend void iter_swap(iterator const& lhs, iterator const& rhs) noexcept
+        // (takes lvalues only: is not found for iter_swap(first++, --last))
+        friend void iter_swap(iterator& lhs, iterator& rhs) noexcept
         {
             ++calls;
             if constexpr (std::is_same_v<T, tracked>)
@@ -293,6 +294,15 @@ namespace customizations {
                 std::rotate(first, first + count / 3, last);
                 return count;
             });
+        // (the order of the elements is not specified)
+        test_elements<Tag>(
+            [&](auto first, auto last, auto, auto*) {
+                auto const middle = hpx::partition(policy, first, last, pred);
+                HPX_TEST(std::all_of(first, middle, pred));
+                HPX_TEST(std::none_of(middle, last, pred));
+                return std::size_t(0);
+            },
+            [](auto*, auto*, auto*, auto*) { return std::size_t(0); });
         test_elements<Tag>(
             [&](auto first, auto last, auto, auto*) {
                 return size(first, hpx::shift_left(policy, first, last, 7));

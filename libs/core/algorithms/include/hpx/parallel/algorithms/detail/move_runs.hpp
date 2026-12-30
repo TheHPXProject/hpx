@@ -83,7 +83,9 @@ namespace hpx::parallel::detail {
             // (an iter_swap of the iterators may take only their own type)
             std::for_each(hpx::util::counting_iterator(begin),
                 hpx::util::counting_iterator(end), [&](std::size_t const i) {
-                    std::ranges::iter_swap(at(i), at(n - 1 - i));
+                    Iter lhs = at(i);
+                    Iter rhs = at(n - 1 - i);
+                    std::ranges::iter_swap(lhs, rhs);
                 });
         }
     }

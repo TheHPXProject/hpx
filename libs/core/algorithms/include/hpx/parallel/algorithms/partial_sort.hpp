@@ -248,7 +248,9 @@ namespace hpx::parallel {
 
             while (c_first < c_last)
             {
-                std::ranges::iter_swap(c_first++, c_last--);
+                std::ranges::iter_swap(c_first, c_last);
+                ++c_first;
+                --c_last;
                 while (c_first < end && HPX_INVOKE(comp, *c_first, pivot))
                 {
                     ++c_first;

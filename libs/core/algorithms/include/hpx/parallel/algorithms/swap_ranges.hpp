@@ -218,7 +218,9 @@ namespace hpx::parallel {
                 {
                     while (first1 != last1)
                     {
-                        std::ranges::iter_swap(first1++, first2++);
+                        std::ranges::iter_swap(first1, first2);
+                        ++first1;
+                        ++first2;
                     }
                     return first2;
                 }
@@ -253,7 +255,9 @@ namespace hpx::parallel {
                 {
                     while (first1 != last1 && first2 != last2)
                     {
-                        std::ranges::iter_swap(first1++, first2++);
+                        std::ranges::iter_swap(first1, first2);
+                        ++first1;
+                        ++first2;
                     }
                     return swap_ranges_result<FwdIter1, FwdIter2>{
                         first1, first2};

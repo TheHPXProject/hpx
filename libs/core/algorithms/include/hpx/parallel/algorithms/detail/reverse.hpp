@@ -30,7 +30,9 @@ namespace hpx::parallel::detail {
     {
         for (/* */; count != 0; --count)
         {
-            std::ranges::iter_swap(first++, --last);
+            --last;
+            std::ranges::iter_swap(first, last);
+            ++first;
         }
     }
 

@@ -792,7 +792,8 @@ namespace hpx::parallel {
                 if (first == last)
                     break;
 
-                std::ranges::iter_swap(first++, last);
+                std::ranges::iter_swap(first, last);
+                ++first;
             }
 
             return first;
@@ -816,7 +817,8 @@ namespace hpx::parallel {
             {
                 if (HPX_INVOKE(pred, HPX_INVOKE(proj, *it)))
                 {
-                    std::ranges::iter_swap(first++, it);
+                    std::ranges::iter_swap(first, it);
+                    ++first;
                 }
             }
 
@@ -1055,7 +1057,9 @@ namespace hpx::parallel {
             {
                 while (first != last)
                 {
-                    std::ranges::iter_swap(first++, dest++);
+                    std::ranges::iter_swap(first, dest);
+                    ++first;
+                    ++dest;
                 }
                 return dest;
             }
@@ -1093,8 +1097,9 @@ namespace hpx::parallel {
                     if (right_block.empty())
                         return left_block;
 
-                    std::ranges::iter_swap(
-                        left_block.first++, right_block.first++);
+                    std::ranges::iter_swap(left_block.first, right_block.first);
+                    ++left_block.first;
+                    ++right_block.first;
                 }
             }
 
@@ -1153,8 +1158,9 @@ namespace hpx::parallel {
                     if (right_iter->empty() || right_iter->block_no < 0)
                         break;
 
-                    std::ranges::iter_swap(
-                        left_iter->first++, right_iter->first++);
+                    std::ranges::iter_swap(left_iter->first, right_iter->first);
+                    ++left_iter->first;
+                    ++right_iter->first;
                 }
 
                 if (left_iter < right_iter ||

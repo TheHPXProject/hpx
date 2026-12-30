@@ -38,7 +38,9 @@ namespace hpx::parallel::detail {
             {
                 for (auto n = left; n > 0; --n)
                 {
-                    std::ranges::iter_swap(first++, new_first++);
+                    std::ranges::iter_swap(first, new_first);
+                    ++first;
+                    ++new_first;
                 }
             }
             else
@@ -51,7 +53,9 @@ namespace hpx::parallel::detail {
             Iter next = new_first;
             while (first != next)
             {
-                std::ranges::iter_swap(first++, next++);
+                std::ranges::iter_swap(first, next);
+                ++first;
+                ++next;
                 if (next == last)
                 {
                     next = new_first;
