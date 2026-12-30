@@ -698,6 +698,27 @@ namespace hpx::parallel {
                 }
             }
 
+            // Adds an exception to the errors, those in a list one by one: each
+            // level of the recursion below throws a list of its own.
+            template <typename ExPolicy>
+            static void add_errors(std::exception_ptr const& error,
+                std::list<std::exception_ptr>& errors)
+            {
+                try
+                {
+                    std::rethrow_exception(error);
+                }
+                catch (exception_list const& list)
+                {
+                    errors.insert(errors.end(), list.begin(), list.end());
+                }
+                catch (...)
+                {
+                    util::detail::handle_local_exceptions<ExPolicy>::call(
+                        error, errors);
+                }
+            }
+
             // partitions a range as chunks chunks: the left part on the calling
             // thread, the right one as a new task
             template <typename ExPolicy, typename RandIter, typename F,
@@ -718,6 +739,8 @@ namespace hpx::parallel {
                     size % chunks * left_chunks / chunks;
 
                 RandIter const mid = std::next(first, mid_point);
+                RandIter left_end = first;
+                std::list<std::exception_ptr> errors;
 
                 hpx::future<RandIter> right =
                     execution::async_execute(policy.executor(),
@@ -728,9 +751,8 @@ namespace hpx::parallel {
                         });
 
                 // the task has to finish before an exception leaves this
-                // function, it refers to the elements
-                std::list<std::exception_ptr> errors;
-                RandIter left_end = first;
+                // function, it refers to the elements (nothing may throw
+                // between its start and the call below)
                 hpx::detail::try_catch_exception_ptr(
                     [&]() {
                         left_end = call(policy, first, mid, mid_point, f, proj,
@@ -738,15 +760,13 @@ namespace hpx::parallel {
                     },
                     [&](std::exception_ptr error) {
                         right.wait();
-                        util::detail::handle_local_exceptions<ExPolicy>::call(
-                            error, errors);
+                        add_errors<ExPolicy>(error, errors);
                     });
 
                 right.wait();
                 if (right.has_exception())
                 {
-                    util::detail::handle_local_exceptions<ExPolicy>::call(
-                        right.get_exception_ptr(), errors);
+                    add_errors<ExPolicy>(right.get_exception_ptr(), errors);
                 }
                 if (!errors.empty())
                 {
@@ -827,9 +847,10 @@ namespace hpx::parallel {
                             return partition_on_one_core(policy, partition);
                         },
                         [](std::exception_ptr error) -> RandIter {
-                            util::detail::handle_local_exceptions<
-                                policy_type>::call(HPX_MOVE(error));
-                            HPX_UNREACHABLE;
+                            std::list<std::exception_ptr> errors;
+                            stable_partition_helper::add_errors<policy_type>(
+                                error, errors);
+                            throw exception_list(HPX_MOVE(errors));
                         });
                 };
                 return run_partition<RandIter>(
