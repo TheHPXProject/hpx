@@ -87,7 +87,9 @@ Tracy client sources from `github.com/wolfpld/tracy
 option ``HPX_WITH_TRACY_TAG`` selects the Tracy version (default ``v0.14.1``),
 and ``HPX_WITH_TRACY_REPOSITORY`` another repository, for example a fork that
 also records the events of an accelerator. The fork has to be based on a
-version of Tracy that |hpx| supports (0.14).
+version of Tracy that |hpx| supports (0.14). Do not put a password or token into
+the repository's address, as it is printed and installed with |hpx|; use an SSH
+address or a Git credential helper instead.
 For builds without network access, point ``FETCHCONTENT_SOURCE_DIR_TRACY`` at a
 local Tracy source tree of the same version, and CMake uses it instead of the
 download.
@@ -740,7 +742,8 @@ To build |hpx| with |apex|_, add :option:`HPX_WITH_APEX`\ ``=ON`` to your
 * set ``HPX_WITH_FETCH_APEX=ON`` to let CMake download |apex| and build it
   together with |hpx|. ``HPX_WITH_APEX_TAG`` selects the version (default
   ``hpx_v2.1.0``) and ``HPX_WITH_APEX_REPOSITORY`` the repository (default
-  ``https://github.com/TheHPXProject/apex.git``), or
+  ``https://github.com/TheHPXProject/apex.git``; do not put a password or token
+  into its address, as it is installed with |hpx|), or
 * set ``Apex_ROOT`` to an existing |apex| installation.
 
 Optionally, add ``Tau_ROOT=$PATH_TO_TAU`` as well. With |apex| enabled,

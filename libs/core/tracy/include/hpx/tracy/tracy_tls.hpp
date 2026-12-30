@@ -126,6 +126,11 @@ namespace hpx::tracy {
             }
         }
 
+        region(region const&) = delete;
+        region(region&&) = delete;
+        region& operator=(region const&) = delete;
+        region& operator=(region&&) = delete;
+
     private:
         bool active;
         region_data surrounding_region;
