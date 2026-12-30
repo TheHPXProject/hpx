@@ -466,7 +466,6 @@ namespace hpx {
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/iterator_support.hpp>
-#include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
@@ -493,6 +492,7 @@ namespace hpx {
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #include <exception>
 #include <iterator>
 #include <list>
@@ -588,91 +588,154 @@ namespace hpx::parallel {
             return next;
         }
 
+        // The number of cores (cores) and of chunks (returned) for partitioning
+        // count > 0 elements in place, where the time of an iteration follows
+        // from the call of the predicate and an element read and written.
+        // Tells the executor of the policy the number of cores.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Pred, typename Proj>
+        std::size_t partition_chunks(ExPolicy& policy,
+            iteration_factors::iteration_cost const& cost, FwdIter first,
+            std::size_t count, Pred const& pred, Proj const&,
+            std::size_t& cores)
+        {
+            // (only the size of the function is used)
+            auto const iteration = hpx::threads::detail::with_task_size(
+                [](FwdIter, std::size_t) {},
+                task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter, Proj>>(
+                    cost, pred, updates(first)));
+
+            auto const shape = util::detail::get_bulk_iteration_shape(
+                policy, iteration, first, count, cores);
+            return static_cast<std::size_t>(
+                std::distance(shape.begin(), shape.end()));
+        }
+
+        // Runs f, the work of an algorithm that gets one core, through the
+        // policy's executor, as the partitioners do. The asynchronous policies
+        // run the whole algorithm as a task of the executor already.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+        auto partition_on_one_core([[maybe_unused]] ExPolicy const& policy,
+            F&& f) -> std::invoke_result_t<F&>
+        {
+            if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
+            {
+                return f();
+            }
+            else
+            {
+                // (the fork_join_executor runs only functions that return
+                // nothing as single tasks)
+                std::invoke_result_t<F&> result{};
+                execution::sync_execute(
+                    policy.executor(), [&]() { result = f(); });
+                return result;
+            }
+        }
+
+        // Runs the function run, which returns an Iter, on the calling thread,
+        // or as a task for the asynchronous policies; returns the result of an
+        // algorithm run with the policy.
+        HPX_CXX_CORE_EXPORT template <typename Iter, typename ExPolicy,
+            typename Run>
+        decltype(auto) run_partition(ExPolicy&& policy, Run&& run)
+        {
+            using algorithm_result =
+                util::detail::algorithm_result<ExPolicy, Iter>;
+            try
+            {
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  std::decay_t<ExPolicy>>)
+                {
+                    return algorithm_result::get(execution::async_execute(
+                        policy.executor(), HPX_FORWARD(Run, run)));
+                }
+                else
+                {
+                    return algorithm_result::get(HPX_FORWARD(Run, run)());
+                }
+            }
+            catch (...)
+            {
+                return algorithm_result::get(
+                    detail::handle_exception<ExPolicy, Iter>::call(
+                        std::current_exception()));
+            }
+        }
+
         HPX_CXX_CORE_EXPORT struct stable_partition_helper
         {
+            // partitions a range on the calling thread
+            template <typename RandIter, typename F, typename Proj>
+            static RandIter partition_chunk(
+                RandIter first, RandIter last, F& f, Proj& proj)
+            {
+                // (std::stable_partition doesn't have to use an iter_move of
+                // the iterators)
+                if constexpr (hpx::traits::has_custom_iter_move_v<RandIter>)
+                {
+                    return stable_partition_seq(first, last, f, proj);
+                }
+                else
+                {
+                    return std::stable_partition(
+                        first, last, util::invoke_projected<F, Proj>(f, proj));
+                }
+            }
+
+            // partitions a range as chunks chunks: the left half on the calling
+            // thread, the right one as a new task
             template <typename ExPolicy, typename RandIter, typename F,
                 typename Proj>
-            hpx::future<RandIter> operator()(ExPolicy&& policy, RandIter first,
-                RandIter last, std::size_t size, F&& f, Proj&& proj,
+            static RandIter call(ExPolicy const& policy, RandIter first,
+                RandIter last, std::size_t size, F& f, Proj& proj,
                 std::size_t chunks)
             {
                 if (chunks < 2)
                 {
-                    return execution::async_execute(policy.executor(),
-                        [first, last, f = HPX_FORWARD(F, f),
-                            proj =
-                                HPX_FORWARD(Proj, proj)]() mutable -> RandIter {
-                            return hpx::detail::try_catch_exception_ptr(
-                                [&]() -> RandIter {
-                                    // (std::stable_partition doesn't have to
-                                    // use an iter_move of the iterators)
-                                    if constexpr (hpx::traits::
-                                                      has_custom_iter_move_v<
-                                                          RandIter>)
-                                    {
-                                        return stable_partition_seq(
-                                            first, last, f, proj);
-                                    }
-                                    else
-                                    {
-                                        return std::stable_partition(first,
-                                            last,
-                                            util::invoke_projected<F, Proj>(
-                                                f, proj));
-                                    }
-                                },
-                                [](std::exception_ptr error) -> RandIter {
-                                    util::detail::handle_local_exceptions<
-                                        ExPolicy>::call(HPX_MOVE(error));
-                                    HPX_UNREACHABLE;
-                                });
-                        });
+                    return partition_chunk(first, last, f, proj);
                 }
 
-                std::size_t mid_point = size / 2;
+                std::size_t const mid_point = size / 2;
                 chunks /= 2;
 
-                RandIter mid = first;
-                std::advance(mid, mid_point);
+                RandIter const mid = std::next(first, mid_point);
 
-                hpx::future<RandIter> left =
-                    execution::async_execute(policy.executor(), *this, policy,
-                        first, mid, mid_point, f, proj, chunks);
-                hpx::future<RandIter> right =
-                    execution::async_execute(policy.executor(), *this, policy,
-                        mid, last, size - mid_point, f, proj, chunks);
-
-                return hpx::dataflow(
+                hpx::future<RandIter> right = execution::async_execute(
                     policy.executor(),
-                    [mid](hpx::future<RandIter>&& leftf,
-                        hpx::future<RandIter>&& rightf) -> RandIter {
-                        if (leftf.has_exception() || rightf.has_exception())
-                        {
-                            std::list<std::exception_ptr> errors;
-                            if (leftf.has_exception())
-                            {
-                                hpx::parallel::util::detail::
-                                    handle_local_exceptions<ExPolicy>::call(
-                                        leftf.get_exception_ptr(), errors);
-                            }
-                            if (rightf.has_exception())
-                            {
-                                hpx::parallel::util::detail::
-                                    handle_local_exceptions<ExPolicy>::call(
-                                        rightf.get_exception_ptr(), errors);
-                            }
+                    [policy, mid, last, size = size - mid_point, f, proj,
+                        chunks]() mutable -> RandIter {
+                        return call(policy, mid, last, size, f, proj, chunks);
+                    });
 
-                            if (!errors.empty())
-                            {
-                                throw exception_list(HPX_MOVE(errors));
-                            }
-                        }
-                        RandIter first_it = leftf.get();
-                        RandIter last_it = rightf.get();
-
-                        return sequential_rotate(first_it, mid, last_it).in;
+                // the task has to finish before an exception leaves this
+                // function, it refers to the elements
+                std::list<std::exception_ptr> errors;
+                RandIter left_end = first;
+                hpx::detail::try_catch_exception_ptr(
+                    [&]() {
+                        left_end = call(
+                            policy, first, mid, mid_point, f, proj, chunks);
                     },
-                    HPX_MOVE(left), HPX_MOVE(right));
+                    [&](std::exception_ptr error) {
+                        right.wait();
+                        util::detail::handle_local_exceptions<ExPolicy>::call(
+                            error, errors);
+                    });
+
+                right.wait();
+                if (right.has_exception())
+                {
+                    util::detail::handle_local_exceptions<ExPolicy>::call(
+                        right.get_exception_ptr(), errors);
+                }
+                if (!errors.empty())
+                {
+                    throw exception_list(HPX_MOVE(errors));
+                }
+
+                return sequential_rotate(left_end, mid, right.get()).in;
             }
         };
 
@@ -708,59 +771,54 @@ namespace hpx::parallel {
                 using difference_type =
                     typename std::iterator_traits<RandIter>::difference_type;
 
-                future<RandIter> result;
+                using policy_type = std::decay_t<ExPolicy>;
+
                 auto last_iter = first;
-
-                hpx::detail::try_catch_exception_ptr(
-                    [&]() {
-                        // advances last_iter to last and gets distance
-                        difference_type size =
-                            detail::advance_and_get_distance(last_iter, last);
-
-                        if (size == 0)
-                        {
-                            result =
-                                hpx::make_ready_future(HPX_MOVE(last_iter));
-                        }
-                        else
-                        {
-                            std::size_t const cores = hpx::execution::
-                                experimental::processing_units_count(
-                                    policy.parameters(), policy.executor(),
-                                    hpx::chrono::null_duration, size);
-
-                            std::size_t chunk_size =
-                                hpx::execution::experimental::get_chunk_size(
-                                    policy.parameters(), policy.executor(),
-                                    hpx::chrono::null_duration, cores, size);
-
-                            std::size_t max_chunks = hpx::execution::
-                                experimental::maximal_number_of_chunks(
-                                    policy.parameters(), policy.executor(),
-                                    cores, size);
-
-                            util::detail::adjust_chunk_size_and_max_chunks(
-                                cores, size, max_chunks, chunk_size);
-
-                            result = stable_partition_helper()(
-                                HPX_FORWARD(ExPolicy, policy), first, last_iter,
-                                size, HPX_FORWARD(F, f),
-                                HPX_FORWARD(Proj, proj), max_chunks);
-                        }
-                    },
-                    [&result](std::exception_ptr error) {
-                        result = hpx::make_exceptional_future<RandIter>(
-                            HPX_MOVE(error));
-                    });
-
-                if (result.has_exception())
+                difference_type const size =
+                    detail::advance_and_get_distance(last_iter, last);
+                if (size == 0)
                 {
-                    return algorithm_result::get(
-                        detail::handle_exception<ExPolicy, RandIter>::call(
-                            HPX_MOVE(result)));
+                    return algorithm_result::get(HPX_MOVE(last_iter));
                 }
 
-                return algorithm_result::get(HPX_MOVE(result));
+                auto run =
+                    [policy = policy_type(policy), first, last_iter, size,
+                        f = HPX_FORWARD(F, f),
+                        proj = HPX_FORWARD(Proj, proj)]() mutable -> RandIter {
+                    return hpx::detail::try_catch_exception_ptr(
+                        [&]() -> RandIter {
+                            std::size_t cores = 1;
+                            std::size_t chunks = partition_chunks(policy,
+                                iteration_factors::stable_partition, first,
+                                size, f, proj, cores);
+                            chunks = (std::min) (chunks, cores);
+
+                            auto const partition = [&]() -> RandIter {
+                                return stable_partition_helper::call(policy,
+                                    first, last_iter, size, f, proj, chunks);
+                            };
+                            if constexpr (!hpx::is_async_execution_policy_v<
+                                              policy_type>)
+                            {
+                                if (chunks > 1)
+                                {
+                                    // the calling thread may not be one of the
+                                    // executor's
+                                    return execution::async_execute(
+                                        policy.executor(), partition)
+                                        .get();
+                                }
+                            }
+                            return partition_on_one_core(policy, partition);
+                        },
+                        [](std::exception_ptr error) -> RandIter {
+                            util::detail::handle_local_exceptions<
+                                policy_type>::call(HPX_MOVE(error));
+                            HPX_UNREACHABLE;
+                        });
+                };
+                return run_partition<RandIter>(
+                    HPX_FORWARD(ExPolicy, policy), HPX_MOVE(run));
             }
         };
         /// \endcond
@@ -875,125 +933,32 @@ namespace hpx::parallel {
                 }
             };
 
-            template <typename Iter, typename Enable = void>
-            class block_manager;
-
-            // block manager for random access iterator.
-            template <typename RandIter>
-            class block_manager<RandIter,
-                std::enable_if_t<std::random_access_iterator<RandIter>>>
-            {
-            public:
-                block_manager(
-                    RandIter first, RandIter last, std::size_t block_size)
-                  : first_(first)
-                  , left_(0)
-                  , right_(hpx::parallel::detail::distance(first, last))
-                  , block_size_(block_size)
-                {
-                }
-
-                block_manager(block_manager const&) = delete;
-                block_manager(block_manager&&) = delete;
-                block_manager& operator=(block_manager const&) = delete;
-                block_manager& operator=(block_manager&&) = delete;
-
-                ~block_manager() = default;
-
-                // Get block from the end of left side of boundary.
-                block<RandIter> get_left_block()
-                {
-                    std::lock_guard<decltype(mutex_)> lk(mutex_);
-
-                    if (left_ >= right_)
-                        return {first_, first_};
-
-                    std::size_t begin_index = left_;
-                    std::size_t end_index =
-                        (std::min) (left_ + block_size_, right_);
-
-                    left_ += end_index - begin_index;
-
-                    RandIter begin_iter = std::next(first_, begin_index);
-                    RandIter end_iter = std::next(first_, end_index);
-
-                    boundary_ = end_iter;
-
-                    return {begin_iter, end_iter, left_block_no_--};
-                }
-
-                // Get block from the end of right side of boundary.
-                block<RandIter> get_right_block()
-                {
-                    std::lock_guard<decltype(mutex_)> lk(mutex_);
-
-                    if (left_ >= right_)
-                        return {first_, first_};
-
-                    std::size_t begin_index =
-                        (std::max) (right_ - block_size_, left_);
-                    std::size_t end_index = right_;
-
-                    right_ -= end_index - begin_index;
-
-                    RandIter begin_iter = std::next(first_, begin_index);
-                    RandIter end_iter = std::next(first_, end_index);
-
-                    boundary_ = begin_iter;
-
-                    return {begin_iter, end_iter, right_block_no_++};
-                }
-
-                RandIter boundary()
-                {
-                    return boundary_;
-                }
-
-            private:
-                RandIter first_, boundary_;
-                std::size_t left_, right_;
-                std::size_t block_size_;
-                std::int64_t left_block_no_{-1}, right_block_no_{1};
-                hpx::spinlock mutex_ =
-                    hpx::spinlock("partition_helper::block_manager");
-            };
-
-            // block manager for forward access iterator.
+            // Hands out the blocks of the range, from its left end and from its
+            // right end, until these meet at the boundary.
             template <typename FwdIter>
-            class block_manager<FwdIter,
-                std::enable_if_t<std::forward_iterator<FwdIter> &&
-                    !std::random_access_iterator<FwdIter>>>
+            class block_manager
             {
             public:
-                // In constructor, prepare all blocks for fast acquirement of blocks.
-                block_manager(
-                    FwdIter first, FwdIter last, std::size_t block_size)
-                  : boundary_(first)
-                  , blocks_((hpx::parallel::detail::distance(first, last) +
-                                block_size - 1) /
-                        block_size)
+                block_manager(FwdIter first, std::size_t const count,
+                    std::size_t const block_size)
+                  : first_(first)
+                  , count_(count)
+                  , block_size_(block_size)
+                  , blocks_((count + block_size - 1) / block_size)
                 {
-                    left_ = 0;
-                    right_ = blocks_.size();
-
-                    if (blocks_.size() == 1)
+                    if constexpr (!std::random_access_iterator<FwdIter>)
                     {
-                        blocks_.front() = {first, last};
-                        return;
+                        // find the blocks once, by walking over the range
+                        positions_.reserve(blocks_ + 1);
+                        positions_.push_back(first);
+                        std::generate_n(std::back_inserter(positions_), blocks_,
+                            [&, i = std::size_t(0)]() mutable {
+                                std::size_t const begin = i++ * block_size_;
+                                std::advance(first,
+                                    (std::min) (block_size_, count_ - begin));
+                                return first;
+                            });
                     }
-
-                    FwdIter next = std::next(first, block_size);
-
-                    blocks_.front() = {first, next};
-
-                    for (std::size_t i = 1; i < blocks_.size() - 1; ++i)
-                    {
-                        first = next;
-                        next = std::next(first, block_size);
-                        blocks_[i] = {first, next};
-                    }
-
-                    blocks_.back() = {next, last};
                 }
 
                 block_manager(block_manager const&) = delete;
@@ -1003,47 +968,85 @@ namespace hpx::parallel {
 
                 ~block_manager() = default;
 
-                // Get block from the end of left side of boundary.
+                // Get the next block at the left side of the boundary.
                 block<FwdIter> get_left_block()
                 {
-                    std::lock_guard<decltype(mutex_)> lk(mutex_);
+                    auto const [left, right] = take(one_left);
+                    if (left + right >= blocks_)
+                        return {first_, first_};
 
-                    if (left_ >= right_)
-                        return {boundary_, boundary_};
+                    if (left + right + 1 == blocks_)
+                        boundary_ = left + 1;
 
-                    boundary_ = blocks_[left_].last;
-                    blocks_[left_].block_no = left_block_no_--;
-
-                    // NOLINTNEXTLINE(bugprone-macro-repeated-side-effects)
-                    return HPX_MOVE(blocks_[left_++]);
+                    return {position(left), position(left + 1),
+                        -static_cast<std::int64_t>(left) - 1};
                 }
 
-                // // Get block from the end of right side of boundary.
+                // Get the next block at the right side of the boundary.
                 block<FwdIter> get_right_block()
                 {
-                    std::lock_guard<decltype(mutex_)> lk(mutex_);
+                    auto const [left, right] = take(one_right);
+                    if (left + right >= blocks_)
+                        return {first_, first_};
 
-                    if (left_ >= right_)
-                        return {boundary_, boundary_};
+                    std::size_t const index = blocks_ - right - 1;
+                    if (left + right + 1 == blocks_)
+                        boundary_ = index;
 
-                    boundary_ = blocks_[--right_].first;
-                    blocks_[right_].block_no = right_block_no_++;
-
-                    return HPX_MOVE(blocks_[right_]);
+                    return {position(index), position(index + 1),
+                        static_cast<std::int64_t>(right) + 1};
                 }
 
-                FwdIter boundary()
+                // The end of the left blocks, once all blocks were taken and
+                // the threads that took them have finished.
+                FwdIter boundary() const
                 {
-                    return boundary_;
+                    return position(boundary_);
                 }
 
             private:
-                FwdIter boundary_;
-                std::vector<block<FwdIter>> blocks_;
-                std::size_t left_, right_;
-                std::int64_t left_block_no_{-1}, right_block_no_{1};
-                hpx::spinlock mutex_ =
-                    hpx::spinlock("partition_helper::block_manager");
+                // The blocks taken from each end are counted in 32 bits: there
+                // are only a few blocks per core (see block_size).
+                static constexpr std::uint64_t one_left = 1;
+                static constexpr std::uint64_t one_right = std::uint64_t(1)
+                    << 32;
+
+                // Takes a block, returns the blocks taken before from the left
+                // and from the right end. The calls get their numbers in one
+                // order, so exactly one takes the last block, and those after
+                // it find none. (Each block has one owner, and the elements
+                // are seen by others only after the threads were joined.)
+                std::pair<std::size_t, std::size_t> take(
+                    std::uint64_t const one) noexcept
+                {
+                    std::uint64_t const taken =
+                        taken_.fetch_add(one, std::memory_order_relaxed);
+                    return {static_cast<std::size_t>(taken & 0xffffffff),
+                        static_cast<std::size_t>(taken >> 32)};
+                }
+
+                // The first element of a block, or the end of the range.
+                FwdIter position(std::size_t const index) const
+                {
+                    if constexpr (std::random_access_iterator<FwdIter>)
+                    {
+                        return std::next(first_,
+                            static_cast<std::iter_difference_t<FwdIter>>(
+                                (std::min) (index * block_size_, count_)));
+                    }
+                    else
+                    {
+                        return positions_[index];
+                    }
+                }
+
+                FwdIter first_;
+                std::size_t count_;
+                std::size_t block_size_;
+                std::size_t blocks_;
+                std::size_t boundary_ = 0;
+                std::vector<FwdIter> positions_;
+                std::atomic<std::uint64_t> taken_{0};
             };
 
             // std::swap_ranges doesn't support overlapped ranges in standard.
@@ -1333,55 +1336,58 @@ namespace hpx::parallel {
                 }
             }
 
+            // The elements of a block. Up to a block per core is left for the
+            // sequential steps at the end, so the blocks are a small part of
+            // the elements of a core. Measured on three machines, for ranges
+            // with 10 to 90 percent of the elements on one side: 32 to 96
+            // blocks per core take the same time, 8 take up to four times as
+            // long.
+            static constexpr std::size_t block_size(
+                std::size_t const count, std::size_t const cores) noexcept
+            {
+                constexpr std::size_t blocks_per_core = 48;
+                constexpr std::size_t min_block_size = 500;
+                return (
+                    std::max) (count / cores / blocks_per_core, min_block_size);
+            }
+
+            // (changes the number of cores of the policy's executor)
             template <typename ExPolicy, typename FwdIter, typename Pred,
                 typename Proj>
-            static FwdIter call(ExPolicy&& policy, FwdIter first, FwdIter last,
+            static FwdIter call(ExPolicy& policy, FwdIter first, FwdIter last,
                 Pred&& pred, Proj&& proj)
             {
                 if (first == last)
                     return first;
 
-                std::size_t const cores =
-                    hpx::execution::experimental::processing_units_count(
-                        policy.parameters(), policy.executor(),
-                        hpx::chrono::null_duration,
-                        hpx::parallel::detail::distance(first, last));
-
-                // TODO: Find better block size.
-                constexpr std::size_t block_size =
-                    static_cast<std::size_t>(20000);
-                block_manager<FwdIter> block_manager(first, last, block_size);
-
-                std::vector<hpx::future<block<FwdIter>>>
-                    remaining_block_futures(cores);
-
-                // Main parallel phase: perform sub-partitioning in each thread.
-                for (std::size_t i = 0; i < remaining_block_futures.size(); ++i)
+                std::size_t const count =
+                    hpx::parallel::detail::distance(first, last);
+                std::size_t cores = 1;
+                partition_chunks(policy, iteration_factors::partition, first,
+                    count, pred, proj, cores);
+                if (cores == 1)
                 {
-                    remaining_block_futures[i] = execution::async_execute(
-                        policy.executor(), [&block_manager, pred, proj]() {
-                            return partition_thread(block_manager, pred, proj);
-                        });
+                    return partition_on_one_core(policy, [&]() -> FwdIter {
+                        return sequential_partition(first, last, pred, proj);
+                    });
                 }
 
-                // Wait sub-partitioning to be all finished.
-                hpx::wait_all_nothrow(remaining_block_futures);
+                block_manager<FwdIter> block_manager(
+                    first, count, block_size(count, cores));
+                std::vector<block<FwdIter>> remaining_blocks(cores);
 
-                // Handle exceptions in parallel phrase.
-                std::list<std::exception_ptr> errors;
+                // Main parallel phase: perform sub-partitioning on each core.
+                execution::bulk_sync_execute(
+                    policy.executor(),
+                    [&](std::size_t const i) {
+                        remaining_blocks[i] =
+                            partition_thread(block_manager, pred, proj);
+                    },
+                    cores);
 
-                util::detail::handle_local_exceptions<ExPolicy>::call(
-                    remaining_block_futures, errors);
-
-                std::vector<block<FwdIter>> remaining_blocks(
-                    remaining_block_futures.size());
-
-                // Get remaining blocks from the result of sub-partitioning.
-                for (std::size_t i = 0; i < remaining_block_futures.size(); ++i)
-                    remaining_blocks[i] = remaining_block_futures[i].get();
+                FwdIter boundary = block_manager.boundary();
 
                 // Remove blocks that are empty.
-                FwdIter boundary = block_manager.boundary();
                 remaining_blocks.erase(
                     std::remove_if(std::begin(remaining_blocks),
                         std::end(remaining_blocks),
@@ -1411,28 +1417,6 @@ namespace hpx::parallel {
             }
         };
 
-        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
-            typename Pred, typename Proj>
-        hpx::future<FwdIter> parallel_partition(ExPolicy&& policy,
-            FwdIter first, FwdIter last, Pred&& pred, Proj&& proj)
-        {
-            return execution::async_execute(
-                policy.executor(), [=]() mutable -> FwdIter {
-                    try
-                    {
-                        return partition_helper::call(
-                            policy, first, last, pred, proj);
-                    }
-                    catch (...)
-                    {
-                        util::detail::handle_local_exceptions<ExPolicy>::call(
-                            std::current_exception());
-                    }
-
-                    HPX_UNREACHABLE;
-                });
-        }
-
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct partition : algorithm<partition<FwdIter>, FwdIter>
         {
@@ -1461,22 +1445,26 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter first,
                 Sent last, Pred&& pred, Proj&& proj)
             {
-                using algorithm_result =
-                    util::detail::algorithm_result<ExPolicy, FwdIter>;
-                auto last_iter = detail::advance_to_sentinel(first, last);
+                using policy_type = std::decay_t<ExPolicy>;
 
-                try
-                {
-                    return algorithm_result::get(parallel_partition(
-                        HPX_FORWARD(ExPolicy, policy), first, last_iter,
-                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
-                }
-                catch (...)
-                {
-                    return algorithm_result::get(
-                        detail::handle_exception<ExPolicy, FwdIter>::call(
-                            std::current_exception()));
-                }
+                auto last_iter = detail::advance_to_sentinel(first, last);
+                auto run =
+                    [policy = policy_type(policy), first, last_iter,
+                        pred = HPX_FORWARD(Pred, pred),
+                        proj = HPX_FORWARD(Proj, proj)]() mutable -> FwdIter {
+                    return hpx::detail::try_catch_exception_ptr(
+                        [&]() -> FwdIter {
+                            return partition_helper::call(
+                                policy, first, last_iter, pred, proj);
+                        },
+                        [](std::exception_ptr error) -> FwdIter {
+                            util::detail::handle_local_exceptions<
+                                policy_type>::call(HPX_MOVE(error));
+                            HPX_UNREACHABLE;
+                        });
+                };
+                return run_partition<FwdIter>(
+                    HPX_FORWARD(ExPolicy, policy), HPX_MOVE(run));
             }
         };
         /// \endcond
