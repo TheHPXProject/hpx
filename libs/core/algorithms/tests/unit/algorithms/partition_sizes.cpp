@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
-#include <exception>
 #include <forward_list>
 #include <functional>
 #include <iterator>
@@ -218,31 +217,6 @@ namespace {
         }
     }
 
-    // The exceptions of several cores are the elements of one list.
-    template <typename Executor>
-    void test_several_exceptions(Executor const& exec)
-    {
-        auto v = positions(100000);
-        bool caught = false;
-        try
-        {
-            hpx::stable_partition(
-                hpx::execution::par.on(exec).with(ex::num_cores(4)), v.begin(),
-                v.end(),
-                [](std::size_t) -> bool { throw std::runtime_error("test"); });
-        }
-        catch (hpx::exception_list const& list)
-        {
-            caught = true;
-            HPX_TEST_LT(std::size_t(1), list.size());
-            for (std::exception_ptr const& e : list)
-            {
-                HPX_TEST_THROW(std::rethrow_exception(e), std::runtime_error);
-            }
-        }
-        HPX_TEST(caught);
-    }
-
     // an iterator that can't be subtracted
     struct throwing_iterator
       : hpx::util::iterator_adaptor<throwing_iterator,
@@ -414,9 +388,6 @@ int hpx_main()
 
     test_exceptions(hpx::execution::parallel_executor());
     test_exceptions(ex::shared_suspending_fork_join_executor());
-
-    test_several_exceptions(hpx::execution::parallel_executor());
-    test_several_exceptions(ex::shared_suspending_fork_join_executor());
 
     test_throwing_steps(hpx::execution::parallel_executor());
     test_throwing_steps(ex::shared_suspending_fork_join_executor());

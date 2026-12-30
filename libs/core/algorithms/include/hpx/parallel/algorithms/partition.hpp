@@ -650,24 +650,34 @@ namespace hpx::parallel {
 
         // Runs the function run, which returns an Iter, on the calling thread,
         // or as a task for the asynchronous policies; returns the result of an
-        // algorithm run with the policy.
+        // algorithm run with the policy. The exceptions of run arrive as an
+        // exception_list.
         HPX_CXX_CORE_EXPORT template <typename Iter, typename ExPolicy,
             typename Run>
         decltype(auto) run_partition(ExPolicy&& policy, Run&& run)
         {
+            using policy_type = std::decay_t<ExPolicy>;
             using algorithm_result =
                 util::detail::algorithm_result<ExPolicy, Iter>;
+
+            auto task = [run = HPX_FORWARD(Run, run)]() mutable -> Iter {
+                return hpx::detail::try_catch_exception_ptr(
+                    run, [](std::exception_ptr error) -> Iter {
+                        util::detail::handle_local_exceptions<
+                            policy_type>::call(HPX_MOVE(error));
+                        HPX_UNREACHABLE;
+                    });
+            };
             try
             {
-                if constexpr (hpx::is_async_execution_policy_v<
-                                  std::decay_t<ExPolicy>>)
+                if constexpr (hpx::is_async_execution_policy_v<policy_type>)
                 {
                     return algorithm_result::get(execution::async_execute(
-                        policy.executor(), HPX_FORWARD(Run, run)));
+                        policy.executor(), HPX_MOVE(task)));
                 }
                 else
                 {
-                    return algorithm_result::get(HPX_FORWARD(Run, run)());
+                    return algorithm_result::get(task());
                 }
             }
             catch (...)
@@ -695,27 +705,6 @@ namespace hpx::parallel {
                 {
                     return std::stable_partition(
                         first, last, util::invoke_projected<F, Proj>(f, proj));
-                }
-            }
-
-            // Adds an exception to the errors, those in a list one by one: each
-            // level of the recursion below throws a list of its own.
-            template <typename ExPolicy>
-            static void add_errors(std::exception_ptr const& error,
-                std::list<std::exception_ptr>& errors)
-            {
-                try
-                {
-                    std::rethrow_exception(error);
-                }
-                catch (exception_list const& list)
-                {
-                    errors.insert(errors.end(), list.begin(), list.end());
-                }
-                catch (...)
-                {
-                    util::detail::handle_local_exceptions<ExPolicy>::call(
-                        error, errors);
                 }
             }
 
@@ -760,13 +749,15 @@ namespace hpx::parallel {
                     },
                     [&](std::exception_ptr error) {
                         right.wait();
-                        add_errors<ExPolicy>(error, errors);
+                        util::detail::handle_local_exceptions<ExPolicy>::call(
+                            error, errors);
                     });
 
                 right.wait();
                 if (right.has_exception())
                 {
-                    add_errors<ExPolicy>(right.get_exception_ptr(), errors);
+                    util::detail::handle_local_exceptions<ExPolicy>::call(
+                        right.get_exception_ptr(), errors);
                 }
                 if (!errors.empty())
                 {
@@ -810,48 +801,38 @@ namespace hpx::parallel {
                     [policy = policy_type(policy), first, last,
                         f = HPX_FORWARD(F, f),
                         proj = HPX_FORWARD(Proj, proj)]() mutable -> RandIter {
-                    return hpx::detail::try_catch_exception_ptr(
-                        [&]() -> RandIter {
-                            // (an iterator may throw here, too)
-                            RandIter last_iter = first;
-                            std::size_t const size =
-                                detail::advance_and_get_distance(
-                                    last_iter, last);
-                            if (size == 0)
-                            {
-                                return last_iter;
-                            }
+                    // (an iterator may throw here, too)
+                    RandIter last_iter = first;
+                    std::size_t const size =
+                        detail::advance_and_get_distance(last_iter, last);
+                    if (size == 0)
+                    {
+                        return last_iter;
+                    }
 
-                            std::size_t cores = 1;
-                            std::size_t chunks = partition_chunks(policy,
-                                iteration_factors::stable_partition, first,
-                                size, f, proj, cores);
-                            chunks = (std::min) (chunks, cores);
+                    std::size_t cores = 1;
+                    std::size_t chunks = partition_chunks(policy,
+                        iteration_factors::stable_partition, first, size, f,
+                        proj, cores);
+                    chunks = (std::min) (chunks, cores);
 
-                            auto const partition = [&]() -> RandIter {
-                                return stable_partition_helper::call(policy,
-                                    first, last_iter, size, f, proj, chunks);
-                            };
-                            if constexpr (!hpx::is_async_execution_policy_v<
-                                              policy_type>)
-                            {
-                                if (chunks > 1)
-                                {
-                                    // the calling thread may not be one of the
-                                    // executor's
-                                    return execution::async_execute(
-                                        policy.executor(), partition)
-                                        .get();
-                                }
-                            }
-                            return partition_on_one_core(policy, partition);
-                        },
-                        [](std::exception_ptr error) -> RandIter {
-                            std::list<std::exception_ptr> errors;
-                            stable_partition_helper::add_errors<policy_type>(
-                                error, errors);
-                            throw exception_list(HPX_MOVE(errors));
-                        });
+                    auto const partition = [&]() -> RandIter {
+                        return stable_partition_helper::call(
+                            policy, first, last_iter, size, f, proj, chunks);
+                    };
+                    if constexpr (!hpx::is_async_execution_policy_v<
+                                      policy_type>)
+                    {
+                        if (chunks > 1)
+                        {
+                            // the calling thread may not be one of the
+                            // executor's
+                            return execution::async_execute(
+                                policy.executor(), partition)
+                                .get();
+                        }
+                    }
+                    return partition_on_one_core(policy, partition);
                 };
                 return run_partition<RandIter>(
                     HPX_FORWARD(ExPolicy, policy), HPX_MOVE(run));
@@ -1488,16 +1469,8 @@ namespace hpx::parallel {
                     [policy = policy_type(policy), first, last_iter,
                         pred = HPX_FORWARD(Pred, pred),
                         proj = HPX_FORWARD(Proj, proj)]() mutable -> FwdIter {
-                    return hpx::detail::try_catch_exception_ptr(
-                        [&]() -> FwdIter {
-                            return partition_helper::call(
-                                policy, first, last_iter, pred, proj);
-                        },
-                        [](std::exception_ptr error) -> FwdIter {
-                            util::detail::handle_local_exceptions<
-                                policy_type>::call(HPX_MOVE(error));
-                            HPX_UNREACHABLE;
-                        });
+                    return partition_helper::call(
+                        policy, first, last_iter, pred, proj);
                 };
                 return run_partition<FwdIter>(
                     HPX_FORWARD(ExPolicy, policy), HPX_MOVE(run));
