@@ -474,6 +474,7 @@ namespace hpx::detail {
             return const_cast<small_vector*>(this)->data<D>();
         }
 
+        /// \pre The vector must not be empty.
         template <direction D>
         void pop_back() noexcept
           HPX_PRE(!this->empty())
@@ -1360,6 +1361,7 @@ namespace hpx::detail {
             return 0U == size();
         }
 
+        /// \pre The vector must not be empty.
         void pop_back()
           HPX_PRE(!this->empty())
         {

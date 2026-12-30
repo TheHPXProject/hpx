@@ -204,7 +204,7 @@ namespace hpx::server {
 
         /// Access the value of first element in the partitioned_vector_partition.
         ///
-        /// Calling the function on empty container cause undefined behavior.
+        /// \pre The container must not be empty.
         ///
         /// \return Return the value of the first element in the
         ///         partitioned_vector_partition
@@ -213,7 +213,7 @@ namespace hpx::server {
 
         /// Access the value of last element in the partitioned_vector_partition.
         ///
-        /// Calling the function on empty container cause undefined behavior.
+        /// \pre The container must not be empty.
         ///
         /// \return Return the value of the last element in the
         ///         partitioned_vector_partition
@@ -241,6 +241,8 @@ namespace hpx::server {
 
         /// Remove the last element from partitioned_vector_partition effectively
         /// reducing the size by one. The removed element is destroyed.
+        ///
+        /// \pre The container must not be empty.
         ///
         void pop_back() HPX_PRE(!this->empty());
 

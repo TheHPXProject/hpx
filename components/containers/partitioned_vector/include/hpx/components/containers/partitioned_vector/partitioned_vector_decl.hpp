@@ -501,6 +501,8 @@ namespace hpx {
         /// \param pos Position of the element in the vector [Note the first
         ///            position in the partition is 0]
         ///
+        /// \pre \a pos must be less than the size of the vector.
+        ///
         /// \return Returns a proxy object which represents the indexed element.
         ///         A (possibly remote) access operation is performed only once
         ///         this proxy instance is used.
@@ -515,6 +517,8 @@ namespace hpx {
         ///
         /// \param pos Position of the element in the vector [Note the first
         ///            position in the partition is 0]
+        ///
+        /// \pre \a pos must be less than the size of the vector.
         ///
         /// \return Returns the value of the element at position represented by
         ///         \a pos.

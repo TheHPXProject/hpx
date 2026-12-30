@@ -67,6 +67,8 @@ namespace hpx {
     ///                     projection operation before the actual predicate
     ///                     \a comp is invoked.
     ///
+    /// \pre \a first must not follow \a last in the same range.
+    ///
     /// \a comp has to induce a strict weak ordering on the values.
     ///
     /// The assignments in the parallel \a sort algorithm invoked without
