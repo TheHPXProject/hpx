@@ -25,8 +25,10 @@ jobs:
     - name: Configure
       shell: bash
       run: |
+          # Avoid large incremental linker databases in static Debug builds.
           cmake . -Bbuild -G'Visual Studio 17 2022' \
               -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_EXE_LINKER_FLAGS_DEBUG="-DEBUG -INCREMENTAL:NO" \
               -DCMAKE_TOOLCHAIN_FILE='C:/projects/vcpkg/scripts/buildsystems/vcpkg.cmake' \
               -DHPX_WITH_STATIC_LINKING=ON \
               -DHPX_WITH_FETCH_ASIO=ON \
