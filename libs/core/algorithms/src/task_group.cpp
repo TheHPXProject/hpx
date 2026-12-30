@@ -41,7 +41,9 @@ namespace hpx::experimental {
             latch_.arrive_and_wait();
             if (errors_.size() != 0)
             {
-                throw errors_;
+                hpx::exception_list errors = HPX_MOVE(errors_);
+                errors_ = hpx::exception_list{};
+                throw errors;
             }
 
             if (auto const state = HPX_MOVE(state_))
