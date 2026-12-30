@@ -39,7 +39,11 @@ struct proxy
 
     proxy const& operator=(proxy const& rhs) const
     {
-        return *this = static_cast<T>(rhs);
+        if (this != &rhs)
+        {
+            *p = *rhs.p;
+        }
+        return *this;
     }
     proxy const& operator=(T value) const
     {
