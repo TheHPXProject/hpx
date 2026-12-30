@@ -39,6 +39,20 @@ namespace {
         }
     };
 
+    // Throws for two small values only. The tasks sorting the smallest elements
+    // compare those, partitioning the range before that doesn't.
+    struct small_values_thrower
+    {
+        bool operator()(int lhs, int rhs) const
+        {
+            if (lhs < 64 && rhs < 64)
+            {
+                throw test_error{};
+            }
+            return lhs < rhs;
+        }
+    };
+
     bool is_test_error(std::exception_ptr const& e)
     {
         try
@@ -211,6 +225,15 @@ namespace {
             [](auto&& p, [[maybe_unused]] auto& v, [[maybe_unused]] auto& w) {
                 return hpx::partial_sort(
                     p, v.begin(), v.begin() + 1000, v.end(), thrower{});
+            });
+
+        // (fails in one of the tasks sorting the parts of the range)
+        test("partial_sort, tasks", policy,
+            [](auto&& p, [[maybe_unused]] auto& v, [[maybe_unused]] auto& w) {
+                v.resize(10 * size);
+                std::iota(v.rbegin(), v.rend(), 0);
+                return hpx::partial_sort(
+                    p, v.begin(), v.end(), v.end(), small_values_thrower{});
             });
 
         test("nth_element", policy,
