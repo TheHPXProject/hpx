@@ -88,6 +88,11 @@ class TestStatViewer(unittest.TestCase):
         self.assert_shows(screen, UPTIME, 0.25)
         self.assertNotIn("\nb  ", screen)
 
+    def test_changed_full_header_drops_previous_counters(self):
+        screen, _ = run_viewer(f"{TOTAL}\n42\n{UPTIME}\n0.25\n")
+        self.assert_shows(screen, UPTIME, 0.25)
+        self.assertNotIn(TOTAL[-42:], screen)
+
     def test_other_numbers_in_text(self):
         for text in (f"{TOTAL},1,0.1,[s],39\nElapsed time\n1.23\n",
                      f"Elapsed time\n1.23\n{TOTAL},1,0.1,[s],39\n"):

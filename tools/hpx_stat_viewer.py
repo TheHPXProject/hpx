@@ -142,7 +142,7 @@ def read_counters(stream):
 
     Yields (sequence number, [(counter name, value), ...], complete), where
     complete tells that no other counters follow for this sequence number.
-    Yields None if the values so far were no counters and have to be dropped.
+    Yields None when the previous counter history has to be discarded.
 
     Other lines are the application's own output and are skipped, as are
     values that aren't a (finite) number.
@@ -201,7 +201,7 @@ def read_counters(stream):
             last_text = fields
             # full counter names can't be anything else than a new header
             if all(f.startswith('/') and '{' in f for f in fields):
-                if guessed:
+                if guessed or (header and fields != header):
                     guessed = False
                     row_num = 0
                     yield None
