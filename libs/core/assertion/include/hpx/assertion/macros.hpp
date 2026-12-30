@@ -66,6 +66,11 @@
 /// Each operand is evaluated only once. On the host, if the comparison fails,
 /// the default handler also prints both values. Device code uses
 /// \c assert(lhs == rhs) and doesn't print the values.
+///
+/// The operands have to be printable with \c hpx::util::format and comparable
+/// as const objects. Because they are compared through references, a literal
+/// of a different signedness such as \c HPX_ASSERT_EQ(v.size(), 3) can also
+/// produce a warning that \c HPX_ASSERT does not.
 /// \see HPX_ASSERT
 #define HPX_ASSERT_EQ(lhs, rhs)
 
@@ -128,16 +133,20 @@
     HPX_ASSERT_LOCKED_(l, expr, __VA_ARGS__)
 
 #define HPX_ASSERT_BINARY_(lhs, rhs, op, op_str)                               \
-    ([](auto const& hpx_assert_lhs, auto const& hpx_assert_rhs) {              \
+    ([](auto const& hpx_assert_lhs, auto const& hpx_assert_rhs,                \
+         ::hpx::source_location const& hpx_assert_loc) {                       \
         if (hpx_assert_lhs op hpx_assert_rhs)                                  \
         {                                                                      \
             return;                                                            \
         }                                                                      \
-        ::hpx::assertion::detail::handle_assert(HPX_CURRENT_SOURCE_LOCATION(), \
+        ::hpx::assertion::detail::handle_assert(hpx_assert_loc,                \
             HPX_PP_STRINGIZE(lhs) op_str HPX_PP_STRINGIZE(rhs),                \
-            ::hpx::util::format(                                               \
-                "'{}' vs. '{}'", hpx_assert_lhs, hpx_assert_rhs));             \
-    }((lhs), (rhs))) /**/
+            ::hpx::util::format("'{}' vs. '{}'",                               \
+                ::hpx::assertion::detail::format_assert_operand(               \
+                    hpx_assert_lhs),                                           \
+                ::hpx::assertion::detail::format_assert_operand(               \
+                    hpx_assert_rhs)));                                         \
+    }((lhs), (rhs), HPX_CURRENT_SOURCE_LOCATION())) /**/
 
 #define HPX_ASSERT_EQ(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, ==, " == ")
 #define HPX_ASSERT_NEQ(lhs, rhs) HPX_ASSERT_BINARY_(lhs, rhs, !=, " != ")
