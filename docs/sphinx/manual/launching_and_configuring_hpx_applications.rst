@@ -336,7 +336,13 @@ The |hpx| configuration section
        ``k`` for ``load=k`` (a tuner that changes it replaces a number ``N``
        of worker threads chosen here); its tuner part ``polling-rule``
        decides ``k`` while the scheduler runs (see
-       :ref:`ini_hpx_scheduler_tuner`).
+       :ref:`ini_hpx_scheduler_tuner`). A parcelport that lets only some
+       worker threads progress it ignores the choice: the MPI parcelport
+       with ``hpx.parcel.mpi.background_threads`` set or without
+       multi-threaded MPI, the mailbox parcelports with
+       ``worker_progress`` greater than one, and the LCI and LCW
+       parcelports with more than one device (``ndevices``, two by
+       default), where each worker thread drains its own device.
    * * ``hpx.polling_refused_rounds``
      * With ``hpx.polling_workers`` set to ``load`` or ``load=k``, an idle
        worker thread that asks for the polling role and is refused spins this
