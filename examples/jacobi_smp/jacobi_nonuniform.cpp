@@ -83,6 +83,40 @@ void add_entry(jacobi_smp::crs_matrix<double>& M, std::size_t& row,
     }
 }
 
+namespace jacobi_smp {
+
+    void read_matrix(std::istream& file, crs_matrix<double>& A,
+        std::size_t& dim, std::size_t& non_zero_entries)
+    {
+        file.unsetf(std::ios_base::skipws);
+        typedef boost::spirit::istream_iterator iterator;
+        iterator begin(file);
+        iterator end;
+
+        std::size_t current_row = 0;
+        std::size_t non_zero_row = 0;
+
+        qi::phrase_parse(begin, end,
+            (qi::int_[phx::ref(dim) = qi::_1] >> qi::int_ >>
+                qi::int_[phx::ref(non_zero_entries) = qi::_1])[phx::bind(
+                init, phx::ref(A), dim, non_zero_entries)] >>
+                *(    // entry
+                    (qi::int_ >> qi::int_ >> qi::double_)[phx::bind(add_entry,
+                        phx::ref(A), phx::ref(current_row),
+                        phx::ref(non_zero_row), qi::_1, qi::_2, qi::_3)]),
+            qi::space | (qi::lit("%") >> *(!qi::eol >> qi::char_) >> qi::eol));
+    }
+
+    void read_vector(std::istream& file, std::vector<double>& b)
+    {
+        file.unsetf(std::ios_base::skipws);
+        typedef boost::spirit::istream_iterator iterator;
+        iterator begin(file);
+        iterator end;
+        qi::phrase_parse(begin, end, *qi::double_, qi::ascii::space, b);
+    }
+}    // namespace jacobi_smp
+
 int hpx_main(variables_map& vm)
 {
     {
@@ -97,26 +131,10 @@ int hpx_main(variables_map& vm)
 
         {
             std::ifstream file(matrix.c_str());
-            file.unsetf(std::ios_base::skipws);
-            typedef boost::spirit::istream_iterator iterator;
-            iterator begin(file);
-            iterator end;
-
-            std::size_t current_row = 0;
-            std::size_t non_zero_row = 0;
             std::size_t dim = 0;
             std::size_t non_zero_entries = 0;
 
-            qi::phrase_parse(begin, end,
-                (qi::int_[phx::ref(dim) = qi::_1] >> qi::int_ >>
-                    qi::int_[phx::ref(non_zero_entries) = qi::_1])[phx::bind(
-                    init, phx::ref(A), dim, non_zero_entries)] >>
-                    *(    // entry
-                        (qi::int_ >> qi::int_ >> qi::double_)[phx::bind(
-                            add_entry, phx::ref(A), phx::ref(current_row),
-                            phx::ref(non_zero_row), qi::_1, qi::_2, qi::_3)]),
-                qi::space |
-                    (qi::lit("%") >> *(!qi::eol >> qi::char_) >> qi::eol));
+            jacobi_smp::read_matrix(file, A, dim, non_zero_entries);
 
             if (dim == 0)
             {
@@ -135,11 +153,7 @@ int hpx_main(variables_map& vm)
         {
             std::string vector = vm["vector"].as<std::string>();
             std::ifstream file(vector.c_str());
-            file.unsetf(std::ios_base::skipws);
-            typedef boost::spirit::istream_iterator iterator;
-            iterator begin(file);
-            iterator end;
-            qi::phrase_parse(begin, end, *qi::double_, qi::ascii::space, b);
+            jacobi_smp::read_vector(file, b);
         }
         else
         {
