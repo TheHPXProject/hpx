@@ -2096,8 +2096,10 @@ The ``hpx.termination_detection`` configuration section
        token to come back is derived from the current limit as well. If its
        probes are unsuccessful for longer than the starting value, it also
        looks for localities that connected late and are lost by now, and
-       removes those that couldn't be reached twice in a row (only if |hpx| was
-       configured with ``HPX_WITH_FORCE_DISCONNECT=ON``). Valid
+       removes those for which the parcelport reported this twice in a row
+       (only if |hpx| was configured with ``HPX_WITH_FORCE_DISCONNECT=ON``). A
+       locality that doesn't answer at all is not removed, and can still keep
+       the runtime from shutting down. Valid
        values are ``1`` to ``86400000``, other values are rejected. By
        default, the property is not set (empty), and the limit starts at the
        value of ``hpx.agas.rpc_timeout`` divided by ``16`` (``3750`` ms with

@@ -1520,8 +1520,12 @@ namespace hpx::components::server {
                     if (std::chrono::steady_clock::now() - last_asked >=
                         start_send_timeout)
                     {
-                        remove_lost_localities(
-                            ring, suspects, start_send_timeout);
+                        // TCP goes on trying to connect for half a second
+                        // before it reports that a locality refuses to, so a
+                        // short limit doesn't apply here.
+                        remove_lost_localities(ring, suspects,
+                            (std::max) (start_send_timeout,
+                                std::chrono::milliseconds(2000)));
                         last_asked = std::chrono::steady_clock::now();
                     }
 #endif

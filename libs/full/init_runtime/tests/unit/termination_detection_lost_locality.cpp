@@ -110,8 +110,9 @@ int main(int argc, char* argv[])
     hpx::init_params init_args;
     init_args.desc_cmdline = desc_commandline;
     init_args.cfg = {"hpx.expect_connecting_localities!=1",
-        // look for lost localities soon
-        "hpx.termination_detection.send_timeout!=500"};
+        // look for lost localities soon; less than TCP needs to report a
+        // refused connection
+        "hpx.termination_detection.send_timeout!=20"};
 
     HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
 
