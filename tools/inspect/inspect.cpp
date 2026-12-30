@@ -1276,16 +1276,41 @@ int cpp_main(int argc_param, char* argv_param[])
         return 0;
     }
 
-    std::vector<fs::path> search_roots;
+    struct search_root_entry
+    {
+        fs::path raw;
+        fs::path canonical;
+    };
+
+    auto normalize_raw_root = [](fs::path p) {
+        if (p.is_relative())
+        {
+            p = fs::initial_path() / p;
+        }
+        p = p.lexically_normal();
+        while ((p.filename().empty() || p.filename() == ".") &&
+            p.has_parent_path() && p.parent_path() != p)
+        {
+            p = p.parent_path();
+        }
+        return p;
+    };
+
+    std::vector<search_root_entry> search_roots;
     if (vm.count("hpx:positional"))
     {
         for (auto const& s :
             vm["hpx:positional"].as<std::vector<std::string>>())
-            search_roots.push_back(fs::canonical(s, fs::initial_path()));
+        {
+            search_roots.push_back(search_root_entry{
+                normalize_raw_root(s), fs::canonical(s, fs::initial_path())});
+        }
     }
     else
     {
-        search_roots.push_back(fs::canonical(fs::initial_path()));
+        search_roots.push_back(
+            search_root_entry{normalize_raw_root(fs::initial_path()),
+                fs::canonical(fs::initial_path())});
     }
 
     if (vm.count("text"))
@@ -1393,15 +1418,25 @@ int cpp_main(int argc_param, char* argv_param[])
             inspector_element(new boost::inspect::module_std_include_check()));
 
     // perform the actual inspection, using the requested type of iteration
-    for (auto const& search_root : search_roots)
+    for (auto const& root : search_roots)
     {
-        ::search_root = search_root;
-        set_search_root_git_info(search_root);
-        if (!is_git_ignored(search_root))
+        fs::path const git_probe =
+            fs::is_symlink(root.raw) && root.raw.has_parent_path() ?
+            root.raw.parent_path() :
+            root.raw;
+        set_search_root_git_info(git_probe);
+        if (is_git_ignored(root.raw))
         {
-            visit_all<fs::directory_iterator>(
-                search_root.filename().string(), search_root, inspectors);
+            continue;
         }
+
+        ::search_root = root.canonical;
+        if (root.canonical != git_probe)
+        {
+            set_search_root_git_info(root.canonical);
+        }
+        visit_all<fs::directory_iterator>(
+            root.canonical.filename().string(), root.canonical, inspectors);
     }
 
     // close
