@@ -1636,8 +1636,7 @@ namespace hpx::parallel {
                             std::decay_t<std::iter_reference_t<FwdIter>>&,
                             Proj1>,
                         task_size_argument_t<FwdIter2, Proj2>>(
-                        cost, op, first, s_first)
-                        .size,
+                        cost, op, first, s_first),
                     [&] {
                         return static_cast<std::size_t>(
                             hpx::parallel::detail::distance(s_first, s_last));
