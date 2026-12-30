@@ -695,6 +695,10 @@ namespace hpx::parcelset {
         // resend_or_complete).
         void fail_pending_parcels(locality const& loc)
         {
+            // A write handler running on an HPX thread may suspend.
+            hpx::util::atomic_count& in_progress =
+                threads::get_self_ptr() != nullptr ? sends_on_hpx_threads_ :
+                                                     operations_in_flight_;
             std::error_code abort_reason;
             std::vector<parcel> parcels;
             std::vector<write_handler_type> handlers;
@@ -708,7 +712,7 @@ namespace hpx::parcelset {
                 if (it == pending_parcels_.end())
                     return;
 
-                ++operations_in_flight_;
+                ++in_progress;
                 abort_reason = flush_abort_reason_;
                 std::swap(parcels, hpx::get<0>(it->second));
                 std::swap(handlers, hpx::get<1>(it->second));
@@ -728,7 +732,7 @@ namespace hpx::parcelset {
             // call this from a noexcept reset of a peer (see
             // mailbox::peer_reset)
             auto finish_operation = hpx::experimental::scope_exit(
-                [this] { --operations_in_flight_; });
+                [&in_progress] { --in_progress; });
             if (abort_reason)
                 detail::complete_with_error(parcels, handlers, abort_reason);
             else
