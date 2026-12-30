@@ -9,6 +9,8 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/executors/parallel_executor.hpp>
+#include <hpx/executors/shared_suspending_fork_join_executor.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -265,8 +267,45 @@ namespace hpx::execution::experimental {
             return annotating_executor<std::decay_t<Executor>>(
                 HPX_FORWARD(Executor, exec), HPX_MOVE(annotation));
         }
+
+        template <typename Executor>
+        inline constexpr bool is_annotating_executor_v = false;
+
+        template <typename BaseExecutor>
+        inline constexpr bool
+            is_annotating_executor_v<annotating_executor<BaseExecutor>> = true;
     }    // namespace detail
 }    // namespace hpx::execution::experimental
+
+namespace hpx::execution {
+
+    // An annotating_executor launches its tasks on the executor it wraps. So
+    // the wrapped executor has to change the way it spawns them: the overloads
+    // for all executors return the annotating_executor unchanged, and a
+    // parallel_executor that got its annotation first would still combine the
+    // tasks of a bulk operation. That matters for tasks that wait for each
+    // other. The overloads below are more constrained than those, so they are
+    // preferred, for lvalues and rvalues.
+    HPX_CXX_CORE_EXPORT template <typename Executor>
+        requires(experimental::detail::is_annotating_executor_v<
+            std::decay_t<Executor>>)
+    auto to_hierarchical_spawning(Executor&& exec)
+    {
+        return experimental::detail::wrap_with_annotation(
+            to_hierarchical_spawning(exec.get_executor()),
+            experimental::get_annotation(exec));
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename Executor>
+        requires(experimental::detail::is_annotating_executor_v<
+            std::decay_t<Executor>>)
+    auto to_non_hierarchical_spawning(Executor&& exec)
+    {
+        return experimental::detail::wrap_with_annotation(
+            to_non_hierarchical_spawning(exec.get_executor()),
+            experimental::get_annotation(exec));
+    }
+}    // namespace hpx::execution
 
 namespace hpx::execution::experimental {
 
