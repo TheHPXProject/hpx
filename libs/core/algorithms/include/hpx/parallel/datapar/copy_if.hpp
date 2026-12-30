@@ -176,6 +176,7 @@ namespace hpx::parallel::detail {
                                 value_type&> &&
                             !std::is_volatile_v<std::remove_reference_t<
                                 std::iter_reference_t<InIter1>>> &&
+                            num_lanes >= 4 &&
                             traits::vector_pack_compresses_v<vector_type> &&
                             std::is_same_v<decltype(msk),
                                 traits::vector_pack_mask_type_t<vector_type>>)
