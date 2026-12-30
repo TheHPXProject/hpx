@@ -22,11 +22,14 @@
 #include <stdexcept>
 #include <string>
 
+// throws if both arguments are the same
 struct throwing_op
 {
-    int operator()(int, int) const
+    int operator()(int lhs, int rhs) const
     {
-        throw std::runtime_error("operation failed");
+        if (lhs == rhs)
+            throw std::runtime_error("operation failed");
+        return lhs + rhs;
     }
 };
 
@@ -108,6 +111,35 @@ void test_exceptions(std::string const& policy_name, ExPolicy const& policy)
     }
 }
 
+// The scans of the segments and the computation of their initial values succeed,
+// only writing the results of the first segment fails.
+template <typename ExPolicy>
+void test_exception_while_writing(
+    std::string const& policy_name, ExPolicy const& policy)
+{
+    auto const localities = hpx::find_all_localities();
+
+    // The elements of each segment are 1 and 2. The operation is applied to equal
+    // arguments only when the initial value is combined with the first element.
+    hpx::partitioned_vector<int> in(8, 1, hpx::container_layout(4, localities));
+    for (std::size_t i = 1; i < in.size(); i += 2)
+        in.set_value(hpx::launch::sync, i, 2);
+
+    // input and output are partitioned the same or differently
+    for (std::size_t partitions : {4, 2})
+    {
+        hpx::partitioned_vector<int> out(
+            8, hpx::container_layout(partitions, localities));
+
+        test_throws("inclusive_scan, exception while writing, " + policy_name +
+                ", " + std::to_string(partitions) + " output partitions",
+            [&] {
+                return hpx::inclusive_scan(policy, in.begin(), in.end(),
+                    out.begin(), throwing_op{}, 1);
+            });
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int main()
 {
@@ -115,6 +147,9 @@ int main()
 
     test_exceptions("par", par);
     test_exceptions("par(task)", par(task));
+
+    test_exception_while_writing("par", par);
+    test_exception_while_writing("par(task)", par(task));
 
     return hpx::util::report_errors();
 }
