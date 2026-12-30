@@ -619,8 +619,10 @@ namespace hpx::parallel {
             else
             {
                 // the chunks of other iterators can't be counted without
-                // going through the elements
-                return chunks(hpx::util::counting_iterator<std::size_t>(0));
+                // going through the elements (the counter is a forward
+                // iterator as well, as the sizes depend on that)
+                return chunks(hpx::util::counting_iterator<std::size_t,
+                    std::forward_iterator_tag>(0));
             }
         }
 

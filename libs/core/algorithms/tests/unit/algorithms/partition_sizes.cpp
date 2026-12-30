@@ -352,6 +352,26 @@ namespace {
             HPX_TEST_EQ(cores > 1, large && available > 1);
         }
     }
+
+    // Loops over forward iterators are not vectorized: an unsequenced policy
+    // uses as many cores as the parallel one.
+    void test_unsequenced_cores()
+    {
+        auto const cores_of = [](auto const& base, std::size_t const size) {
+            std::size_t cores = 0;
+            std::forward_list<double> l(size, 1.0);
+            hpx::partition(base.on(hpx::execution::parallel_executor())
+                               .with(recording_parameters(&cores)),
+                l.begin(), l.end(),
+                hpx::threads::nano_task([](double const d) { return d > 0; }));
+            return cores;
+        };
+        for (std::size_t size = 1000; size < 300000; size *= 2)
+        {
+            HPX_TEST_EQ(cores_of(hpx::execution::par, size),
+                cores_of(hpx::execution::par_unseq, size));
+        }
+    }
 }    // namespace
 
 int hpx_main()
@@ -375,6 +395,7 @@ int hpx_main()
     test_throwing_iterator(ex::shared_suspending_fork_join_executor());
 
     test_cores();
+    test_unsequenced_cores();
 
     return hpx::local::finalize();
 }
