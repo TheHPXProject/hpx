@@ -121,6 +121,7 @@ namespace hpx::util {
             "use_itt_notify = ${HPX_HAVE_ITTNOTIFY:0}",
 #endif
             "finalize_wait_time = ${HPX_FINALIZE_WAIT_TIME:-1.0}",
+            "startup_timeout = ${HPX_STARTUP_TIMEOUT:-1.0}",
             "shutdown_timeout = ${HPX_SHUTDOWN_TIMEOUT:-1.0}",
             "shutdown_check_count = ${HPX_SHUTDOWN_CHECK_COUNT:10}",
 #ifdef HPX_HAVE_VERIFY_LOCKS

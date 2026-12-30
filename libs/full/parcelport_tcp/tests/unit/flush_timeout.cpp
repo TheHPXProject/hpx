@@ -18,10 +18,8 @@
 #include <chrono>
 #include <future>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 namespace {
@@ -35,12 +33,8 @@ namespace {
             hpx::parcelset::locality const& dest, write_handler_type handler)
         {
             // Seed the pending queue without starting another connection.
-            std::lock_guard const lock(mtx_);
-            auto& [parcels, handlers] = pending_parcels_[dest];
-            parcels.emplace_back();
-            handlers.push_back(std::move(handler));
-            if (parcel_destinations_.insert(dest).second)
-                ++num_parcel_destinations_;
+            hpx::parcelset::parcel p;
+            enqueue_parcels(dest, &p, &handler, 1);
         }
 
         void mark_write_started()

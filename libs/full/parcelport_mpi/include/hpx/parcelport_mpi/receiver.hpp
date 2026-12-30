@@ -57,8 +57,8 @@ namespace hpx::parcelset::policies::mpi {
                     (std::max) (min_header_receives, size * 2));
             }
 
-            std::size_t const buf_size =
-                pp_.get_zero_copy_serialization_threshold();
+            std::size_t const buf_size = header::get_max_header_size(
+                pp_.get_zero_copy_serialization_threshold());
 
             hdr_requests_.assign(num_slots, MPI_REQUEST_NULL);
             header_buffers_.resize(num_slots);

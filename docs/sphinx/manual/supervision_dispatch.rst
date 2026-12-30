@@ -594,6 +594,9 @@ runtime tells the other localities that it is gone, and their shutdown
 help, a locality whose locality 0 died just hangs, or has to call
 locality 0 every so often and end itself if no answer comes.
 
+(This is about a locality that runs. One that is still starting is ended by
+``hpx.startup_timeout`` instead, see :ref:`the settings of HPX <ini_hpx>`.)
+
 Supervision notices it instead, with the heartbeats and time limits it has
 anyway. A locality other than locality 0 that has joined locality 0 (with
 :hpx:func:`init() <hpx::supervision::init>` while locality 0 is supervised, or an explicit :hpx:func:`registry::join() <hpx::supervision::registry::join>`)

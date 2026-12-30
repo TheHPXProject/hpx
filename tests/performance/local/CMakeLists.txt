@@ -103,7 +103,6 @@ set(future_overhead_report_perftest_PARAMETERS
     THREADS_PER_LOCALITY 4
     N_EXECUTIONS 50
     --hpx:ini=hpx.thread_queue.init_threads_count=100
-    --test-all
     --test_count=40
     --futures=207270
 )

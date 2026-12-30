@@ -54,11 +54,13 @@ namespace hpx::parallel::detail {
             PredProj&& pred_projected)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&pred_projected, &tok](auto t, std::size_t i) {
-                    using hpx::get;
-                    if (pred_projected(get<0>(t), get<1>(t)))
-                        tok.cancel(i);
-                });
+                tok,
+                [&pred_projected, &tok](auto t, std::size_t i)
+                    HPX_LAMBDA_FORCEINLINE {
+                        using hpx::get;
+                        if (pred_projected(get<0>(t), get<1>(t)))
+                            tok.cancel(i);
+                    });
         }
     };
 

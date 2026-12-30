@@ -1,5 +1,5 @@
 # Copyright (c) 2020 Mikael Simberg
-# Copyright (c) 2024 The STE||AR Group
+# Copyright (c) 2024-2026 The STE||AR Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,7 +7,15 @@
 
 name: Windows CI (Debug, VS2022 toolset)
 
-on: [pull_request]
+# Pull requests are tested completely. Master gets a quick check only, with one
+# workflow each for Linux, macOS and Windows: linux_debug.yml,
+# macos_debug_fetch_boost.yml and windows_debug_vs2022.yml. The next push to it
+# cancels the runs of the older commit (see concurrency).
+on:
+  pull_request:
+  push:
+    branches:
+      - master
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

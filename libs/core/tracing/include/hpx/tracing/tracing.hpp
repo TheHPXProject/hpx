@@ -52,6 +52,8 @@
 /// - \b region: General scope annotation.
 /// - \b fiber_region: Scope annotation specifically tracking HPX user-level
 ///   threads (fibers) across OS threads.
+/// - \b background_fiber_region: The same for the background thread of a
+///   worker, whose fiber is entered only once it opens a zone.
 /// - \b fiber_suspend_region: Records the suspend and yield phases of an HPX fiber.
 /// - \b mark_event: Low-level type marking an event.
 /// - \b HPX_TRACING_MARK_EVENT: Macro to safely emit distinct events in time.

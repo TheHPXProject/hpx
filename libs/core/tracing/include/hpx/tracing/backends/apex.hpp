@@ -83,6 +83,18 @@ namespace hpx::tracing {
         }
     };
 
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_fiber_region
+    {
+        /// Constructs a no-op background fiber region scope.
+        constexpr explicit background_fiber_region(
+            fiber_region_init_data const&, std::size_t) noexcept
+        {
+        }
+    };
+
     ////////////////////////////////////////////////////////////////////////////
     /// No-op fiber-suspension scope in the APEX backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
@@ -346,6 +358,18 @@ namespace hpx::tracing {
         std::uint64_t tag_msb, std::uint64_t tag_lsb,
         std::uint64_t source_locality_id,
         std::uint64_t source_thread_id) noexcept;
+
+    /// \brief Parcel-created signal: parcel initialized for sending
+    ///        (no-op stub for APEX).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_created(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb, char const* action_name,
+        std::uint64_t target_locality_id,
+        std::uint64_t parent_thread_id) noexcept;
+
+    /// \brief Parcel-action-done signal: direct action of a received parcel
+    ///        has run (no-op stub for APEX).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_action_done(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept;
 
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_enable_parent_task_handler(
         enable_parent_task_handler_type f);

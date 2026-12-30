@@ -263,8 +263,13 @@ namespace cut_test {
         }
         bool can_send_immediate(hpx::parcelset::locality const&) const
         {
+            // The link may have been cut since the caller checked is_link_lost.
+            // Once cut() has emptied writing, nothing would fail a message sent
+            // now, and its parcels would be stuck. cut() resets linked before
+            // that, so the lock makes it visible here.
             std::lock_guard<hpx::spinlock> l(sender::mtx);
-            return immediate::value && sender::writing.empty();
+            return immediate::value && linked.load(std::memory_order_relaxed) &&
+                sender::writing.empty();
         }
         bool send_immediate(hpx::parcelset::parcelport*,
             hpx::parcelset::locality const& there,

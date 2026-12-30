@@ -51,6 +51,7 @@ if(HPX_WITH_DATAPAR)
       generate_datapar
       generaten_datapar
       iota_datapar
+      iterator_customizations_datapar
       is_heap_datapar
       is_heap_until_datapar
       is_partitioned_datapar
@@ -68,6 +69,7 @@ if(HPX_WITH_DATAPAR)
       mismatch_binary_datapar
       mismatch_datapar
       multiple_backends_datapar
+      non_contiguous_iterators_datapar
       none_of_datapar
       order_kernel_datapar
       order_kernel_datapar_double

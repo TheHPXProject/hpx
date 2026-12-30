@@ -228,6 +228,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct fill : public algorithm<fill<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr fill() noexcept
               : algorithm<fill, Iter>("fill")
             {
@@ -274,6 +277,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct fill_n : public algorithm<fill_n<FwdIter>, FwdIter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr fill_n() noexcept
               : algorithm<fill_n, FwdIter>("fill_n")
             {

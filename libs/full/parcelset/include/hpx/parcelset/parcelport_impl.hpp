@@ -1232,6 +1232,7 @@ namespace hpx::parcelset {
             }
         }
 
+    protected:
         // Queue count parcels and their handlers for locality_id. Everything
         // that may throw comes before anything is moved: if this throws, the
         // caller still holds all of them.
@@ -1262,6 +1263,7 @@ namespace hpx::parcelset {
             }
         }
 
+    private:
         void enqueue_parcel(
             locality const& locality_id, parcel&& p, write_handler_type&& f)
         {

@@ -311,7 +311,12 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<InIter2,
                         typename Packs::backend>;
 
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter1> &&
+                    iterator_datapar_loadable_v<InIter2>;
+
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using iterator_type = std::decay_t<InIter1>;
                     using value_type =
@@ -345,6 +350,19 @@ namespace hpx::parallel::util {
                             datapar_loop_step2_ind<InIter1, InIter2,
                                 Packs>::callv(f, it1, it2);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size =
+                        traits::vector_pack_size_v<traits::datapar_pack_t<Packs,
+                            typename std::iterator_traits<
+                                InIter1>::value_type>>;
+
+                    while (static_cast<std::size_t>(last1 - it1) >= size)
+                    {
+                        datapar_loop_step2_ind<InIter1, InIter2, Packs>::calls(
+                            f, it1, it2);
                     }
                 }
 
@@ -690,6 +708,28 @@ namespace hpx::parallel::util {
         inline constexpr bool
             is_datapar_find_false_lane_v<datapar_find_false_lane<F>> = true;
 
+        // Whether datapar_const_loop_find_n loads whole packs from Iter. Packs
+        // of one element go to the loop of single elements, which calls f once
+        // for each of them: the pack loop's find has the single elements look
+        // at its pack again.
+        HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs>
+        constexpr bool const_loop_find_n_uses_packs() noexcept
+        {
+            // (nested, there are packs only where the elements are loadable)
+            if constexpr (iterator_datapar_loadable_v<Iter> &&
+                iterator_datapar_compatible_v<Iter, typename Packs::backend> &&
+                Packs::lanes != 1)
+            {
+                using value_type = std::iterator_traits<Iter>::value_type;
+                return traits::vector_pack_size_v<
+                           traits::datapar_pack_t<Packs, value_type>> != 1;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // Calls f with the elements of [it, it + count) in order, as packs
         // where it can (single elements up to the alignment of a pack and
@@ -786,26 +826,8 @@ namespace hpx::parallel::util {
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr std::size_t call(
                 Iter it, std::size_t const count, F&& f)
             {
-                constexpr bool is_loadable = iterator_datapar_loadable_v<Iter>;
-                constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Iter,
-                        typename Packs::backend>;
-
-                // packs of one element go to the loop of single elements,
-                // which calls f once for each of them: the pack loop's find
-                // has the single elements look at its pack again (V is a
-                // pack only where the elements are loadable)
-                constexpr bool use_packs = [] {
-                    if constexpr (is_loadable && datapar_compatible &&
-                        Packs::lanes != 1)
-                    {
-                        return traits::vector_pack_size_v<V> != 1;
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }();
+                constexpr bool use_packs =
+                    const_loop_find_n_uses_packs<Iter, Packs>();
 
                 std::size_t pos = 0;
                 if constexpr (use_packs)

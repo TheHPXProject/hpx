@@ -54,10 +54,11 @@ namespace hpx::parallel::detail {
             Iter current = part_begin;
             ++current;
             util::const_loop_n<ExPolicy>(current, part_size - 1, tok,
-                [&previous, &tok, &pred_projected](Iter it) {
-                    if (HPX_INVOKE(pred_projected, *it, *previous++))
-                        tok.cancel();
-                });
+                [&previous, &tok, &pred_projected](Iter it)
+                    HPX_LAMBDA_FORCEINLINE {
+                        if (HPX_INVOKE(pred_projected, *it, *previous++))
+                            tok.cancel();
+                    });
             return previous;
         }
     };
@@ -125,11 +126,11 @@ namespace hpx::parallel::detail {
             ++current;
             util::const_loop_idx_n<ExPolicy>(base_idx + 1, current,
                 part_size - 1, tok,
-                [&previous, &tok, &pred_projected](
-                    reference v, std::size_t idx) -> void {
-                    if (HPX_INVOKE(pred_projected, v, *previous++))
-                        tok.cancel(idx);
-                });
+                [&previous, &tok, &pred_projected](reference v, std::size_t idx)
+                    HPX_LAMBDA_FORCEINLINE -> void {
+                        if (HPX_INVOKE(pred_projected, v, *previous++))
+                            tok.cancel(idx);
+                    });
             return previous;
         }
     };

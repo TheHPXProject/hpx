@@ -21,6 +21,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -82,6 +83,11 @@ namespace hpx::agas {
 #endif
 
         resolved_type resolve_gid(naming::gid_type const& id);
+
+        // As resolve_gid, but returns nothing instead of waiting if the
+        // object is being migrated.
+        std::optional<resolved_type> try_resolve_gid(
+            naming::gid_type const& id);
         hpx::future_or_value<resolved_type> resolve_full(naming::gid_type id);
 
         hpx::future_or_value<id_type> colocate(naming::gid_type id);

@@ -126,23 +126,99 @@ namespace hpx::tracy {
             // push_zone counts the zones it opens there.
             set_in_fiber(true);
 
-            // Switch Tracy's zone stack to this fiber.
+            // Switch Tracy's zone stack to this fiber. Tracy drops the event
+            // if the profiler has disconnected meanwhile. The fiber counts as
+            // recorded only if the same connection was there before and after.
+            auto const connection = []() noexcept -> std::uint64_t {
+                return is_profiler_connected() ?
+                    ::tracy::GetProfiler().ConnectionId() :
+                    0;
+            };
+            std::uint64_t const before = connection();
             ::TracyFiberEnter(fiber_name);
+            set_fiber_connection(before == connection() ? before : 0);
 
             // Open a zone on the fiber's zone stack - this makes the fiber
             // track visible in Tracy as a colored bar labeled with zone_name.
             start_fiber_zone(zone_name, static_cast<std::uint32_t>(color));
         }
 
+        namespace {
+
+            struct pending_fiber_data
+            {
+                char const* fiber_name = nullptr;
+                char const* zone_name = nullptr;
+                std::size_t color = 0;
+                bool entered = false;
+            };
+
+            // Not inlined, and with a fence, see tracy_tls.cpp
+            HPX_NOINLINE pending_fiber_data& pending_fiber() noexcept
+            {
+                HPX_COMPILER_FENCE;
+                thread_local pending_fiber_data pending;
+                return pending;
+            }
+
+            void leave_current_fiber() noexcept
+            {
+                // Close the fiber zone BEFORE leaving the fiber context, so
+                // that TracyCZoneEnd goes to the fiber's zone stack, not the
+                // OS thread's.
+                stop_fiber_zone();
+
+                if (is_fiber_recorded())
+                {
+                    ::TracyFiberLeave;
+                }
+                set_in_fiber(false);
+            }
+        }    // namespace
+
+        HPX_CORE_EXPORT void set_pending_fiber(char const* fiber_name,
+            char const* zone_name, std::size_t color) noexcept
+        {
+            pending_fiber() = {fiber_name, zone_name, color, false};
+        }
+
+        HPX_CORE_EXPORT bool is_fiber_pending() noexcept
+        {
+            pending_fiber_data const& pending = pending_fiber();
+            return pending.fiber_name != nullptr && !pending.entered;
+        }
+
+        HPX_CORE_EXPORT void enter_pending_fiber() noexcept
+        {
+            if (is_fiber_pending())
+            {
+                pending_fiber_data& pending = pending_fiber();
+                pending.entered = true;
+                enter_fiber(
+                    pending.fiber_name, pending.zone_name, pending.color);
+            }
+        }
+
+        HPX_CORE_EXPORT bool make_fiber_pending() noexcept
+        {
+            pending_fiber_data& pending = pending_fiber();
+            if (pending.fiber_name == nullptr || !pending.entered)
+            {
+                return false;
+            }
+            leave_current_fiber();
+            pending.entered = false;
+            return true;
+        }
+
         HPX_CORE_EXPORT void leave_fiber() noexcept
         {
-            // Close the fiber zone BEFORE leaving the fiber context, so that
-            // TracyCZoneEnd goes to the fiber's zone stack, not the OS
-            // thread's.
-            stop_fiber_zone();
-
-            ::TracyFiberLeave;
-            set_in_fiber(false);
+            bool const never_entered = is_fiber_pending();
+            pending_fiber() = {};
+            if (!never_entered)
+            {
+                leave_current_fiber();
+            }
         }
 
     }    // namespace detail
