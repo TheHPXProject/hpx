@@ -97,6 +97,14 @@ class TestStatViewer(unittest.TestCase):
                 self.assertIn("(Seq: 1)", screen)
                 self.assertNotIn("DROP", screen)
 
+    def test_appended_run_without_visible_values(self):
+        for value, args in (("invalid", ()), ("1", ("--filter", "threads"))):
+            with self.subTest(value=value):
+                screen, _ = run_viewer(
+                    f"{TOTAL}\n42\n{UPTIME}\n{value}\n", *args)
+                self.assertNotIn(TOTAL[-42:], screen)
+                self.assertIn("No counter values found", screen)
+
     def test_other_numbers_in_text(self):
         for text in (f"{TOTAL},1,0.1,[s],39\nElapsed time\n1.23\n",
                      f"Elapsed time\n1.23\n{TOTAL},1,0.1,[s],39\n"):

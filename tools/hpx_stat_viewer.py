@@ -247,6 +247,10 @@ def main():
         drawn = True  # whether the values of current_sequence are on screen
         for sample in read_counters(stream):
             if sample is None:
+                # The next run may have no values that pass the filter.
+                if history_dict:
+                    clear_screen()
+                    sys.stdout.flush()
                 history_dict.clear()
                 ema_dict.clear()
                 current_sequence = -1
