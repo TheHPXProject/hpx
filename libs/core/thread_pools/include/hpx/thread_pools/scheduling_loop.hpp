@@ -436,9 +436,6 @@ namespace hpx::threads::detail {
                 idle_loop_count = 0;
                 ++busy_loop_count;
 
-                // a busy worker hands the polling role on (if it holds it)
-                background.release_polling_role();
-
                 // stop do_some_work from notifying this (now busy) worker
                 scheduler.reset_idle_backoff(num_thread);
 
@@ -832,6 +829,11 @@ namespace hpx::threads::detail {
             if (busy_loop_count > params.max_busy_loop_count_)
             {
                 busy_loop_count = 0;
+
+                // a worker that ran max_busy_loop_count threads since its
+                // last busy step hands the polling role on (if it holds it);
+                // finding work alone doesn't
+                background.release_polling_role();
 
                 background.step(next_thrd, context_storage,
                     policies::background_phase::busy);

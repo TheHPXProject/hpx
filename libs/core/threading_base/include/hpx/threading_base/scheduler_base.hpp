@@ -38,6 +38,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <utility>
 #include <vector>
 #endif
@@ -82,18 +83,27 @@ namespace hpx::threads::policies {
         /// the worker found no work in the last round of its scheduling loop
         idle = 0,
 
-        /// the worker has run max_busy_loop_count threads without an empty
-        /// round
+        /// the worker has run max_busy_loop_count + 1 threads since its last
+        /// busy step
         busy = 1
     };
 
     namespace detail {
 
         /// The state of one worker for the polling role (see polling_role):
-        /// the phase of its current step of background work, and whether it
-        /// holds the role. Only the worker itself changes it.
+        /// how often it polled the network while it held the role (modulo
+        /// 2^32), the phase of its current step of background work, and
+        /// whether it holds the role. Only the worker itself changes it.
         HPX_CXX_CORE_EXPORT struct polling_worker_state
         {
+            /// Count a poll of the network while the worker holds the role.
+            void count_poll() noexcept
+            {
+                polls.store(polls.load(std::memory_order_relaxed) + 1,
+                    std::memory_order_relaxed);
+            }
+
+            std::atomic<std::uint32_t> polls{0};
             std::atomic<background_phase> phase{background_phase::idle};
             std::atomic<bool> holds{false};
         };
@@ -155,6 +165,7 @@ namespace hpx::threads::policies {
                 {
                     if (state.holds.load(std::memory_order_relaxed))
                     {
+                        state.count_poll();
                         return true;
                     }
                     std::uint64_t current =
@@ -178,6 +189,7 @@ namespace hpx::threads::policies {
                                 current, taken, std::memory_order_relaxed))
                         {
                             state.holds.store(true, std::memory_order_relaxed);
+                            state.count_poll();
                             return true;
                         }
                     }
@@ -887,9 +899,11 @@ namespace hpx::threads::policies {
             }
         }
 
-        /// Called by the given worker when it found work, before it goes to
-        /// sleep or is suspended, and when it leaves its scheduling loop:
-        /// hand the polling role on if this worker holds it. Otherwise this
+        /// Called by the given worker when it starts a busy step of its
+        /// background work (every max_busy_loop_count + 1 threads it runs),
+        /// before it goes to sleep or is suspended, and when it leaves its
+        /// scheduling loop: hand the polling role on if this worker holds it.
+        /// A holder that finds work keeps the role until then. Otherwise this
         /// is one load of the worker's own state and a branch.
         void release_polling_role(std::size_t const num_thread) noexcept
         {
@@ -913,6 +927,19 @@ namespace hpx::threads::policies {
         {
             return polling_states_[num_thread].data_.holds.load(
                 std::memory_order_relaxed);
+        }
+
+        /// How often the holders of the polling role polled the network,
+        /// summed over the workers, modulo 2^32 (the difference of two
+        /// readings is the polls between them).
+        [[nodiscard]] std::uint32_t get_polling_role_polls() const noexcept
+        {
+            return std::accumulate(polling_states_.begin(),
+                polling_states_.end(), std::uint32_t(0),
+                [](std::uint32_t const sum, auto const& state) {
+                    return static_cast<std::uint32_t>(sum +
+                        state.data_.polls.load(std::memory_order_relaxed));
+                });
         }
 
         /// How many workers hold the polling role.

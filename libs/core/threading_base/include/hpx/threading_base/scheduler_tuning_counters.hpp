@@ -385,13 +385,18 @@ namespace hpx::threads::policies {
                 });
         }
 
-        /// Let a tuner see the polling role's word (see
-        /// detail::polling_role_word), which the scheduler owns and which has
-        /// to outlive the counters. Called by a scheduler with a polling
-        /// role before its tuner is attached.
-        void watch_polling_role(std::atomic<std::uint64_t> const& word) noexcept
+        /// Let a tuner see the polling role: its word (see
+        /// detail::polling_role_word) and how often its holders polled the
+        /// network (polls(context), modulo 2^32, if given). The scheduler
+        /// owns both, and they have to outlive the counters. Called by a
+        /// scheduler with a polling role before its tuner is attached.
+        void watch_polling_role(std::atomic<std::uint64_t> const& word,
+            std::uint32_t (*polls)(void const*) noexcept = nullptr,
+            void const* context = nullptr) noexcept
         {
             polling_role_ = &word;
+            polling_role_polls_ = polls;
+            polling_role_context_ = context;
         }
 
         /// Whether the scheduler lets a tuner see its polling role.
@@ -431,6 +436,16 @@ namespace hpx::threads::policies {
                     polling_role_->load(std::memory_order_relaxed));
         }
 
+        /// How often the holders of the polling role polled the network,
+        /// modulo 2^32 (the difference of two readings is the polls between
+        /// them), 0 if the scheduler doesn't count them.
+        [[nodiscard]] std::uint32_t polling_role_polls() const noexcept
+        {
+            return polling_role_polls_ == nullptr ?
+                0 :
+                polling_role_polls_(polling_role_context_);
+        }
+
         /// The value of the given counter of the given worker, or of the
         /// shared counters (external); it wraps around (see above).
         [[nodiscard]] std::uint32_t get(
@@ -459,8 +474,11 @@ namespace hpx::threads::policies {
         std::vector<util::aligned_line_data<worker_counters>> values_;
         util::aligned_line_data<counter_values> external_;
 
-        // the word of the scheduler's polling role, if it has one
+        // the word of the scheduler's polling role, if it has one, and the
+        // polls of its holders
         std::atomic<std::uint64_t> const* polling_role_ = nullptr;
+        std::uint32_t (*polling_role_polls_)(void const*) noexcept = nullptr;
+        void const* polling_role_context_ = nullptr;
     };
 }    // namespace hpx::threads::policies
 

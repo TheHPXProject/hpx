@@ -5,15 +5,16 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The tuner part polling-rule decides k of load=k (hpx.polling_workers) from
-// the takes and the vacancies of the polling role: derive_polling_k on windows
-// given by hand, the part on counters and a role word driven by hand (no
-// runtime), the part combined with adaptive-spin and record in two orders, its
-// entries, and the part in the tuned scheduler.
+// the polls of the holders and the vacancies of the polling role:
+// derive_polling_k on windows given by hand, the part on counters, a role word
+// and polls driven by hand (no runtime), the part combined with adaptive-spin
+// and record in two orders, its entries, and the part in the tuned scheduler.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/schedulers.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -39,70 +40,95 @@ namespace {
     int argc_ = 0;
     char** argv_ = nullptr;
 
-    // a window of four updates, saturated in the given number of them
-    rule::window make_window(std::uint64_t const takes,
-        std::uint64_t const sleeps = 0, std::uint64_t const vacancies = 0,
+    // a window of four updates with so many polls and holders per update,
+    // saturated in the given number of them
+    rule::window make_window(std::uint64_t const polls,
+        std::uint64_t const holders, std::uint64_t const vacancies = 0,
         std::uint32_t const saturated = 4)
     {
-        return rule::window{takes, sleeps, vacancies, 4, saturated};
+        return rule::window{polls * 4, holders * 4, vacancies, 4, saturated};
     }
 
     void test_derive()
     {
-        rule::margins const m{10.0, 40.0, 10.0};
+        rule::margins const m{0.75, 0.9, 2.0, 10.0};
+        // a free holder polls 1000 times per update
+        double const f = 1000.0;
 
-        // rarely pulled away (fewer than k * 4 * 10 takes): halve k, down to
-        // 1
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(0), 16, 16, m), 8u);
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(0), 3, 16, m), 2u);
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(0), 1, 16, m), 1u);
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(159), 4, 16, m), 2u);
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(160), 4, 16, m), 4u);
-
-        // the sleeps don't count as takes
+        // the holders poll less than 750 times each and less than 2000
+        // times together: as many holders as poll 2000 times at the polls
+        // of each (ceil(2000 / 400) = 5, ceil(2000 / 500) = 4), at least one
+        // more, up to k_max
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(1000, 900), 4, 16, m), 2u);
+            rule::derive_polling_k(make_window(400, 1), 1, 16, m, f), 5u);
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(1500, 3), 3, 16, m, f), 4u);
+        // two holders at k = 3 (saturated by hand): ceil(2000 / 700) = 3,
+        // still one more
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(1400, 2), 3, 16, m, f), 4u);
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(400, 1), 1, 3, m, f), 3u);
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(100, 1), 1, 16, m, f), 16u);
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(400, 4), 4, 4, m, f), 4u);
 
-        // never below what the takes need (ceil(479 / (4 * 40)) = 3)
-        rule::margins const close{30.0, 40.0, 10.0};
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(479), 4, 16, close), 3u);
+        // each polls often enough (750 or more): k stays
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(800, 1), 1, 16, m, f), 1u);
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(1600, 2), 2, 16, m, f), 2u);
+
+        // together often enough (2000), and with one fewer not (3 * 2400 <
+        // 4 * 2000): k stays
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(2400, 4), 4, 16, m, f), 4u);
+
+        // one fewer still polls often enough (4 * 2600 >= 5 * 2000): one
+        // holder fewer
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(2600, 5), 5, 16, m, f), 4u);
+
+        // each polls at least 900 times, they wait for the network: one
+        // holder fewer, down to 1
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(1900, 2), 2, 16, m, f), 1u);
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(1000, 1), 1, 16, m, f), 1u);
 
         // the role empty more than 4 * 10 times: one more holder, up to
-        // k_max, saturated or not, however often it was taken
+        // k_max, saturated or not, however often they polled
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(300, 0, 41), 1, 4, m), 2u);
+            rule::derive_polling_k(make_window(1000, 1, 41), 1, 4, m, f), 2u);
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(300, 0, 40), 1, 4, m), 1u);
+            rule::derive_polling_k(make_window(1000, 1, 40), 1, 4, m, f), 1u);
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(41, 0, 41, 0), 2, 4, m), 3u);
+            rule::derive_polling_k(make_window(0, 0, 41, 0), 2, 4, m, 0.0), 3u);
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(5000, 0, 2000), 4, 4, m), 4u);
-
-        // taken often but hardly ever empty: k stays
-        HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(5000, 0, 4), 1, 4, m), 1u);
-
-        // rarely pulled away and few vacancies: lowered as before
-        HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(60, 0, 30), 2, 4, m), 1u);
-
-        // between the margins k stays
-        HPX_TEST_EQ(rule::derive_polling_k(make_window(320), 2, 4, m), 2u);
+            rule::derive_polling_k(make_window(0, 4, 2000), 4, 4, m, f), 4u);
 
         // not saturated (at least k holders in fewer than three quarters of
-        // the updates): k limits nothing, it stays
+        // the updates): k limits nothing, it stays; in three of four the
+        // polls decide
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(0, 0, 0, 2), 16, 16, m), 16u);
+            rule::derive_polling_k(make_window(400, 1, 0, 2), 2, 16, m, f), 2u);
         HPX_TEST_EQ(
-            rule::derive_polling_k(make_window(0, 0, 0, 3), 16, 16, m), 8u);
+            rule::derive_polling_k(make_window(400, 1, 0, 3), 1, 16, m, f), 5u);
+
+        // without the polls of a free holder, or without holders, the polls
+        // decide nothing
+        HPX_TEST_EQ(
+            rule::derive_polling_k(make_window(400, 1), 1, 16, m, 0.0), 1u);
+        HPX_TEST_EQ(rule::derive_polling_k(make_window(0, 0), 1, 16, m, f), 1u);
 
         // an empty window decides nothing
-        HPX_TEST_EQ(rule::derive_polling_k(rule::window{}, 16, 16, m), 16u);
+        HPX_TEST_EQ(rule::derive_polling_k(rule::window{}, 16, 16, m, f), 16u);
     }
 
     ///////////////////////////////////////////////////////////////////////
     // The settings and counters of a scheduler of num_workers workers, with
-    // a role word driven by hand.
+    // a role word and the holders' polls driven by hand.
     constexpr std::size_t num_workers = 8;
 
     struct scheduler_state
@@ -118,7 +144,20 @@ namespace {
                 "hpx.min_idle_backoff_time", 0.0f, 100000.0f, true, 50.0f);
             polling_workers = parameters.add("hpx.polling_workers",
                 std::uint32_t(0), max_holders, false, configured);
-            counters.watch_polling_role(role);
+            counters.watch_polling_role(
+                role,
+                [](void const* context) noexcept {
+                    return static_cast<std::atomic<std::uint32_t> const*>(
+                        context)
+                        ->load();
+                },
+                &polls);
+        }
+
+        // so many more polls by the holders
+        void add_polls(std::uint32_t const n)
+        {
+            polls += n;
         }
 
         // the holders now, and so many more takes and vacancies
@@ -140,6 +179,7 @@ namespace {
         policies::scheduler_tuning_parameters parameters;
         policies::scheduler_tuning_counters counters;
         std::atomic<std::uint64_t> role{0};
+        std::atomic<std::uint32_t> polls{0};
         std::size_t polling_workers =
             policies::scheduler_tuning_parameters::npos;
     };
@@ -156,22 +196,101 @@ namespace {
             HPX_TEST_EQ(part.period().count(), 10);
         }
 
-        // at load=8 the first update only reads; then a window of four
-        // updates with every holder idle and no takes halves k
+        // at load=8 the first update only reads; then windows of four
+        // updates in which the 8 holders poll 1000 times each: that is what
+        // a free holder does, they wait for the network. With lower_after
+        // = 1 the first window lowers k by one, by default the fourth in a
+        // row does
+        for (std::uint32_t const lower_after : {1u, 4u})
+        {
+            scheduler_state s(8);
+            rule part(std::chrono::milliseconds(10), 4, rule::margins{}, 0,
+                lower_after);
+            part.attach(s.parameters);
+            HPX_TEST_EQ(s.k(), static_cast<std::uint32_t>(8));
+            part.update(s.counters, s.parameters);
+            for (std::uint32_t window = 1; window <= lower_after; ++window)
+            {
+                for (int i = 0; i != 4; ++i)
+                {
+                    s.set_role(8, 0);
+                    s.add_polls(8000);
+                    part.update(s.counters, s.parameters);
+                }
+                HPX_TEST_EQ(s.k(), window < lower_after ? 8u : 7u);
+            }
+            HPX_TEST_EQ(part.free_polls(), 1000.0);
+        }
+
+        // a window that doesn't ask for fewer holders (4 of 8 hold the
+        // role: k limits nothing) starts the count of windows in a row again
         {
             scheduler_state s(8);
             rule part(std::chrono::milliseconds(10));
             part.attach(s.parameters);
-            HPX_TEST_EQ(s.k(), static_cast<std::uint32_t>(8));
             part.update(s.counters, s.parameters);
-            s.set_role(8, 0);
-            for (int i = 0; i != 3; ++i)
+            for (std::uint32_t const holders : {8u, 8u, 8u, 4u, 8u, 8u, 8u})
             {
-                part.update(s.counters, s.parameters);
+                for (int i = 0; i != 4; ++i)
+                {
+                    s.set_role(holders, 0);
+                    s.add_polls(1000 * holders);
+                    part.update(s.counters, s.parameters);
+                }
                 HPX_TEST_EQ(s.k(), std::uint32_t(8));
             }
+            for (int i = 0; i != 4; ++i)
+            {
+                s.set_role(8, 0);
+                s.add_polls(8000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(s.k(), std::uint32_t(7));
+        }
+
+        // a free holder polls 1000 times per update; then the holders poll
+        // 400 times each: the next window raises k to 5 (5 * 400 = 2000
+        // polls together), and it stays there
+        {
+            scheduler_state s;
+            rule part(std::chrono::milliseconds(10));
+            part.attach(s.parameters);
             part.update(s.counters, s.parameters);
-            HPX_TEST_EQ(s.k(), std::uint32_t(4));
+            for (int i = 0; i != 4; ++i)
+            {
+                s.set_role(1, 0);
+                s.add_polls(1000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(s.k(), std::uint32_t(1));
+            for (int i = 0; i != 40; ++i)
+            {
+                s.set_role(s.k(), 0);
+                s.add_polls(400 * s.k());
+                part.update(s.counters, s.parameters);
+                if (i == 3)
+                {
+                    HPX_TEST_EQ(s.k(), std::uint32_t(5));
+                }
+            }
+            HPX_TEST_EQ(s.k(), std::uint32_t(5));
+        }
+
+        // the polls wrap around at 2^32: the counts across the wrap are
+        // right
+        {
+            scheduler_state s;
+            s.polls = 0xffffff00u;
+            rule part(std::chrono::milliseconds(10));
+            part.attach(s.parameters);
+            part.update(s.counters, s.parameters);
+            for (int i = 0; i != 4; ++i)
+            {
+                s.set_role(1, 0);
+                s.add_polls(1000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(part.free_polls(), 1000.0);
         }
 
         // at k = 1, empty 11 times in each of four updates (more than 4 *
@@ -287,7 +406,7 @@ namespace {
         for (std::uint32_t i = 0; i != 40; ++i)
         {
             // long idle periods on every worker, and a role that is empty
-            // often, then taken less and less often
+            // often, then held by free holders
             for (std::size_t w = 0; w != num_workers; ++w)
             {
                 for (int n = 0; n != 4; ++n)
@@ -297,6 +416,7 @@ namespace {
                 }
             }
             s.set_role(s.k(), i < 20 ? 200 : 0, i < 20 ? 50 : 0);
+            s.add_polls(i < 20 ? 0 : 1000 * s.k());
             tuner.update(s.counters, s.parameters);
             seen.emplace_back(s.k(), s.parameters.get<float>(0, spin));
         }
@@ -308,7 +428,7 @@ namespace {
         auto const seen = run_parts(false);
         HPX_TEST(seen == run_parts(true));
         // the rule raised k while the role was empty and lowered it once
-        // the takes stopped
+        // the holders were free
         auto const most = std::max_element(seen.begin(), seen.end())->first;
         HPX_TEST_LT(static_cast<std::uint32_t>(1), most);
         HPX_TEST_LT(seen.back().first, most);
@@ -339,8 +459,12 @@ namespace {
         HPX_TEST(fails("polling-rule.period", "0"));
         HPX_TEST(fails("polling-rule.window", "0"));
         HPX_TEST(fails("polling-rule.window", "four"));
-        HPX_TEST(fails("polling-rule.low", "50"));
-        HPX_TEST(fails("polling-rule.high", "5"));
+        HPX_TEST(fails("polling-rule.busy", "0.95"));
+        HPX_TEST(fails("polling-rule.free", "0.5"));
+        HPX_TEST(fails("polling-rule.target", "-1"));
+        HPX_TEST(!fails("polling-rule.target", "3"));
+        HPX_TEST(fails("polling-rule.lower_after", "0"));
+        HPX_TEST(!fails("polling-rule.lower_after", "2"));
         HPX_TEST(fails("polling-rule.max", "-1"));
         HPX_TEST(fails("polling-rule.vacant", "-1"));
         HPX_TEST(!fails("polling-rule.vacant", "0"));
@@ -360,8 +484,18 @@ namespace {
     // the scheduler takes it
     std::size_t expected_k = 0;
 
+    // a pool without background work of its own: with networking its
+    // workers do the network's (up to hpx.max_background_threads, here 2),
+    // without it none of them, which allows one holder
+    bool expect_network_workers = false;
+
     int check_k()
     {
+        if (expect_network_workers)
+        {
+            expected_k =
+                hpx::get_runtime().get_config().enable_networking() ? 2 : 1;
+        }
         auto const& scheduler =
             *hpx::threads::get_self_id_data()->get_scheduler_base();
         HPX_TEST(
@@ -388,10 +522,9 @@ namespace {
                 rp.create_thread_pool("default",
                     hpx::resource::scheduling_policy::local_priority_tuned_fifo,
                     hpx::threads::policies::scheduler_mode::default_,
-                    background ?
-                        hpx::resource::background_work_function(
-                            [](std::size_t) { return false; }) :
-                        hpx::resource::background_work_function());
+                    background ? hpx::resource::background_work_function(
+                                     [](std::size_t) { return false; }) :
+                                 hpx::resource::background_work_function());
             };
         HPX_TEST_EQ(hpx::local::init(check_k, argc_, argv_, init_args), 0);
     }
@@ -412,8 +545,11 @@ int main(int argc, char* argv[])
     run({"hpx.polling_workers=load=4",
             "hpx.scheduler_tuner.polling-rule.max=3"},
         3);
-    // no worker does background work: one holder at most
-    run({"hpx.polling_workers=load=4"}, 1, false);
+    // only the workers that do background work hold the role
+    expect_network_workers = true;
+    run({"hpx.polling_workers=load=4", "hpx.max_background_threads=2"}, 0,
+        false);
+    expect_network_workers = false;
 
     return hpx::util::report_errors();
 }

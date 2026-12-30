@@ -31,8 +31,10 @@ namespace hpx::threads::policies {
 
         /// by load: up to k idle workers (as many as given to
         /// scheduler_base::set_polling_workers, 1 by default) hold the
-        /// polling role, each keeps it until it finds work or goes to sleep,
-        /// and a busy worker polls while fewer than k workers hold it
+        /// polling role, each keeps it until its next busy step of
+        /// background work (every max_busy_loop_count + 1 threads it runs) or
+        /// until it goes to sleep, and a busy worker polls while fewer than k
+        /// workers hold it
         load = 2
     };
 

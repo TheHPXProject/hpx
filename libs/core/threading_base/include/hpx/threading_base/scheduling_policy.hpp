@@ -856,9 +856,11 @@ namespace hpx::threads::policies {
         /// Let the tuner see the scheduler's polling role (see
         /// scheduler_tuning_counters::watch_polling_role). Called before
         /// set_tuner.
-        void watch_polling_role(std::atomic<std::uint64_t> const& word) noexcept
+        void watch_polling_role(std::atomic<std::uint64_t> const& word,
+            std::uint32_t (*polls)(void const*) noexcept = nullptr,
+            void const* context = nullptr) noexcept
         {
-            counters_.watch_polling_role(word);
+            counters_.watch_polling_role(word, polls, context);
         }
 
         /// Set once the scheduler is constructed, before its workers start:

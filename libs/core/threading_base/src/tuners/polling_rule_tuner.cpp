@@ -22,14 +22,17 @@ namespace hpx::threads::policies {
 
     polling_rule_tuner::polling_rule_tuner(
         std::chrono::milliseconds const period, std::uint32_t const updates,
-        margins const m, std::uint32_t const max_k)
+        margins const m, std::uint32_t const max_k,
+        std::uint32_t const lower_after)
       : period_(period)
       , updates_(updates)
       , max_k_(max_k)
       , margins_(m)
+      , lower_after_(lower_after)
     {
-        HPX_ASSERT(period.count() > 0 && updates > 0 && m.low >= 0.0 &&
-            m.low < m.high && m.vacant >= 0.0);
+        HPX_ASSERT(period.count() > 0 && updates > 0 && m.busy >= 0.0 &&
+            m.busy < m.free && m.target >= 0.0 && m.vacant >= 0.0 &&
+            lower_after > 0);
     }
 
     std::span<std::string_view const> polling_rule_tuner::settings()
@@ -48,13 +51,14 @@ namespace hpx::threads::policies {
 
         // as many holders as the setting allows at most: the workers that do
         // background work (one holder per worker), at least 1
-        std::uint32_t const holders = (std::max) (
-            parameters.info(polling_workers_).max_value.as<std::uint32_t>(),
-            static_cast<std::uint32_t>(1));
+        std::uint32_t const holders =
+            (std::max) (parameters.info(polling_workers_)
+                            .max_value.as<std::uint32_t>(),
+                static_cast<std::uint32_t>(1));
         k_max_ = max_k_ == 0 ? holders : (std::min) (max_k_, holders);
 
         // start at load=k as configured, else at 1 (all: 0): the rule raises
-        // k where the role is empty too often
+        // k where the holders poll too rarely
         std::uint32_t const configured =
             parameters.get<std::uint32_t>(polling_workers_);
         parameters.set_all(polling_workers_,
@@ -79,9 +83,7 @@ namespace hpx::threads::policies {
 
         // the counters wrap around: the differences are taken in their own
         // width
-        std::uint32_t const takes = counters.polling_role_takes();
-        std::uint32_t const sleeps =
-            counters.get_step_total(scheduler_step_counter::going_to_sleep);
+        std::uint32_t const polls = counters.polling_role_polls();
         std::uint16_t const vacancies = counters.polling_role_vacancies();
 
         // the first update only reads: the counts since the start include
@@ -89,32 +91,50 @@ namespace hpx::threads::policies {
         if (first_)
         {
             first_ = false;
-            last_takes_ = takes;
-            last_sleeps_ = sleeps;
+            last_polls_ = polls;
             last_vacancies_ = vacancies;
             return;
         }
 
         std::uint32_t const k = parameters.get<std::uint32_t>(polling_workers_);
-        window_.takes += static_cast<std::uint32_t>(takes - last_takes_);
-        window_.sleeps += static_cast<std::uint32_t>(sleeps - last_sleeps_);
+        std::uint32_t const holders = counters.polling_role_holders();
+        window_.polls += static_cast<std::uint32_t>(polls - last_polls_);
+        window_.holders += holders;
         window_.vacancies +=
             static_cast<std::uint16_t>(vacancies - last_vacancies_);
         ++window_.samples;
-        if (counters.polling_role_holders() >= k)
+        if (holders >= k)
         {
             ++window_.saturated;
         }
-        last_takes_ = takes;
-        last_sleeps_ = sleeps;
+        last_polls_ = polls;
         last_vacancies_ = vacancies;
 
         if (window_.samples < updates_)
             return;
 
-        std::uint32_t const next =
-            derive_polling_k(window_, k, k_max_, margins_);
+        // a free holder polls as often as the network lets it: the most
+        // polls per holder and update seen
+        if (window_.holders != 0)
+        {
+            free_polls_ = (std::max) (free_polls_,
+                static_cast<double>(window_.polls) /
+                    static_cast<double>(window_.holders));
+        }
+
+        std::uint32_t next =
+            derive_polling_k(window_, k, k_max_, margins_, free_polls_);
         window_ = window{};
+
+        // a lower only after lower_after windows in a row asked for one
+        if (next < k && ++lower_windows_ < lower_after_)
+        {
+            next = k;
+        }
+        else
+        {
+            lower_windows_ = 0;
+        }
         if (next != k)
         {
             parameters.set_all(polling_workers_, next);
@@ -122,8 +142,8 @@ namespace hpx::threads::policies {
     }
 
     std::uint32_t polling_rule_tuner::derive_polling_k(window const& w,
-        std::uint32_t const k, std::uint32_t const k_max,
-        margins const m) noexcept
+        std::uint32_t const k, std::uint32_t const k_max, margins const m,
+        double const f) noexcept
     {
         if (w.samples == 0 || k == 0)
             return k;
@@ -132,27 +152,44 @@ namespace hpx::threads::policies {
 
         // the role was empty so often that the network went unpolled: one
         // more holder covers the times between a release and the next take
-        if (k<k_max&& static_cast<double>(w.vacancies)> updates * m.vacant)
+        if (k < k_max &&
+            (static_cast<double>(w.vacancies) > updates * m.vacant))
         {
             return k + 1;
         }
 
         // at least k holders in at least three quarters of the updates
-        bool const saturated =
-            std::uint64_t(w.saturated) * 4 >= std::uint64_t(w.samples) * 3;
-        if (!saturated)
+        bool const saturated = static_cast<std::uint64_t>(w.saturated) * 4 >=
+            static_cast<std::uint64_t>(w.samples) * 3;
+        if (!saturated || w.holders == 0 || !(f > 0.0))
             return k;
 
-        auto const h_eff =
-            static_cast<double>(w.takes > w.sleeps ? w.takes - w.sleeps : 0);
+        // the polls per update, and per update and holder
+        double const polls = static_cast<double>(w.polls) / updates;
+        double const per_holder =
+            static_cast<double>(w.polls) / static_cast<double>(w.holders);
+        double const target = m.target * f;
 
-        // the holders are rarely pulled away: most of them poll and find
-        // nothing, which costs contention in the parcelports
-        if (k > 1 && h_eff < k * updates * m.low)
+        // the holders' tasks keep them from polling, and together they poll
+        // too rarely: as many holders as poll often enough together at the
+        // polls of each now
+        if (k < k_max && per_holder < m.busy * f && polls < target)
         {
-            auto const need = static_cast<std::uint32_t>(
-                std::ceil(h_eff / (updates * m.high)));
-            return (std::max) ((k + 1) / 2, need);
+            double const need = per_holder > 0.0 ?
+                std::ceil(target / per_holder) :
+                static_cast<double>(k_max);
+            return static_cast<std::uint32_t>(std::clamp(
+                need, static_cast<double>(k + 1), static_cast<double>(k_max)));
+        }
+
+        // the holders wait for the network, or one fewer still polls often
+        // enough: one holder fewer (less contention in the parcelports)
+        if (k > 1 &&
+            (per_holder >= m.free * f ||
+                polls * static_cast<double>(k - 1) >=
+                    target * static_cast<double>(k)))
+        {
+            return k - 1;
         }
         return k;
     }

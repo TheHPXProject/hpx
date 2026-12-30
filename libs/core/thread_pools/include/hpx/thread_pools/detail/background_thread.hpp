@@ -172,8 +172,9 @@ namespace hpx::threads::detail {
         }
 
         // Hands the polling role on if this worker holds it (see
-        // scheduler_base::release_polling_role): called when the worker found
-        // work. Only a worker that does background work can hold it.
+        // scheduler_base::release_polling_role): called when the worker starts
+        // a busy step and when it leaves its scheduling loop. Only a worker
+        // that does background work can hold it.
         void release_polling_role() const noexcept
         {
             if (enabled_)

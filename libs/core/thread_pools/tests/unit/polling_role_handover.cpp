@@ -10,7 +10,7 @@
 // processing unit is suspended. The release when a worker goes to sleep isn't
 // checked: an idle worker may become the sentinel instead and stay awake, and
 // it keeps the role then (without a network no worker does background work, so
-// the release when a worker finds work isn't exercised either).
+// the release when a worker starts a busy step isn't exercised either).
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>

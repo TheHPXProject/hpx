@@ -323,13 +323,15 @@ The |hpx| configuration section
        ``all`` (the default) lets every worker thread that does background
        work poll; a number ``N`` lets the first ``N`` worker threads of each
        thread pool poll; ``load`` lets one idle worker thread poll, which
-       keeps that role until it finds work or goes to sleep and then hands it
-       to the next idle worker thread, while busy worker threads poll in
-       their background work only as long as no idle worker thread holds the
-       role; ``load=k`` (``k`` greater than zero) lets up to ``k`` idle worker
-       threads hold the role at once, and busy worker threads poll while
-       fewer than ``k`` hold it. The scheduler ``local-priority-tuned-fifo``
-       makes this a tunable setting of the same name: ``0`` for ``all`` and
+       keeps that role when it finds work, until its next busy step of
+       background work (after ``hpx.max_busy_loop_count`` tasks) or until it
+       goes to sleep, and then hands it to the next idle worker thread, while
+       busy worker threads poll in their background work only as long as no
+       idle worker thread holds the role; ``load=k`` (``k`` greater than
+       zero) lets up to ``k`` idle worker threads hold the role at once, and
+       busy worker threads poll while fewer than ``k`` hold it. The scheduler
+       ``local-priority-tuned-fifo`` makes this a tunable setting of the same
+       name: ``0`` for ``all`` and
        ``k`` for ``load=k`` (a tuner that changes it replaces a number ``N``
        of worker threads chosen here); its tuner part ``polling-rule``
        decides ``k`` while the scheduler runs (see
@@ -823,10 +825,12 @@ defaults, they are set with a ``!`` after the key, for instance
    [hpx.scheduler_tuner.polling-rule]
    period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}
    window = ${HPX_SCHEDULER_TUNER_POLLING_RULE_WINDOW:4}
-   low = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOW:10}
-   high = ${HPX_SCHEDULER_TUNER_POLLING_RULE_HIGH:40}
+   busy = ${HPX_SCHEDULER_TUNER_POLLING_RULE_BUSY:0.75}
+   free = ${HPX_SCHEDULER_TUNER_POLLING_RULE_FREE:0.9}
+   target = ${HPX_SCHEDULER_TUNER_POLLING_RULE_TARGET:2}
    vacant = ${HPX_SCHEDULER_TUNER_POLLING_RULE_VACANT:10}
    max = ${HPX_SCHEDULER_TUNER_POLLING_RULE_MAX:0}
+   lower_after = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOWER_AFTER:4}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -896,14 +900,19 @@ defaults, they are set with a ``!`` after the key, for instance
    * * ``hpx.scheduler_tuner.polling-rule.window``
      * ``polling-rule``: the number of updates it sums up before it decides
        (at least ``1``). The default is ``4``.
-   * * ``hpx.scheduler_tuner.polling-rule.low``
-     * ``polling-rule``: the takes of the polling role per holder and update
-       below which the holders count as rarely pulled away, so that fewer of
-       them suffice (at least ``0``). The default is ``10``.
-   * * ``hpx.scheduler_tuner.polling-rule.high``
-     * ``polling-rule``: the takes per holder and update one holder can
-       take, which bounds how far it lowers the holders (more than
-       ``hpx.scheduler_tuner.polling-rule.low``). The default is ``40``.
+   * * ``hpx.scheduler_tuner.polling-rule.busy``
+     * ``polling-rule``: the polls of the network per holder and update, in
+       the polls of a free holder, below which the holders' tasks keep them
+       from polling (at least ``0``). The default is ``0.75``.
+   * * ``hpx.scheduler_tuner.polling-rule.free``
+     * ``polling-rule``: the polls per holder and update, in the polls of a
+       free holder, from which the holders wait for the network, so that
+       fewer of them suffice (more than
+       ``hpx.scheduler_tuner.polling-rule.busy``). The default is ``0.9``.
+   * * ``hpx.scheduler_tuner.polling-rule.target``
+     * ``polling-rule``: how often the holders together poll at least per
+       update, in the polls of a free holder (at least ``0``). The default
+       is ``2``.
    * * ``hpx.scheduler_tuner.polling-rule.vacant``
      * ``polling-rule``: the vacancies of the polling role per update (the
        takes that found no holder) above which it lets one more worker
@@ -912,6 +921,10 @@ defaults, they are set with a ``!`` after the key, for instance
      * ``polling-rule``: the most worker threads it lets hold the role at
        once. If ``0`` (the default), the number of worker threads of the
        pool that do background work (see ``hpx.max_background_threads``).
+   * * ``hpx.scheduler_tuner.polling-rule.lower_after``
+     * ``polling-rule``: the windows in a row that have to ask for fewer
+       holders of the polling role before it lowers their number (at least
+       ``1``). The default is ``4``.
 
 The ``polling-rule`` part decides ``k`` of ``load=k`` (``hpx.polling_workers``)
 for the ``local-priority-tuned-fifo`` scheduler. It starts at ``k`` of a
@@ -919,25 +932,33 @@ for the ``local-priority-tuned-fifo`` scheduler. It starts at ``k`` of a
 largest ``k`` (the worker threads that do background work, or
 ``polling-rule.max``); with the part, the rule
 decides ``k`` whatever ``hpx.polling_workers`` chose. Every update it reads
-how often a worker took the role since the last one (a holder hands the role
-on when it finds a task or before it sleeps), how many of these takes found
-no holder (the vacancies: each ended a time in which no worker thread
-polled), how often workers went to sleep, and how many workers hold the
-role; nothing on the paths where the scheduler decides, and no clock. Once
-per window it raises ``k`` by one if there were more vacancies than the
+how often the holders polled the network since the last one (a holder keeps
+the role while it runs tasks and polls between them, and hands it on at its
+next busy step or before it sleeps), how many takes of the role found no
+holder (the vacancies: each ended a time in which no worker thread polled),
+and how many workers hold the role; nothing on the paths where the scheduler
+decides, and no clock. The polls per update of a free holder, one that runs
+no tasks, are the most polls per holder and update it has seen in a window.
+Once per window it raises ``k`` by one if there were more vacancies than the
 updates times ``polling-rule.vacant``: the role was empty so often that the
-network went unpolled. Otherwise it lowers ``k`` (to half of it, or what the
-takes need at ``polling-rule.high`` per holder) if at least ``k`` workers held
-the role in three quarters of the updates but they were rarely pulled away
-(the takes minus the sleeps below ``k`` times the updates times
-``polling-rule.low``): most of them poll and find nothing, which costs contention
-in the parcelports. Otherwise ``k`` stays; with fewer idle workers than
-``k``, ``k`` limits nothing. The margins come from traces of
-communication-bound and latency-bound programs on 16 worker threads per
-locality: at ``k = 1`` the communication-bound ones had at most about one
-vacancy per update, the latency-bound ones 58 to 741, and a second holder
-brought those down to about one for the smaller stencil and to 18 to 38 for
-the larger one.
+network went unpolled. Otherwise, if at least ``k`` workers held the role in
+three quarters of the updates, and each holder polled less than
+``polling-rule.busy`` times as often as a free holder and all of them together
+less than ``polling-rule.target`` times as often (their tasks keep them from
+polling), it raises ``k`` in one step to the holders that poll
+``polling-rule.target`` times as often as a free holder at the polls of each
+now. It lowers ``k`` by one if each holder polled at least
+``polling-rule.free`` times as often as a free holder (they wait for the
+network), or if one holder fewer would still poll ``polling-rule.target``
+times as often: fewer pollers cost less contention in the parcelports. It
+lowers only after ``polling-rule.lower_after`` windows in a row asked for it,
+so that short phases with free holders, as between the steps of a program,
+keep the holders. Otherwise ``k`` stays; with fewer idle workers than ``k``,
+``k`` limits nothing. The margins come from counts of communication-bound and
+latency-bound programs on 16 worker threads per locality: where one holder is
+best it polled about 9,000 times per 10 ms update; where four holders were
+best (a latency-bound stencil) one holder polled 3,500 to 4,100 times and
+four 18,000 to 20,000 times together.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it

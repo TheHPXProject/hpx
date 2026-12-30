@@ -150,8 +150,8 @@ namespace {
         HPX_TEST_EQ(role.holder_count(), std::size_t(1));
     }
 
-    // Idle workers ask for the role and release it right away, as workers
-    // that find work after a poll do: never more than k hold it at once, and
+    // Idle workers ask for the role and release it right away, as holders
+    // that start a busy step do: never more than k hold it at once, and
     // every successful ask is one take.
     void test_load_concurrent(std::size_t const k)
     {
