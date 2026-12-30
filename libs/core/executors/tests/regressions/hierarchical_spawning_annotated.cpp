@@ -73,6 +73,14 @@ void test_annotated(Executor&& exec)
         std::string(ex::get_annotation(combining)), std::string("a name"));
 }
 
+// both conversions can be constant expressions
+constexpr ex::annotating_executor<hpx::execution::parallel_executor>
+    constant_annotated(hpx::execution::parallel_executor(), "a name");
+constexpr auto constant_hierarchical =
+    hpx::execution::to_hierarchical_spawning(constant_annotated);
+[[maybe_unused]] constexpr auto constant_combining =
+    hpx::execution::to_non_hierarchical_spawning(constant_hierarchical);
+
 int hpx_main()
 {
     hpx::execution::parallel_executor const exec;
@@ -90,6 +98,9 @@ int hpx_main()
     // without thread descriptions, a parallel_executor otherwise: both keep
     // the name
     test_annotated(ex::with_annotation(exec, "a name"));
+
+    HPX_TEST_EQ(std::string(ex::get_annotation(constant_hierarchical)),
+        std::string("a name"));
 
     return hpx::local::finalize();
 }

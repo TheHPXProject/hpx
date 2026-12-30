@@ -289,9 +289,9 @@ namespace hpx::execution {
     HPX_CXX_CORE_EXPORT template <typename Executor>
         requires(experimental::detail::is_annotating_executor_v<
             std::decay_t<Executor>>)
-    auto to_hierarchical_spawning(Executor&& exec)
+    constexpr auto to_hierarchical_spawning(Executor&& exec)
     {
-        return experimental::detail::wrap_with_annotation(
+        return experimental::annotating_executor(
             to_hierarchical_spawning(exec.get_executor()),
             experimental::get_annotation(exec));
     }
@@ -299,9 +299,9 @@ namespace hpx::execution {
     HPX_CXX_CORE_EXPORT template <typename Executor>
         requires(experimental::detail::is_annotating_executor_v<
             std::decay_t<Executor>>)
-    auto to_non_hierarchical_spawning(Executor&& exec)
+    constexpr auto to_non_hierarchical_spawning(Executor&& exec)
     {
-        return experimental::detail::wrap_with_annotation(
+        return experimental::annotating_executor(
             to_non_hierarchical_spawning(exec.get_executor()),
             experimental::get_annotation(exec));
     }
