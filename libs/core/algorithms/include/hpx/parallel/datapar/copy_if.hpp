@@ -31,13 +31,50 @@
 #include <utility>
 #endif
 
+template <typename F, typename T>
+struct hpx::traits::is_simd_safe<hpx::parallel::detail::remove_copy_negated<F>,
+    T> : hpx::traits::is_simd_safe<F, T>
+{
+};
+
 namespace hpx::parallel::detail {
+
+    template <typename F, typename T>
+    struct datapar_bound_comparison<remove_copy_negated<F>, T>
+      : std::bool_constant<datapar_wrapped_bound_comparison<F, T>()>
+    {
+        static constexpr auto pack_predicate(remove_copy_negated<F> const& pred)
+        {
+            auto comparison = datapar_unary_pack_function<T>(pred.predicate);
+            return [comparison = HPX_MOVE(comparison)](auto const& value) {
+                return !HPX_INVOKE(comparison, value);
+            };
+        }
+    };
+
+    template <typename Pred, typename Vector>
+    inline constexpr bool copy_if_may_probe_pack_v = true;
+
+    // An unmarked generic remove_copy_if predicate may have a deduced return
+    // type whose body only compiles for scalar arguments. Do not probe it.
+    template <typename F, typename Vector>
+    inline constexpr bool
+        copy_if_may_probe_pack_v<remove_copy_negated<F>, Vector> = [] {
+            if constexpr (traits::vector_pack_size_v<Vector> > 1)
+            {
+                using value_type = typename Vector::value_type;
+                return hpx::traits::is_simd_safe_v<F, value_type> ||
+                    datapar_wrapped_bound_comparison<F, value_type>();
+            }
+            return false;
+        }();
 
     template <typename Pred, typename Proj, typename Vector>
     inline constexpr bool is_copy_if_invocable_v = false;
 
     template <typename Pred, typename Proj, typename Vector>
-        requires(std::is_invocable_v<Proj&, Vector&>)
+        requires(copy_if_may_probe_pack_v<std::decay_t<Pred>, Vector> &&
+                    std::is_invocable_v<Proj&, Vector&>)
     inline constexpr bool is_copy_if_invocable_v<Pred, Proj, Vector> =
         std::is_invocable_v<Pred&, std::invoke_result_t<Proj&, Vector&>>;
 
@@ -75,6 +112,13 @@ namespace hpx::parallel::detail {
             return HPX_FORWARD(Pred, pred);
     }
 
+    template <typename Pred>
+    inline constexpr std::size_t copy_if_min_auto_lanes_v = 2;
+
+    template <typename F>
+    inline constexpr std::size_t
+        copy_if_min_auto_lanes_v<remove_copy_negated<F>> = 4;
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Pred, typename Proj>
     constexpr bool datapar_copy_if_auto_applies() noexcept
@@ -99,7 +143,9 @@ namespace hpx::parallel::detail {
                         value_type>;
                 // Native measurements favor keeping two-lane copy_if
                 // kernels even without compression, unlike remove.
-                return traits::vector_pack_size_v<pack> > 1 &&
+                return traits::vector_pack_size_v<pack> >=
+                    copy_if_min_auto_lanes_v<std::decay_t<pred_type>> &&
+
                     is_copy_if_datapar_compatible_v<
                         decltype(datapar_copy_if_pack_predicate<value_type,
                             Proj>(std::declval<Pred>())),
@@ -369,7 +415,9 @@ namespace hpx::parallel::detail {
         else if constexpr (is_contiguous && is_datapar_compatible)
         {
             return datapar_copy_if<ExPolicy>::call(first, last, dest,
-                HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                datapar_copy_if_pack_predicate<std::iter_value_t<InIter1>,
+                    Proj>(HPX_FORWARD(Pred, pred)),
+                HPX_FORWARD(Proj, proj));
         }
         else
         {
@@ -413,7 +461,9 @@ namespace hpx::parallel::detail {
         else if constexpr (is_contiguous && is_datapar_compatible)
         {
             return datapar_copy_if<ExPolicy>::call(part_begin, part_size,
-                HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                datapar_copy_if_pack_predicate<std::iter_value_t<Iter1>, Proj>(
+                    HPX_FORWARD(Pred, pred)),
+                HPX_FORWARD(Proj, proj));
         }
         else
         {
