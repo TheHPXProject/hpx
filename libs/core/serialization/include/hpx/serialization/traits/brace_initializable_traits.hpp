@@ -264,6 +264,16 @@ namespace hpx::traits {
             operator T() const;
         };
 
+        // Same as base_wildcard, but using the conversion is an error.
+        template <typename S>
+        struct deleted_base_wildcard
+        {
+            template <typename T,
+                typename Enable = std::enable_if_t<std::is_base_of_v<T, S> &&
+                    !std::is_same_v<T, S>>>
+            operator T() const = delete;
+        };
+
         // Whether an empty pair of braces can replace the initializer that
         // follows the first sizeof...(I) ones.
         template <typename T, std::size_t... I, std::size_t... J>
@@ -306,11 +316,15 @@ namespace hpx::traits {
             }
         }
 
-        // Whether the first initializer of T is used for a base class.
+        // Whether the first initializer of T is used for a base class. A member
+        // that can be created from any type accepts base_wildcard as well, but
+        // it doesn't use the conversion, so it accepts deleted_base_wildcard,
+        // too.
         template <typename T>
         constexpr bool has_base_initializer() noexcept
         {
-            return requires { T{base_wildcard<T>{}}; };
+            return requires { T{base_wildcard<T>{}}; } &&
+                !requires { T{deleted_base_wildcard<T>{}}; };
         }
     }    // namespace detail
 

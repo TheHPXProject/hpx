@@ -113,6 +113,40 @@ struct F
     double value = 1.0;
 };
 
+// The innermost member can be created from any type, which must not be mistaken
+// for a base class.
+struct from_anything
+{
+    std::string text;
+
+    from_anything() = default;
+
+    template <typename T>
+    from_anything(T const&)
+    {
+    }
+};
+
+struct holds_from_anything
+{
+    from_anything data;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        // clang-format off
+        ar & data.text;
+        // clang-format on
+    }
+};
+
+struct G
+{
+    holds_from_anything data;
+};
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(G)
+
 template <typename T>
 constexpr bool is_single_member_struct = hpx::traits::has_single_member<T>() &&
     hpx::traits::detail::arity<T>().value == 1 &&
@@ -122,6 +156,7 @@ static_assert(is_single_member_struct<C>, "is_single_member_struct<C>");
 static_assert(is_single_member_struct<D>, "is_single_member_struct<D>");
 static_assert(is_single_member_struct<E>, "is_single_member_struct<E>");
 static_assert(is_single_member_struct<F>, "is_single_member_struct<F>");
+static_assert(is_single_member_struct<G>, "is_single_member_struct<G>");
 
 // the others are not mistaken for one
 struct empty
@@ -140,6 +175,10 @@ struct derived_from_a : A
 };
 
 struct derived_from_c : C
+{
+};
+
+struct derived_from_g : G
 {
 };
 
@@ -174,6 +213,7 @@ static_assert(hpx::traits::has_struct_serialization<empty>::value);
 static_assert(hpx::traits::has_struct_serialization<empty_member>::value);
 static_assert(!hpx::traits::has_single_member<derived_from_a>());
 static_assert(!hpx::traits::has_single_member<derived_from_c>());
+static_assert(!hpx::traits::has_single_member<derived_from_g>());
 #if !defined(HPX_MSVC)
 // MSVC doesn't initialize the elements of the array separately here. This makes
 // no difference: the array is the only member, and arrays can be serialized.
@@ -492,6 +532,10 @@ void test_single_member()
     HPX_TEST(round_trip(e).a == e.a);
 
     HPX_TEST_EQ(round_trip(F{2.5}).value, 2.5);
+
+    G g;
+    g.data.data.text = "test_string";
+    HPX_TEST_EQ(round_trip(g).data.data.text, g.data.data.text);
 }
 
 void test_optional_members()
