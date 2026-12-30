@@ -513,6 +513,32 @@ void test_executor(Executor&& exec, std::string const& name)
         }
     }
 
+    // Many levels that have a node with a job for every core each, more of
+    // them than bits in a word: alone, and next to a node with a single job.
+    // Each node waits for all nodes of the level before.
+    for (bool const small_nodes : {false, true})
+    {
+        dependency_graph g;
+        std::vector<size_type> previous;
+        for (size_type level = 0; level != 150; ++level)
+        {
+            std::vector<size_type> nodes;
+            if (small_nodes)
+            {
+                nodes.push_back(g.add_node(1, previous));
+            }
+            // every tenth level has none if there is another node
+            if (!small_nodes || level % 10 != 9)
+            {
+                nodes.push_back(g.add_node(wide, previous));
+            }
+            previous = std::move(nodes);
+        }
+        g.finish();
+        test_graph(exec, g);
+        test_exception(exec, g);
+    }
+
     dependency_graph all_ready;
     for (size_type i = 0; i != 128; ++i)
     {
