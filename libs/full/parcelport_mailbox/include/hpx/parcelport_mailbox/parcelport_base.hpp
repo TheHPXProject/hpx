@@ -42,6 +42,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -543,6 +544,21 @@ namespace hpx::parcelset::policies::mailbox {
 
             return sender_.send_immediate(
                 dest, HPX_MOVE(buffer), HPX_MOVE(callbackFn), send_now);
+        }
+
+        // The messages that were given to the sender and not sent yet (see
+        // parcelport_impl::flush_parcels_for_shutdown).
+        std::size_t pending_sends() const noexcept
+        {
+            return sender_.pending();
+        }
+
+        // Don't wait for the pending messages any longer, they fail.
+        void abort_outgoing_connections(std::error_code const& reason)
+        {
+            sender_.abort(error_code(reason, reason.message(),
+                "mailbox::parcelport_base::abort_outgoing_connections",
+                __FILE__, __LINE__, throwmode::lightweight));
         }
 
         mailbox_type& get_mailboxes() noexcept

@@ -203,6 +203,45 @@ namespace hpx::parcelset::policies::mailbox {
             return true;
         }
 
+        // The number of connections has_pending() tells about.
+        std::size_t pending() const noexcept
+        {
+            return static_cast<std::size_t>(
+                pending_.load(std::memory_order_acquire));
+        }
+
+        // The parcelport stops and doesn't wait for the messages that aren't
+        // sent yet any longer: all of them fail with ec. The pages that were
+        // sent are copies, so nothing refers to the parcels anymore. A
+        // destination stays reserved, as a page to it may still be in flight,
+        // and as it may have received a part of the message only: nothing may
+        // follow that. What is added for it later fails with the next call.
+        //
+        // A connection that another thread is working on isn't seen here, it
+        // is back in the queue once that thread is done with it.
+        void abort(error_code const& ec)
+        {
+            connection_list connections;
+            {
+                std::unique_lock l(connections_mtx_);
+                std::swap(connections, connections_);
+                for (auto& waiting : waiting_)
+                {
+                    std::move(waiting.second.begin(), waiting.second.end(),
+                        std::back_inserter(connections));
+                }
+                waiting_.clear();
+            }
+
+            // the handlers may send more, or suspend
+            for (connection_ptr const& connection : connections)
+            {
+                connection->fail(ec);
+                connection->finish();
+                pending_.fetch_sub(1, std::memory_order_acq_rel);
+            }
+        }
+
         // Diagnostic: print the state of the queues.
         void dump_state(std::size_t my_pe) noexcept
         {

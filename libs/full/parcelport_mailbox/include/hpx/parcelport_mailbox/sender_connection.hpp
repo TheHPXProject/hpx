@@ -137,6 +137,13 @@ namespace hpx::parcelset::policies::mailbox {
         // mailboxes.
         void finish() noexcept;
 
+        // The rest of the message isn't sent: finish() hands ec to the
+        // handlers.
+        void fail(error_code const& ec)
+        {
+            error_ = ec;
+        }
+
         friend struct sender<Policy>;
 
         sender_type* sender_;

@@ -1752,6 +1752,7 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    max_background_threads =  ${HPX_PARCEL_MPI_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
    sendimm = ${HPX_HAVE_PARCELPORT_MPI_SENDIMM:0}
    ack_handshake = 0
+   flush_timeout = ${HPX_HAVE_PARCELPORT_MPI_FLUSH_TIMEOUT:30000}
    max_header_receives = ${HPX_HAVE_PARCELPORT_MPI_MAX_HEADER_RECEIVES:0}
    device_memory = ${HPX_HAVE_PARCELPORT_MPI_DEVICE_MEMORY:1}
    send_device_memory = ${HPX_HAVE_PARCELPORT_MPI_SEND_DEVICE_MEMORY:1}
@@ -1848,6 +1849,16 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
      * This property enables acknowledgement handshakes for parcels
        transmitted via MPI to serialize delivery and avoid race conditions
        in multithreaded MPI environments. The default is 0 (disabled).
+   * * ``hpx.parcel.mpi.flush_timeout``
+     * Maximum time, in milliseconds, to wait for parcels during parcelport
+       shutdown while no send completes, e.g. because another :term:`locality`
+       has stopped responding. After that the parcelport fails the queued
+       parcels and doesn't wait for the messages being sent anymore. The
+       :term:`locality` still can't exit until all others have stopped as well:
+       most MPI launchers end the whole application if one of its processes
+       exits early. The default is 30000 milliseconds. Values above 600000
+       milliseconds are limited to 600000. Set the value to 0 to wait without a
+       deadline.
    * * ``hpx.parcel.mpi.max_header_receives``
      * This property defines the number of concurrent MPI wildcard receive
        buffers pre-posted for incoming parcel headers. The default is taken
@@ -1885,6 +1896,7 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
    slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
    symmetric_memory_size = 268435456
    stop_timeout = 30
+   flush_timeout = 30000
    checksum = 1
    uniform_check = 1
    scan_window = 8

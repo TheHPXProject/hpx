@@ -28,6 +28,7 @@
 #include <hpx/parcelport_lci/sendrecv/sender_sendrecv.hpp>
 
 #include <hpx/assert.hpp>
+#include <hpx/modules/logging.hpp>
 
 #include <asio/io_context.hpp>
 #include <asio/version.hpp>
@@ -35,10 +36,14 @@
 #include <asio/post.hpp>
 #endif
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <exception>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
@@ -274,6 +279,13 @@ namespace hpx::parcelset::policies::lci {
             HPX_FORWARD(sender_base::callback_fn_type, callbackFn));
     }
 
+    void parcelport::abort_outgoing_connections(std::error_code const& reason)
+    {
+        sender_p->abandon(error_code(reason, reason.message(),
+            "lci::parcelport::abort_outgoing_connections", __FILE__, __LINE__,
+            throwmode::lightweight));
+    }
+
     void parcelport::io_service_work()
     {
         std::size_t k = 0;
@@ -445,12 +457,65 @@ namespace hpx::parcelset::policies::lci {
     void parcelport::cleanup()
     {
         join_prg_thread_if_running();
-        // Free devices
+
+        // The devices and the LCI runtime are kept until the process ends if
+        //
+        // - operations are still in flight: LCI would wait for them without a
+        //   limit, and the network may still access their memory
+        // - messages were given up: closing the network may fail then (for
+        //   libfabric with "Device or resource busy"), which LCI takes as fatal
+        auto const num_busy_devices = std::count_if(devices.begin(),
+            devices.end(), [this](device_t const& d) { return !drain(d); });
+        if (num_busy_devices != 0 || sender_p->has_abandoned())
+        {
+            LPT_(warning).format(
+                "lci::parcelport: the devices are not freed, messages were "
+                "given up or are still in flight (on {} of {} devices)",
+                num_busy_devices, devices.size());
+
+            // g_runtime_fina() would do this as well: the process has to leave
+            // its launcher properly
+            ::lci::global_finalize();
+            return;
+        }
+
         for (auto& device : devices)
         {
             ::lci::free_device(&device.device);
         }
         ::lci::g_runtime_fina();
+    }
+
+    // Complete the operations in flight. Returns false if some are left and
+    // nothing has moved for flush_timeout: a message that was given up halfway
+    // (see abort_outgoing_connections) leaves a send or a receive behind that
+    // the other side never matches. LCI throws if an operation fails, e.g. as
+    // the process of the other side has ended.
+    bool parcelport::drain(device_t const& device) const
+    try
+    {
+        auto last_progress = std::chrono::steady_clock::now();
+        while (::lci::test_drained_x().device(device.device)().is_retry())
+        {
+            if (util::lci_environment::do_progress(device.device))
+            {
+                last_progress = std::chrono::steady_clock::now();
+            }
+            else if (this->flush_timeout_.count() != 0 &&
+                std::chrono::steady_clock::now() - last_progress >=
+                    this->flush_timeout_)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    catch (std::exception const& e)
+    {
+        LPT_(warning).format(
+            "lci::parcelport: an operation in flight failed while stopping: {}",
+            e.what());
+        return false;
     }
 
     void parcelport::join_prg_thread_if_running()

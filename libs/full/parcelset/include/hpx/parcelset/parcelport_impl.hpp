@@ -533,6 +533,19 @@ namespace hpx::parcelset {
             return do_background_work_impl(num_thread, mode);
         }
 
+        // Whether this parcelport is being stopped and has waited long enough
+        // for its parcels (see flush_parcels_for_shutdown). A connection
+        // handler that retries a send in a loop has to end that loop then: the
+        // flush drives the background work itself, and couldn't see the end of
+        // its time limit otherwise.
+        bool flush_has_timed_out() const noexcept
+        {
+            auto const deadline =
+                flush_deadline_.load(std::memory_order_acquire);
+            return deadline != no_deadline &&
+                std::chrono::steady_clock::now().time_since_epoch() >= deadline;
+        }
+
         /// support enable_shared_from_this
         std::shared_ptr<parcelport_impl> shared_from_this()
         {
@@ -564,6 +577,43 @@ namespace hpx::parcelset {
             }
         }
 
+        // The messages that the connection handler has taken and not finished
+        // yet, if it counts them (pending_sends()). Those that are sent
+        // immediately are counted nowhere else.
+        std::size_t pending_sends_impl()
+        {
+            if constexpr (requires(ConnectionHandler& handler) {
+                              handler.pending_sends();
+                          })
+            {
+                return connection_handler().pending_sends();
+            }
+            else
+            {
+                return 0;
+            }
+        }
+
+        // Goes down whenever a send completes. A message may be counted
+        // twice, which makes no difference for that.
+        std::size_t outstanding_sends()
+        {
+            return static_cast<std::size_t>(
+                       static_cast<long>(operations_in_flight_)) +
+                pending_sends_impl();
+        }
+
+        // Flush the parcels before the connection handler is stopped, but not
+        // longer than flush_timeout: a peer that doesn't respond anymore must
+        // not keep this locality from stopping. What isn't sent by then is
+        // given up by the connection handler:
+        //
+        //   void abort_outgoing_connections(std::error_code const& reason);
+        //
+        // has to complete the post-processing handlers of all messages it has
+        // taken, and their write handlers as soon as the memory the parcels
+        // refer to isn't used anymore. It is called repeatedly until nothing
+        // is pending.
         void flush_parcels_for_shutdown()
         {
             if (flush_timeout_.count() == 0)
@@ -578,14 +628,39 @@ namespace hpx::parcelset {
                 std::lock_guard l(mtx_);
                 return operations_in_flight_ != 0 ||
                     (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
-                    !parcel_destinations_.empty();
+                    !parcel_destinations_.empty() || pending_sends_impl() != 0;
             };
-            auto const deadline =
-                std::chrono::steady_clock::now() + flush_timeout_;
+            auto const restart_time_limit = [this] {
+                flush_deadline_.store(
+                    std::chrono::steady_clock::now().time_since_epoch() +
+                        flush_timeout_,
+                    std::memory_order_release);
+            };
+            restart_time_limit();
+            std::size_t outstanding = outstanding_sends();
             hpx::util::yield_while(
                 [&] {
-                    return pending() &&
-                        std::chrono::steady_clock::now() < deadline;
+                    if (!pending())
+                    {
+                        return false;
+                    }
+                    progress_while_flushing();
+
+                    // A connection handler that does background work isn't
+                    // stuck as long as its sends complete: the time limit
+                    // starts again with each of them, so that parcels that
+                    // are merely slow aren't given up.
+                    if constexpr (connection_handler_traits<ConnectionHandler>::
+                                      do_background_work::value)
+                    {
+                        std::size_t const now_outstanding = outstanding_sends();
+                        if (now_outstanding < outstanding)
+                        {
+                            restart_time_limit();
+                        }
+                        outstanding = now_outstanding;
+                    }
+                    return !flush_has_timed_out();
                 },
                 "parcelport_impl::flush_parcels_for_shutdown");
             if (!pending())
@@ -593,7 +668,12 @@ namespace hpx::parcelset {
                 return;
             }
 
-            // Close admission before taking the first socket snapshot. A
+            LPT_(warning).format(
+                "parcelport {}: giving up on the parcels that weren't sent "
+                "within {} ms while stopping",
+                type(), flush_timeout_.count());
+
+            // Close admission before taking the first connection snapshot. A
             // sender that passed admission already has a counted operation.
             {
                 std::lock_guard l(mtx_);
@@ -608,9 +688,9 @@ namespace hpx::parcelset {
                 aborting_flush_.store(true, std::memory_order_release);
             }
 
-            // An admitted sender can create a socket after an earlier
-            // snapshot. Keep closing sockets until all admitted sends and
-            // their ACK reads have completed.
+            // An admitted sender can create a connection after an earlier
+            // snapshot. Keep aborting connections until all admitted sends
+            // (and their ACK reads, for TCP) have completed.
             do
             {
                 connection_handler().abort_outgoing_connections(
@@ -1789,6 +1869,13 @@ namespace hpx::parcelset {
         int const fast_path_;
 
         std::chrono::milliseconds const flush_timeout_;
+
+        // when flush_parcels_for_shutdown gives up
+        static constexpr std::chrono::steady_clock::duration no_deadline =
+            (std::chrono::steady_clock::duration::max) ();
+        std::atomic<std::chrono::steady_clock::duration> flush_deadline_ =
+            no_deadline;
+
         std::error_code flush_abort_reason_;    // set once, under mtx_
         std::atomic<bool> aborting_flush_ = false;
 

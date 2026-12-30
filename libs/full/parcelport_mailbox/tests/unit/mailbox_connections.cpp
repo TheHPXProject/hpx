@@ -959,6 +959,41 @@ void test_handler_without_reservation(std::size_t slots, int delay)
     HPX_TEST_EQ(f.num_failed, 0);
 }
 
+// The parcelport stops while the peer doesn't receive: every message fails,
+// once, also one that was sent partly and those waiting behind it.
+template <typename Policy>
+void test_abort(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    constexpr std::size_t num_messages = 3;
+    for (std::size_t i = 0; i != num_messages; ++i)
+    {
+        f.send(make_message((slots + 2) * payload));
+    }
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST_EQ(f.sender.pending(), num_messages);
+
+    hpx::error_code const reason(
+        hpx::error::network_error, hpx::throwmode::lightweight);
+    f.sender.abort(reason);
+    HPX_TEST_EQ(f.sender.pending(), std::size_t(0));
+    HPX_TEST(!f.sender.has_pending());
+    HPX_TEST_EQ(f.num_failed, static_cast<int>(num_messages));
+
+    // nothing may follow the part of the message that was sent
+    auto const produced = f.net.produced(0, 1);
+    f.send(make_message(payload), true);
+    f.sender.background_work();
+    HPX_TEST_EQ(f.net.produced(0, 1), produced);
+    f.sender.abort(reason);
+    HPX_TEST_EQ(f.num_failed, static_cast<int>(num_messages + 1));
+    HPX_TEST_EQ(f.num_sent, 0);
+}
+
 // All localities send to all, themselves included, with the queues.
 template <typename Policy>
 void test_queues(std::size_t slots, int delay, bool send_now)
@@ -1660,6 +1695,7 @@ void test_all()
                 test_sizes<Policy>(slots, delay);
                 test_send_now<Policy>(slots, delay);
                 test_handler_without_reservation<Policy>(slots, delay);
+                test_abort<Policy>(slots, delay);
                 test_queues<Policy>(slots, delay, false);
                 test_queues<Policy>(slots, delay, true);
             }
