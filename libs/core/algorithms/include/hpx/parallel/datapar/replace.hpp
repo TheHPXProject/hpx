@@ -145,6 +145,16 @@ namespace hpx { namespace parallel { namespace detail {
         }
     }
 
+    // Whether Pred, called with a pack of type Pack, gives the mask of that
+    // pack, which the kernels need. (It may give one for elements of another
+    // type.)
+    template <typename Pred, typename Pack>
+    concept datapar_replace_predicate = requires(Pred& pred, Pack const& pack) {
+        requires std::is_same_v<
+            std::remove_cvref_t<decltype(HPX_INVOKE(pred, pack))>,
+            traits::vector_pack_mask_type_t<Pack>>;
+    };
+
     // Whether replace_if called with ExPolicy, one of the policies other
     // than the vectorpack ones, on a range of InIter runs the datapar kernel
     // with datapar_kernel_policy_t<ExPolicy>, comparing and storing packs of
@@ -225,7 +235,7 @@ namespace hpx { namespace parallel { namespace detail {
                                            value_type>)
                     {
                         // (called with the elements after the last pack, too)
-                        return datapar_unary_pack_predicate<
+                        return datapar_replace_predicate<
                                    std::remove_reference_t<F>, pack_type> &&
                             hpx::is_invocable_v<std::remove_reference_t<F>&,
                                 value_type&>;

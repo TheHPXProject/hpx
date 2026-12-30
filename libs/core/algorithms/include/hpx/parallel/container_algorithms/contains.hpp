@@ -43,8 +43,19 @@ namespace hpx::parallel::detail {
             ExPolicy, Iterator first, Sentinel last, T const& val, Proj&& proj)
         {
             // (with a policy, any_of is called instead)
-            return sequential_find<std::decay_t<ExPolicy>>(
-                       first, last, val, HPX_FORWARD(Proj, proj)) != last;
+            using policy_type = std::decay_t<ExPolicy>;
+            if constexpr (std::is_same_v<std::decay_t<Proj>, hpx::identity>)
+            {
+                return sequential_find<policy_type>(
+                           first, last, val, hpx::identity_v) != last;
+            }
+            else
+            {
+                // the caller's projection, not a copy: it may have a state,
+                // or no copy constructor
+                return sequential_find<policy_type>(
+                           first, last, val, std::ref(proj)) != last;
+            }
         }
     };
 

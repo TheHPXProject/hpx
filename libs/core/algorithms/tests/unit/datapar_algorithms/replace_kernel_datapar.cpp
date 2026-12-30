@@ -561,6 +561,52 @@ void test_marked(T value, T new_value)
     HPX_TEST(same_bytes(v, c));
 }
 
+// a predicate that gives the mask of packs of another element type
+template <typename T>
+struct other_mask
+{
+    T value;
+
+    template <typename V>
+    auto operator()(V const& v) const
+    {
+        if constexpr (hpx::parallel::traits::is_vector_pack_v<V>)
+        {
+            using other = std::conditional_t<std::is_integral_v<T>, float, int>;
+            using pack = hpx::parallel::traits::vector_pack_type_t<other,
+                hpx::parallel::traits::vector_pack_size_v<V>>;
+            return pack(other(0)) < pack(other(1));
+        }
+        else
+        {
+            return v < value;
+        }
+    }
+};
+
+// The kernel can't use such a mask, the elements are tested one by one.
+template <typename T>
+void test_other_mask()
+{
+    auto const test = [](auto const& policy) {
+        std::vector<T> v = make_values<T>(6 * lanes_of<T> + 3);
+        std::vector<T> expected = v;
+        std::vector<T> c(v.size());
+        auto const marked = hpx::simd_safe(other_mask<T>{T(3)});
+
+        std::replace_if(
+            expected.begin(), expected.end(),
+            [](T const x) { return x < T(3); }, T(7));
+        hpx::replace_copy_if(
+            policy, v.begin(), v.end(), c.begin(), marked, T(7));
+        hpx::replace_if(policy, v.begin(), v.end(), marked, T(7));
+        HPX_TEST(c == expected);
+        HPX_TEST(v == expected);
+    };
+    test(hpx::execution::seq);
+    test(hpx::execution::par);
+}
+
 template <typename T, typename Old, typename New>
 void test_value(Old old_value, New new_value)
 {
@@ -733,6 +779,8 @@ int hpx_main()
     test_marked<std::uint8_t>(
         static_cast<std::uint8_t>(1), static_cast<std::uint8_t>(9));
     test_marked<double>(1.0, -2.5);
+    test_other_mask<int>();
+    test_other_mask<float>();
 
     test_string_literal();
     test_mutable_predicate();
