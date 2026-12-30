@@ -1183,7 +1183,9 @@ with section("parse"):
     'target_architecture': {'pargs': {'nargs': 1}},
     'write_ctest_submission_results': {'pargs': {'nargs': 0}},
     'hpx_set_datapar_backends': {'pargs': {'nargs': 0}},
-    'hpx_add_tuner_area': {'pargs': {'nargs': '1+'}, 'kwargs': {'SOURCES': '+', 'HEADERS': '+'}}
+    'hpx_add_tuner_area': {'pargs': {'nargs': '1+'}, 'kwargs': {'SOURCES': '+', 'HEADERS': '+'}},
+    'hpx_add_whole_archive_link_option': {'pargs': {'nargs': 2}},
+    'hpx_setup_iteration_factors': {'pargs': {'nargs': 1}}
   }
 
   # Specify property tags.

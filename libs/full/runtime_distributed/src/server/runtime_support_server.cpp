@@ -159,15 +159,29 @@ namespace hpx::components::server {
     // hpx::force_disconnect() waits for the removed locality to run its
     // (pre-)shutdown functions and to stop, see remove_locality(). The
     // removed locality knows that it is removed from then on, see
-    // shutdown().
+    // shutdown(). The time is given in seconds, a negative one stands for the
+    // default.
     // Not used in builds without networking.
-    [[maybe_unused]] constexpr std::chrono::seconds
-        force_disconnect_notify_timeout(5);
+    [[maybe_unused]] static std::chrono::steady_clock::duration
+    to_notify_timeout(double const seconds)
+    {
+        if (seconds < 0.0)
+        {
+            return std::chrono::seconds(5);
+        }
+
+        // Not a limit for the caller: keeps now() + timeout from overflowing for
+        // times like duration::max(), which mean "without a limit"
+        constexpr double year = 365. * 24 * 3600;
+        return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>((std::min) (seconds, year)));
+    }
 
     // function to be called during shutdown
     // Action: shut down this runtime system instance
     void runtime_support::shutdown(double const timeout,
-        hpx::id_type const& respond_to, bool const force_disconnect)
+        hpx::id_type const& respond_to, bool const force_disconnect,
+        [[maybe_unused]] double const notify_timeout)
     {
         // A locality that another one removes with hpx::force_disconnect()
         // stops without hpx::disconnect() or hpx::finalize() having run on
@@ -212,7 +226,7 @@ namespace hpx::components::server {
                     shutdown_sequence_state::none))
         {
             // The remover waits for this locality to run the functions and
-            // to stop for force_disconnect_notify_timeout only (see
+            // to stop for notify_timeout only (see
             // remove_locality()), then removes it from the other localities'
             // connection caches and from AGAS. From then on, no reply reaches
             // this locality anymore: a function still waiting for one (e.g.
@@ -225,9 +239,9 @@ namespace hpx::components::server {
             hpx::promise<void> functions_done;
             hpx::future<void> timer;
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-            timer = hpx::async([done = functions_done.get_future()]() {
-                if (done.wait_for(force_disconnect_notify_timeout) ==
-                    hpx::future_status::timeout)
+            timer = hpx::async([done = functions_done.get_future(),
+                                   limit = to_notify_timeout(notify_timeout)] {
+                if (done.wait_for(limit) == hpx::future_status::timeout)
                 {
                     parcelset::detail::abandon_all_outstanding_calls();
                 }
@@ -1551,6 +1565,252 @@ namespace hpx::components::server {
         return *(get_runtime().get_config().get_section("application"));
     }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    ///////////////////////////////////////////////////////////////////////////
+    // A locality to which no call is made, but whose loss matters as if one
+    // was: lost() is invoked when the locality is lost, unless the watch was
+    // claimed before (see parcelset::detail::outstanding_call).
+    struct runtime_support::locality_watch
+      : parcelset::detail::outstanding_call
+      , std::enable_shared_from_this<locality_watch>
+    {
+        locality_watch() = default;
+
+        // Returns whether the locality was lost, the watch ends either way.
+        [[nodiscard]] bool claim_lost()
+        {
+            return !claim_completion();
+        }
+
+    protected:
+        virtual void lost() {}
+
+    private:
+        void add_call_reference() noexcept override
+        {
+            self_ = shared_from_this();
+        }
+
+        void release_call_reference() noexcept override
+        {
+            self_.reset();
+        }
+
+        void complete_abandoned(std::exception_ptr) override
+        {
+            lost();
+        }
+
+        // keeps the watch alive while it is tracked
+        std::shared_ptr<locality_watch> self_;
+    };
+
+    namespace {
+
+        // Start watching the given locality, throw if it is lost already.
+        template <typename Watch>
+        void start_watch(
+            Watch& watch, std::uint32_t const locality_id, char const* function)
+        {
+            // Tracking first also covers a loss recorded before.
+            watch.track(locality_id);
+            if (parcelset::detail::was_locality_lost(locality_id))
+            {
+                // either this or the abandoning ends the watch
+                (void) watch.claim_lost();
+                HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+                    function, "locality {} was lost", locality_id);
+            }
+        }
+    }    // namespace
+
+    std::shared_ptr<runtime_support::locality_watch>
+    runtime_support::watch_locality(hpx::id_type const& locality)
+    {
+        std::uint32_t const locality_id =
+            naming::get_locality_id_from_id(locality);
+        if (locality_id == agas::get_locality_id())
+            return nullptr;
+
+        auto watch = std::make_shared<locality_watch>();
+        start_watch(*watch, locality_id,
+            "runtime_support::create_named_component_at_home");
+
+        // A tracked watch keeps itself alive. End it with the last reference
+        // to the returned pointer, in case nobody asks whether the locality was
+        // lost because the creation has failed before that.
+        auto* const ptr = watch.get();
+        return std::shared_ptr<locality_watch>(
+            ptr, [watch = HPX_MOVE(watch)](locality_watch*) {
+                (void) watch->claim_lost();
+            });
+    }
+
+    bool runtime_support::was_lost(std::shared_ptr<locality_watch> const& watch)
+    {
+        return watch && watch->claim_lost();
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The object is deleted if its home is lost before the home confirms
+    // having bound its id. If the object isn't constructed yet then, it is
+    // deleted once it is.
+    struct runtime_support::pending_named_component : locality_watch
+    {
+        explicit pending_named_component(naming::gid_type const& id)
+          : id(naming::detail::get_stripped_gid(id))
+        {
+        }
+
+        using registry_type = std::map<naming::gid_type,
+            std::shared_ptr<pending_named_component>>;
+
+        struct registry
+        {
+            hpx::spinlock mtx;
+            registry_type entries;
+        };
+
+        static registry& get_registry()
+        {
+            static registry r;
+            return r;
+        }
+
+        static std::shared_ptr<pending_named_component> find(
+            naming::gid_type const& id)
+        {
+            auto& r = get_registry();
+            std::lock_guard<hpx::spinlock> l(r.mtx);
+            auto const it =
+                r.entries.find(naming::detail::get_stripped_gid(id));
+            return it == r.entries.end() ? nullptr : it->second;
+        }
+
+        // Ends the pending state: keeps the object or deletes it. The lock has
+        // to be held, it is released.
+        bool resolve(std::unique_lock<hpx::spinlock>& l, bool keep)
+        {
+            HPX_ASSERT(!done);
+            done = true;
+            naming::address const discard = keep ? naming::address() : address;
+            address = naming::address();
+            l.unlock();
+
+            auto& r = get_registry();
+            {
+                std::lock_guard<hpx::spinlock> rl(r.mtx);
+                r.entries.erase(id);
+            }
+
+            if (discard)
+                components::server::destroy_component(id, discard);
+            return keep;
+        }
+
+        // The home is lost: delete the object, or have it deleted once it is
+        // constructed.
+        void lost() override
+        {
+            std::unique_lock<hpx::spinlock> l(mtx);
+            if (done)
+                return;
+            home_lost = true;
+            if (address)
+                resolve(l, false);
+        }
+
+        hpx::spinlock mtx;
+        naming::gid_type const id;
+        naming::address address;    // set once the object is constructed
+        bool home_lost = false;
+        bool done = false;
+    };
+
+    std::shared_ptr<runtime_support::pending_named_component>
+    runtime_support::start_named_component(naming::gid_type const& id)
+    {
+        std::uint32_t const home = naming::get_locality_id_from_gid(id);
+        if (home == agas::get_locality_id())
+            return nullptr;    // nothing to watch, the home binds locally
+
+        auto pending = std::make_shared<pending_named_component>(id);
+        {
+            auto& r = pending_named_component::get_registry();
+            std::lock_guard<hpx::spinlock> l(r.mtx);
+            r.entries.emplace(pending->id, pending);
+        }
+
+        try
+        {
+            start_watch(
+                *pending, home, "runtime_support::create_named_component");
+        }
+        catch (...)
+        {
+            abort_named_component(pending);
+            throw;
+        }
+        return pending;
+    }
+
+    naming::address runtime_support::add_named_component(
+        std::shared_ptr<pending_named_component> const& pending,
+        naming::address const& addr)
+    {
+        if (!pending)
+            return addr;
+
+        std::unique_lock<hpx::spinlock> l(pending->mtx);
+        if (!pending->done && !pending->home_lost)
+        {
+            pending->address = addr;
+            return addr;
+        }
+
+        // The home was lost while the object was constructed.
+        if (!pending->done)
+            pending->resolve(l, false);
+        else
+            l.unlock();
+        components::server::destroy_component(pending->id, addr);
+        HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+            "runtime_support::create_named_component",
+            "the home of the object was lost before its id was bound");
+    }
+
+    void runtime_support::abort_named_component(
+        std::shared_ptr<pending_named_component> const& pending) noexcept
+    {
+        if (!pending)
+            return;
+
+        // The object wasn't constructed: there is nothing to delete.
+        (void) pending->claim_lost();
+        std::unique_lock<hpx::spinlock> l(pending->mtx);
+        if (!pending->done)
+            pending->resolve(l, false);
+    }
+
+    bool runtime_support::confirm_named_component(
+        naming::gid_type const& id, bool const bound)
+    {
+        auto const pending = pending_named_component::find(id);
+        if (!pending)
+            return false;    // deleted already, or kept before
+
+        // If the home was taken for lost, the object is deleted (by lost(),
+        // if the abandoning claimed the watch first).
+        bool const home_lost = pending->claim_lost();
+        std::unique_lock<hpx::spinlock> l(pending->mtx);
+        if (pending->done)
+            return false;
+        if (home_lost)
+            pending->home_lost = true;
+        return pending->resolve(l, bound && !pending->home_lost);
+    }
+#endif
+
     ///////////////////////////////////////////////////////////////////////////
     void runtime_support::destroy_component(
         naming::gid_type const& gid, naming::address const& addr)
@@ -2195,8 +2455,8 @@ namespace hpx::components::server {
         }
     }    // namespace
 
-    bool runtime_support::remove_locality(
-        hpx::id_type const& locality, error_code& ec)
+    bool runtime_support::remove_locality(hpx::id_type const& locality,
+        [[maybe_unused]] double const notify_timeout, error_code& ec)
     {
         agas::addressing_service& agas_client = naming::get_agas_client();
         if (!agas_client.mark_connecting_locality_as_disconnecting(
@@ -2256,17 +2516,18 @@ namespace hpx::components::server {
 
         // Sent on a thread of its own, see post_notification: the locality
         // that is removed is the one most likely not to answer at all
-        future<void> sent = post_notification(
-            [locality, respond_to](indirect_packaged_task&& ipt) {
+        future<void> sent =
+            post_notification([locality, respond_to, notify_timeout](
+                                  indirect_packaged_task&& ipt) {
                 hpx::post_cb(action_type(), locality, HPX_MOVE(ipt), -1.0,
-                    respond_to, true);
+                    respond_to, true, notify_timeout);
             });
 
         // Bounded wait: don't let an unreachable/partitioned locality block
         // forced cleanup indefinitely. Best-effort - ignore timeout/errors.
         // The removed locality uses the same limit, see shutdown().
-        auto const deadline =
-            std::chrono::steady_clock::now() + force_disconnect_notify_timeout;
+        auto const deadline = std::chrono::steady_clock::now() +
+            to_notify_timeout(notify_timeout);
         if (sent.wait_until(deadline) == hpx::future_status::ready)
         {
             error_code cb_ec(throwmode::lightweight);

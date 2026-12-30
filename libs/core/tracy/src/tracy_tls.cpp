@@ -8,6 +8,7 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_TRACY)
+#include <hpx/tracy/tracy.hpp>
 #include <hpx/tracy/tracy_tls.hpp>
 
 #include <cstddef>
@@ -16,6 +17,7 @@
 #include <cstring>
 
 #include <common/TracyVersion.hpp>
+#include <tracy/Tracy.hpp>
 #include <tracy/TracyC.h>
 
 // zone_ctx_storage mirrors ___tracy_c_zone_context under TRACY_ON_DEMAND. The
@@ -56,9 +58,16 @@ namespace hpx::tracy {
             return label;
         }
 
+        // The functions below that return a thread_local are not inlined, as the
+        // compiler could otherwise use its address again after the task was
+        // suspended and continues on another worker (see #6540). The fence is
+        // needed as well: without it, the compiler sees that a call always
+        // returns the same address, and can leave out a second one.
+
         // Store currently active Tracy zone
-        region_data& current_region() noexcept
+        HPX_NOINLINE region_data& current_region() noexcept
         {
+            HPX_COMPILER_FENCE;
             thread_local region_data region;
             return region;
         }
@@ -66,8 +75,26 @@ namespace hpx::tracy {
         // True while this OS thread is inside a Tracy fiber. rename_region is
         // then a no-op, as its zone is on the OS thread's zone stack, not the
         // fiber's, and push_zone counts the zones it opens on the fiber.
-        bool& in_fiber() noexcept
+        HPX_NOINLINE bool& in_fiber() noexcept
         {
+            HPX_COMPILER_FENCE;
+            thread_local bool flag = false;
+            return flag;
+        }
+
+        // The profiler connection in which this worker entered the fiber
+        HPX_NOINLINE std::uint64_t& fiber_connection() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local std::uint64_t connection = 0;
+            return connection;
+        }
+
+        // True while this OS thread runs a task that could have a fiber but
+        // was switched in before the profiler connected.
+        HPX_NOINLINE bool& in_task_without_fiber() noexcept
+        {
+            HPX_COMPILER_FENCE;
             thread_local bool flag = false;
             return flag;
         }
@@ -100,8 +127,9 @@ namespace hpx::tracy {
             bool active = false;
         };
 
-        fiber_zone_data& current_fiber_zone() noexcept
+        HPX_NOINLINE fiber_zone_data& current_fiber_zone() noexcept
         {
+            HPX_COMPILER_FENCE;
             thread_local fiber_zone_data fz;
             return fz;
         }
@@ -182,6 +210,26 @@ namespace hpx::tracy {
             in_fiber() = value;
         }
 
+        HPX_CORE_EXPORT void set_fiber_connection(
+            std::uint64_t connection) noexcept
+        {
+            fiber_connection() = connection;
+        }
+
+        HPX_CORE_EXPORT bool is_fiber_recorded() noexcept
+        {
+            // 0: entered while no profiler was connected (Tracy's connections
+            // are counted from 1)
+            std::uint64_t const connection = fiber_connection();
+            return in_fiber() && connection != 0 &&
+                connection == ::tracy::GetProfiler().ConnectionId();
+        }
+
+        HPX_CORE_EXPORT void set_in_task_without_fiber(bool value) noexcept
+        {
+            in_task_without_fiber() = value;
+        }
+
         HPX_CORE_EXPORT void start_fiber_zone(
             char const* zone_name, std::uint32_t color) noexcept
         {
@@ -213,7 +261,13 @@ namespace hpx::tracy {
             // opened a suspension zone and the task has not been switched out
             // since; that zone already covers this one.
             auto& fz = current_fiber_zone();
-            if (!fz.active)
+            if (!fz.active || !is_fiber_recorded())
+                return {};
+
+            // The background thread yields after every round. Without open
+            // zones it needs no fiber until it opens the next one, so that
+            // rounds without work send nothing.
+            if (fz.zones_above == 0 && make_fiber_pending())
                 return {};
 
             constexpr std::uint32_t suspended_color = 0xAAAAAA;
@@ -234,6 +288,9 @@ namespace hpx::tracy {
         HPX_CORE_EXPORT void resume_fiber_zone(
             suspended_fiber_zone const& suspended) noexcept
         {
+            if (suspended.open)
+                enter_pending_fiber();
+
             auto& fz = current_fiber_zone();
             if (!suspended.open || !in_fiber())
                 return;
@@ -341,7 +398,7 @@ namespace hpx::tracy {
             // OS-thread zone, not the fiber's zone stack. Calling
             // TracyCZoneName here would corrupt Tracy's zone stack and cause
             // an abort.
-            if (in_fiber())
+            if (in_fiber() || is_fiber_pending())
                 return new_region;
 
             if (auto& [name, value, _1_, _2_] = current_region();
@@ -359,6 +416,19 @@ namespace hpx::tracy {
 
         HPX_CORE_EXPORT zone_ctx_storage push_zone(char const* name) noexcept
         {
+            enter_pending_fiber();
+
+            // The zones of a task are recorded on its fiber only. On the row of
+            // the worker, a zone would stay open there if the task suspends,
+            // and its end would go to the fiber, or to another worker. So
+            // while a task runs that was switched in before the profiler
+            // connected, leave its zones out; the next time it is switched in
+            // it gets its fiber.
+            if (in_task_without_fiber() || (in_fiber() && !is_fiber_recorded()))
+            {
+                return {};
+            }
+
             char const* safe_name = intern_zone_label(name, "event");
             TracyCZoneC(ctx, 0x0078D7, 1);
             TracyCZoneName(ctx, safe_name, std::strlen(safe_name));
@@ -377,6 +447,8 @@ namespace hpx::tracy {
         {
             if (!ctx_is_empty(ctx_value))
             {
+                // the zone is on the fiber, if the task has one
+                enter_pending_fiber();
                 TracyCZoneEnd(to_tracy(ctx_value));
             }
 

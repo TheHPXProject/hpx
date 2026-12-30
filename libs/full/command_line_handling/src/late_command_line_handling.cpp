@@ -70,6 +70,7 @@ namespace hpx::util {
                 util::parse_commandline(ini, options, cmd_line, vm,
                     static_cast<std::size_t>(-1),
                     util::commandline_error_mode::allow_unregistered |
+                        util::commandline_error_mode::rethrow_on_error |
                         util::commandline_error_mode::
                             report_missing_config_file,
                     get_runtime_mode_from_name(runtime_mode));

@@ -15,16 +15,19 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/shared_elements.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
 #endif
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -99,6 +102,13 @@ namespace hpx::parallel::detail {
         // policy directly. Only parallel dispatch uses this adapter; sequenced
         // scheduler policies retain their executor-based sequential dispatch.
         static constexpr bool uses_legacy_futures = false;
+
+        // The elements the algorithm writes: by default those of the output
+        // iterators in its result type, other algorithms define this member
+        // anew. A single thread writes them if they share memory (see call2).
+        // Algorithms that call a function that may write the elements
+        // (for_each, for_loop) don't count as writing them.
+        static constexpr written_elements writes = written_elements::outputs;
 
         using result_type = Result;
         using local_result_type = local_algorithm_result_t<result_type>;
@@ -256,8 +266,18 @@ namespace hpx::parallel::detail {
                 hpx::parallel::util::detail::algorithm_result<ExPolicy,
                     local_result_type>;
 
-            if constexpr (hpx::execution_policy_has_scheduler_executor_v<
-                              ExPolicy> &&
+            if constexpr (writes_shared_memory_v<Derived::writes,
+                              local_result_type, std::decay_t<Args>...>)
+            {
+                // Two threads must not write to elements sharing memory, those
+                // of a std::vector<bool>, even if the elements are different.
+                // (The policy stays as it is, so do its executor and the type
+                // of the result.)
+                return Derived{}.call2(HPX_FORWARD(ExPolicy, policy),
+                    std::true_type{}, HPX_FORWARD(Args, args)...);
+            }
+            else if constexpr (hpx::execution_policy_has_scheduler_executor_v<
+                                   ExPolicy> &&
                 Derived::uses_legacy_futures)
             {
                 namespace ex = hpx::execution::experimental;

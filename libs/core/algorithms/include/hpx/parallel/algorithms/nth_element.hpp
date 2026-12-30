@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -153,12 +155,14 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -244,6 +248,8 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct nth_element : algorithm<nth_element<Iter>, Iter>
         {
+            // (the elements are written by partition, which takes care of those
+            // that share memory, and by the calling thread)
             constexpr nth_element() noexcept
               : algorithm<nth_element, Iter>("nth_element")
             {

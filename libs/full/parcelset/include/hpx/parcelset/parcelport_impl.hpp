@@ -33,6 +33,7 @@
 #include <hpx/parcelset/detail/parcel_await.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/encode_parcels.hpp>
+#include <hpx/parcelset/parcelhandler.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -53,6 +54,13 @@
 
 #include <hpx/config/warnings_prefix.hpp>
 
+// parcelport_impl is meant for the parcelports in the HPX libraries: anywhere
+// else MSVC expects to find its instantiation in these. Only a test with a
+// parcelport of its own defines this (see resend_queued_parcels.cpp).
+#if !defined(HPX_PARCELPORT_IMPL_EXPORT)
+#define HPX_PARCELPORT_IMPL_EXPORT HPX_EXPORT
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parcelset {
 
@@ -61,7 +69,7 @@ namespace hpx::parcelset {
     struct connection_handler_traits;
 
     HPX_CXX_EXPORT template <typename ConnectionHandler>
-    class HPX_EXPORT parcelport_impl : public parcelport
+    class HPX_PARCELPORT_IMPL_EXPORT parcelport_impl : public parcelport
     {
         using connection = typename connection_handler_traits<
             ConnectionHandler>::connection_type;
@@ -537,9 +545,50 @@ namespace hpx::parcelset {
             return true;
         }
 
-        // Complete the parcels still queued for loc with
-        // locality_was_disconnected: no connection to loc will be made
-        // anymore, so nothing else would send or complete them.
+        // Whether a connection handler whose peers come and go has lost its
+        // link to loc: it would fail every message to it. It says so by
+        // providing is_link_lost(locality const&). This isn't the same as
+        // can_connect: a peer that is leaving takes no new parcels, but those
+        // queued for it can still be sent.
+        bool is_link_lost_impl([[maybe_unused]] locality const& loc)
+        {
+            if constexpr (requires(
+                              ConnectionHandler& ch) { ch.is_link_lost(loc); })
+            {
+                return connection_handler().is_link_lost(loc);
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        // Take care of parcels for loc that weren't handed to the sender. If
+        // this parcelport has lost its link to loc, another one may still
+        // reach it: the parcel handler sends them through that one. Otherwise
+        // they complete with ec.
+        void resend_or_complete(locality const& loc,
+            std::vector<parcel>&& parcels,
+            std::vector<write_handler_type>&& handlers,
+            std::error_code const& ec = make_system_error_code(
+                hpx::error::locality_was_disconnected)) noexcept
+        {
+            // no parcel handler is left if the runtime has ended already
+            if (parcelhandler* ph = get_parcel_handler_ptr();
+                ph != nullptr && is_link_lost_impl(loc))
+            {
+                ph->resend_parcels(
+                    *this, HPX_MOVE(parcels), HPX_MOVE(handlers), ec);
+                return;
+            }
+            detail::complete_with_error(parcels, handlers, ec);
+        }
+
+        // Take the parcels still queued for loc out of the queue: no
+        // connection to loc will be made anymore, so nothing else would send
+        // or complete them. They go through another parcelport if one reaches
+        // loc, or complete with locality_was_disconnected (see
+        // resend_or_complete).
         void fail_pending_parcels(locality const& loc)
         {
             std::vector<parcel> parcels;
@@ -571,9 +620,7 @@ namespace hpx::parcelset {
             // doesn't throw, whatever the handlers do: the mailbox parcelports
             // call this from a noexcept reset of a peer (see
             // mailbox::peer_reset)
-            detail::complete_with_error(parcels, handlers,
-                std::error_code(make_system_error_code(
-                    hpx::error::locality_was_disconnected)));
+            resend_or_complete(loc, HPX_MOVE(parcels), HPX_MOVE(handlers));
         }
 
     public:
@@ -750,19 +797,30 @@ namespace hpx::parcelset {
         // free again. Until the parcelport is initialized (bootstrap is
         // over), nothing would send queued parcels: the worker threads don't
         // run yet, so the (early) parcels are always sent right away then.
+        //
+        // If the link to the destination is lost, its parcels are queued as
+        // well: get_connection_and_send_parcels hands them on to another
+        // parcelport. The parcel handler may have chosen this one before it
+        // knew (see parcelhandler::reachability_changed), or the parcel had to
+        // wait for futures meanwhile.
         bool can_send_immediate_impl(locality const& dest)
         {
             if constexpr (connection_handler_traits<
                               ConnectionHandler>::send_immediate_parcels::value)
             {
+                if (!initialized_.load(std::memory_order_acquire))
+                {
+                    return connection_handler().can_send_immediate();
+                }
+                if (is_link_lost_impl(dest))
+                {
+                    return false;
+                }
+
                 if constexpr (requires(ConnectionHandler& ch) {
                                   ch.can_send_immediate(dest);
                               })
                 {
-                    if (!initialized_.load(std::memory_order_acquire))
-                    {
-                        return connection_handler().can_send_immediate();
-                    }
                     return connection_handler().can_send_immediate(dest);
                 }
                 else
@@ -1315,6 +1373,22 @@ namespace hpx::parcelset {
         void get_connection_and_send_parcels(
             locality const& locality_id, bool /* background */ = false)
         {
+            // Before the parcels are encoded, as that uses up the credits they
+            // hold: they couldn't be sent through another parcelport anymore.
+            // For the same reason a message that the sender has taken already
+            // fails if the link is lost, even if nothing of it was written.
+            if (is_link_lost_impl(locality_id))
+            {
+                std::vector<parcel> parcels;
+                std::vector<write_handler_type> handlers;
+                if (dequeue_parcels(locality_id, parcels, handlers, true))
+                {
+                    resend_or_complete(
+                        locality_id, HPX_MOVE(parcels), HPX_MOVE(handlers));
+                }
+                return;
+            }
+
             if (connection_handler_traits<
                     ConnectionHandler>::send_immediate_parcels::value &&
                 can_send_immediate_impl())
@@ -1349,10 +1423,11 @@ namespace hpx::parcelset {
             if (!sender_connection)
             {
                 // A clear error means that creating a new connection failed.
-                // Complete the queued parcels instead of retrying them. Wait
-                // for the lock: the threads that find no free connection
-                // meanwhile take it often, and parcels left queued would be
-                // retried with another connect that fails the same way.
+                // Complete the queued parcels instead of retrying them (or
+                // hand them on, see resend_or_complete). Wait for the lock:
+                // the threads that find no free connection meanwhile take it
+                // often, and parcels left queued would be retried with another
+                // connect that fails the same way.
                 if (ec)
                 {
                     // Keep the slot reserved for the connection until the
@@ -1373,8 +1448,8 @@ namespace hpx::parcelset {
                     std::vector<write_handler_type> handlers;
                     if (dequeue_parcels(locality_id, parcels, handlers, true))
                     {
-                        detail::call_for_each(
-                            HPX_MOVE(handlers), HPX_MOVE(parcels))(ec);
+                        resend_or_complete(locality_id, HPX_MOVE(parcels),
+                            HPX_MOVE(handlers), ec);
                     }
                 }
 

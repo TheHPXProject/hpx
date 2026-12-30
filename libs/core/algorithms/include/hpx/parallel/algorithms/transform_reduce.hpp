@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -429,6 +431,7 @@ namespace hpx {
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/reduce.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -438,11 +441,13 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -487,19 +492,18 @@ namespace hpx::parallel {
                 }
 
                 // an iteration has the size of the transformation, with the
-                // factor of the reduction or that of the loop the parts run
-                // (see parts_iteration_factor)
+                // cost of the loop of the reduction
                 using reduce_type = std::decay_t<Reduce>;
                 using convert_type = std::decay_t<Convert>;
                 auto f1 = hpx::threads::detail::with_task_size(
                     reduce_iteration<ExPolicy, T, reduce_type, convert_type>{
                         r, conv},
-                    task_size_of_parts_iteration<ExPolicy, void,
-                        iteration_factors::reduce<T>,
-                        parts_iteration_factor<
+                    task_size_of_iteration<ExPolicy,
+                        std::iter_reference_t<Iter>>(
+                        parts_iteration_cost_v<
                             sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter,
                             T, reduce_type, convert_type>,
-                        std::iter_reference_t<Iter>>(conv, first));
+                        conv, first));
 
                 return util::partitioner<ExPolicy, T>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
@@ -562,21 +566,20 @@ namespace hpx::parallel {
                 difference_type count = detail::distance(first1, last1);
 
                 // an iteration has the size of the transformation, with the
-                // factor of the reduction or that of the loop the parts run
-                // (see parts_iteration_factor; op2 is copied, it must not be
-                // moved from before its size is read)
+                // cost of the loop of the reduction (op2 is copied, it must
+                // not be moved from before its size is read)
                 using reduce_type = std::decay_t<Op1>;
                 using convert_type = std::decay_t<Op2>;
                 auto f1 = hpx::threads::detail::with_task_size(
                     reduce_binary_iteration<ExPolicy, T, reduce_type,
                         convert_type>{op1, op2},
-                    task_size_of_parts_iteration<ExPolicy, void,
-                        iteration_factors::transform_reduce_binary<T>,
-                        parts_iteration_factor<
+                    task_size_of_iteration<ExPolicy,
+                        std::iter_reference_t<Iter>,
+                        std::iter_reference_t<Iter2>>(
+                        parts_iteration_cost_v<
                             sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter,
                             Iter2, T, reduce_type, convert_type>,
-                        std::iter_reference_t<Iter>,
-                        std::iter_reference_t<Iter2>>(op2, first1, first2));
+                        op2, first1, first2));
 
                 return util::partitioner<ExPolicy, T>::call(
                     HPX_FORWARD(ExPolicy, policy), zip_iterator(first1, first2),

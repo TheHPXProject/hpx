@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -190,8 +192,10 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/reverse.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
@@ -201,11 +205,13 @@ namespace hpx {
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -217,6 +223,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct reverse : public algorithm<reverse<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr reverse() noexcept
               : algorithm<reverse, Iter>("reverse")
             {
@@ -266,13 +275,18 @@ namespace hpx::parallel {
                     auto f =
                         reverse_iteration<std::decay_t<ExPolicy>, BidirIter>{
                             last2};
+                    // two elements, each read and written
+                    auto const iteration_size = task_size_with_cost(
+                        parts_iteration_cost_v<
+                            sequential_reverse_n_t<policy_kind_t<ExPolicy>>,
+                            BidirIter>,
+                        util::detail::element_access_size<2, BidirIter,
+                            BidirIter>());
                     return util::foreach_partitioner<ExPolicy>::call(
                         HPX_FORWARD(ExPolicy, policy), first,
                         static_cast<std::size_t>(size / 2),
-                        hpx::threads::detail::with_task_size(HPX_MOVE(f),
-                            // two elements, each read and written
-                            util::detail::element_access_size<2, BidirIter,
-                                BidirIter>()),
+                        hpx::threads::detail::with_task_size(
+                            HPX_MOVE(f), iteration_size),
                         [last2](auto&&) -> BidirIter { return last2; });
                 }
                 else

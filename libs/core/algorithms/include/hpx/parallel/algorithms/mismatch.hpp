@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -548,6 +550,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/mismatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -560,11 +563,13 @@ namespace hpx {
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -657,7 +662,11 @@ namespace hpx::parallel {
                 // element of each range
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<Iter1, Proj1>,
-                    task_size_argument_t<Iter2, Proj2>>(f, first1, first2);
+                    task_size_argument_t<Iter2, Proj2>>(
+                    parts_iteration_cost_v<
+                        sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>,
+                        Iter1, Iter2, F, Proj1, Proj2>,
+                    f, first1, first2);
                 auto f1 = mismatch_binary_iteration<policy_type,
                     std::decay_t<F>, std::decay_t<Proj1>, std::decay_t<Proj2>>{
                     tok, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
@@ -797,7 +806,11 @@ namespace hpx::parallel {
                 // element of each range
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1>,
-                    task_size_argument_t<FwdIter2>>(f, first1, first2);
+                    task_size_argument_t<FwdIter2>>(
+                    parts_iteration_cost_v<
+                        sequential_mismatch_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, F>,
+                    f, first1, first2);
                 auto f1 = mismatch_iteration<policy_type, std::decay_t<F>>{
                     tok, HPX_FORWARD(F, f)};
 

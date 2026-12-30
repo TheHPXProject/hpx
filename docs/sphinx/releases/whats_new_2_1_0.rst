@@ -226,6 +226,10 @@ Breaking changes
   ``hpx/hpx_main.hpp`` has to link ``HPX::wrap_main`` (or
   ``HPX::auto_wrap_main``), which was previously avoidable by setting the
   option to ``OFF``.
+- The CMake option ``HPX_WITH_RUN_MAIN_EVERYWHERE``, deprecated since V1.11.0,
+  has been removed. Define ``HPX_HAVE_RUN_MAIN_EVERYWHERE`` for the targets that
+  should run ``hpx_main`` on all localities instead, for instance with
+  ``target_compile_definitions(my_app PRIVATE HPX_HAVE_RUN_MAIN_EVERYWHERE)``.
 - Every binary built against |hpx| now refers to the symbol
   ``hpx_check_version_2_1_0`` of the core library, on all platforms. On
   platforms with SONAMEs (not Windows and Android), the SONAME of the |hpx|
@@ -461,3 +465,8 @@ Supervision Module
   60 s. ``await_terminal()`` waiters are now completed each on a thread of
   their own, so a continuation that blocks no longer holds up the other
   waiters, among them the failure detector's (:hpx-pr:`8875`).
+- The new setting ``hpx.startup_timeout`` (in seconds, off by default, also
+  through the environment variable ``HPX_STARTUP_TIMEOUT``) limits how long a
+  locality that connects to a running application may take to start. Without
+  it, such a locality could wait forever if locality 0 was lost meanwhile. Now
+  its process ends with exit code 70 once the time has passed.

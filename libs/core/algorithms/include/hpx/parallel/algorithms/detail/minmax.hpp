@@ -12,14 +12,17 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -317,6 +320,14 @@ namespace hpx::parallel::detail {
                     FwdIter const&) mutable { return left-- == 0; },
                 f, proj);
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_minmax_element_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::minmax_element;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace experimental {
 
@@ -742,6 +744,7 @@ namespace hpx { namespace experimental {
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_loop_induction.hpp>
@@ -752,13 +755,15 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -1111,8 +1116,8 @@ namespace hpx::parallel {
                 using loop_policy = std::conditional_t<scalar_fallback,
                     hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
 
-                parallel::util::const_loop_n<loop_policy>(
-                    part_begin, part_steps, [&](auto it) {
+                parallel::util::const_loop_n<loop_policy>(part_begin,
+                    part_steps, [&](auto it) HPX_LAMBDA_FORCEINLINE {
                         // the scalar loop's indices of a narrow type B are
                         // promoted (it + 1 is an int); the function gets B
                         if constexpr (scalar_fallback)
@@ -1265,8 +1270,11 @@ namespace hpx::parallel {
                     std::conditional_t<std::random_access_iterator<IterOrR> ||
                             std::is_integral_v<IterOrR>,
                         IterOrR, IterOrR&>;
-                auto const size =
-                    task_size_of_call<ExPolicy, argument_type>(iterations.f_);
+                auto const size = task_size_of_call<ExPolicy, argument_type>(
+                    parts_iteration_cost_v<
+                        util::const_loop_n_t<policy_kind_t<ExPolicy>>, IterOrR,
+                        F>,
+                    iterations.f_);
                 return hpx::threads::detail::with_task_size(
                     HPX_MOVE(iterations), size);
             }

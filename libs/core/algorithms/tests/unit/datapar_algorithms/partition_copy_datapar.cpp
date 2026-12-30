@@ -72,7 +72,7 @@ template <typename T>
 using native_pack = hpx::parallel::traits::vector_pack_type_t<T,
     hpx::execution::policy_traits<simd_policy>::num_lanes>;
 
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 constexpr bool takes_kernel = false;
 #else
 constexpr bool takes_kernel =

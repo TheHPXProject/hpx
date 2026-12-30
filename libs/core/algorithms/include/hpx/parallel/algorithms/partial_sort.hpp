@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -125,14 +127,16 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <list>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -197,7 +201,7 @@ namespace hpx::parallel {
         /// \param comp     object to Comp two elements
         ///
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp>
-        constexpr void pivot3(Iter first, Iter last, Comp&& comp) noexcept
+        constexpr void pivot3(Iter first, Iter last, Comp&& comp)
         {
             auto n2 = (last - first) / 2;
             Iter it_val =
@@ -509,6 +513,9 @@ namespace hpx::parallel {
     struct partial_sort
       : public detail::algorithm<partial_sort<RandIter>, RandIter>
     {
+        static constexpr detail::written_elements writes =
+            detail::written_elements::arguments;
+
         static constexpr bool uses_legacy_futures = true;
 
         constexpr partial_sort() noexcept

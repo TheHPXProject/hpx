@@ -8,12 +8,16 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -112,6 +116,85 @@ void unique_copy_executors_test()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A forward iterator that counts its increments. Each Tag has its own count.
+template <int Tag>
+struct counting_output_iterator
+  : hpx::util::iterator_adaptor<counting_output_iterator<Tag>,
+        std::vector<int>::iterator, void, std::forward_iterator_tag>
+{
+    using counting_output_iterator::iterator_adaptor::iterator_adaptor;
+
+    static inline std::atomic<std::size_t> increments{0};
+
+private:
+    friend class hpx::util::iterator_core_access;
+
+    void increment()
+    {
+        increments.fetch_add(1, std::memory_order_relaxed);
+        ++this->base_reference();
+    }
+};
+
+// Forward outputs are walked once to find the places of the chunks and once to
+// write the elements, not from their beginning for each chunk. A single chunk
+// writes its elements in one pass.
+template <typename Pred>
+void test_unique_copy_output_traversal(
+    std::vector<int> const& input, std::size_t const chunk_size, Pred pred)
+{
+    using iterator = counting_output_iterator<0>;
+
+    std::vector<int> output(input.size(), -1);
+    std::vector<int> expected(output);
+    auto const end = std::unique_copy(
+        input.begin(), input.end(), expected.begin(), std::equal_to<>());
+    auto const kept =
+        static_cast<std::size_t>(std::distance(expected.begin(), end));
+
+    iterator::increments = 0;
+    auto const result = hpx::unique_copy(
+        hpx::execution::par.with(
+            hpx::execution::experimental::static_chunk_size(chunk_size)),
+        input.begin(), input.end(), iterator(output.begin()), pred);
+    std::size_t const increments = iterator::increments;
+
+    HPX_TEST(output == expected);
+    HPX_TEST_EQ(
+        static_cast<std::size_t>(std::distance(output.begin(), result.base())),
+        kept);
+    std::size_t const passes = chunk_size < input.size() ? 2 : 1;
+    HPX_TEST_LTE(increments, passes * kept);
+}
+
+void unique_copy_output_traversal_test()
+{
+    std::cout << "--- unique_copy_output_traversal_test ---" << std::endl;
+
+    std::size_t const n = 4096;
+    std::vector<int> pairs(n);
+    for (std::size_t i = 0; i != n; ++i)
+    {
+        // (the chunks start in the middle of a pair of equal elements)
+        pairs[i] = static_cast<int>((i + 1) / 2);
+    }
+    std::vector<int> const equal(n, 42);
+
+    for (std::size_t const chunk_size : {std::size_t(256), n})
+    {
+        for (auto const& input : {pairs, equal})
+        {
+            // the first is called again to copy, the results of the second
+            // are kept in a buffer
+            test_unique_copy_output_traversal(
+                input, chunk_size, std::equal_to<>());
+            test_unique_copy_output_traversal(input, chunk_size,
+                [](int const a, int const b) { return a == b; });
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -127,6 +210,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     unique_copy_bad_alloc_test();
     unique_copy_constraint_test();
     unique_copy_executors_test();
+    unique_copy_output_traversal_test();
 
     std::cout << "Test Finish!" << std::endl;
 

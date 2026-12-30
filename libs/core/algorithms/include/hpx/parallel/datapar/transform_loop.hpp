@@ -17,12 +17,14 @@
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/util/transform_loop.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::util {
 
@@ -50,8 +52,15 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<OutIter,
                         typename Packs::backend>;
 
+                // whole packs are loaded and stored only if the elements are
+                // contiguous
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter> &&
+                    iterator_datapar_loadable_v<OutIter>;
+
                 std::size_t len = count;
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using out_value_t = std::remove_cv_t<
                         std::remove_reference_t<decltype(*dest)>>;
@@ -76,6 +85,15 @@ namespace hpx::parallel::util {
                             datapar_transform_loop_step<Packs>::callv(
                                 f, first, dest);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+                    for (/* */; len >= size; len -= size)
+                    {
+                        datapar_transform_loop_step<Packs>::calls(
+                            f, first, dest);
                     }
                 }
 
@@ -125,8 +143,15 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<OutIter,
                         typename Packs::backend>;
 
+                // whole packs are loaded and stored only if the elements are
+                // contiguous
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter> &&
+                    iterator_datapar_loadable_v<OutIter>;
+
                 std::size_t len = count;
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using out_value_t = std::remove_cv_t<
                         std::remove_reference_t<decltype(*dest)>>;
@@ -166,6 +191,15 @@ namespace hpx::parallel::util {
                             invoke_vectorized_inout1_ind<V>::call_unaligned(
                                 f, first, dest);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size = traits::vector_pack_size_v<V>;
+                    for (/* */; len >= size; len -= size)
+                    {
+                        datapar_transform_loop_step_ind<Packs>::calls(
+                            f, first, dest);
                     }
                 }
 
@@ -309,8 +343,16 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<OutIter,
                         typename Packs::backend>;
 
+                // whole packs are loaded and stored only if the elements are
+                // contiguous
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter1> &&
+                    iterator_datapar_loadable_v<InIter2> &&
+                    iterator_datapar_loadable_v<OutIter>;
+
                 std::size_t len = count;
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using out_value_t = std::remove_cv_t<
                         std::remove_reference_t<decltype(*dest)>>;
@@ -338,6 +380,15 @@ namespace hpx::parallel::util {
                             datapar_transform_loop_step<Packs>::callv(
                                 f, first1, first2, dest);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size = traits::vector_pack_size_v<V1>;
+                    for (/* */; len >= size; len -= size)
+                    {
+                        datapar_transform_loop_step<Packs>::calls(
+                            f, first1, first2, dest);
                     }
                 }
 
@@ -498,8 +549,16 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<OutIter,
                         typename Packs::backend>;
 
+                // whole packs are loaded and stored only if the elements are
+                // contiguous
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter1> &&
+                    iterator_datapar_loadable_v<InIter2> &&
+                    iterator_datapar_loadable_v<OutIter>;
+
                 std::size_t len = count;
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using out_value_t = std::remove_cv_t<
                         std::remove_reference_t<decltype(*dest)>>;
@@ -527,6 +586,15 @@ namespace hpx::parallel::util {
                             datapar_transform_loop_step_ind<Packs>::callv(
                                 f, first1, first2, dest);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size = traits::vector_pack_size_v<V1>;
+                    for (/* */; len >= size; len -= size)
+                    {
+                        datapar_transform_loop_step_ind<Packs>::calls(
+                            f, first1, first2, dest);
                     }
                 }
 

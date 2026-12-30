@@ -119,6 +119,8 @@ namespace hpx::tracing {
         bool is_stackless = false;
     };
 
+    HPX_CXX_CORE_EXPORT struct background_fiber_region;
+
     /// Scoped Tracy region for a fiber.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT fiber_region
     {
@@ -130,9 +132,26 @@ namespace hpx::tracing {
 
     private:
         static hpx::tracy::fiber_region create_tracy_fiber_region(
-            fiber_region_init_data const& data,
+            fiber_region_init_data const& data, std::size_t num_thread,
+            bool on_demand = false) noexcept;
+
+        friend struct background_fiber_region;
+
+        hpx::tracy::fiber_region impl;
+    };
+
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT background_fiber_region
+    {
+        /// Prepares the fiber region on the specified worker.
+        explicit background_fiber_region(fiber_region_init_data const& data,
             std::size_t num_thread) noexcept;
 
+        ~background_fiber_region();
+
+    private:
         hpx::tracy::fiber_region impl;
     };
 
@@ -522,6 +541,14 @@ namespace hpx::tracing {
             std::uint64_t tag_msb, std::uint64_t tag_lsb,
             std::uint64_t source_locality_id,
             std::uint64_t source_thread_id) noexcept;
+
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_created_impl(
+            std::uint64_t tag_msb, std::uint64_t tag_lsb,
+            char const* action_name, std::uint64_t target_locality_id,
+            std::uint64_t parent_thread_id) noexcept;
+
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_action_done_impl(
+            std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept;
     }    // namespace detail
 
     // HPX_HAVE_TRACING_CAUSAL_EVENTS gates the producer wrappers and the
@@ -743,6 +770,45 @@ namespace hpx::tracing {
             return;
         detail::parcel_scheduled_impl(
             tag_msb, tag_lsb, source_locality_id, source_thread_id);
+    }
+
+    /// \brief Parcel-created signal: a parcel has been initialized for
+    ///        sending (its id assigned), before it is serialized. Emitted
+    ///        once for each parcel, by the locality that created it.
+    ///
+    /// \param tag_msb              High 64 bits of the parcel id.
+    /// \param tag_lsb              Low 64 bits of the parcel id.
+    /// \param action_name          Name of the action the parcel carries.
+    /// \param target_locality_id   Destination locality id (see send_parcel). If
+    ///                             the parcel is routed through AGAS, this is
+    ///                             the locality that created the id of the
+    ///                             destination.
+    /// \param parent_thread_id     Parent of the HPX thread that created the
+    ///                             parcel; may be 0 when unavailable.
+    HPX_CXX_CORE_EXPORT inline void parcel_created(std::uint64_t tag_msb,
+        std::uint64_t tag_lsb, char const* action_name,
+        std::uint64_t target_locality_id,
+        std::uint64_t parent_thread_id) noexcept
+    {
+        if (!detail::is_profiler_connected())
+            return;
+        detail::parcel_created_impl(tag_msb, tag_lsb, action_name,
+            target_locality_id, parent_thread_id);
+    }
+
+    /// \brief Parcel-action-done signal: the action carried by a received
+    ///        parcel has run inline, on the thread that handled the parcel.
+    ///        This is how direct actions run if that thread has enough stack
+    ///        space. Not emitted for actions that run as tasks of their own.
+    ///
+    /// \param tag_msb              High 64 bits of the parcel id.
+    /// \param tag_lsb              Low 64 bits of the parcel id.
+    HPX_CXX_CORE_EXPORT inline void parcel_action_done(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept
+    {
+        if (!detail::is_profiler_connected())
+            return;
+        detail::parcel_action_done_impl(tag_msb, tag_lsb);
     }
 
     HPX_CXX_CORE_EXPORT constexpr void set_enable_parent_task_handler(

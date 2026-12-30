@@ -610,3 +610,54 @@ goes through the device conduit where the settings say so and nowhere else, in
 each direction. A check that can't move data on both sides of the threshold
 fails. A file that turns host chunks through the conduit on, where this
 build of |hpx| can't move them, fails the check.
+
+.. _iteration_factors_file:
+
+Iteration factors for a machine
+===============================
+
+|hpx| predicts what an iteration of a parallel algorithm on builtin types
+costs from the bytes it reads and writes, the rate at which a core copies data
+and a factor of the algorithm's loop. The factors are constants, so that they
+cost nothing at runtime, and |hpx|'s own are a compromise between several
+x86-64 and Arm cores. If the code runs on one kind of machine only, |hpx| can
+be built with factors measured there. They aren't part of the file
+``hpx_tune`` writes:
+
+#. Build the benchmark ``task_size_single_loop_test`` with |hpx|'s own
+   factors, in the configuration the applications will use
+   (``HPX_WITH_TESTS_BENCHMARKS=ON``), and run it on the machine, at least
+   four times for each executor the loops will run on, best on several
+   nodes. A single run often shows gains that the next one doesn't have:
+
+   .. code-block:: shell-session
+
+      $ task_size_single_loop_test --rates --loops=all \
+            --executor=shared_suspending_fork_join > sfj1.csv
+      $ task_size_single_loop_test --rates --loops=all \
+            --executor=parallel > parallel1.csv
+
+#. Write the factors that make the loops faster to a file:
+
+   .. code-block:: shell-session
+
+      $ tools/iteration_factors.py --write=my_machine.cmake \
+            my_machine=sfj1.csv my_machine=sfj2.csv ... \
+            my_machine=parallel1.csv my_machine=parallel2.csv ...
+
+   A factor for which the loops gain less than 3 percent (``--min-gain``), or
+   on which fewer than three of four runs agree, stays as it is.
+
+#. Configure |hpx| with ``HPX_WITH_ITERATION_FACTORS_FILE=my_machine.cmake``.
+
+The file is a CMake script that can be edited and kept with the
+configurations of a machine, for cross-compiling as well. Factors it doesn't
+have keep |hpx|'s value. The configuration fails for a name |hpx| doesn't know
+and for factors measured with another built-in copy rate than |hpx|'s. The
+factors are installed with |hpx|'s headers, so that applications are compiled
+with the same ones.
+
+Measure again after changing the compiler or updating |hpx|: a factor belongs
+to the loop the compiler made of an algorithm. A build with datapar kernels
+measures the factors of the kernels (named ``..._kernel``), one without them
+those of the element-wise loops.

@@ -111,12 +111,12 @@ namespace hpx::parcelset::policies::mailbox {
         // admits in this call (each via the non-blocking page_batch of the
         // mailbox, gated by send_ready() for transports that allow only one
         // batch in flight per destination) and returns true when the connection
-        // is complete, false when one or more chunks remain but either no
-        // credit is left or the previous batch is still in flight, in which
-        // case the connection must be re-queued.  The sender holds this
-        // connection's destination reservation for the whole transfer, so
-        // poll_send() never interleaves with another concurrent connection to
-        // the same destination.
+        // is complete (the sender calls finish() then), false when one or more
+        // chunks remain but either no credit is left or the previous batch is
+        // still in flight, in which case the connection must be re-queued.
+        // The sender holds this connection's destination reservation for the
+        // whole transfer, so poll_send() never interleaves with another
+        // concurrent connection to the same destination.
         bool poll_send() noexcept;
 
         // The first part of poll_send(): returns true when all chunks are sent,
@@ -131,6 +131,10 @@ namespace hpx::parcelset::policies::mailbox {
             std::uint32_t chunk_idx, std::uint32_t checksum) const noexcept;
         std::size_t stage_chunk(
             std::uint32_t chunk_idx, unsigned char* buffer) noexcept;
+
+        // Calls the handlers. The reservation of the destination was given up
+        // before (see sender::background_work), so this must not use the
+        // mailboxes.
         void finish() noexcept;
 
         friend struct sender<Policy>;
@@ -448,7 +452,6 @@ namespace hpx::parcelset::policies::mailbox {
             return false;    // final batch in flight: requeue and retry later
         }
 
-        finish();
         return true;
     }
 

@@ -16,13 +16,15 @@
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::util {
 
@@ -309,7 +311,12 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<InIter2,
                         typename Packs::backend>;
 
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter1> &&
+                    iterator_datapar_loadable_v<InIter2>;
+
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using iterator_type = std::decay_t<InIter1>;
                     using value_type =
@@ -343,6 +350,19 @@ namespace hpx::parallel::util {
                             datapar_loop_step2_ind<InIter1, InIter2,
                                 Packs>::callv(f, it1, it2);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size =
+                        traits::vector_pack_size_v<traits::datapar_pack_t<Packs,
+                            typename std::iterator_traits<
+                                InIter1>::value_type>>;
+
+                    while (static_cast<std::size_t>(last1 - it1) >= size)
+                    {
+                        datapar_loop_step2_ind<InIter1, InIter2, Packs>::calls(
+                            f, it1, it2);
                     }
                 }
 

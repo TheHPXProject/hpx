@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -170,6 +172,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/lexicographical_compare.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -181,11 +184,13 @@ namespace hpx {
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -285,6 +290,9 @@ namespace hpx::parallel {
                 auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1, Proj1>,
                     task_size_argument_t<FwdIter2, Proj2>>(
+                    parts_iteration_cost_v<sequential_lexicographical_compare_t<
+                                               policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Pred, Proj1, Proj2>,
                     pred, first1, first2);
                 auto f1 = lexicographical_compare_iteration<policy_type,
                     std::decay_t<Pred>, std::decay_t<Proj1>,

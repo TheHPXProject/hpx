@@ -316,8 +316,16 @@ if((CMAKE_SYSTEM_NAME STREQUAL "Linux"
     "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
     "-DCMAKE_CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
   )
+  create_standalone_build_test(
+    tests.unit.build.static_object_module_linking
+    "tests/unit/build/static_module_linking"
+    "-DHPX_WITH_MODULES_AS_STATIC_LIBRARIES=OFF"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  )
   add_hpx_pseudo_dependencies(
     tests.unit.build tests.unit.build.static_module_linking
+    tests.unit.build.static_object_module_linking
   )
 endif()
 
