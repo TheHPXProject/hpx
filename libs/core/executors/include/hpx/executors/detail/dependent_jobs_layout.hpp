@@ -384,6 +384,16 @@ namespace hpx::parallel::execution::detail {
                 return;
             }
 
+            if (wide_ready_ != nullptr && owners_[node] == all_workers)
+            {
+                // (stays set if the thread that released the node is only
+                // about to set it, the entries are found empty then)
+                std::uint32_t const wide = node_entry_[node];
+                wide_ready_[wide >> 6].fetch_and(
+                    ~(std::uint64_t(1) << (wide & 63)),
+                    std::memory_order_relaxed);
+            }
+
             if (tracks_progress())
             {
                 finish_node(node);
@@ -512,16 +522,6 @@ namespace hpx::parallel::execution::detail {
         // the same time, one has to see both.)
         void finish_node(std::uint32_t const node) noexcept
         {
-            if (wide_ready_ != nullptr && owners_[node] == all_workers)
-            {
-                // (stays set if the thread that released the node is only
-                // about to set it, the entries are found empty then)
-                std::uint32_t const wide = node_entry_[node];
-                wide_ready_[wide >> 6].fetch_and(
-                    ~(std::uint64_t(1) << (wide & 63)),
-                    std::memory_order_relaxed);
-            }
-
             if (level_left_[graph_.level(node)].fetch_sub(
                     1, std::memory_order_seq_cst) != 1)
             {

@@ -84,6 +84,14 @@ foreach(test ${tests})
 
 endforeach()
 
+# the graphs of dependent jobs count their levels from 8 threads on
+add_hpx_unit_test(
+  "modules.executors" bulk_execute_dependent_8
+  EXECUTABLE bulk_execute_dependent
+  PSEUDO_DEPS_NAME bulk_execute_dependent
+  THREADS_PER_LOCALITY 8
+)
+
 # fork_join_executor on a thread pool that doesn't start at worker thread 0
 add_hpx_unit_test(
   "modules.executors" fork_join_executor_pools_offset
