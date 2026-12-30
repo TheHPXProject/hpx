@@ -2360,6 +2360,16 @@ if(WIN32)
 
     # Runtime type information
     hpx_add_target_compile_option(-GR PUBLIC)
+
+    # Fiber-safe optimizations: a task that was suspended can continue on
+    # another thread, so the address of a thread_local must not be used again
+    # across a function call (see #6540). clang-cl doesn't have this option.
+    if(NOT (${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang"
+            AND "x${CMAKE_CXX_SIMULATE_ID}" STREQUAL "xMSVC")
+    )
+      hpx_add_target_compile_option(-GT PUBLIC)
+    endif()
+
     # Multiprocessor build
     hpx_add_target_compile_option(-MP PUBLIC)
     # Increase the maximum size of object file sections

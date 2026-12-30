@@ -833,6 +833,59 @@ the threads to reach the latch. Finally, ``hpx::wait_all`` is called to wait for
    Checkout the examples of :ref:`shared_mutex`, :ref:`condition_variable`, :ref:`semaphore`
    to see how |hpx| threads are used in combination with other features.
 
+.. _thread_local_variables:
+
+Variables local to a thread
+---------------------------
+
+Avoid ``thread_local`` variables in code that runs on |hpx| threads. They don't
+do what you might expect: such a variable belongs to the operating system
+thread, in |hpx| the worker, and not to the |hpx| thread that uses it.
+
+* An |hpx| thread that was suspended, for example in ``future::get()`` or while
+  it waited for an ``hpx::mutex``, can continue on another worker. It then sees
+  the variable of that worker, with another value.
+* Even if it continues on the same worker, other |hpx| threads have run there in
+  the meantime, and may have changed the variable.
+* A pointer or a reference to the variable still refers to the one of the first
+  worker, which another |hpx| thread may be using at the same time.
+
+For a value that belongs to an |hpx| thread, use a local variable, or
+``hpx::threads::thread_specific_ptr``, of which every |hpx| thread has its own.
+
+The exception is data that is meant to exist once per worker, like a cache or a
+counter, and that is never used across a suspension. Access it through a
+function that the compiler doesn't inline, each time you need it:
+
+.. code-block:: c++
+
+   #include <hpx/config.hpp>
+
+   HPX_NOINLINE cache& worker_cache()
+   {
+       HPX_COMPILER_FENCE;
+       thread_local cache c;
+       return c;
+   }
+
+   void task(hpx::future<void> f)
+   {
+       worker_cache().add(1);
+       f.get();                  // can continue on another worker
+       worker_cache().add(2);    // the cache of that worker
+   }
+
+Without such a function, the compiler can use the address of the variable again
+after the suspension, although the thread now runs on another worker (see
+:hpx-issue:`6540` for an example and a detailed explanation). ``HPX_NOINLINE``
+alone is not enough: the compiler could still leave out the second call, as it
+sees that the function always returns the same address. ``HPX_COMPILER_FENCE``
+prevents this. It creates no instructions.
+
+With MSVC, |hpx| adds the option ``/GT`` (fiber-safe optimizations) to all
+targets that use |hpx|, which keeps the compiler from using such an address
+again. Everything else above still applies.
+
 .. _parallel:
 
 High level parallel facilities
