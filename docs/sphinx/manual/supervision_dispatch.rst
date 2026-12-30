@@ -258,6 +258,9 @@ lifecycle, at a newer epoch:
     // once the application is done with the locality
     registry.leave(new_locality, joined).get();
 
+Several registries on one locality share the state it mirrors for a peer. That
+state is removed only when the last of them has left the peer.
+
 ``auto_join`` is off by default: it makes a locality supervise, and so
 possibly fence, localities it did not supervise before, which existing
 applications may not expect. The announcements are always sent; a locality
