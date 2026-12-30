@@ -139,6 +139,13 @@ namespace hpx::performance_counters::sensors {
                 // no value, like for a file that can't be read
                 value.reset();
             }
+
+            // Whoever waits may see a late value as one in time, if it is
+            // resumed late itself.
+            if (std::chrono::steady_clock::now() - s->started > read_timeout)
+            {
+                value.reset();
+            }
             result.set_value(value);
         }
     }
@@ -150,6 +157,7 @@ namespace hpx::performance_counters::sensors {
             std::lock_guard<hpx::spinlock> l(mtx_);
             if (!reading_.valid() || reading_.is_ready())
             {
+                state_->started = std::chrono::steady_clock::now();
                 state_->result = hpx::promise<value_type>();
                 reading_ = state_->result.get_future().share();
                 state_->wake.release();

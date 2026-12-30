@@ -129,16 +129,14 @@ void test_no_answer()
     HPX_TEST(
         std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 
-    // The device answers again: the read that hangs gets its number, all others
-    // the one of the file. Opened for reading as well, the pipe doesn't wait
-    // for the other side.
+    // The device answers again: the read that hangs gets its number, which is
+    // too late to count, all others the one of the file. Opened for reading as
+    // well, the pipe doesn't wait for the other side.
     write(file, "5000000");
     int const fd = ::open(pipe.c_str(), O_RDWR | O_NONBLOCK);
     HPX_TEST_NEQ(fd, -1);
     HPX_TEST_EQ(::write(fd, "4000000\n", 8), ssize_t(8));
 
-    // the first one can still be that of the pipe
-    query_value(counter);
     HPX_TEST_EQ(query_value(counter), 5000000);
     ::close(fd);
 }
@@ -184,6 +182,7 @@ void test_arithmetics()
 
     pc::performance_counter const add("/arithmetics/add@" + names);
     pc::performance_counter const mean("/arithmetics/mean@" + names);
+    pc::performance_counter const count("/arithmetics/count@" + names);
 
     write(first, "100");
     write(second, "300");
@@ -201,6 +200,7 @@ void test_arithmetics()
     write(first, "none");
     HPX_TEST(query(add).status_ == pc::counter_status::invalid_data);
     HPX_TEST_EQ(query_value(mean), 300);
+    HPX_TEST_EQ(query_value(count), 1);
 
     write(second, "none");
     HPX_TEST(query(mean).status_ == pc::counter_status::invalid_data);
@@ -208,6 +208,34 @@ void test_arithmetics()
     // a wildcard that matches nothing
     pc::performance_counter const none("/arithmetics/add@/nothing/*");
     HPX_TEST(query(none).status_ == pc::counter_status::invalid_data);
+}
+
+// Values up to the limit are valid. On a busy machine one can be late, and then
+// its device has no other, so there are several.
+void test_within_limit()
+{
+    bool valid = false;
+    for (int i = 0; i != 20 && !valid; ++i)
+    {
+        std::string const device = "within" + std::to_string(i);
+        add_device(device, device);
+        write(top / device / "power1_input", "1000000000");
+
+        hpx::set_config_entry("hpx.sensors.max_power", "1000");
+        pc::performance_counter const counter(counter_name(device));
+        pc::counter_value const first = query(counter);
+        pc::counter_value const second = query(counter);
+        hpx::set_config_entry("hpx.sensors.max_power", "0");
+
+        valid = pc::status_is_valid(first.status_) &&
+            pc::status_is_valid(second.status_);
+        if (valid)
+        {
+            HPX_TEST_EQ(first.value_, std::int64_t(1000000000));
+            HPX_TEST_EQ(second.value_, std::int64_t(1000000000));
+        }
+    }
+    HPX_TEST(valid);
 }
 
 // With a limit the first time without a valid value is the last read.
@@ -352,6 +380,7 @@ int hpx_main()
     test_statistics("rolling_average@5,3", 500);
     test_arithmetics();
 
+    test_within_limit();
     test_limit("limit1", "1000000001");
     test_limit("limit2", "4293967296");    // all bits set, times 1000000
     test_limit("limit3", "-1");

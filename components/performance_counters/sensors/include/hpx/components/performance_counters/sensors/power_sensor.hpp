@@ -12,6 +12,7 @@
 #include <hpx/modules/synchronization.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -61,6 +62,7 @@ namespace hpx::performance_counters::sensors {
             std::counting_semaphore<> wake{0};
             std::atomic<bool> stop{false};
             hpx::promise<value_type> result;
+            std::chrono::steady_clock::time_point started;    // last request
         };
 
         // What all readers of a file with a limit have in common, for instance

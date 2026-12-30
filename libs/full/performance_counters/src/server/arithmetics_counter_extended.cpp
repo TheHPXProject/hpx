@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -152,6 +153,15 @@ namespace hpx::performance_counters::server {
 
         if (status_is_valid(result.status_))
         {
+            // A number of values has no unit. Its scaling must not depend on
+            // which of them is the first valid one.
+            if constexpr (std::is_same_v<Statistic,
+                              boost::accumulators::tag::count>)
+            {
+                result.scaling_ = 1;
+                result.scale_inverse_ = false;
+            }
+
             double const value =
                 detail::statistic_get_value<Statistic>::call(accum);
 
