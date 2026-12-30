@@ -196,7 +196,7 @@ namespace hpx::agas::server {
         using hpx::get;
         std::uint32_t const prefix = naming::get_locality_id_from_gid(locality);
 
-        std::lock_guard<mutex_type> l(mutex_);
+        std::unique_lock<mutex_type> l(mutex_);
         partition_table_type::iterator const it = partitions_.find(prefix);
 
         if (it != partitions_.end())
@@ -206,6 +206,7 @@ namespace hpx::agas::server {
 
         if (freed_.contains(prefix))
         {
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
                 "locality_namespace::resolve_locality",
                 "the given target locality ({}) was disconnected", locality);

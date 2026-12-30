@@ -119,7 +119,19 @@ namespace hpx::components::stubs {
                     hpx::detail::get_exception(hpx::exception(ec),
                         "runtime_support::shutdown_async", __FILE__, __LINE__,
                         parcelset::dump_parcel(p));
-                shared_state->set_exception(exception);
+                try
+                {
+                    shared_state->set_exception(exception);
+                }
+                catch (hpx::exception const& e)
+                {
+                    // The action may have answered already, ignore the late
+                    // error.
+                    if (e.get_error() != hpx::error::promise_already_satisfied)
+                    {
+                        throw;
+                    }
+                }
             }
         };
 

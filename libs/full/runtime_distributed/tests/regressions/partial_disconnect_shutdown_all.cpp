@@ -68,6 +68,7 @@ bool wait_for_worker_startup(hpx::id_type const& id)
             }
             catch (hpx::exception const&)
             {
+                hpx::this_thread::yield();
             }
         }
         hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -109,7 +110,7 @@ std::pair<process::child, hpx::id_type> launch_worker(fs::path const& exe,
         worker.terminate(hpx::launch::sync);
         new_locality = hpx::id_type();
     }
-    return std::make_pair(HPX_MOVE(worker), new_locality);
+    return std::make_pair(std::move(worker), new_locality);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)

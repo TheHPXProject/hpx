@@ -594,11 +594,16 @@ namespace hpx::components::server {
         std::condition_variable stop_condition_;
         bool stop_called_;
         bool stop_done_;
+        bool stop_outcome_known_;
         bool terminated_;
 
         // The failure of the first stop(), kept for later callers that ask
         // this locality to stop again (see stop()).
         std::exception_ptr stop_failure_;
+
+        // Callers of stop() that arrived while the first call was still
+        // running. They are answered once the outcome of that call is known.
+        std::vector<hpx::id_type> pending_stop_replies_;
 
         // Set (under mtx_) once another locality has removed this one with
         // hpx::force_disconnect(), see shutdown(). stop() then stops this

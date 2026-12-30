@@ -5,7 +5,8 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests agas_rpc_timeout agas_rpc_timeout_ini locality_namespace_freed
-          symbol_unbind_credit)
+          symbol_unbind_credit
+)
 
 # tests that need a second locality
 if(HPX_WITH_NETWORKING)
