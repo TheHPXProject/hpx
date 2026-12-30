@@ -127,6 +127,89 @@ namespace hpx::parallel::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////
+    // The last element the parts of the parallel unique_copy have kept, the
+    // following ones are compared with it. Its projected value is stored if
+    // assigning to it can't change the element: the references of some
+    // iterators are proxies (those of std::vector<bool> and of zip iterators),
+    // a copy of which still refers to the element. Otherwise the element is
+    // projected for each comparison if that gives a reference, and the
+    // projected value is constructed anew instead of assigned if it doesn't.
+    template <typename FwdIter, typename Proj>
+    class last_kept_element
+    {
+        using projected_type =
+            std::invoke_result_t<Proj&, std::iter_reference_t<FwdIter>>;
+        using value_type = std::decay_t<projected_type>;
+
+        static constexpr bool stores_value =
+            std::is_trivially_copy_assignable_v<value_type>;
+        static constexpr bool stores_iterator =
+            !stores_value && std::is_reference_v<projected_type>;
+
+        using stored_type = std::conditional_t<stores_value, value_type,
+            std::conditional_t<stores_iterator, FwdIter,
+                std::optional<value_type>>>;
+
+        static constexpr stored_type make(
+            FwdIter const& it, [[maybe_unused]] Proj& proj)
+        {
+            if constexpr (stores_iterator)
+            {
+                return it;
+            }
+            else
+            {
+                return stored_type(HPX_INVOKE(proj, *it));
+            }
+        }
+
+    public:
+        constexpr last_kept_element(FwdIter const& it, Proj& proj)
+          : stored_(make(it, proj))
+        {
+        }
+
+        // Whether pred finds the element it refers to equal to the last one
+        // kept.
+        template <typename Pred>
+        constexpr bool matches(FwdIter const& it, Pred& pred, Proj& proj)
+        {
+            if constexpr (stores_value)
+            {
+                return HPX_INVOKE(pred, stored_, HPX_INVOKE(proj, *it));
+            }
+            else if constexpr (stores_iterator)
+            {
+                return HPX_INVOKE(
+                    pred, HPX_INVOKE(proj, *stored_), HPX_INVOKE(proj, *it));
+            }
+            else
+            {
+                return HPX_INVOKE(pred, *stored_, HPX_INVOKE(proj, *it));
+            }
+        }
+
+        constexpr void assign(FwdIter const& it, [[maybe_unused]] Proj& proj)
+        {
+            if constexpr (stores_value)
+            {
+                stored_ = HPX_INVOKE(proj, *it);
+            }
+            else if constexpr (stores_iterator)
+            {
+                stored_ = it;
+            }
+            else
+            {
+                stored_.emplace(HPX_INVOKE(proj, *it));
+            }
+        }
+
+    private:
+        stored_type stored_;
+    };
+
+    ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_unique_copy_t final
       : hpx::detail::tag_dispatch<sequential_unique_copy_t<ExPolicy>,
@@ -187,17 +270,15 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t invoke_default(
             FwdIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
         {
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<FwdIter>::reference>>;
-
-            projected_type base_projected = HPX_INVOKE(proj, *part_begin);
+            last_kept_element<FwdIter, std::remove_reference_t<Proj>> last_kept(
+                part_begin, proj);
             std::size_t count = 0;
             for (/**/; part_size != 0; --part_size)
             {
-                if (!HPX_INVOKE(
-                        pred, base_projected, HPX_INVOKE(proj, *++part_begin)))
+                ++part_begin;
+                if (!last_kept.matches(part_begin, pred, proj))
                 {
-                    base_projected = HPX_INVOKE(proj, *part_begin);
+                    last_kept.assign(part_begin, proj);
                     ++count;
                 }
             }
@@ -209,17 +290,15 @@ namespace hpx::parallel::detail {
         static constexpr OutIter invoke_default(FwdIter part_begin,
             std::size_t part_size, OutIter dest, Pred&& pred, Proj&& proj)
         {
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<FwdIter>::reference>>;
-
-            projected_type base_projected = HPX_INVOKE(proj, *part_begin);
+            last_kept_element<FwdIter, std::remove_reference_t<Proj>> last_kept(
+                part_begin, proj);
             for (/**/; part_size != 0; --part_size)
             {
-                if (!HPX_INVOKE(
-                        pred, base_projected, HPX_INVOKE(proj, *++part_begin)))
+                ++part_begin;
+                if (!last_kept.matches(part_begin, pred, proj))
                 {
                     *dest++ = *part_begin;
-                    base_projected = HPX_INVOKE(proj, *part_begin);
+                    last_kept.assign(part_begin, proj);
                 }
             }
             return dest;
@@ -317,23 +396,21 @@ namespace hpx::parallel::detail {
                 return 0;
             }
 
-            using projected_type = std::decay_t<std::invoke_result_t<Proj,
-                typename std::iterator_traits<FwdIter>::reference>>;
-
             std::size_t const first_word = offset / 64;
             std::size_t const last_word = (offset + part_size - 1) / 64;
 
-            projected_type base_projected = HPX_INVOKE(proj, *part_begin);
+            last_kept_element<FwdIter, std::remove_reference_t<Proj>> last_kept(
+                part_begin, proj);
             std::size_t kept = 0;
             std::uint64_t bits = 0;
             for (std::size_t i = 0; i != part_size; ++i)
             {
                 std::size_t const bit = offset + i;
-                if (!HPX_INVOKE(
-                        pred, base_projected, HPX_INVOKE(proj, *++part_begin)))
+                ++part_begin;
+                if (!last_kept.matches(part_begin, pred, proj))
                 {
                     bits |= std::uint64_t(1) << (bit % 64);
-                    base_projected = HPX_INVOKE(proj, *part_begin);
+                    last_kept.assign(part_begin, proj);
                     ++kept;
                 }
                 if (bit % 64 == 63 || i + 1 == part_size)

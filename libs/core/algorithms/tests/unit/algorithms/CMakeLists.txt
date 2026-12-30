@@ -103,6 +103,7 @@ set(tests
     partial_sort_copy
     partition
     partition_copy
+    proxy_inputs
     radix_sort
     reduce_
     reduce_by_key
@@ -129,6 +130,7 @@ set(tests
     set_intersection
     set_symmetric_difference
     set_union
+    shared_elements
     shift_left
     shift_right
     sort

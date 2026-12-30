@@ -63,6 +63,15 @@
 // after. Take 2 threads, elements that fit into the caches (the default for
 // --factors), and several runs on several machines, and combine the outputs
 // with tools/iteration_factors.py.
+//
+// With --rates, runs each loop with what HPX decides at an eighth to eight
+// times its copy rate, for the placements warm and foreign. The predicted time
+// of an iteration is its bytes times the loop's factor over the rate, so a loop
+// at twice the rate runs as it would with half its factor. Where a loop is
+// fastest at another rate than HPX's on several machines and with both
+// placements, its factor is off by the ratio of the two; where all loops are,
+// the rate is. Take all the threads of the machine and the executors the loops
+// will run on.
 
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
@@ -96,7 +105,8 @@ namespace {
                 &find_loops, &all_any_none_loops, &minmax_loops, &merge_loops,
                 &count_loops, &replace_loops, &remove_loops, &unique_loops,
                 &swap_ranges_loops, &reverse_loops, &rotate_loops,
-                &partition_loops, &scan_loops, &adjacent_difference_loops})
+                &partition_loops, &scan_loops, &adjacent_difference_loops,
+                &neighbours_loops})
         {
             std::ranges::copy(family(), std::back_inserter(all));
         }
@@ -225,6 +235,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     if (factors)
         run_factors(cfg, *exec, loops, sizes, all);
+    else if (vm.count("rates") != 0)
+        run_rates(cfg, *exec, loops, sizes, placements);
     else if (vm.count("per_element") != 0)
         run_per_element(cfg, *exec, loops, sizes);
     else
@@ -273,6 +285,9 @@ int main(int argc, char* argv[])
         ("factors",
             "print the time of each loop's bytes over that of copy's instead, "
             "next to the factor HPX has for the loop")
+        ("rates",
+            "print the time of each loop at other copy rates instead: at twice "
+            "the rate it runs as with half its factor (warm and foreign)")
         ("evict_mb", value<std::size_t>()->default_value(256),
             "the buffer written to evict the caches for the cold placement, "
             "in megabytes (default: 256)")

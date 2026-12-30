@@ -515,6 +515,9 @@ namespace hpx::parallel {
     struct partial_sort
       : public detail::algorithm<partial_sort<RandIter>, RandIter>
     {
+        static constexpr detail::written_elements writes =
+            detail::written_elements::arguments;
+
         static constexpr bool uses_legacy_futures = true;
 
         constexpr partial_sort() noexcept

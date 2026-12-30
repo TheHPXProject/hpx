@@ -278,6 +278,8 @@ namespace hpx::parallel {
         struct adjacent_difference
           : public algorithm<adjacent_difference<Iter>, Iter>
         {
+            static constexpr written_elements writes = written_elements::result;
+
             constexpr adjacent_difference() noexcept
               : algorithm<adjacent_difference, Iter>("adjacent_difference")
             {

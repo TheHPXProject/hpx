@@ -195,6 +195,9 @@ namespace hpx::parallel {
         template <typename IterPair>
         struct swap_ranges : public algorithm<swap_ranges<IterPair>, IterPair>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr swap_ranges() noexcept
               : algorithm<swap_ranges, IterPair>("swap_ranges")
             {

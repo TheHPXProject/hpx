@@ -1036,6 +1036,15 @@ if(HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS)
 endif()
 
 hpx_option(
+  HPX_WITH_ITERATION_FACTORS_FILE
+  FILEPATH
+  "A file with iteration factors of the parallel algorithms measured on the machine HPX is built for, written by tools/iteration_factors.py (default: empty, HPX's own factors)"
+  ""
+  CATEGORY "Thread Manager"
+  ADVANCED
+)
+
+hpx_option(
   HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
   BOOL
   "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: ON)"
