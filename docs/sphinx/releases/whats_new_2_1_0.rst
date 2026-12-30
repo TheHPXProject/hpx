@@ -226,6 +226,10 @@ Breaking changes
   ``hpx/hpx_main.hpp`` has to link ``HPX::wrap_main`` (or
   ``HPX::auto_wrap_main``), which was previously avoidable by setting the
   option to ``OFF``.
+- The CMake option ``HPX_WITH_RUN_MAIN_EVERYWHERE``, deprecated since V1.11.0,
+  has been removed. Define ``HPX_HAVE_RUN_MAIN_EVERYWHERE`` for the targets that
+  should run ``hpx_main`` on all localities instead, for instance with
+  ``target_compile_definitions(my_app PRIVATE HPX_HAVE_RUN_MAIN_EVERYWHERE)``.
 - Every binary built against |hpx| now refers to the symbol
   ``hpx_check_version_2_1_0`` of the core library, on all platforms. On
   platforms with SONAMEs (not Windows and Android), the SONAME of the |hpx|
