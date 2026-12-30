@@ -3214,6 +3214,33 @@ system and application performance.
         :term:`locality` (in bytes). This counter is available on Linux and
         Windows systems only.
 
+.. list-table:: General performance counter ``/sensors/power``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/sensors/power``
+   * * Counter instance formatting
+     * ``locality#*/total``
+
+       where:
+
+       ``*`` is the :term:`locality` id of the :term:`locality` the device
+       belongs to. The :term:`locality` id is a (zero based) number identifying
+       the :term:`locality`.
+   * * Parameters
+     * The name of the device, as in the file ``name`` of its directory in
+       ``/sys/class/hwmon``, for example ``amdgpu``. If several devices have
+       the same name, use the name of the directory, for example ``hwmon3``.
+   * * Description
+     * Returns the power the device uses (in microwatts), if its driver tells
+       it in ``power1_input`` or ``power1_average``. How often the value changes and what it covers depend on the device.
+       Each query reads the sensor once. If the device doesn't answer within
+       100 ms, the value is reported as invalid. Don't use this counter in
+       ``/statistics`` or ``/arithmetics`` counters, they can't handle invalid
+       values. The setting
+       ``--hpx:ini=hpx.sensors.path!=<directory>`` replaces the directory
+       ``/sys/class/hwmon``. This counter is available on Linux only.
+
 .. list-table:: General performance counter ``/runtime/io/read_bytes_issued``
    :widths: 20 80
 
