@@ -465,6 +465,11 @@ namespace hpx::supervision {
     ///       future gets another error once the loss is noticed, or may not
     ///       become ready at all. Wait for it with a timeout, for instance
     ///       with hpx::wait_or_handle_timeout.
+    ///
+    /// \note With force-disconnect tracking enabled, a migratable target stays
+    ///       pinned until the wrapped action's result is ready. A migration
+    ///       waits for this pin. If the action waits for a lookup of its own
+    ///       target while that migration blocks the lookup, both can deadlock.
     template <typename Action, typename... Ts>
     decltype(auto) dispatch_work(
         hpx::id_type const& target, std::uint64_t const epoch, Ts&&... ts)

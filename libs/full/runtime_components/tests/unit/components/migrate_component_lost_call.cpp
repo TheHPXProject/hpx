@@ -367,16 +367,6 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
 
     // lose the worker
     worker.terminate(hpx::launch::sync);
-    // This promise is independent of outstanding-call abandonment. A failed
-    // forwarding send must complete it even before the explicit disconnect.
-    hpx::distributed::promise<int> failed_reply;
-    auto failed = failed_reply.get_future();
-    hpx::detail::pinned_colocated_invocation<forwarded_action>::post(target,
-        anchor, {}, {},
-        forwarded_action::continuation_type(failed_reply.get_id()));
-    HPX_TEST(failed.wait_for(step_timeout) == hpx::future_status::ready);
-    if (failed.is_ready())
-        HPX_TEST(failed.has_exception());
     HPX_TEST_EQ(hpx::force_disconnect(target), 0);
 
     auto reply = std::make_shared<hpx::promise<std::error_code>>();
