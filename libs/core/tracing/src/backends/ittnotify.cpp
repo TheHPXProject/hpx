@@ -259,8 +259,12 @@ namespace hpx::tracing {
         // static part, so each worker remembers the handles of the names it
         // has seen. The stored text is compared as well, in case a name
         // pointer is reused for a different string.
-        ___itt_string_handle* name_handle(char const* name) noexcept
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE ___itt_string_handle* name_handle(
+            char const* name) noexcept
         {
+            HPX_COMPILER_FENCE;
             struct entry
             {
                 char const* name;
@@ -300,7 +304,14 @@ namespace hpx::tracing {
             std::size_t depth = 0;
         };
 
-        thread_local open_frames worker;
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE open_frames& worker_frames() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local open_frames worker;
+            return worker;
+        }
 
         // A park takes the whole fiber, inline frames included, and it may
         // resume on another worker. The frames above the outer task wait here,
@@ -325,6 +336,7 @@ namespace hpx::tracing {
 
         void push_frame(void const* task, char const* name) noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.stored == max_frames)
             {
                 ++worker.depth;
@@ -343,6 +355,7 @@ namespace hpx::tracing {
 
         void save_frames() noexcept
         {
+            open_frames& worker = worker_frames();
             for (auto& slot : saved)
             {
                 void const* expected = nullptr;
@@ -387,6 +400,7 @@ namespace hpx::tracing {
 
         void begin_task(void const* task, char const* name) noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.depth != 0)
             {
                 if (worker.stored == worker.depth &&
@@ -413,7 +427,7 @@ namespace hpx::tracing {
         // so it only opens a segment if nothing on this worker has yet.
         void resume_task(void const* task, char const* name) noexcept
         {
-            if (worker.depth == 0)
+            if (worker_frames().depth == 0)
                 begin_task(task, name);
         }
 
@@ -421,6 +435,7 @@ namespace hpx::tracing {
         // is ended; the inline ones are saved to reopen with the outer task.
         void end_current_worker() noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.depth == 0)
                 return;
             if (worker.depth > 1)
@@ -442,6 +457,7 @@ namespace hpx::tracing {
         // frames unwind in order, so it is only counted down.
         void end_task(void const* task) noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.depth > worker.stored)
             {
                 --worker.depth;
@@ -528,8 +544,8 @@ namespace hpx::tracing {
 #endif
 
 #if defined(HPX_HAVE_TRACING_WORK_STEALING_EVENTS)
-    void work_stolen(std::size_t thief, std::size_t victim, void const* task_id,
-        char const*) noexcept
+    HPX_NOINLINE void work_stolen(std::size_t thief, std::size_t victim,
+        void const* task_id, char const*) noexcept
     {
         if (!use_ittnotify_api)
             return;
@@ -563,8 +579,9 @@ namespace hpx::tracing {
         // A send and its receive happen in different processes, so each
         // parcel event is a marker on a fresh id, as for a steal, and carries
         // the parcel id as metadata for pairing the two afterwards.
-        ___itt_id begin_parcel_marker(util::itt::string_handle const& name,
-            std::uint64_t msb, std::uint64_t lsb) noexcept
+        HPX_NOINLINE ___itt_id begin_parcel_marker(
+            util::itt::string_handle const& name, std::uint64_t msb,
+            std::uint64_t lsb) noexcept
         {
             thread_local std::size_t parcel_count = 0;
             std::size_t const n = ++parcel_count;

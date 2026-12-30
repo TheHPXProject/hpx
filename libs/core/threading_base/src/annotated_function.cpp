@@ -15,8 +15,11 @@
 
 namespace hpx::detail {
 
-    char const* store_function_annotation(std::string name)
+    // Not inlined, and with a fence: a task that was suspended can
+    // continue on another worker, and has to use that one's (see #6540)
+    HPX_NOINLINE char const* store_function_annotation(std::string name)
     {
+        HPX_COMPILER_FENCE;
         static thread_local std::unordered_set<std::string> names;
         auto const r = names.emplace(HPX_MOVE(name));
         return (*std::get<0>(r)).c_str();
