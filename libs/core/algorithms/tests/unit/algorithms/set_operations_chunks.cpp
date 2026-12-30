@@ -15,6 +15,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <iostream>
@@ -109,6 +110,59 @@ void test_inputs(Policy const& policy)
     }
 }
 
+// Parameters asking for two cores, they count how often a chunk size is asked
+// for.
+struct two_cores
+{
+    std::atomic<std::size_t>* calls;
+
+    template <typename Executor>
+    std::size_t processing_units_count(Executor&&,
+        hpx::chrono::steady_duration const&, std::size_t) const noexcept
+    {
+        return 2;
+    }
+
+    template <typename Executor>
+    std::size_t get_chunk_size(Executor&&, hpx::chrono::steady_duration const&,
+        std::size_t const cores, std::size_t const count) const
+    {
+        HPX_TEST_EQ(cores, std::size_t(2));
+        ++*calls;
+        return (count + cores - 1) / cores;
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_executor_parameters<two_cores>
+  : std::true_type
+{
+};
+
+// Both steps, the operation and the copy of its results, use the parameters of
+// the caller.
+template <typename Executor>
+void test_parameters(Executor const& exec)
+{
+    std::atomic<std::size_t> calls(0);
+    auto const a = make_input<int>(100000, 5000);
+    auto const b = make_input<int>(100000, 5000);
+
+    std::vector<int> expected(a.size() + b.size());
+    expected.erase(std::set_union(a.begin(), a.end(), b.begin(), b.end(),
+                       expected.begin()),
+        expected.end());
+
+    std::vector<int> result(a.size() + b.size());
+    result.erase(
+        hpx::set_union(hpx::execution::par.on(exec).with(two_cores{&calls}),
+            a.begin(), a.end(), b.begin(), b.end(), result.begin()),
+        result.end());
+
+    HPX_TEST(result == expected);
+    HPX_TEST_EQ(calls.load(), std::size_t(2));
+}
+
 template <typename Executor>
 void test_executor(Executor const& exec)
 {
@@ -121,6 +175,12 @@ void test_executor(Executor const& exec)
     test_inputs<int>(policy.with(ex::auto_chunk_size()));
     test_inputs<int>(policy.with(ex::guided_chunk_size(10)));
     test_inputs<std::string>(policy.with(ex::static_chunk_size(97)));
+    test_inputs<int>(policy.with(ex::num_cores(2)));
+
+    if (hpx::get_num_worker_threads() > 1)
+    {
+        test_parameters(exec);
+    }
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)

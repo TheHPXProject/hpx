@@ -222,17 +222,18 @@ namespace hpx::parallel::detail {
     };
 
     // The second step of the parallel set operations: copy the results of the
-    // chunks to the destination, on the executor the first step ran on. It has
-    // the iterations of the first step and their size, so that it is split the
-    // same way: the cores mostly copy what they have produced themselves, which
-    // is still in their caches.
-    HPX_CXX_CORE_EXPORT template <typename Executor, bool Parallel,
-        typename Iter1, typename Iter2, typename Iter3>
+    // chunks to the destination, on the executor of the first step and with its
+    // parameters. It has the iterations of the first step and their size, so
+    // that it is split the same way: the cores mostly copy what they have
+    // produced themselves, which is still in their caches.
+    HPX_CXX_CORE_EXPORT template <typename Executor, typename Parameters,
+        bool Parallel, typename Iter1, typename Iter2, typename Iter3>
     struct set_operation_results
     {
         using buffer_type = typename set_operations_buffer<Iter3>::type;
 
         HPX_NO_UNIQUE_ADDRESS Executor exec;
+        HPX_NO_UNIQUE_ADDRESS Parameters params;
         std::shared_ptr<buffer_type[]> buffer;
         Iter1 last1;
         Iter2 last2;
@@ -267,7 +268,7 @@ namespace hpx::parallel::detail {
 
                 if constexpr (Parallel)
                 {
-                    auto policy = hpx::execution::par.on(exec);
+                    auto policy = hpx::execution::par.on(exec).with(params);
                     util::foreach_partitioner<decltype(policy)>::call(policy,
                         first, count,
                         hpx::threads::detail::with_task_size(
@@ -324,10 +325,12 @@ namespace hpx::parallel::detail {
             new buffer_type[Operation::max_results(len1, len2)]);
 
         using executor_type = std::decay_t<decltype(policy.executor())>;
-        set_operation_results<executor_type, copy_in_parallel, Iter1, Iter2,
-            Iter3>
-            f2{policy.executor(), buffer, std::next(first1, len1),
-                std::next(first2, len2), dest, len1 + len2, size};
+        using parameters_type = std::decay_t<decltype(policy.parameters())>;
+        set_operation_results<executor_type, parameters_type, copy_in_parallel,
+            Iter1, Iter2, Iter3>
+            f2{policy.executor(), policy.parameters(), buffer,
+                std::next(first1, len1), std::next(first2, len2), dest,
+                len1 + len2, size};
 
         set_operation_chunk<Operation, Iter1, Iter2, Iter3, std::decay_t<F>,
             std::decay_t<Proj1>, std::decay_t<Proj2>>
