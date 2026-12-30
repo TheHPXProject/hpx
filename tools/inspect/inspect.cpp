@@ -28,16 +28,30 @@ char const* hpx_no_inspect = "hpx-"
 #include <hpx/modules/program_options.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <list>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
+
+#include <boost/version.hpp>
+#if BOOST_VERSION >= 108100
+#include <boost/unordered/unordered_flat_set.hpp>
+#else
+#include <unordered_set>
+#endif
 
 #include "boost/program_options.hpp"
 #include "function_hyper.hpp"
@@ -94,8 +108,16 @@ namespace fs = hpx::filesystem;
 using namespace boost::inspect;
 
 namespace {
+#if BOOST_VERSION >= 108100
+    using string_set = boost::unordered_flat_set<std::string>;
+#else
+    using string_set = std::unordered_set<std::string>;
+#endif
+
     fs::path search_root = fs::initial_path();
     fs::path search_root_git = search_root;
+    fs::path search_root_git_canonical;
+    string_set search_root_git_ignored;
     std::string search_root_commit;
     std::string search_root_blob_prefix;
 
@@ -195,22 +217,39 @@ namespace {
         return quoted;
     }
 
-    std::string run_command(std::string const& command)
+    std::string run_command_raw(std::string const& command)
     {
+        auto close_pipe = [](FILE* fp) noexcept {
+            if (fp != nullptr)
+            {
+                PCLOSE(fp);
+            }
+        };
+
+#if defined(_WIN32)
+        char const* const mode = "rb";
+#else
+        char const* const mode = "r";
+#endif
+        std::unique_ptr<FILE, decltype(close_pipe)> fp(
+            POPEN(command.c_str(), mode), close_pipe);
         std::string output;
-        FILE* fp = POPEN(command.c_str(), "r");
-        if (fp == nullptr)
+        if (!fp)
         {
             return output;
         }
 
-        char line[256];
-        while (fgets(line, sizeof(line), fp) != nullptr)
+        std::array<char, 4096> buf{};
+        while (auto const n = std::fread(buf.data(), 1, buf.size(), fp.get()))
         {
-            output += line;
+            output.append(buf.data(), n);
         }
-        PCLOSE(fp);
-        return trim(output);
+        return output;
+    }
+
+    std::string run_command(std::string const& command)
+    {
+        return trim(run_command_raw(command));
     }
 
     std::string git_stderr_redirect()
@@ -278,9 +317,77 @@ namespace {
         return "";
     }
 
+    std::string_view strip_trailing_slashes(std::string_view sv) noexcept
+    {
+        while (sv.ends_with('/'))
+        {
+            sv.remove_suffix(1);
+        }
+        return sv;
+    }
+
+    void load_git_ignored(fs::path const& git_root)
+    {
+        search_root_git_ignored.clear();
+
+        std::string const raw = run_command_raw(std::format(
+            "git -C {} ls-files --others --ignored --exclude-standard "
+            "--directory -z{}",
+            quote_for_shell(git_root.string()), git_stderr_redirect()));
+
+        auto entries = std::string_view{raw}    //
+            | std::views::split('\0')           //
+            | std::views::transform([](auto&& part) {
+                  return strip_trailing_slashes(
+                      std::string_view{part.begin(), part.end()});
+              })    //
+            |
+            std::views::filter([](std::string_view sv) { return !sv.empty(); });
+
+        for (std::string_view entry : entries)
+        {
+            search_root_git_ignored.emplace(entry);
+        }
+    }
+
+    bool is_git_ignored(path const& pth)
+    {
+        if (search_root_git_ignored.empty())
+        {
+            return false;
+        }
+
+        std::error_code ec;
+        path const parent = pth.parent_path();
+        path canonical_parent = parent.empty() ?
+            fs::current_path(ec) :
+            fs::weakly_canonical(parent, ec);
+        if (ec)
+        {
+            canonical_parent = fs::absolute(parent, ec).lexically_normal();
+            if (ec)
+            {
+                return false;
+            }
+        }
+
+        path const rel = (canonical_parent / pth.filename())
+                             .lexically_relative(search_root_git_canonical);
+        if (rel.empty())
+        {
+            return false;
+        }
+
+        std::string rel_s = rel.generic_string();
+        rel_s.resize(strip_trailing_slashes(rel_s).size());
+        return search_root_git_ignored.contains(rel_s);
+    }
+
     void set_search_root_git_info(fs::path const& root)
     {
         search_root_git = root;
+        search_root_git_canonical.clear();
+        search_root_git_ignored.clear();
         search_root_commit.clear();
         search_root_blob_prefix.clear();
 
@@ -293,6 +400,13 @@ namespace {
         }
 
         search_root_git = fs::path(git_root);
+        std::error_code ec;
+        search_root_git_canonical = fs::weakly_canonical(search_root_git, ec);
+        if (ec)
+        {
+            search_root_git_canonical = search_root_git.lexically_normal();
+        }
+        load_git_ignored(search_root_git);
         search_root_commit = run_git_command(root, "rev-parse HEAD");
 
         if (search_root_commit.empty())
@@ -446,7 +560,9 @@ namespace {
             // no point in checking doxygen xml output
             local.find("doc/xml") != 0 && local.find("doc\\xml") != 0 &&
             // ignore if tag file present
-            !hpx::filesystem::exists(pth / hpx_no_inspect);
+            !hpx::filesystem::exists(pth / hpx_no_inspect) &&
+            // ignore gitignored directories and symlinks
+            !is_git_ignored(pth);
     }
 
     //  library_from_content  ----------------------------------------------------//
@@ -547,8 +663,9 @@ namespace {
                     visit_all<DirectoryIterator>(cur_lib, *itr, insps);
                 }
             }
-            // ignore if hidden
-            else if (itr->path().filename().string()[0] != '.')
+            // ignore if hidden or gitignored
+            else if (!itr->path().filename().string().starts_with('.') &&
+                !is_git_ignored(*itr))
             {
                 ++file_count;
                 string content;
