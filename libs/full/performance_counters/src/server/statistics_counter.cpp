@@ -377,8 +377,7 @@ namespace hpx::performance_counters::server {
     ///////////////////////////////////////////////////////////////////////////
     template <typename Statistic>
     statistics_counter<Statistic>::statistics_counter()
-      : has_prev_value_(false)
-      , parameter1_(0)
+      : parameter1_(0)
       , parameter2_(0)
       , reset_base_counter_(false)
     {
@@ -394,7 +393,6 @@ namespace hpx::performance_counters::server {
             1000 * parameter1, info.fullname_, true)
       , base_counter_name_(ensure_counter_prefix(base_counter_name))
       , value_(new detail::counter_type_from_statistic<Statistic>(parameter2))
-      , has_prev_value_(false)
       , parameter1_(parameter1)
       , parameter2_(parameter2)
       , reset_base_counter_(reset_base_counter)
@@ -438,7 +436,6 @@ namespace hpx::performance_counters::server {
         prev_value_.status_ = counter_status::new_data;
         prev_value_.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
         prev_value_.count_ = ++invocation_count_;
-        has_prev_value_ = true;
 
         value = prev_value_;    // return value
 
@@ -465,25 +462,27 @@ namespace hpx::performance_counters::server {
         if (!status_is_valid(base_value.status_))
             return true;
 
-        // simply average the measured base counter values since it got queried
-        // for the last time
-        counter_value value;
-        if (base_value.scaling_ != prev_value_.scaling_ ||
+        std::unique_lock<mutex_type> l(mtx_);
+        if (!has_base_value_)
+        {
+            has_base_value_ = true;
+            prev_value_ = base_value;
+        }
+        else if (base_value.scaling_ != prev_value_.scaling_ ||
             base_value.scale_inverse_ != prev_value_.scale_inverse_)
         {
+            l.unlock();
+
             // not supported right now
             HPX_THROW_EXCEPTION(hpx::error::not_implemented,
                 "statistics_counter<Statistic>::evaluate",
                 "base counter should keep scaling constant over time");
             return false;
         }
-        else
-        {
-            // accumulate new value
-            std::lock_guard<mutex_type> l(mtx_);
-            value_->add_value(static_cast<double>(base_value.value_));
-            has_base_value_ = true;
-        }
+
+        // simply average the measured base counter values since it got queried
+        // for the last time
+        value_->add_value(static_cast<double>(base_value.value_));
         return true;
     }
 
@@ -541,12 +540,6 @@ namespace hpx::performance_counters::server {
 
         performance_counters::performance_counter c(base_counter_id_);
         value = c.get_counter_value(launch::sync, reset_base_counter_);
-
-        if (!has_prev_value_ && status_is_valid(value.status_))
-        {
-            has_prev_value_ = true;
-            prev_value_ = value;
-        }
 
         return true;
     }

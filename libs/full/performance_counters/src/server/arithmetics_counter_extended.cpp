@@ -144,7 +144,6 @@ namespace hpx::performance_counters::server {
             if (!status_is_valid(base_value.status_))
                 continue;
 
-            // the result has the scaling of the first value
             if (!status_is_valid(result.status_))
                 result = base_value;
 
@@ -153,13 +152,18 @@ namespace hpx::performance_counters::server {
 
         if (status_is_valid(result.status_))
         {
-            // A number of values has no unit. Its scaling must not depend on
-            // which of them is the first valid one.
-            if constexpr (std::is_same_v<Statistic,
-                              boost::accumulators::tag::count>)
             {
-                result.scaling_ = 1;
-                result.scale_inverse_ = false;
+                std::lock_guard<hpx::spinlock> l(mtx_);
+                if (scaling_ == 0)
+                {
+                    // a number of values has no unit
+                    constexpr bool is_count = std::is_same_v<Statistic,
+                        boost::accumulators::tag::count>;
+                    scaling_ = is_count ? 1 : result.scaling_;
+                    scale_inverse_ = !is_count && result.scale_inverse_;
+                }
+                result.scaling_ = scaling_;
+                result.scale_inverse_ = scale_inverse_;
             }
 
             double const value =

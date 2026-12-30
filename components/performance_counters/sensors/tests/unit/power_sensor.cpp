@@ -173,6 +173,37 @@ void test_statistics(std::string const& statistic, std::int64_t expected)
     counter.stop(hpx::launch::sync);
 }
 
+// The scaling stays the same if the first of two counters with different ones
+// becomes valid or invalid: statistics counters fail otherwise.
+void test_scaling(std::string const& operation)
+{
+    fs::path const file = top / "hwmon0" / "power1_input";
+    std::string const name = "/arithmetics/" + operation + "@" +
+        counter_name("current") + ",/runtime{locality#0/total}/uptime";
+
+    pc::performance_counter const counter(name);
+    write(file, "none");
+    pc::counter_value const expected = query(counter);
+    HPX_TEST(pc::status_is_valid(expected.status_));
+
+    for (char const* text : {"100", "none", "100"})
+    {
+        write(file, text);
+        pc::counter_value const value = query(counter);
+        HPX_TEST(pc::status_is_valid(value.status_));
+        HPX_TEST_EQ(value.scaling_, expected.scaling_);
+        HPX_TEST_EQ(value.scale_inverse_, expected.scale_inverse_);
+    }
+
+    if (operation == "count")
+    {
+        HPX_TEST_EQ(expected.scaling_, std::int64_t(1));
+        HPX_TEST(!expected.scale_inverse_);
+        HPX_TEST_EQ(expected.value_, std::int64_t(1));
+    }
+    write(file, "none");
+}
+
 void test_arithmetics()
 {
     fs::path const first = top / "hwmon0" / "power1_input";
@@ -204,6 +235,9 @@ void test_arithmetics()
 
     write(second, "none");
     HPX_TEST(query(mean).status_ == pc::counter_status::invalid_data);
+
+    test_scaling("mean");
+    test_scaling("count");
 
     // a wildcard that matches nothing
     pc::performance_counter const none("/arithmetics/add@/nothing/*");
