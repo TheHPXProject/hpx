@@ -157,6 +157,23 @@ void test_multi_call_sizes()
         [&] { hpx::search_n(by_100, v.begin(), v.end(), 100, 2).get(); },
         task_size::large);
 
+    // a comparison that gives its own time: 100 of 0.2 ns each make 20 ns
+    auto const timed_equal = hpx::timed_task(
+        [](int a, int b) { return a == b; }, hpx::chrono::picoseconds(200));
+    check_only_size(
+        [&] {
+            hpx::find_first_of(by_100, v.begin(), v.end(), hundred.begin(),
+                hundred.end(), timed_equal)
+                .get();
+        },
+        task_size::medium);
+    check_only_size(
+        [&] {
+            hpx::search_n(by_100, v.begin(), v.end(), 100, 2, timed_equal)
+                .get();
+        },
+        task_size::medium);
+
     // a size given to the comparison wins, one without a size has none
     auto const less = [](int a, int b) { return a < b; };
     check_only_size(
@@ -357,6 +374,18 @@ void test_accesses()
         detail::reads(second, true), detail::writes(second));
     HPX_TEST_EQ(over_second.footprint, std::size_t(8));
 
+    // or all three may be the same
+    auto const over_both = size(detail::reads(first, true),
+        detail::reads(first, true), detail::writes(first));
+    HPX_TEST_EQ(over_both.bytes, std::size_t(12));
+    HPX_TEST_EQ(over_both.footprint, std::size_t(4));
+
+    // an element that is only read twice isn't changed in place
+    auto const read_twice = size(detail::reads(first, true),
+        detail::reads(first, true), detail::writes(second));
+    HPX_TEST_EQ(read_twice.bytes, std::size_t(12));
+    HPX_TEST_EQ(read_twice.footprint, std::size_t(0));
+
     auto const updated = size(detail::updates(first));
     HPX_TEST_EQ(updated.bytes, std::size_t(8));
     HPX_TEST_EQ(updated.footprint, std::size_t(4));
@@ -440,6 +469,17 @@ void test_kernel_costs()
     constexpr auto is_heap_lambda_cost =
         detail::parts_iteration_cost_v<detail::sequential_is_heap_until_t<kind>,
             iterator, lambda_type, hpx::identity>;
+
+    // the vectorpack policies search packs where the iterator allows it
+    using simd_kind = detail::policy_kind_t<hpx::execution::par_simd_policy>;
+    HPX_TEST(same_factor(
+        detail::parts_iteration_cost_v<detail::sequential_find_t<simd_kind>,
+            iterator, double, hpx::identity>,
+        factors::find_kernel));
+    HPX_TEST(same_factor(
+        detail::parts_iteration_cost_v<detail::sequential_find_t<simd_kind>,
+            std::deque<double>::iterator, double, hpx::identity>,
+        factors::find));
 
 #if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     // EVE has the kernels for doubles on every target it supports
