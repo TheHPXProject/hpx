@@ -173,6 +173,7 @@ void test_in_place()
 
         // the element itself, through a projection
         test_policies(values.begin(), keys, less_key{},
+            // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
             [](T const& value) -> T const& { return value; });
     }
 }
@@ -190,6 +191,7 @@ void test_temporaries()
         test_policies(first, keys, std::less<>{}, std::identity{});
         test_policies(first, keys, std::less<>{},
             [](std::string const& value) -> std::string const& {
+                // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
                 return value;
             });
     }
