@@ -1050,6 +1050,17 @@ namespace hpx::threads::detail {
             // HPX_ASSERT(num_threads_numa[n] <= num_pus_numa[n]);
         }
 
+        // due to rounding down, we might have threads left over, give them to
+        // domains that received less than their share
+        for (std::size_t n = 0; n < num_numas && pus_t2 < num_threads; ++n)
+        {
+            if (num_threads_numa[n] * pus_t < num_threads * num_pus_numa[n])
+            {
+                ++num_threads_numa[n];
+                ++pus_t2;
+            }
+        }
+
         // HPX_ASSERT(num_threads <= pus_t2);
 
         // assign threads to cores on each numa domain

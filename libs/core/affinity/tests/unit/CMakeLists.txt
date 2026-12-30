@@ -6,12 +6,12 @@
 
 set(tests parse_affinity_options)
 
-# The synthetic test requires CORE objects and unshifted core indices.
+# The synthetic tests require CORE objects and unshifted core indices.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
    AND NOT HPX_TOPOLOGY_WITH_ADDITIONAL_HWLOC_TESTING
    AND NOT HPX_PLATFORM_UC STREQUAL "XEONPHI"
 )
-  list(APPEND tests numa_balanced_affinity)
+  list(APPEND tests numa_balanced_affinity numa_balanced_thread_counts)
 endif()
 
 set(parse_affinity_options_PARAMETERS THREADS_PER_LOCALITY 2)
@@ -37,5 +37,12 @@ if(TEST tests.unit.modules.affinity.numa_balanced_affinity)
   set_tests_properties(
     tests.unit.modules.affinity.numa_balanced_affinity
     PROPERTIES ENVIRONMENT "HWLOC_SYNTHETIC=node:2 core:3 pu:2"
+  )
+endif()
+
+if(TEST tests.unit.modules.affinity.numa_balanced_thread_counts)
+  set_tests_properties(
+    tests.unit.modules.affinity.numa_balanced_thread_counts
+    PROPERTIES ENVIRONMENT "HWLOC_SYNTHETIC=node:4 core:2 pu:2"
   )
 endif()
