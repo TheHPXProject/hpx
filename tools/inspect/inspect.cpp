@@ -25,6 +25,7 @@ char const* hpx_no_inspect = "hpx-"
 
 #include <hpx/config.hpp>
 #include <hpx/modules/filesystem.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/program_options.hpp>
 
 #include <algorithm>
@@ -32,7 +33,6 @@ char const* hpx_no_inspect = "hpx-"
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <format>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -42,7 +42,6 @@ char const* hpx_no_inspect = "hpx-"
 #include <set>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -330,7 +329,7 @@ namespace {
     {
         search_root_git_ignored.clear();
 
-        std::string const raw = run_command_raw(std::format(
+        std::string const raw = run_command_raw(hpx::util::format(
             "git -C {} ls-files --others --ignored --exclude-standard "
             "--directory -z{}",
             quote_for_shell(git_root.string()), git_stderr_redirect()));
@@ -357,15 +356,20 @@ namespace {
             return false;
         }
 
-        std::error_code ec;
         path const parent = pth.parent_path();
-        path canonical_parent = parent.empty() ?
-            fs::current_path(ec) :
-            fs::weakly_canonical(parent, ec);
-        if (ec)
+        path canonical_parent;
+        try
         {
-            canonical_parent = fs::absolute(parent, ec).lexically_normal();
-            if (ec)
+            canonical_parent = parent.empty() ? fs::current_path() :
+                                                fs::weakly_canonical(parent);
+        }
+        catch (fs::filesystem_error const&)
+        {
+            try
+            {
+                canonical_parent = fs::absolute(parent).lexically_normal();
+            }
+            catch (fs::filesystem_error const&)
             {
                 return false;
             }
@@ -400,9 +404,11 @@ namespace {
         }
 
         search_root_git = fs::path(git_root);
-        std::error_code ec;
-        search_root_git_canonical = fs::weakly_canonical(search_root_git, ec);
-        if (ec)
+        try
+        {
+            search_root_git_canonical = fs::weakly_canonical(search_root_git);
+        }
+        catch (fs::filesystem_error const&)
         {
             search_root_git_canonical = search_root_git.lexically_normal();
         }
