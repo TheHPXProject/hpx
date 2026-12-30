@@ -11,6 +11,7 @@
 
 #include <hpx/condition_variable.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/timing.hpp>
@@ -64,6 +65,10 @@ void test_interrupted_relock(Wait const& wait, Notify const& notify)
             if (waiting)
             {
                 // the notified thread can't leave its wait before l is released
+                // (notifying it may yield, which is fine with this lock held)
+                [[maybe_unused]] hpx::util::ignore_all_while_checking const
+                    ignore_lock;
+
                 waiting = false;
                 notify(l);
                 hpx::chrono::high_resolution_timer const timer;
