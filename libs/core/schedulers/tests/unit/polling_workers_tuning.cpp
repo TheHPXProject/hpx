@@ -18,6 +18,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -147,7 +148,8 @@ namespace {
     }
 
     // load=2 starts the setting at 2; the tuner moves it to all and back to
-    // load with 3 holders
+    // load with 3 holders, at most as many as there are workers (the tests
+    // may run on fewer than they ask for)
     int test_load()
     {
         HPX_TEST_EQ(attached_value.load(), std::uint32_t(2));
@@ -157,7 +159,8 @@ namespace {
         test_choice(polling_workers::all, 0);
 
         set_by_update(3);
-        test_choice(polling_workers::load, 3);
+        test_choice(polling_workers::load,
+            (std::min) (std::size_t(3), hpx::get_os_thread_count()));
 
         return hpx::local::finalize();
     }

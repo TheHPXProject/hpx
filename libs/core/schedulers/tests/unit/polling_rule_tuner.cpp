@@ -470,6 +470,9 @@ namespace {
             expected_k =
                 hpx::get_runtime().get_config().enable_networking() ? 2 : 1;
         }
+        // at most as many as there are workers (the tests may run on fewer
+        // than hpx.os_threads asks for)
+        expected_k = (std::min) (expected_k, hpx::get_os_thread_count());
         auto const& scheduler =
             *hpx::threads::get_self_id_data()->get_scheduler_base();
         HPX_TEST(
