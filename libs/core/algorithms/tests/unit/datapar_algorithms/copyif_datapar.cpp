@@ -804,6 +804,31 @@ void test_copy_if_automatic_dispatch()
     test_policy(par.with(hpx::execution::experimental::static_chunk_size(127)));
 }
 
+void test_copy_if_projected_bound_comparison()
+{
+    using namespace hpx::execution;
+    std::array<int, 129> input;
+    input.fill(-1);
+    auto const test_policy = [&](auto const& policy) {
+        std::array<int, 130> output;
+        output.fill(99);
+        std::atomic<unsigned> scalar_calls{0};
+        auto const result = hpx::ranges::copy_if(policy, input.begin(),
+            input.end(), output.begin(), hpx::bind_back(std::less<int>{}, 0),
+            [&](int x) {
+                ++scalar_calls;
+                return x / 2.0;
+            });
+        HPX_TEST(result.in == input.end());
+        HPX_TEST(result.out == output.begin());
+        HPX_TEST(std::all_of(output.begin(), output.end(),
+            [](int value) { return value == 99; }));
+        HPX_TEST_EQ(scalar_calls.load(), input.size());
+    };
+    test_policy(simd);
+    test_policy(par_simd);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -834,6 +859,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     test_copy_if_bounded_stores();
     test_copy_if_automatic_dispatch();
+    test_copy_if_projected_bound_comparison();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();
