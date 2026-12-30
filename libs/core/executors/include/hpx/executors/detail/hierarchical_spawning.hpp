@@ -255,6 +255,9 @@ namespace hpx::parallel::execution::detail {
         {
             hint.schedule_hint(
                 static_cast<std::int16_t>(first_thread + num_threads - 1));
+
+            // the caller must not run it while waiting for it
+            hint.runs_as_child_mode(hpx::threads::thread_execution_hint::none);
             spawn_policy =
                 hpx::execution::experimental::with_hint(policy, hint);
         }
