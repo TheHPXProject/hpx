@@ -447,6 +447,10 @@ namespace hpx::util {
             if (type.substr(0, prefix.size()) == prefix)
                 type.remove_prefix(prefix.size());
 
+            // the other formats print this type as counter_type::aggregated
+            if (info.type_ == performance_counters::counter_type::aggregating)
+                type = "aggregating";
+
             std::vector<std::pair<std::string, std::string>> members;
             members.emplace_back("schema", "1");
             if (description != nullptr)
@@ -489,8 +493,16 @@ namespace hpx::util {
         if (out == nullptr)
             return;
 
-        print_json_line(*out, description, info, value, "value",
-            ec ? "null" : hpx::tuning::json_number(val));
+        // a double can't hold all integers, print them directly
+        std::string text = "null";
+        if (!ec)
+        {
+            text = value.scaling_ == 1 ? std::to_string(value.value_) :
+                                         hpx::tuning::json_number(val);
+        }
+
+        print_json_line(
+            *out, description, info, value, "value", HPX_MOVE(text));
     }
 
     template <typename Stream>
@@ -501,17 +513,25 @@ namespace hpx::util {
         if (out == nullptr)
             return;
 
-        std::vector<std::string> elements;
-        elements.reserve(value.values_.size());
-        for (std::size_t i = 0; i != value.values_.size(); ++i)
+        // an invalid counter must not look like a valid empty array
+        std::string text = "null";
+        if (performance_counters::status_is_valid(value.status_) &&
+            value.scaling_ != 0)
         {
-            error_code ec(throwmode::lightweight);    // do not throw
-            double const val = value.get_value<double>(i, ec);
-            elements.push_back(ec ? "null" : hpx::tuning::json_number(val));
+            std::vector<std::string> elements;
+            elements.reserve(value.values_.size());
+            for (std::size_t i = 0; i != value.values_.size(); ++i)
+            {
+                // a double can't hold all integers, print them directly
+                elements.push_back(value.scaling_ == 1 ?
+                        std::to_string(value.values_[i]) :
+                        hpx::tuning::json_number(value.get_value<double>(i)));
+            }
+            text = hpx::tuning::json_array(elements);
         }
 
-        print_json_line(*out, description, info, value, "values",
-            hpx::tuning::json_array(elements));
+        print_json_line(
+            *out, description, info, value, "values", HPX_MOVE(text));
     }
 
     template <typename Stream>

@@ -723,8 +723,8 @@ Each object has these members:
      * The value of the counter, ``null`` if it is invalid. Not used for array
        counters.
    * * ``values``
-     * The values of an array counter, for instance a histogram, as a JSON array.
-       Used instead of ``value``.
+     * The values of an array counter, for instance a histogram, as a JSON array,
+       ``null`` if the counter is invalid. Used instead of ``value``.
 
 .. _api:
 

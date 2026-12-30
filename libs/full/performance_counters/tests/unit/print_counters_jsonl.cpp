@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_init.hpp>
+#include <hpx/include/components.hpp>
 #include <hpx/include/performance_counters.hpp>
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/performance_counters.hpp>
@@ -21,17 +22,65 @@
 #include <string>
 #include <vector>
 
+// A counter whose values are always invalid.
+class invalid_counter
+  : public hpx::performance_counters::base_performance_counter<invalid_counter>
+{
+    using base_type =
+        hpx::performance_counters::base_performance_counter<invalid_counter>;
+
+public:
+    invalid_counter() = default;
+
+    explicit invalid_counter(
+        hpx::performance_counters::counter_info const& info)
+      : base_type(info)
+    {
+    }
+
+    hpx::performance_counters::counter_value get_counter_value(bool) override
+    {
+        hpx::performance_counters::counter_value value(42);
+        value.status_ = hpx::performance_counters::counter_status::invalid_data;
+        value.count_ = ++invocation_count_;
+        return value;
+    }
+
+    hpx::performance_counters::counter_values_array get_counter_values_array(
+        bool) override
+    {
+        // no elements, this must not look like a valid empty array
+        hpx::performance_counters::counter_values_array value;
+        value.status_ = hpx::performance_counters::counter_status::invalid_data;
+        value.count_ = ++invocation_count_;
+        return value;
+    }
+};
+
+using invalid_counter_type = hpx::components::component<invalid_counter>;
+
+HPX_REGISTER_DERIVED_COMPONENT_FACTORY(
+    invalid_counter_type, invalid_counter, "base_performance_counter")
+
 namespace {
 
-    // needs more digits than a stream prints by default
+    // 2^53 + 1, a double can't hold this number
+    constexpr std::int64_t large_value = 9007199254740993;
+
     std::int64_t scalar_value(bool)
     {
-        return 1234567;
+        return large_value;
     }
 
     std::vector<std::int64_t> array_values(bool)
     {
-        return {1, 2, 3};
+        return {1, -2, large_value};
+    }
+
+    hpx::naming::gid_type create_invalid_counter(
+        hpx::performance_counters::counter_info const& info, hpx::error_code&)
+    {
+        return hpx::components::server::construct<invalid_counter_type>(info);
     }
 
     void register_counter_types()
@@ -43,6 +92,13 @@ namespace {
             "returns a constant", R"(a"b\c)", pc::counter_type::raw);
         pc::install_counter_type(
             "/jsonl/array", &array_values, "returns constant values");
+
+        pc::install_counter_type("/jsonl/invalid", pc::counter_type::raw,
+            "is always invalid", &create_invalid_counter,
+            &pc::locality_counter_discoverer);
+        pc::install_counter_type("/jsonl/invalid-array",
+            pc::counter_type::raw_values, "is always invalid",
+            &create_invalid_counter, &pc::locality_counter_discoverer);
     }
 
     std::vector<std::string> print_counters(
@@ -95,10 +151,10 @@ namespace {
 
     std::string const scalar_line =
         R"("name": "/jsonl{locality#0/total}/scalar", "type": "raw", )"
-        R"("unit": "a\"b\\c", "count": N, "time_s": N, "value": 1234567})";
+        R"("unit": "a\"b\\c", "count": N, "time_s": N, "value": 9007199254740993})";
     std::string const array_line =
         R"("name": "/jsonl{locality#0/total}/array", "type": "raw_values", )"
-        R"("unit": "", "count": N, "time_s": N, "values": [1, 2, 3]})";
+        R"("unit": "", "count": N, "time_s": N, "values": [1, -2, 9007199254740993]})";
 
     void test_scalar_and_array()
     {
@@ -112,6 +168,43 @@ namespace {
         {
             HPX_TEST_EQ(normalize(lines[0]), R"({"schema": 1, )" + scalar_line);
             HPX_TEST_EQ(normalize(lines[1]), R"({"schema": 1, )" + array_line);
+        }
+    }
+
+    void test_invalid()
+    {
+        std::vector<std::string> const lines =
+            print_counters({"/jsonl{locality#0/total}/invalid",
+                               "/jsonl{locality#0/total}/invalid-array"},
+                nullptr);
+
+        HPX_TEST_EQ(lines.size(), std::size_t(2));
+        if (lines.size() == 2)
+        {
+            HPX_TEST_EQ(normalize(lines[0]),
+                R"({"schema": 1, "name": "/jsonl{locality#0/total}/invalid", )"
+                R"("type": "raw", "unit": "", "count": N, "time_s": N, )"
+                R"("value": null})");
+            HPX_TEST_EQ(normalize(lines[1]),
+                R"({"schema": 1, )"
+                R"("name": "/jsonl{locality#0/total}/invalid-array", )"
+                R"("type": "raw_values", "unit": "", "count": N, )"
+                R"("time_s": N, "values": null})");
+        }
+    }
+
+    // The type is the name of the enumerator, the default format prints this
+    // one as counter_type::aggregated.
+    void test_statistics_type()
+    {
+        std::vector<std::string> const lines = print_counters(
+            {"/statistics{/jsonl{locality#0/total}/scalar}/max@1000"}, nullptr);
+
+        HPX_TEST_EQ(lines.size(), std::size_t(1));
+        if (lines.size() == 1)
+        {
+            HPX_TEST(lines[0].find(R"("type": "aggregating", )") !=
+                std::string::npos);
         }
     }
 
@@ -134,6 +227,8 @@ namespace {
 int hpx_main()
 {
     test_scalar_and_array();
+    test_invalid();
+    test_statistics_type();
     test_description();
 
     return hpx::finalize();
