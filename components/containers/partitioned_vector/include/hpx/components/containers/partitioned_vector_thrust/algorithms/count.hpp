@@ -10,8 +10,8 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/execution.hpp>
-#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/thrust.hpp>
 

@@ -34,8 +34,8 @@ namespace hpx::thrust {
             static_cast<value_type>(HPX_MOVE(value)));
     }
 
-    template <typename Policy, typename U, typename Alloc,
-        typename Size, typename T>
+    template <typename Policy, typename U, typename Alloc, typename Size,
+        typename T>
         requires(thrust_execution_policy<Policy> && std::is_integral_v<Size>)
     hpx::segmented::vector_iterator<U, ::thrust::device_vector<U, Alloc>>
     hpx_invoke(hpx::fill_n_t, Policy&&,

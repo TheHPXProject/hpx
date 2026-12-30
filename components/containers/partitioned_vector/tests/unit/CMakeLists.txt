@@ -99,7 +99,8 @@ if(HPX_WITH_CUDA
 
     add_hpx_executable(
       ${test}_test INTERNAL_FLAGS
-      SOURCES ${sources} COMPONENT_DEPENDENCIES partitioned_vector
+      SOURCES ${sources}
+      COMPONENT_DEPENDENCIES partitioned_vector
       EXCLUDE_FROM_ALL
       HPX_PREFIX ${HPX_BUILD_PREFIX}
       FOLDER "Tests/Unit/Components/Containers/PartitionedVector"
@@ -107,7 +108,8 @@ if(HPX_WITH_CUDA
 
     # two localities, so that partitions are also on another locality
     add_hpx_unit_test(
-      "components.partitioned_vector" ${test} LOCALITIES 2
+      "components.partitioned_vector" ${test}
+      LOCALITIES 2
       THREADS_PER_LOCALITY 4
     )
   endforeach()

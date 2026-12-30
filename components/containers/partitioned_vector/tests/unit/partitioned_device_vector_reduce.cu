@@ -41,16 +41,15 @@ int main()
                         1000, std::plus<int>{}),
             std::reduce(expected_first, expected_last, 1000, std::plus<int>{}));
 
-        HPX_TEST_EQ(hpx::reduce(hpx::thrust::thrust_device, v_first, v_last,
-                        -1, maximum{}),
+        HPX_TEST_EQ(hpx::reduce(hpx::thrust::thrust_device, v_first, v_last, -1,
+                        maximum{}),
             std::reduce(expected_first, expected_last, -1, maximum{}));
 
-        HPX_TEST_EQ(hpx::reduce(hpx::thrust::thrust_device, v_first, v_last,
-                        0.5),
+        HPX_TEST_EQ(
+            hpx::reduce(hpx::thrust::thrust_device, v_first, v_last, 0.5),
             std::reduce(expected_first, expected_last, 0.5));
 
-        HPX_TEST_EQ(
-            hpx::reduce(hpx::thrust::thrust_device, v_first, v_last),
+        HPX_TEST_EQ(hpx::reduce(hpx::thrust::thrust_device, v_first, v_last),
             std::reduce(expected_first, expected_last));
     }
 

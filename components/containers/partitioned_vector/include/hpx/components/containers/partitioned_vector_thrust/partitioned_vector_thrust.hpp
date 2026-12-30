@@ -8,6 +8,6 @@
 
 #pragma once
 
+#include <hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_algorithms.hpp>
 #include <hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_component_decl.hpp>
 #include <hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_component_impl.hpp>
-#include <hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_algorithms.hpp>

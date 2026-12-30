@@ -22,8 +22,8 @@ void test_none_of(partitioned_device_vector const& v,
     for (std::size_t i = 0; i != ranges.size(); ++i)
     {
         auto const [first, last] = ranges[i];
-        HPX_TEST_EQ(hpx::none_of(hpx::thrust::thrust_device,
-                        v.begin() + first, v.begin() + last, less_than{bound}),
+        HPX_TEST_EQ(hpx::none_of(hpx::thrust::thrust_device, v.begin() + first,
+                        v.begin() + last, less_than{bound}),
             std::none_of(expected.begin() + first, expected.begin() + last,
                 less_than{bound}));
     }

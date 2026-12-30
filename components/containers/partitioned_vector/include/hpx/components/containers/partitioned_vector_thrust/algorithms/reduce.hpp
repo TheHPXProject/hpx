@@ -9,14 +9,14 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/execution.hpp>
-#include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/thrust.hpp>
 
 #include <functional>
 #include <iterator>
-#include <utility>
 #include <type_traits>
+#include <utility>
 
 namespace hpx::thrust::detail {
 
@@ -27,16 +27,18 @@ namespace hpx::thrust::detail {
     {
         constexpr thrust_segment_reduce_object()
           : hpx::parallel::detail::algorithm<thrust_segment_reduce_object, T>(
-                "thrust_segment_reduce") {}
+                "thrust_segment_reduce")
+        {
+        }
 
         template <typename ExPolicy, typename Iter, typename Reduce>
         static T parallel(ExPolicy&&, Iter first, Iter last, Reduce&& red_op)
         {
             auto const end = last.base() - 1;
             T seed = static_cast<T>(*end);
-            return static_cast<T>(algorithm_map<hpx::reduce_t>::invoke(Policy{},
-                first.base(), end, HPX_MOVE(seed),
-                HPX_FORWARD(Reduce, red_op)));
+            return static_cast<T>(
+                algorithm_map<hpx::reduce_t>::invoke(Policy{}, first.base(),
+                    end, HPX_MOVE(seed), HPX_FORWARD(Reduce, red_op)));
         }
     };
 
@@ -56,12 +58,11 @@ namespace hpx::thrust::detail {
 
 namespace hpx::thrust {
 
-    template <typename Policy, typename SegIter, typename T,
-        typename F>
+    template <typename Policy, typename SegIter, typename T, typename F>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    T hpx_invoke(hpx::reduce_t, Policy&&, SegIter first, SegIter last, T init,
-        F&& f)
+    T hpx_invoke(
+        hpx::reduce_t, Policy&&, SegIter first, SegIter last, T init, F&& f)
     {
         return detail::thrust_segmented_reduce<std::decay_t<Policy>>(
             HPX_MOVE(first), HPX_MOVE(last), HPX_MOVE(init), HPX_FORWARD(F, f));
@@ -70,8 +71,7 @@ namespace hpx::thrust {
     template <typename Policy, typename SegIter, typename T>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    T hpx_invoke(
-        hpx::reduce_t, Policy&&, SegIter first, SegIter last, T init)
+    T hpx_invoke(hpx::reduce_t, Policy&&, SegIter first, SegIter last, T init)
     {
         return detail::thrust_segmented_reduce<std::decay_t<Policy>>(
             HPX_MOVE(first), HPX_MOVE(last), HPX_MOVE(init), std::plus<>{});

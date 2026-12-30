@@ -29,12 +29,11 @@ namespace hpx::thrust {
             HPX_MOVE(old_value), HPX_MOVE(new_value));
     }
 
-    template <typename Policy, typename SegIter, typename Pred,
-        typename T>
+    template <typename Policy, typename SegIter, typename Pred, typename T>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    SegIter hpx_invoke(hpx::replace_if_t, Policy&&, SegIter first,
-        SegIter last, Pred&& pred, T new_value)
+    SegIter hpx_invoke(hpx::replace_if_t, Policy&&, SegIter first, SegIter last,
+        Pred&& pred, T new_value)
     {
         return detail::thrust_segmented_for_each<hpx::replace_if_t,
             std::decay_t<Policy>>(HPX_MOVE(first), HPX_MOVE(last),

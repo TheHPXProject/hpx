@@ -10,8 +10,8 @@
 
 #include <hpx/config.hpp>
 
-#include <hpx/components/containers/partitioned_vector/partitioned_vector_fwd.hpp>
 #include <hpx/components/containers/partitioned_vector/partitioned_vector_component_decl.hpp>
+#include <hpx/components/containers/partitioned_vector/partitioned_vector_fwd.hpp>
 #include <hpx/modules/thrust.hpp>
 
 #include <thrust/device_vector.h>

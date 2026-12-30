@@ -24,8 +24,7 @@ namespace hpx::thrust::detail {
     template <typename LocalIter, typename Policy>
     struct thrust_segment_is_sorted_until_object
       : hpx::parallel::detail::algorithm<
-            thrust_segment_is_sorted_until_object<LocalIter, Policy>,
-            LocalIter>
+            thrust_segment_is_sorted_until_object<LocalIter, Policy>, LocalIter>
     {
         constexpr thrust_segment_is_sorted_until_object()
           : hpx::parallel::detail::algorithm<

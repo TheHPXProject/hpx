@@ -24,8 +24,8 @@ void test_find(partitioned_device_vector const& v,
         auto const [first, last] = ranges[i];
         auto const result = hpx::find(hpx::thrust::thrust_device,
             v.begin() + first, v.begin() + last, value);
-        auto const expected_result = std::find(
-            expected.begin() + first, expected.begin() + last, value);
+        auto const expected_result =
+            std::find(expected.begin() + first, expected.begin() + last, value);
         HPX_TEST_EQ(result - v.begin(), expected_result - expected.begin());
     }
 }

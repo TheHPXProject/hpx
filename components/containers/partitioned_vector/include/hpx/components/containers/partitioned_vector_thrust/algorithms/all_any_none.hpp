@@ -26,9 +26,8 @@ namespace hpx::thrust::detail {
             thrust_segment_all_any_none_object<Tag, Policy>, bool>
     {
         constexpr thrust_segment_all_any_none_object()
-          : hpx::parallel::detail::algorithm<
-                thrust_segment_all_any_none_object, bool>(
-                "thrust_segment_all_any_none")
+          : hpx::parallel::detail::algorithm<thrust_segment_all_any_none_object,
+                bool>("thrust_segment_all_any_none")
         {
         }
 
@@ -80,8 +79,7 @@ namespace hpx::thrust {
     template <typename Policy, typename SegIter, typename F>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    bool hpx_invoke(
-        hpx::all_of_t, Policy&&, SegIter first, SegIter last, F&& f)
+    bool hpx_invoke(hpx::all_of_t, Policy&&, SegIter first, SegIter last, F&& f)
     {
         return detail::thrust_segmented_all_any_none<hpx::all_of_t,
             std::decay_t<Policy>>(
@@ -91,8 +89,7 @@ namespace hpx::thrust {
     template <typename Policy, typename SegIter, typename F>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    bool hpx_invoke(
-        hpx::any_of_t, Policy&&, SegIter first, SegIter last, F&& f)
+    bool hpx_invoke(hpx::any_of_t, Policy&&, SegIter first, SegIter last, F&& f)
     {
         return detail::thrust_segmented_all_any_none<hpx::any_of_t,
             std::decay_t<Policy>>(

@@ -30,8 +30,8 @@ int main()
             auto const result = hpx::count(hpx::thrust::thrust_device,
                 v.begin() + first, v.begin() + last, value);
             HPX_TEST_EQ(result,
-                std::count(expected.begin() + first, expected.begin() + last,
-                    value));
+                std::count(
+                    expected.begin() + first, expected.begin() + last, value));
         }
     }
 

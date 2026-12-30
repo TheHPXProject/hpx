@@ -73,8 +73,7 @@ namespace hpx::thrust {
     SegIter hpx_invoke(
         hpx::find_t, Policy&&, SegIter first, SegIter last, T val)
     {
-        return detail::thrust_segmented_find<hpx::find_t,
-            std::decay_t<Policy>>(
+        return detail::thrust_segmented_find<hpx::find_t, std::decay_t<Policy>>(
             HPX_MOVE(first), HPX_MOVE(last), HPX_MOVE(val));
     }
 

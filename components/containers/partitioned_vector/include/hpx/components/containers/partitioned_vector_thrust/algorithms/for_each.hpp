@@ -82,8 +82,7 @@ namespace hpx::thrust {
             HPX_MOVE(first), HPX_MOVE(last), HPX_FORWARD(F, f));
     }
 
-    template <typename Policy, typename SegIter, typename Size,
-        typename F>
+    template <typename Policy, typename SegIter, typename Size, typename F>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
     SegIter hpx_invoke(

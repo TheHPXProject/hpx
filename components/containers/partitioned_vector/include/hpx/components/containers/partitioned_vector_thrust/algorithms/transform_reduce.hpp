@@ -52,13 +52,12 @@ namespace hpx::thrust::detail {
 
 namespace hpx::thrust {
 
-    template <typename Policy, typename SegIter, typename T,
-        typename Reduce, typename Convert>
+    template <typename Policy, typename SegIter, typename T, typename Reduce,
+        typename Convert>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    std::decay_t<T> hpx_invoke(hpx::transform_reduce_t, Policy&&,
-        SegIter first, SegIter last, T&& init, Reduce&& red_op,
-        Convert&& conv_op)
+    std::decay_t<T> hpx_invoke(hpx::transform_reduce_t, Policy&&, SegIter first,
+        SegIter last, T&& init, Reduce&& red_op, Convert&& conv_op)
     {
         using init_type = std::decay_t<T>;
 

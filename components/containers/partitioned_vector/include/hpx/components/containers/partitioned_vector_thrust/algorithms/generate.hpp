@@ -13,8 +13,8 @@
 #include <hpx/modules/thrust.hpp>
 
 #include <hpx/components/containers/partitioned_vector/partitioned_vector_decl.hpp>
-#include <hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_component_decl.hpp>
 #include <hpx/components/containers/partitioned_vector_thrust/algorithms/for_each.hpp>
+#include <hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_component_decl.hpp>
 
 #include <type_traits>
 #include <utility>
@@ -32,8 +32,8 @@ namespace hpx::thrust {
             HPX_MOVE(first), HPX_MOVE(last), HPX_FORWARD(F, f));
     }
 
-    template <typename Policy, typename U, typename Alloc,
-        typename Size, typename F>
+    template <typename Policy, typename U, typename Alloc, typename Size,
+        typename F>
         requires(thrust_execution_policy<Policy> && std::is_integral_v<Size>)
     hpx::segmented::vector_iterator<U, ::thrust::device_vector<U, Alloc>>
     hpx_invoke(hpx::generate_n_t, Policy&&,

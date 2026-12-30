@@ -26,7 +26,8 @@ if(HPX_WITH_EXAMPLES)
 
       add_hpx_executable(
         ${example_program} INTERNAL_FLAGS
-        SOURCES ${sources} COMPONENT_DEPENDENCIES partitioned_vector
+        SOURCES ${sources}
+        COMPONENT_DEPENDENCIES partitioned_vector
         EXCLUDE_FROM_ALL
         HPX_PREFIX ${HPX_BUILD_PREFIX}
         FOLDER "Examples/Components/PartitionedVector"

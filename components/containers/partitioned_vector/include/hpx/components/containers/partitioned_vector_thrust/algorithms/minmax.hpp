@@ -17,18 +17,18 @@
 #include <thrust/iterator/reverse_iterator.h>
 
 #include <iterator>
-#include <utility>
 #include <type_traits>
+#include <utility>
 
 namespace hpx::thrust::detail {
 
     template <typename Tag, typename LocalIter>
-    using hpx_minmax_algorithm = std::conditional_t<
-        std::is_same_v<Tag, hpx::min_element_t>,
-        hpx::parallel::detail::min_element<LocalIter>,
-        std::conditional_t<std::is_same_v<Tag, hpx::max_element_t>,
-            hpx::parallel::detail::max_element<LocalIter>,
-            hpx::parallel::detail::minmax_element<LocalIter>>>;
+    using hpx_minmax_algorithm =
+        std::conditional_t<std::is_same_v<Tag, hpx::min_element_t>,
+            hpx::parallel::detail::min_element<LocalIter>,
+            std::conditional_t<std::is_same_v<Tag, hpx::max_element_t>,
+                hpx::parallel::detail::max_element<LocalIter>,
+                hpx::parallel::detail::minmax_element<LocalIter>>>;
 
     template <typename Tag, typename LocalIter>
     using thrust_minmax_result =
@@ -48,8 +48,7 @@ namespace hpx::thrust::detail {
         }
 
         template <typename ExPolicy, typename Iter, typename F, typename Proj>
-        static auto parallel(
-            ExPolicy&&, Iter first, Iter last, F&& f, Proj&&)
+        static auto parallel(ExPolicy&&, Iter first, Iter last, F&& f, Proj&&)
         {
             static_assert(std::is_same_v<std::decay_t<Proj>, hpx::identity>);
 
@@ -110,8 +109,8 @@ namespace hpx::thrust {
         typename F = hpx::parallel::detail::less>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    SegIter hpx_invoke(hpx::min_element_t, Policy&&, SegIter first,
-        SegIter last, F&& f = F())
+    SegIter hpx_invoke(
+        hpx::min_element_t, Policy&&, SegIter first, SegIter last, F&& f = F())
     {
         if (first == last || std::next(first) == last)
         {
@@ -127,8 +126,8 @@ namespace hpx::thrust {
         typename F = hpx::parallel::detail::less>
         requires(
             thrust_execution_policy<Policy> && hpx::segmented_iterator<SegIter>)
-    SegIter hpx_invoke(hpx::max_element_t, Policy&&, SegIter first,
-        SegIter last, F&& f = F())
+    SegIter hpx_invoke(
+        hpx::max_element_t, Policy&&, SegIter first, SegIter last, F&& f = F())
     {
         if (first == last || std::next(first) == last)
         {
