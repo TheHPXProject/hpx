@@ -330,10 +330,21 @@ void test_file_version()
     };
 
     // no version (no file, or one from before files had one), this
-    // version, an older one: nothing to say
+    // version: nothing to say
     HPX_TEST(warning("").empty());
     HPX_TEST(warning(std::to_string(tuning::file_version)).empty());
-    HPX_TEST(warning("0").empty());
+
+    // an older version (1: the tuner's settings outside their part's
+    // section)
+    for (std::string const older : {"0", "1"})
+    {
+        std::string const text = warning(older);
+        HPX_TEST_EQ(text.find("hpx: warning: "), std::string::size_type(0));
+        HPX_TEST_MSG(
+            text.find("has version " + older + ", older than this HPX's " +
+                std::to_string(tuning::file_version)) != std::string::npos,
+            text.c_str());
+    }
 
     // a newer version than this HPX knows
     std::string const newer = warning(std::to_string(tuning::file_version + 1));

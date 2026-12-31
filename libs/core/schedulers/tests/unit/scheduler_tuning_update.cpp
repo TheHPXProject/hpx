@@ -8,8 +8,9 @@
 // update period from the scheduling loop of a worker of its pool (not from an
 // HPX thread) while the pool runs, and stops that before the pool has
 // stopped. It counts the threads it runs by
-// their size. The recording tuner writes what it sees as CSV, to a stream or,
-// registered as "recording", to the file given by hpx.scheduler_tuner.file.
+// their size. The tuner part record_tuner writes what it sees as CSV, to a
+// stream or, registered as "record", to the file given by
+// hpx.scheduler_tuner.record.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -30,6 +31,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -57,11 +59,11 @@ std::atomic<bool> tuner_destroyed{false};
 // what the tuner below records
 std::ostringstream recorded;
 
-// records with a recording_tuner and checks where it is called from
-struct checking_tuner final : policies::scheduler_tuner
+// records with a record_tuner and checks where it is called from
+struct checking_tuner final : policies::scheduler_tuner_part
 {
     checking_tuner()
-      : recorder(recorded, period, true, "default")
+      : recorder(recorded, ::period, true, "default")
     {
     }
 
@@ -70,14 +72,20 @@ struct checking_tuner final : policies::scheduler_tuner
         tuner_destroyed = true;
     }
 
-    void attach(policies::scheduler_tuning_parameters& parameters) override
+    [[nodiscard]] std::string_view name() const noexcept override
     {
-        recorder.attach(parameters);
+        return "checking";
     }
 
-    [[nodiscard]] std::chrono::milliseconds update_period() const override
+    [[nodiscard]] std::span<std::string_view const> settings()
+        const noexcept override
     {
-        return recorder.update_period();
+        return {};
+    }
+
+    [[nodiscard]] std::chrono::milliseconds period() const override
+    {
+        return recorder.period();
     }
 
     void update(policies::scheduler_tuning_counters const& counters,
@@ -94,7 +102,13 @@ struct checking_tuner final : policies::scheduler_tuner
         ++updates;
     }
 
-    policies::recording_tuner recorder;
+    void after_update(policies::scheduler_tuning_counters const& counters,
+        policies::scheduler_tuning_parameters const& parameters) override
+    {
+        recorder.after_update(counters, parameters);
+    }
+
+    policies::record_tuner recorder;
 };
 
 // the tested scheduler is used regardless of --hpx:queuing
@@ -257,7 +271,7 @@ std::uint64_t check_records(std::string const& text, std::size_t const workers,
 
 void test_update_loop()
 {
-    policies::register_scheduler_tuner(
+    policies::register_scheduler_tuner_part(
         "checking", [](policies::scheduler_tuner_context const&) {
             return std::make_unique<checking_tuner>();
         });
@@ -282,7 +296,7 @@ void test_update_loop()
         num_tasks, check_records(recorded.str(), num_workers, "run_small"));
 }
 
-// the file the "recording" tuner writes
+// the file the "record" part writes
 std::filesystem::path recording_file;
 
 // the number of complete rows (ending with a line break) of the given file
@@ -319,20 +333,22 @@ int test_recording_file()
     return hpx::local::finalize();
 }
 
-// the registered "recording" tuner, configured with its entries
-void test_recording_tuner()
+// the registered "record" part alone, configured with its entries
+void test_record_part()
 {
-    recording_file = std::filesystem::temp_directory_path() /
+    std::string const prefix = (std::filesystem::temp_directory_path() /
         ("scheduler_tuning_update_" +
             std::to_string(
-                std::chrono::steady_clock::now().time_since_epoch().count()) +
-            ".csv");
+                std::chrono::steady_clock::now().time_since_epoch().count())))
+                                   .generic_string();
+    // one file per pool, named after it
+    recording_file = prefix + "-default.csv";
     std::filesystem::path const& file = recording_file;
 
     hpx::local::init_params init_args;
-    init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=recording",
+    init_args.cfg = {"hpx.os_threads=2", "hpx.scheduler_tuner=record",
         "hpx.scheduler_tuner.period=" + std::to_string(period.count()),
-        "hpx.scheduler_tuner.file=" + file.generic_string(),
+        "hpx.scheduler_tuner.record=" + prefix,
         "hpx.scheduler_tuner.columns=totals"};
     use_tuned_scheduler(init_args);
     HPX_TEST_EQ(
@@ -353,19 +369,32 @@ void test_recording_tuner()
         std::uint64_t(1), check_records(text, num_workers, "run_unknown"));
 }
 
-// A tuner chosen by name sets the spin time; with hpx.scheduler_tuner.record
-// the rows written after each of its updates show what it decided.
-// not final: make_scheduler_tuner may add the recording on top of it
-struct setting_tuner : policies::scheduler_tuner
+// A tuner part chosen by name sets the spin time; with
+// hpx.scheduler_tuner.record the rows written after each update show what it
+// decided.
+struct setting_tuner final : policies::scheduler_tuner_part
 {
+    [[nodiscard]] std::string_view name() const noexcept override
+    {
+        return "setting";
+    }
+
+    [[nodiscard]] std::span<std::string_view const> settings()
+        const noexcept override
+    {
+        static constexpr std::string_view names[] = {
+            "hpx.min_idle_backoff_time"};
+        return names;
+    }
+
     void attach(policies::scheduler_tuning_parameters& parameters) override
     {
         spin_time = parameters.find("hpx.min_idle_backoff_time");
     }
 
-    [[nodiscard]] std::chrono::milliseconds update_period() const override
+    [[nodiscard]] std::chrono::milliseconds period() const override
     {
-        return period;
+        return ::period;
     }
 
     void update(policies::scheduler_tuning_counters const&,
@@ -384,11 +413,9 @@ struct setting_tuner : policies::scheduler_tuner
 
 void test_record_entry()
 {
-    // a factory that supports recording creates its tuner with
-    // make_scheduler_tuner
-    policies::register_scheduler_tuner(
-        "setting", [](policies::scheduler_tuner_context const& context) {
-            return policies::make_scheduler_tuner<setting_tuner>(context);
+    policies::register_scheduler_tuner_part(
+        "setting", [](policies::scheduler_tuner_context const&) {
+            return std::make_unique<setting_tuner>();
         });
 
     std::string const prefix = (std::filesystem::temp_directory_path() /
@@ -419,7 +446,7 @@ void test_record_entry()
     }
     std::filesystem::remove(recording_file);
 
-    // the rows are those of the recording tuner, hpx_main itself ran
+    // the rows are those of the record part, hpx_main itself ran
     HPX_TEST_LTE(
         std::uint64_t(1), check_records(text, num_workers, "run_unknown"));
 
@@ -439,27 +466,15 @@ void test_record_entry()
 #endif
 }
 
-// a tuner whose factory doesn't create it with make_scheduler_tuner can't
-// record, which is reported when it is created
-void test_record_unsupported()
+// a part that writes a setting another part of the tuner writes too is
+// reported when the tuner is created
+void test_setting_written_twice()
 {
-    policies::register_scheduler_tuner(
-        "plain", [](policies::scheduler_tuner_context const&) {
-            return std::make_unique<setting_tuner>();
-        });
-
-    policies::scheduler_tuner_context context;
-    context.pool_name = "default";
-    context.lookup = [](std::string_view key, std::string_view default_value) {
-        return key == "record" ? std::string("unused") :
-                                 std::string(default_value);
-    };
-
     bool caught = false;
     try
     {
         [[maybe_unused]] auto t =
-            policies::create_scheduler_tuner("plain", context);
+            policies::create_scheduler_tuner("setting,adaptive-spin");
     }
     catch (hpx::exception const& e)
     {
@@ -469,21 +484,26 @@ void test_record_unsupported()
     HPX_TEST(caught);
 }
 
-// invalid entries of the "recording" tuner are reported when it is created
+// invalid entries of the "record" part are reported when it is created
 void test_invalid_entries()
 {
-    auto const create = [](std::string period, std::string file) {
+    auto const create = [](std::string period, std::string prefix) {
         policies::scheduler_tuner_context context;
         context.pool_name = "default";
-        context.lookup = [period = std::move(period), file = std::move(file)](
-                             std::string_view key, std::string_view) {
-            return key == "period" ? period : file;
+        context.lookup = [period = std::move(period),
+                             prefix = std::move(prefix)](std::string_view key,
+                             std::string_view default_value) {
+            if (key == "period")
+                return period;
+            if (key == "record")
+                return prefix;
+            return std::string(default_value);
         };
 
         try
         {
             [[maybe_unused]] auto tuner =
-                policies::create_scheduler_tuner("recording", context);
+                policies::create_scheduler_tuner("record", context);
         }
         catch (hpx::exception const& e)
         {
@@ -493,16 +513,16 @@ void test_invalid_entries()
     };
 
     std::string const no_file = (std::filesystem::temp_directory_path() /
-        "no_such_directory" / "scheduler_tuning_update.csv")
+        "no_such_directory" / "scheduler_tuning_update")
                                     .generic_string();
-    std::string const file = (std::filesystem::temp_directory_path() /
-        "scheduler_tuning_update_invalid.csv")
-                                 .generic_string();
+    std::string const prefix = (std::filesystem::temp_directory_path() /
+        "scheduler_tuning_update_invalid")
+                                   .generic_string();
 
-    HPX_TEST(create("0", file));
-    HPX_TEST(create("ten", file));
+    HPX_TEST(create("0", prefix));
+    HPX_TEST(create("ten", prefix));
     HPX_TEST(create("10", no_file));
-    std::filesystem::remove(file);
+    std::filesystem::remove(prefix + "-default.csv");
 }
 
 // A size out of range (the hint has room for more values than there are
@@ -522,7 +542,7 @@ void test_invalid_size()
         policies::scheduler_counter::run_large);
 }
 
-// The counters are 32 bits wide and wrap around; the recording tuner writes
+// The counters are 32 bits wide and wrap around; the record part writes
 // the right difference and keeps the totals in 64 bits. Without a runtime:
 // counters and settings of one worker, updated by hand.
 void test_counter_wraps()
@@ -539,14 +559,14 @@ void test_counter_wraps()
     {
         std::ostringstream out;
         {
-            policies::recording_tuner tuner(out, period, totals, "default");
+            policies::record_tuner tuner(out, period, totals, "default");
             tuner.attach(parameters);
 
             counters.add(0, c, max);    // 2^32 - 1 so far
-            tuner.update(counters, parameters);
+            tuner.after_update(counters, parameters);
             counters.add(0, c, 10);    // wraps around to 9
             HPX_TEST_EQ(counters.get(0, c), std::uint32_t(9));
-            tuner.update(counters, parameters);
+            tuner.after_update(counters, parameters);
         }    // the recorder has written its rows when it is destroyed
 
         auto const rows = parse_csv(out.str());
@@ -583,13 +603,22 @@ void test_counter_wraps()
 // the workers are suspended and go on once they are resumed.
 std::atomic<std::size_t> suspended_pool_updates{0};
 
-struct counting_tuner final : policies::scheduler_tuner
+struct counting_tuner final : policies::scheduler_tuner_part
 {
-    void attach(policies::scheduler_tuning_parameters&) override {}
-
-    [[nodiscard]] std::chrono::milliseconds update_period() const override
+    [[nodiscard]] std::string_view name() const noexcept override
     {
-        return period;
+        return "counting";
+    }
+
+    [[nodiscard]] std::span<std::string_view const> settings()
+        const noexcept override
+    {
+        return {};
+    }
+
+    [[nodiscard]] std::chrono::milliseconds period() const override
+    {
+        return ::period;
     }
 
     void update(policies::scheduler_tuning_counters const&,
@@ -642,7 +671,7 @@ int test_suspended_pool()
 
 void test_stop_suspended_pool()
 {
-    policies::register_scheduler_tuner(
+    policies::register_scheduler_tuner_part(
         "counting", [](policies::scheduler_tuner_context const&) {
             return std::make_unique<counting_tuner>();
         });
@@ -689,9 +718,9 @@ int main(int argc, char* argv[])
     test_counter_wraps();
     test_invalid_entries();
     test_update_loop();
-    test_recording_tuner();
+    test_record_part();
     test_record_entry();
-    test_record_unsupported();
+    test_setting_written_twice();
     test_stop_suspended_pool();
 
     return hpx::util::report_errors();

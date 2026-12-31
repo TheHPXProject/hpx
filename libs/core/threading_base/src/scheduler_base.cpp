@@ -14,6 +14,7 @@
 #include <hpx/threading_base/scheduler_mode.hpp>
 #include <hpx/threading_base/scheduler_state.hpp>
 #include <hpx/threading_base/thread_init_data.hpp>
+#include <hpx/threading_base/thread_num_tss.hpp>
 #include <hpx/threading_base/thread_pool_base.hpp>
 
 #if defined(HPX_HAVE_SCHEDULER_LOCAL_STORAGE)
@@ -32,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <ostream>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -39,6 +41,31 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies {
+
+    bool detail::polling_role::ask(polling_worker_state& state) noexcept
+    {
+        std::uint32_t current = holders_.load(std::memory_order_relaxed);
+        std::size_t const k = count();
+        if (state.phase.load(std::memory_order_relaxed) ==
+            background_phase::busy)
+        {
+            return current < k;
+        }
+        while (current < k)
+        {
+            if (holders_.compare_exchange_weak(
+                    current, current + 1, std::memory_order_relaxed))
+            {
+                state.holds.store(true, std::memory_order_relaxed);
+                state.count_poll();
+                return true;
+            }
+        }
+        std::ranges::for_each(
+            std::views::iota(std::uint32_t(0), refused_pauses_),
+            [](std::uint32_t) { HPX_SMT_PAUSE; });
+        return false;
+    }
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
     namespace {
@@ -101,6 +128,7 @@ namespace hpx::threads::policies {
       , thread_queue_init_(thread_queue_init)
       , parent_pool_(nullptr)
       , background_thread_count_(0)
+      , polling_states_(num_threads)
     {
         for (std::size_t i = 0; i != num_threads; ++i)
         {
@@ -108,6 +136,10 @@ namespace hpx::threads::policies {
             states_[i].data_.store(
                 hpx::state::initialized, std::memory_order::relaxed);
         }
+        polling_role_.data_.set(thread_queue_init.polling_workers_,
+            thread_queue_init.polling_count_);
+        polling_role_.data_.set_refused_rounds(
+            thread_queue_init.polling_refused_rounds_);
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         sleep_mask_ =
@@ -473,6 +505,9 @@ namespace hpx::threads::policies {
     void scheduler_base::suspend(std::size_t num_thread)
     {
         HPX_ASSERT(num_thread < suspend_conds_.size());
+
+        // a suspended worker doesn't poll
+        release_polling_role(num_thread);
 
         std::unique_lock<pu_mutex_type> l(suspend_mtxs_[num_thread]);
         hpx::state expected_pre_sleep = hpx::state::pre_sleep;

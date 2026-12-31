@@ -495,10 +495,15 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             // With worker_progress = 0 the io drivers progress the transport
-            // instead.
+            // instead. Nothing either when the worker may not poll the network
+            // now (no_poll: the progress of the transport is the polling),
+            // unless only the first worker_progress workers progress it: a
+            // worker the scheduler lets poll may be none of them.
             if (worker_progress_ <= 0 ||
                 (worker_progress_ > 1 &&
-                    num_thread >= static_cast<std::size_t>(worker_progress_)))
+                    num_thread >= static_cast<std::size_t>(worker_progress_)) ||
+                ((mode & parcelport_background_mode::no_poll) &&
+                    worker_progress_ == 1))
             {
                 return false;
             }

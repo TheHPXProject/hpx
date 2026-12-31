@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 // How adaptive-spin works
 // =======================
@@ -146,11 +147,11 @@
 //   update before the new ones are added, and the worker decides as soon
 //   as it holds min_periods (16) periods in all. A worker with few idle
 //   periods per update never gets there: about 8 per update are needed.
-// - with a maximum age (hpx.scheduler_tuner.max_age) the counts are kept
-//   until the worker has min_periods new periods (fresh_), and it decides
-//   then and halves them; a worker that doesn't collect them within max_age
-//   (age_, in updates) has its counts halved without a decision, so that
-//   periods older than that don't decide for it. Each decision rests on at
+// - with a maximum age (hpx.scheduler_tuner.adaptive-spin.max_age) the counts
+//   are kept until the worker has min_periods new periods (fresh_), and it
+//   decides then and halves them; a worker that doesn't collect them within
+//   max_age (age_, in updates) has its counts halved without a decision, so
+//   that periods older than that don't decide for it. Each decision rests on at
 //   least min_periods new periods, whatever the update period.
 //
 // Halving is a shift, so a count of 1 drops out.
@@ -167,22 +168,21 @@
 //
 // The cost is spin_weight * awake time + wake_cost * wake ups:
 //
-// - wake_cost (hpx.scheduler_tuner.wake_cost, us) is what waking a sleeping
-//   worker costs; 0 takes each worker's configured spin time, which is meant
-//   to be about as long as a sleep lasts at least (50 us: Linux's timer
-//   slack).
-// - spin_weight (hpx.scheduler_tuner.spin_weight) weighs a microsecond awake
-//   against one of a wake up (1: the same; by default 0.25,
-//   HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT). A busy core
-//   loses little to its neighbours spinning (hpx_tune measures a few
-//   percent), so a microsecond spun costs less than one spent waking a
-//   worker up. The default matters most where nothing measured it: at 1, a
-//   spin longer than the wake cost never pays, so a worker whose periods
-//   end late once it sleeps at once (they end late because it sleeps: the
-//   work it would have caught goes to the others meanwhile) keeps sleeping
-//   at once, and where every idle period is on the path of the program that
-//   made it several times slower; at 0.25 a spin of up to four times the
-//   wake cost pays, and such a worker spins again.
+// - wake_cost (hpx.scheduler_tuner.adaptive-spin.wake_cost, us) is what
+//   waking a sleeping worker costs; 0 takes each worker's configured spin
+//   time, which is meant to be about as long as a sleep lasts at least (50 us:
+//   Linux's timer slack).
+// - spin_weight (hpx.scheduler_tuner.adaptive-spin.spin_weight) weighs a
+//   microsecond awake against one of a wake up (1: the same; by default 0.25,
+//   HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT). A busy core loses little to its
+//   neighbours spinning (hpx_tune measures a few percent), so a microsecond
+//   spun costs less than one spent waking a worker up. The default matters most
+//   where nothing measured it: at 1, a spin longer than the wake cost never
+//   pays, so a worker whose periods end late once it sleeps at once (they end
+//   late because it sleeps: the work it would have caught goes to the others
+//   meanwhile) keeps sleeping at once, and where every idle period is on the
+//   path of the program that made it several times slower; at 0.25 a spin of up
+//   to four times the wake cost pays, and such a worker spins again.
 //
 // A short period is cheapest awake (cost T < wake_cost); a long one is
 // cheapest asleep early (a few microseconds of rounds and one wake up). The
@@ -296,6 +296,15 @@ namespace hpx::threads::policies {
             spin_weight >= 0.0f && max_age.count() >= 0);
     }
 
+    std::span<std::string_view const> adaptive_spin_tuner::settings()
+        const noexcept
+    {
+        static constexpr std::string_view names[] = {
+            "hpx.min_idle_backoff_time", "hpx.idle_backoff_rounds_scale"};
+        return std::span<std::string_view const>(names).first(
+            tune_rounds_scale_ ? 2 : 1);
+    }
+
     void adaptive_spin_tuner::attach(scheduler_tuning_parameters& parameters)
     {
         // the setting exists only with HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF;
@@ -322,12 +331,12 @@ namespace hpx::threads::policies {
         // takes a longest step of 1000 us, without
         // hpx.idle_backoff_rounds_scale it never tunes the rounds (see
         // decide_spin). Unless it is to tune them
-        // (hpx.scheduler_tuner.tune_rounds_scale), it leaves the scale as
-        // configured and the rounds out of the model, as in normal mode: a
-        // scale saves idle CPU time on mostly idle pools, but its shorter
-        // rounds send the idle workers through the backoff steps, where they
-        // steal more and may sleep at once, which costs busy fine-grained
-        // programs with many workers.
+        // (hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale), it leaves
+        // the scale as configured and the rounds out of the model, as in
+        // normal mode: a scale saves idle CPU time on mostly idle pools, but
+        // its shorter rounds send the idle workers through the backoff steps,
+        // where they steal more and may sleep at once, which costs busy
+        // fine-grained programs with many workers.
         max_time_ = parameters.find("hpx.max_idle_backoff_time");
         rounds_scale_ = tune_rounds_scale_ ?
             parameters.find("hpx.idle_backoff_rounds_scale") :
@@ -360,7 +369,7 @@ namespace hpx::threads::policies {
         age_.assign(num_workers, 0);
     }
 
-    std::chrono::milliseconds adaptive_spin_tuner::update_period() const
+    std::chrono::milliseconds adaptive_spin_tuner::period() const
     {
         return spin_time_ == scheduler_tuning_parameters::npos ?
             std::chrono::milliseconds(0) :

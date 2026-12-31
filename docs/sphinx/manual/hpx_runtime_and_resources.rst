@@ -58,49 +58,55 @@ This scheduler places, queues and steals threads like the priority local
 scheduling policy (with FIFO queueing), but takes the rules that decide whom to
 wake up for new threads and what an idle worker thread does next from a
 tunable scheduling policy. The numbers and switches of these rules are
-settings that a *tuner* may change while the scheduler runs. The tuner is
-selected with ``hpx.scheduler_tuner`` (see :ref:`ini_hpx`); the default,
-``static``, keeps the configured values, so that the scheduler decides like
+settings that a *tuner* may change while the scheduler runs. A tuner is made
+of *parts*, each of which decides some of the settings; they are selected with
+``hpx.scheduler_tuner``, a comma separated list of part names in any order
+(see :ref:`ini_hpx`). Two parts can't decide the same setting. The default,
+``static``, a tuner without parts, keeps the configured values, so that the scheduler decides like
 the priority local scheduling policy. The settings of the rules are listed in
 :ref:`ini_hpx_scheduler_policy`. A tuner reads and changes each setting as its
 type (``hpx::threads::policies::tuning_parameter_type``): switches, counts and
 sizes as ``std::uint32_t``, the idle backoff times (in microseconds) as
-``float``. Applications can register their own tuners
-with ``hpx::threads::policies::register_scheduler_tuner`` before the runtime
+``float``. Applications can register their own tuner parts with
+``hpx::threads::policies::register_scheduler_tuner_part`` before the runtime
 is started.
 
 The scheduler counts what it does where it makes its decisions: the threads it
 creates, runs and steals by their size, whom it wakes up for new threads, and
 how the idle periods of its worker threads end and how long they were. A
-tuner with an update period
-(``hpx::threads::policies::scheduler_tuner::update_period``) reads these
+part with a period
+(``hpx::threads::policies::scheduler_tuner_part::period``) reads these
 counters every period, run by a worker of the scheduler's pool in its scheduling
 loop (the tuner has no thread of its own), and may change
-the settings in response. The ``recording`` tuner keeps the configured values
-and writes the counters to a CSV file, to collect what a tuner would see from
-real workloads (see :ref:`ini_hpx_scheduler_tuner`). The ``adaptive-spin``
-tuner learns the idle spin time of each worker thread
+its settings in response. The tuner updates as often as its part with the
+shortest period asks for, and runs a part with a longer period every few
+updates. The ``record`` part changes no setting and writes the counters and
+the settings to a CSV file after every update, once all parts have decided,
+to collect what a tuner would see from real workloads and to check what the
+other parts decided against what they saw (see
+:ref:`ini_hpx_scheduler_tuner`); ``hpx.scheduler_tuner.record`` adds it to
+any tuner. The ``adaptive-spin`` part learns the idle spin time of each worker thread
 (``hpx.min_idle_backoff_time``) from how long its idle periods were: it spins
 through the backoff steps that the periods seen so far are expected to end in
 and sleeps through the others, weighing the time spent spinning against what
-it costs to wake up a sleeping worker thread (``hpx.scheduler_tuner.wake_cost``
-and ``hpx.scheduler_tuner.spin_weight``), once for each step slept through
+it costs to wake up a sleeping worker thread (``hpx.scheduler_tuner.adaptive-spin.wake_cost``
+and ``hpx.scheduler_tuner.adaptive-spin.spin_weight``), once for each step slept through
 after the spin, or once for a worker thread without a spin, which sleeps
 through a single long period. In fast idle mode, with
-``hpx.scheduler_tuner.tune_rounds_scale``, it also chooses how many empty
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``, it also chooses how many empty
 scheduling loop iterations each worker thread runs before a backoff step
 (``hpx.idle_backoff_rounds_scale``), from the idle periods that ended in them.
-With
-``hpx.scheduler_tuner.record`` any tuner writes the same rows after each of
-its updates, so that what it decided can be checked against what it saw.
-Recording is a mixin, ``hpx::threads::policies::recorded<Base>``, that adds
-to the tuner ``Base`` and calls it statically, so that the scheduler's call
-into the tuner stays its only virtual call; an application can stack such
-mixins on its own tuner. Its factory supports ``hpx.scheduler_tuner.record``
-if it creates the tuner with ``hpx::threads::policies::make_scheduler_tuner``,
-which adds the recording when it is asked for.
+The ``polling-rule`` part sets how many worker threads may hold the role of
+polling the network at once (``hpx.polling_workers``, see :ref:`ini_hpx`):
+it raises the number while the holders' tasks keep them from polling, and
+lowers it while they wait for the network or fewer of them would poll often
+enough (see :ref:`ini_hpx_scheduler_tuner`).
 
-A tuner derives from ``hpx::threads::policies::scheduler_tuner``. The example
+A tuner part derives from ``hpx::threads::policies::scheduler_tuner_part``
+and names the settings it writes (``settings``). In an update it reads the
+counters and its own settings only, never what another part decided in the
+same update, so that the parts can be combined in any order; a part that
+looks at the final settings does so in ``after_update``. The example
 below lowers the idle spin time (``hpx.min_idle_backoff_time``, a ``float``
 in microseconds) of worker threads whose spins mostly run out without finding
 work, and raises it while their spins mostly find work. It finds the setting

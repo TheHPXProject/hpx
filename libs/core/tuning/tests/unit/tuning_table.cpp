@@ -70,8 +70,8 @@ void test_to_ini()
 
     // the file's version, before the tables
     has("\n[hpx.tuning]\n# the version of this file's format\n"
-        "file_version = 1\n");
-    HPX_TEST_EQ(tuning::file_version, 1);
+        "file_version = 2\n");
+    HPX_TEST_EQ(tuning::file_version, 2);
     HPX_TEST(ini.find("[hpx.tuning]") < ini.find("[hpx.idle_tuning."));
 
     // the license header comes first
@@ -100,9 +100,10 @@ void test_tuner_setting()
     tuning::tuning_row const row{"local-priority-tuned-fifo", "adaptive-spin",
         tuning::any_pool_size,
         {tuning::tuned_setting{"hpx.min_idle_backoff_time", "50", "", true},
+            tuning::tuned_setting{"hpx.scheduler_tuner.adaptive-spin.wake_cost",
+                "75.7", "", false},
             tuning::tuned_setting{
-                "hpx.scheduler_tuner.wake_cost", "75.7", "", false},
-            tuning::tuned_setting{"hpx.scheduler_tuner.a.b", "1", "", false}}};
+                "hpx.scheduler_tuner.a.b.c", "1", "", false}}};
     std::vector<tuning::ini_section> const sections =
         tuning::to_sections({row});
     HPX_TEST_EQ(sections.size(), std::size_t(1));
@@ -110,9 +111,9 @@ void test_tuner_setting()
     HPX_TEST_EQ(name,
         std::string("hpx.idle_tuning.local-priority-tuned-fifo.adaptive-spin"));
     HPX_TEST_EQ(sections[0].settings[0].key, name + ".min_idle_backoff_time");
-    HPX_TEST_EQ(sections[0].settings[1].key, name + ".wake_cost");
+    HPX_TEST_EQ(sections[0].settings[1].key, name + ".adaptive-spin.wake_cost");
     HPX_TEST_EQ(
-        sections[0].settings[2].key, std::string("hpx.scheduler_tuner.a.b"));
+        sections[0].settings[2].key, std::string("hpx.scheduler_tuner.a.b.c"));
 }
 
 // long comments (a reason, a comment line, one word longer than a line) are

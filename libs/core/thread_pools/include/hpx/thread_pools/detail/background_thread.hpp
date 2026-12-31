@@ -151,17 +151,35 @@ namespace hpx::threads::detail {
         // Runs the background thread until it yields. One that was
         // suspended in the middle of its work is left to the scheduler and
         // replaced by a new one (see call_and_create_background_thread).
+        // phase says whether the worker found no work in its last round or
+        // has run max_busy_loop_count threads since its last empty round
+        // (see scheduler_base::may_poll_network).
         void step(thread_id_ref_type& next_thrd,
             hpx::execution_base::this_thread::detail::agent_storage*
-                context_storage)
+                context_storage,
+            policies::background_phase const phase)
         {
             if (enabled_)
             {
+                scheduler_.set_background_phase(num_thread_, phase);
+
                 [[maybe_unused]] hpx::tracing::background_work_region bg_zone(
                     num_thread_);
                 call_and_create_background_thread(thread_, next_thrd,
                     scheduler_, num_thread_, exec_time_, context_storage,
                     callbacks_, running_, idle_loop_count_);
+            }
+        }
+
+        // Hands the polling role on if this worker holds it (see
+        // scheduler_base::release_polling_role): called when the worker starts
+        // a busy step and when it leaves its scheduling loop. Only a worker
+        // that does background work can hold it.
+        void release_polling_role() const noexcept
+        {
+            if (enabled_)
+            {
+                scheduler_.release_polling_role(num_thread_);
             }
         }
 

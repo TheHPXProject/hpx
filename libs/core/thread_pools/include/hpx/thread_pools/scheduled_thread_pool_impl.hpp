@@ -623,15 +623,25 @@ namespace hpx::threads::detail {
                         thread_num) &&
                     network_background_callback_)
                 {
+                    // whether the worker may poll the network is asked
+                    // anew for each call (see
+                    // policies::scheduler_base::may_poll_network)
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
-                    callbacks.background_ = util::deferred_call(    //-V107
-                        network_background_callback_, global_thread_num,
-                        std::ref(counter_data.background_send_duration_),
-                        std::ref(counter_data.background_receive_duration_));
+                    callbacks.background_ = [this, thread_num,
+                                                global_thread_num,
+                                                &counter_data]() {
+                        return network_background_callback_(global_thread_num,
+                            sched_->may_poll_network(thread_num),
+                            counter_data.background_send_duration_,
+                            counter_data.background_receive_duration_);
+                    };
 #else
-                    callbacks.background_ = util::deferred_call(    //-V107
-                        network_background_callback_, global_thread_num);
+                    callbacks.background_ = [this, thread_num,
+                                                global_thread_num]() {
+                        return network_background_callback_(global_thread_num,
+                            sched_->may_poll_network(thread_num));
+                    };
 #endif
                 }
 

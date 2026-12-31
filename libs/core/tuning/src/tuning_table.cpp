@@ -8,6 +8,7 @@
 #include <hpx/tuning/ini_file.hpp>
 #include <hpx/tuning/tuning_table.hpp>
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,16 +35,17 @@ namespace hpx::tuning {
             // a row holds the settings under their keys
             // (hpx.min_idle_backoff_time), the runtime reads them from the
             // row's section (hpx.idle_tuning.<...>.min_idle_backoff_time);
-            // the tuner's settings likewise
-            // (hpx.scheduler_tuner.wake_cost, hpx.idle_tuning.<...>.wake_cost)
+            // the tuner's settings likewise, in the section of their part
+            // (hpx.scheduler_tuner.adaptive-spin.wake_cost,
+            // hpx.idle_tuning.<...>.adaptive-spin.wake_cost)
             constexpr std::string_view prefix = "hpx.";
             constexpr std::string_view tuner_prefix = "hpx.scheduler_tuner.";
             for (tuned_setting& s : section.settings)
             {
                 std::string_view const key = s.key;
                 if (key.substr(0, tuner_prefix.size()) == tuner_prefix &&
-                    key.find('.', tuner_prefix.size()) ==
-                        std::string_view::npos)
+                    std::count(
+                        key.begin() + tuner_prefix.size(), key.end(), '.') <= 1)
                 {
                     s.key =
                         section.name + "." + s.key.substr(tuner_prefix.size());
