@@ -38,6 +38,7 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/mismatch.hpp
     hpx/parallel/segmented_algorithms/partition_copy.hpp
     hpx/parallel/segmented_algorithms/reduce.hpp
+    hpx/parallel/segmented_algorithms/remove_copy_if.hpp
     hpx/parallel/segmented_algorithms/replace.hpp
     hpx/parallel/segmented_algorithms/replace_copy.hpp
     hpx/parallel/segmented_algorithms/sort.hpp

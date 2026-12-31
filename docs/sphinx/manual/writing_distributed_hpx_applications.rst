@@ -1288,6 +1288,10 @@ Task policies return a future for the result.
   preserves encounter order in both output ranges. The two destinations can
   have different partition layouts.
 
+* ``hpx::remove_copy_if`` evaluates its predicate on the owners of the input
+  partitions and writes the retained elements in order to the segmented
+  destination.
+
 .. _partitioned_vector_views:
 
 Using views
