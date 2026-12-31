@@ -19,8 +19,9 @@
 
 namespace hpx::parallel::detail {
 
-    template <typename T>
-    struct collect_copy_if : algorithm<collect_copy_if<T>, std::vector<T>>
+    template <typename T, bool Invert>
+    struct collect_copy_if
+      : algorithm<collect_copy_if<T, Invert>, std::vector<T>>
     {
         constexpr collect_copy_if() noexcept
           : algorithm<collect_copy_if, std::vector<T>>("collect_copy_if")
@@ -33,14 +34,19 @@ namespace hpx::parallel::detail {
             std::vector<T> selected;
             std::copy_if(first, last, std::back_inserter(selected),
                 [&pred](auto&& value) {
-                    return HPX_INVOKE(
-                        pred, HPX_FORWARD(decltype(value), value));
+                    bool const matched = static_cast<bool>(
+                        HPX_INVOKE(pred, HPX_FORWARD(decltype(value), value)));
+                    if constexpr (Invert)
+                        return !matched;
+                    else
+                        return matched;
                 });
             return selected;
         }
     };
 
-    template <typename ExPolicy, typename I, typename O, typename Pred>
+    template <bool Invert = false, typename ExPolicy, typename I, typename O,
+        typename Pred>
     auto run_copy_if(ExPolicy&& policy, I first, I last, O dest, Pred pred)
     {
         using input_local =
@@ -49,7 +55,8 @@ namespace hpx::parallel::detail {
         return with_selection_policy(HPX_FORWARD(ExPolicy, policy),
             [=, pred = HPX_MOVE(pred)](auto const& sync) mutable {
                 for_each_selection_batch(sync, first, last,
-                    collect_copy_if<value_type>{}, pred, [&](auto& selected) {
+                    collect_copy_if<value_type, Invert>{}, pred,
+                    [&](auto& selected) {
                         write_selected_batch<input_local>(sync, dest, selected);
                     });
                 return dest;
