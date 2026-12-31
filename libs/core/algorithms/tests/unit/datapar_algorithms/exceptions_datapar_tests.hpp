@@ -260,6 +260,6 @@ void test_policies(TestPolicy const& test_policy)
     test_sync_and_task(par);
     test_sync_and_task(par.on(
         hpx::execution::experimental::shared_suspending_fork_join_executor()));
-    test_policy(simd);
-    test_policy(par_simd);
+    test_sync_and_task(simd);
+    test_sync_and_task(par_simd);
 }

@@ -163,11 +163,14 @@ Breaking changes
 - An exception thrown by a function that a parallel algorithm calls with vector
   packs now terminates the program, as it does for
   ``hpx::execution::unseq`` and ``hpx::execution::par_unseq``: it can't be told
-  which of the elements has caused it. This holds for the vectorizing policies
-  (``hpx::execution::simd``, ``hpx::execution::par_simd``) and, with any policy,
-  for a function marked with ``hpx::simd_safe`` if the algorithm calls it with
-  packs. Before, the algorithms reported an ``hpx::exception_list``. Nothing
-  changes for functions that are called with single elements.
+  which of the elements has caused it. With the vectorizing policies
+  (``hpx::execution::simd``, ``hpx::execution::par_simd``) any exception does so.
+  With the other policies it depends on the types: an exception terminates the
+  program if the algorithm has a vectorized implementation for these types that
+  calls a function marked with ``hpx::simd_safe``, even if a particular call
+  gets by without packs. Before, the algorithms reported an
+  ``hpx::exception_list``, as they still do in all other cases. Algorithms that
+  run on a scheduler executor report errors through their sender, as before.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved

@@ -169,6 +169,10 @@ void test_failing_executor()
         hpx::adjacent_find(p, first, last, std::not_equal_to<int>());
     });
     test("equal", [&](auto const& p) { hpx::equal(p, first, last, first); });
+    // known for int, the mark holds for all types
+    test("equal, marked", [&](auto const& p) {
+        hpx::equal(p, first, last, first, hpx::simd_safe(std::equal_to<int>()));
+    });
     test("reduce",
         [&](auto const& p) { hpx::reduce(p, first, last, 0, std::plus<>()); });
     test("transform_reduce", [&](auto const& p) {

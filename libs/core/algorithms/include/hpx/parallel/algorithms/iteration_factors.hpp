@@ -359,10 +359,12 @@ namespace hpx::parallel::detail {
 
     // The type of the elements an argument of an algorithm refers to: what an
     // iterator (the first one of a zip_iterator) points to, or the type itself.
+    // The latter is no element for the packs if it is a class, a function object
+    // for instance.
     HPX_CXX_CORE_EXPORT template <typename T>
     struct argument_element
     {
-        using type = T;
+        using type = std::conditional_t<std::is_class_v<T>, void, T>;
     };
 
     HPX_CXX_CORE_EXPORT template <typename T, typename... Ts>
@@ -407,6 +409,9 @@ namespace hpx::parallel::detail {
         hpx::traits::comparison_of_v<F, T> ==
             hpx::traits::comparison_kind::none &&
         !hpx::traits::is_identity_projection_v<F>;
+
+    HPX_CXX_CORE_EXPORT template <typename F>
+    inline constexpr bool is_marked_function_v<F, void> = false;
 
     // Whether one of the Args is such a function for the elements of any of
     // them.
