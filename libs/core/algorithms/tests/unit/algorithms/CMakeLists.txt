@@ -133,6 +133,7 @@ set(tests
     search_n
     set_difference
     set_intersection
+    set_operations_chunks
     set_symmetric_difference
     set_union
     shared_elements
@@ -148,6 +149,7 @@ set(tests
     stable_sort_exceptions
     starts_with
     swapranges
+    task_executors
     transform
     transform_binary
     transform_binary2

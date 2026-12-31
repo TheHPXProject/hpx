@@ -103,6 +103,10 @@ int main()
         {"rolling_max", "1,2", false},
         {"rolling_max", "1,2,0", false},
         {"rolling_max", "1,2,1", true},
+        // so has the percentile
+        {"percentile", "1", false},
+        {"percentile", "1,50", false},
+        {"percentile", "1,100,1", true},
         // anything following the last valid item is ignored
         {"max", "1x", false},
         {"max", "1,", false},
@@ -138,6 +142,9 @@ int main()
         // invalid values
         {"max", "0", "base interval is specified to be zero"},
         {"rolling_max", "1,0", "base rolling window size is specified"},
+        {"percentile", "1,99,0,0", too_many},
+        {"percentile", "1,0", "the percentile has to be between 1 and 100"},
+        {"percentile", "1,101", "the percentile has to be between 1 and 100"},
     };
 
     for (auto const& t : rejected)

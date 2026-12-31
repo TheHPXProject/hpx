@@ -288,6 +288,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/partition_copy.hpp
       hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
+      hpx/parallel/datapar/reduce_deterministic.hpp
       hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/reverse.hpp

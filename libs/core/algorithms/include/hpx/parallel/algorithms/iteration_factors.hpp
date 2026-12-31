@@ -181,6 +181,13 @@ namespace hpx::experimental::iteration_factors {
         iteration_cost{.bytes_factor = detail::factor_or("reduce", {9, 2})} :
         memory_bound;
 
+    // reduce_deterministic adds each element to the three parts of an
+    // accumulator, a dozen dependent operations. That takes 0.9 to 3.3 ns on
+    // x86-64 and Arm machines, for float and double: two nano calls.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost reduce_deterministic{
+        .calls = {1, 1},
+        .float_time = {2, 1}};
+
     // 9/4: transform_reduce with two ranges takes the same steps as reduce, but
     // reads two elements in each.
     HPX_CXX_CORE_EXPORT template <typename T>
@@ -234,6 +241,13 @@ namespace hpx::experimental::iteration_factors {
     // load waits for it, so neither input is streamed.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost merge{
         .bytes_factor = detail::factor_or("merge", {6, 1})};
+
+    // 9, per element of the inputs: the set operations compare the heads of
+    // their two inputs as merge does, mostly twice, to find out whether they
+    // are equal. The comparisons decide which input is read next and which
+    // elements are kept, branches that mispredict on interleaved inputs.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost set_operation{
+        .bytes_factor = detail::factor_or("set_operation", {9, 1})};
 
     // 6, per element read: minmax_element compares two elements with each
     // other and then the smaller with the minimum and the larger with the

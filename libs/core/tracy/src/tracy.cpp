@@ -11,6 +11,7 @@
 #include <hpx/tracy/tracy.hpp>
 #include <hpx/tracy/tracy_tls.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -50,10 +51,16 @@ namespace hpx::tracy {
         ::tracy::SetThreadName(name);
     }
 
-    bool is_profiler_connected() noexcept
-    {
-        return ___tracy_connected() != 0;
-    }
+    namespace detail {
+
+        // constinit: zones can be opened before main, by other static objects
+        constinit std::atomic<bool> enabled{true};
+
+        bool is_profiler_connected() noexcept
+        {
+            return ___tracy_connected() != 0;
+        }
+    }    // namespace detail
 
     void emit_appinfo(char const* text, std::size_t size) noexcept
     {
@@ -129,8 +136,9 @@ namespace hpx::tracy {
             // Switch Tracy's zone stack to this fiber. Tracy drops the event
             // if the profiler has disconnected meanwhile. The fiber counts as
             // recorded only if the same connection was there before and after.
+            // This isn't about hpx::tracy::enable, which could change between.
             auto const connection = []() noexcept -> std::uint64_t {
-                return is_profiler_connected() ?
+                return detail::is_profiler_connected() ?
                     ::tracy::GetProfiler().ConnectionId() :
                     0;
             };

@@ -1026,6 +1026,10 @@ namespace hpx {
             threads::set_tracing_sample_rate(hpx::util::get_entry_as<int>(
                 cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
 
+            // Nothing at all is recorded until the program enables it.
+            hpx::tracing::enable_tracing(hpx::util::get_entry_as<int>(cfg,
+                                             "hpx.tracing.enabled", 1) != 0);
+
             // The rounds of background work can be left out.
             hpx::tracing::trace_background_work(
                 hpx::util::get_entry_as<int>(
