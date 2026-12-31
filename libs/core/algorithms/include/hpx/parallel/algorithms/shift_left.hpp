@@ -122,6 +122,7 @@ namespace hpx {
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/shift.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/reverse.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -271,7 +272,36 @@ namespace hpx::parallel {
             static decltype(auto) parallel(
                 ExPolicy&& policy, FwdIter2 first, Sent last, Size n)
             {
-                if constexpr (std::bidirectional_iterator<FwdIter2>)
+                // (policies that give a future or a sender keep the reversals)
+                if constexpr (rotates_by_moves<FwdIter2> &&
+                    !hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>> &&
+                    !hpx::execution_policy_has_scheduler_executor_v<ExPolicy>)
+                {
+                    using result_type =
+                        util::detail::algorithm_result<ExPolicy, FwdIter2>;
+                    try
+                    {
+                        FwdIter2 fin = first;
+                        auto const dist = static_cast<std::size_t>(
+                            detail::advance_and_get_distance(fin, last));
+                        if (std::cmp_greater(+n, 0) &&
+                            std::cmp_less(+n, dist) &&
+                            parallel_shift<true, std::decay_t<ExPolicy>>(policy,
+                                first, dist, static_cast<std::size_t>(n)))
+                        {
+                            return result_type::get(fin - n);
+                        }
+                        return result_type::get(
+                            sequential(hpx::execution::seq, first, last, n));
+                    }
+                    catch (...)
+                    {
+                        return result_type::get(
+                            detail::handle_exception<ExPolicy, FwdIter2>::call(
+                                std::current_exception()));
+                    }
+                }
+                else if constexpr (std::bidirectional_iterator<FwdIter2>)
                 {
                     return util::detail::algorithm_result<ExPolicy,
                         FwdIter2>::get(shift_left_helper(HPX_FORWARD(ExPolicy,
