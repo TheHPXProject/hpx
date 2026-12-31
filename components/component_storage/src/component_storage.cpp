@@ -156,6 +156,8 @@ namespace hpx { namespace components {
             allocated.reserve(storages.size());
             std::vector<hpx::future<void>> bound;
             bound.reserve(storages.size());
+            std::vector<hpx::future<void>> aborted;
+            aborted.reserve(storages.size());
             std::vector<active_storage> active;
             active.reserve(storages.size());
 
@@ -276,8 +278,6 @@ namespace hpx { namespace components {
                 // exception.
                 hpx::wait_all_nothrow(allocated);
                 hpx::wait_all_nothrow(bound);
-                std::vector<hpx::future<void>> aborted;
-                aborted.reserve(active.size());
                 for (active_storage const& entry : active)
                 {
                     try
