@@ -29,7 +29,7 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename Iter>
     concept rotates_by_moves =
         std::random_access_iterator<Iter> && std::permutable<Iter> &&
-        std::is_lvalue_reference_v<std::iter_reference_t<Iter>> &&
+        std::same_as<std::iter_reference_t<Iter>, std::iter_value_t<Iter>&> &&
         !hpx::traits::has_custom_iter_move_v<Iter> &&
         !hpx::traits::has_custom_iter_swap_v<Iter, Iter>;
 
