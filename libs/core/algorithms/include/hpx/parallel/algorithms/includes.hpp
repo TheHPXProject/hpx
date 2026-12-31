@@ -294,8 +294,12 @@ namespace hpx::parallel {
             HPX_NO_UNIQUE_ADDRESS Proj2 proj2;
 
             // Where a chunk starting at the given element of the first range
-            // begins in the two ranges. Equal elements are never split, they
-            // all belong to the same chunk.
+            // begins in the two ranges: at the first element of the second
+            // range that isn't less than the given one, and at the elements
+            // of the first range that may be equal to that. Equal elements are
+            // never split, they all belong to the same chunk. Doesn't compare
+            // elements of the first range with each other, the predicate may
+            // not support that.
             std::pair<Iter1, Iter2> split(Iter1 it)
             {
                 if (it == first1)
@@ -307,13 +311,23 @@ namespace hpx::parallel {
                     return {last1, last2};
                 }
 
-                // keep the element alive, the projection may return a reference
-                // to it even if the iterator returns a temporary
-                auto&& element = *it;
-                auto&& value =
-                    hpx::invoke(proj1, HPX_FORWARD(decltype(element), element));
-                return {detail::lower_bound(first1, it, value, f, proj1),
-                    detail::lower_bound(first2, last2, value, f, proj2)};
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *it;
+                auto&& value1 = hpx::invoke(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                Iter2 const pos2 =
+                    detail::lower_bound(first2, last2, value1, f, proj2);
+                if (pos2 == last2)
+                {
+                    return {last1, last2};
+                }
+
+                auto&& element2 = *pos2;
+                auto&& value2 = hpx::invoke(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
+                return {
+                    detail::lower_bound(first1, last1, value2, f, proj1), pos2};
             }
 
             // Whether the first range has an element for the given one of the
@@ -428,10 +442,13 @@ namespace hpx::parallel {
                 // Searching for the elements of the second range is faster than
                 // looking at all of those of the first one if there are only a
                 // few: a comparison of a search takes about four times as long,
-                // as it mostly mispredicts.
+                // as it mostly mispredicts. Without random access a search
+                // has to pass all elements, too.
                 auto const comparisons =
                     static_cast<std::size_t>(std::bit_width(len1));
-                bool const search = 4 * comparisons * len2 < len1;
+                bool const search = std::random_access_iterator<Iter1> &&
+                    std::random_access_iterator<Iter2> &&
+                    4 * comparisons * len2 < len1;
 
                 // an iteration has the size of the comparison of an element of
                 // the first range with one of the second range, or of a search

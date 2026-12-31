@@ -165,7 +165,7 @@ namespace single_loop {
         std::vector<double> rest;
         std::vector<double> values_a, sorted_b;
         // about every other element of the first half of b, in order
-        std::vector<double> some_b;
+        std::vector<double> some_b, values_some_b;
         std::vector<char> chars_a, chars_b;
         // all the same: sorted, and a heap
         std::vector<double> ones;

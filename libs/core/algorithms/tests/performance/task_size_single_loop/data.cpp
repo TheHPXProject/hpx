@@ -47,6 +47,7 @@ namespace single_loop {
         std::bernoulli_distribution flip(0.5);
         std::copy_if(b.begin(), b.begin() + half, std::back_inserter(some_b),
             [&](double) { return flip(gen); });
+        values_some_b = some_b;
         for (auto& x : coin)
             x = flip(gen) ? 1.0 : 0.0;
         values_coin = coin;
@@ -110,6 +111,14 @@ namespace single_loop {
                 d.a.begin() + first);
             std::copy(d.sorted_b.begin() + first, d.sorted_b.begin() + last,
                 d.b.begin() + first);
+            std::size_t const some = d.some_b.size();
+            auto const some_first =
+                static_cast<std::ptrdiff_t>(some * block / workers);
+            auto const some_last =
+                static_cast<std::ptrdiff_t>(some * (block + 1) / workers);
+            std::copy(d.values_some_b.begin() + some_first,
+                d.values_some_b.begin() + some_last,
+                d.some_b.begin() + some_first);
             std::fill(d.chars_a.begin() + first, d.chars_a.begin() + last, 'a');
             std::fill(d.chars_b.begin() + first, d.chars_b.begin() + last, 'a');
             std::fill(d.ones.begin() + first, d.ones.begin() + last, 1.0);

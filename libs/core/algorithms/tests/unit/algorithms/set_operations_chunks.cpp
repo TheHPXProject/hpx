@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <forward_list>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -167,6 +168,57 @@ void test_inputs(Policy const& policy)
     }
 }
 
+// Compares numbers with keys and keys with each other, but not two numbers.
+struct key
+{
+    int value;
+};
+
+struct key_less
+{
+    bool operator()(int const x, key const y) const
+    {
+        return x < y.value;
+    }
+    bool operator()(key const x, int const y) const
+    {
+        return x.value < y;
+    }
+    bool operator()(key const x, key const y) const
+    {
+        return x.value < y.value;
+    }
+};
+
+// The elements of the first range aren't compared with each other, and the
+// ranges don't need random access.
+template <typename Policy>
+void test_includes_requirements(Policy const& policy)
+{
+    auto const a = make_input<int>(3000, 500);
+    std::forward_list<int> const list(a.begin(), a.end());
+
+    for (std::ptrdiff_t const step : {2, 1000})
+    {
+        std::vector<key> keys;
+        for (std::ptrdiff_t i = 0; i < std::ssize(a); i += step)
+        {
+            keys.push_back(key{a[static_cast<std::size_t>(i)]});
+        }
+        std::forward_list<key> const key_list(keys.begin(), keys.end());
+
+        HPX_TEST(hpx::includes(
+            policy, a.begin(), a.end(), keys.begin(), keys.end(), key_less()));
+        HPX_TEST(hpx::includes(policy, list.begin(), list.end(),
+            key_list.begin(), key_list.end(), key_less()));
+
+        // larger than all the others
+        keys.push_back(key{5000});
+        HPX_TEST(!hpx::includes(
+            policy, a.begin(), a.end(), keys.begin(), keys.end(), key_less()));
+    }
+}
+
 // Parameters asking for two cores, they count how often a chunk size is asked
 // for.
 struct two_cores
@@ -233,6 +285,8 @@ void test_executor(Executor const& exec)
     test_inputs<int>(policy.with(ex::guided_chunk_size(10)));
     test_inputs<std::string>(policy.with(ex::static_chunk_size(97)));
     test_inputs<int>(policy.with(ex::num_cores(2)));
+    test_includes_requirements(policy);
+    test_includes_requirements(policy.with(ex::static_chunk_size(97)));
 
     if (hpx::get_num_worker_threads() > 1)
     {
