@@ -158,6 +158,17 @@ namespace hpx { namespace performance_counters { namespace papi {
 
         if (is_bare_papi_query(p))
         {    // discover all available PAPI counters
+            // Library initialization registers its calling thread. Native
+            // enumeration also needs PAPI thread state on this HPX worker.
+            if (int const result = PAPI_register_thread(); result != PAPI_OK)
+            {
+                HPX_THROWS_IF(ec, hpx::error::no_success,
+                    NS_STR "discover_papi_counters",
+                    "could not register discovery thread with PAPI: {}",
+                    PAPI_strerror(result));
+                return false;
+            }
+
             auto const locality = get_runtime().get_locality_id(ec);
             if (ec)
                 return false;

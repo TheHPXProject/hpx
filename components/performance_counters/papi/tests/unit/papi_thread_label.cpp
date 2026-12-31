@@ -20,6 +20,22 @@ int hpx_main()
 {
     namespace pc = hpx::performance_counters;
     namespace papi = pc::papi::util;
+
+    // The component initializes PAPI before hpx_main. Exercise bare discovery
+    // on an HPX worker before this test performs any other PAPI operations.
+    pc::counter_info bare_query;
+    bare_query.fullname_ = "/papi";
+    bool found_worker_template = false;
+    HPX_TEST(pc::papi::discover_papi_counters(
+        bare_query,
+        [&](pc::counter_info const& info, hpx::error_code&) {
+            found_worker_template |=
+                info.fullname_ == "/papi{locality#*/worker-thread#*}";
+            return true;
+        },
+        pc::discover_counters_mode::minimal, hpx::throws));
+    HPX_TEST(found_worker_template);
+
     auto& runtime = hpx::get_runtime();
     auto& mapper = runtime.get_thread_mapper();
     auto const locality = runtime.get_locality_id(hpx::throws);
