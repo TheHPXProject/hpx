@@ -20,6 +20,7 @@
 #include <iterator>
 #include <numeric>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // the split points of a range of n elements: near both ends, at ratios of
@@ -40,6 +41,44 @@ struct large
 
     bool operator==(large const&) const = default;
 };
+
+// trivially copyable, but can only be moved
+struct movable
+{
+    std::size_t value = 0;
+
+    movable() = default;
+    explicit movable(std::size_t const v)
+      : value(v)
+    {
+    }
+    movable(movable const&) = delete;
+    movable(movable&&) = default;
+    movable& operator=(movable const&) = delete;
+    movable& operator=(movable&&) = default;
+    ~movable() = default;
+};
+static_assert(std::is_trivially_copyable_v<movable>);
+
+template <typename ExPolicy>
+void test_rotate_movable(ExPolicy policy)
+{
+    std::size_t const n = 100003;
+    for (std::size_t const split : {std::size_t(1), n / 3, n / 2, n - 1})
+    {
+        std::vector<movable> c(n);
+        std::generate(c.begin(), c.end(),
+            [i = std::size_t(0)]() mutable { return movable(i++); });
+
+        hpx::rotate(policy, c.begin(),
+            std::next(c.begin(), static_cast<std::ptrdiff_t>(split)), c.end());
+
+        HPX_TEST(std::all_of(
+            c.begin(), c.end(), [i = split](movable const& m) mutable {
+                return m.value == i++ % n;
+            }));
+    }
+}
 
 // rotates the elements between two guard elements of a range of values and
 // compares the result with std::rotate's
@@ -108,6 +147,9 @@ void test_rotate_parts(ExPolicy policy)
 int hpx_main()
 {
     using namespace hpx::execution;
+
+    test_rotate_movable(seq);
+    test_rotate_movable(par);
 
     test_rotate_parts(seq);
     test_rotate_parts(par);
