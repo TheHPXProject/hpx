@@ -30,12 +30,12 @@ namespace {
     }
 
     std::ptrdiff_t expected_count(
-        std::size_t first, std::size_t last, int value)
+        std::ptrdiff_t first, std::ptrdiff_t last, int value)
     {
         std::ptrdiff_t count = 0;
-        for (std::size_t i = first; i != last; ++i)
+        for (std::ptrdiff_t i = first; i != last; ++i)
         {
-            if (value_at(i) == value)
+            if (value_at(static_cast<std::size_t>(i)) == value)
             {
                 ++count;
             }
@@ -43,12 +43,12 @@ namespace {
         return count;
     }
 
-    std::ptrdiff_t expected_count_if(std::size_t first, std::size_t last)
+    std::ptrdiff_t expected_count_if(std::ptrdiff_t first, std::ptrdiff_t last)
     {
         std::ptrdiff_t count = 0;
-        for (std::size_t i = first; i != last; ++i)
+        for (std::ptrdiff_t i = first; i != last; ++i)
         {
-            if (value_at(i) % 2 == 0)
+            if (value_at(static_cast<std::size_t>(i)) % 2 == 0)
             {
                 ++count;
             }
@@ -66,7 +66,7 @@ namespace {
 
     template <typename ExPolicy>
     void test_count(ExPolicy&& policy, hpx::partitioned_vector<int>& values,
-        std::size_t first, std::size_t last, int value)
+        std::ptrdiff_t first, std::ptrdiff_t last, int value)
     {
         auto const got = hpx::count(
             policy, values.begin() + first, values.begin() + last, value);
@@ -76,8 +76,8 @@ namespace {
 
     template <typename ExPolicy>
     void test_count_async(ExPolicy&& policy,
-        hpx::partitioned_vector<int>& values, std::size_t first,
-        std::size_t last, int value)
+        hpx::partitioned_vector<int>& values, std::ptrdiff_t first,
+        std::ptrdiff_t last, int value)
     {
         auto const got = hpx::count(
             policy, values.begin() + first, values.begin() + last, value)
@@ -87,7 +87,7 @@ namespace {
     }
 
     void test_count_if_no_policy(hpx::partitioned_vector<int>& values,
-        std::size_t first, std::size_t last)
+        std::ptrdiff_t first, std::ptrdiff_t last)
     {
         auto const got = hpx::count_if(
             values.begin() + first, values.begin() + last, is_even());
@@ -97,7 +97,7 @@ namespace {
 
     template <typename ExPolicy>
     void test_count_if(ExPolicy&& policy, hpx::partitioned_vector<int>& values,
-        std::size_t first, std::size_t last)
+        std::ptrdiff_t first, std::ptrdiff_t last)
     {
         auto const got = hpx::count_if(
             policy, values.begin() + first, values.begin() + last, is_even());
@@ -107,8 +107,8 @@ namespace {
 
     template <typename ExPolicy>
     void test_count_if_async(ExPolicy&& policy,
-        hpx::partitioned_vector<int>& values, std::size_t first,
-        std::size_t last)
+        hpx::partitioned_vector<int>& values, std::ptrdiff_t first,
+        std::ptrdiff_t last)
     {
         auto const got = hpx::count_if(
             policy, values.begin() + first, values.begin() + last, is_even())
@@ -118,7 +118,7 @@ namespace {
     }
 
     void test_count_no_policy(hpx::partitioned_vector<int>& values,
-        std::size_t first, std::size_t last, int value)
+        std::ptrdiff_t first, std::ptrdiff_t last, int value)
     {
         auto const got =
             hpx::count(values.begin() + first, values.begin() + last, value);
@@ -127,7 +127,7 @@ namespace {
     }
 
     void run_all_policies(hpx::partitioned_vector<int>& values,
-        std::size_t first, std::size_t last, int value)
+        std::ptrdiff_t first, std::ptrdiff_t last, int value)
     {
         test_count_no_policy(values, first, last, value);
         test_count(hpx::execution::seq, values, first, last, value);
@@ -156,11 +156,13 @@ namespace {
             values[i] = value_at(i);
         }
 
+        auto const n = static_cast<std::ptrdiff_t>(num);
+
         // Whole range, spanning every partition boundary.
-        run_all_policies(values, 0, num, 3);
+        run_all_policies(values, 0, n, 3);
 
         // Range that starts and ends inside a partition.
-        run_all_policies(values, 1, num - 2, 3);
+        run_all_policies(values, 1, n - 2, 3);
 
         // Range confined to a single partition.
         run_all_policies(values, 5, 9, 6);
@@ -169,7 +171,7 @@ namespace {
         run_all_policies(values, 3, 3, 3);
 
         // Value that does not occur.
-        run_all_policies(values, 0, num, 42);
+        run_all_policies(values, 0, n, 42);
     }
 
 }    // namespace
