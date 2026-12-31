@@ -1006,8 +1006,11 @@ namespace hpx::parcelset::policies::tcp {
                     sender_connection->socket(), loc, io_service);
 
                 // stopped, see below
-                if (acceptor_ == nullptr)
+                if (acceptor_ == nullptr ||
+                    (error && aborting_flush_.load(std::memory_order_acquire)))
+                {
                     return std::shared_ptr<sender>();
+                }
             }
             else
             {
