@@ -603,38 +603,23 @@ namespace hpx::components::server {
     void component_storage::abort_restored(
         std::vector<naming::gid_type> const& ids)
     {
-        std::vector<naming::gid_type> credits;
+        for (naming::gid_type const& id : ids)
         {
-            std::lock_guard<mutex_type> l(mtx_);
-
-            std::size_t count = 0;
-            for (naming::gid_type const& id : ids)
+            std::vector<naming::gid_type> credits;
             {
-                auto const it =
-                    data_.find(naming::detail::get_stripped_gid(id));
-                if (it != data_.end())
-                {
-                    count += it->second.credits.size();
-                }
-            }
-            credits.reserve(count);
-
-            for (naming::gid_type const& id : ids)
-            {
+                std::lock_guard<mutex_type> l(mtx_);
                 auto const it =
                     data_.find(naming::detail::get_stripped_gid(id));
                 if (it == data_.end())
                 {
                     continue;
                 }
-                credits.insert(credits.end(), it->second.credits.begin(),
-                    it->second.credits.end());
-                it->second.credits.clear();
+                credits.swap(it->second.credits);
             }
-        }
 
-        // Giving the credits back may suspend, which must not happen while
-        // mtx_ is held.
-        return_credits(credits);
+            // Giving the credits back may suspend, which must not happen
+            // while mtx_ is held.
+            return_credits(credits);
+        }
     }
 }    // namespace hpx::components::server

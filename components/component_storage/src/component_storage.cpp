@@ -154,6 +154,8 @@ namespace hpx { namespace components {
 
             std::vector<hpx::future<server::restored_ids>> allocated;
             allocated.reserve(storages.size());
+            std::vector<hpx::future<void>> bound;
+            bound.reserve(storages.size());
             std::vector<active_storage> active;
             active.reserve(storages.size());
 
@@ -250,8 +252,6 @@ namespace hpx { namespace components {
                         missing, first.id, server::describe(first));
                 }
 
-                std::vector<hpx::future<void>> bound;
-                bound.reserve(storages.size());
                 for (component_storage const& storage : storages)
                 {
                     bound.push_back(
@@ -275,6 +275,7 @@ namespace hpx { namespace components {
                 // may be resumed on another worker while handling the
                 // exception.
                 hpx::wait_all_nothrow(allocated);
+                hpx::wait_all_nothrow(bound);
                 std::vector<hpx::future<void>> aborted;
                 aborted.reserve(active.size());
                 for (active_storage const& entry : active)
