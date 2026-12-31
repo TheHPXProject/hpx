@@ -4,10 +4,10 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The parallel set operations split their inputs into chunks: the results have
-// to be those of the standard algorithms however the inputs are split, for
-// inputs of different lengths and for runs of equal elements longer than a
-// chunk.
+// The parallel set operations and includes split their inputs into chunks: the
+// results have to be those of the standard algorithms however the inputs are
+// split, for inputs of different lengths and for runs of equal elements longer
+// than a chunk.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <random>
 #include <string>
 #include <type_traits>
@@ -87,6 +88,59 @@ void test_operations(Policy const& policy, std::vector<T> const& a,
         [](auto... args) { return std::set_symmetric_difference(args...); });
 }
 
+template <typename Policy, typename T, typename Comp>
+void test_includes(Policy const& policy, std::vector<T> const& a,
+    std::vector<T> const& b, Comp const& comp)
+{
+    auto const test = [&](std::vector<T> const& second) {
+        bool const expected = std::includes(
+            a.begin(), a.end(), second.begin(), second.end(), comp);
+        HPX_TEST_EQ(hpx::includes(policy, a.begin(), a.end(), second.begin(),
+                        second.end(), comp),
+            expected);
+        HPX_TEST_EQ(hpx::includes(policy(hpx::execution::task), a.begin(),
+                        a.end(), second.begin(), second.end(), comp)
+                        .get(),
+            expected);
+    };
+
+    test(b);
+
+    // a part of the first range, which includes it
+    std::vector<T> some;
+    std::bernoulli_distribution flip(0.5);
+    std::copy_if(a.begin(), a.end(), std::back_inserter(some),
+        [&](T const&) { return flip(gen); });
+    test(some);
+
+    // only a few of them, which are searched for
+    some.clear();
+    std::sample(a.begin(), a.end(), std::back_inserter(some), 5, gen);
+    test(some);
+    if (!some.empty())
+    {
+        some.insert(some.begin(), some.front());
+        test(some);
+        some.erase(some.begin());
+    }
+    some.insert(
+        std::upper_bound(some.begin(), some.end(), make_value<T>(3), comp),
+        make_value<T>(3));
+    test(some);
+
+    // one element more than the first range has of a value
+    if (!a.empty())
+    {
+        std::uniform_int_distribution<std::size_t> dist(0, a.size() - 1);
+        auto const range =
+            std::equal_range(a.begin(), a.end(), a[dist(gen)], comp);
+        some.assign(range.first, range.second);
+        test(some);
+        some.push_back(some.front());
+        test(some);
+    }
+}
+
 template <typename T, typename Policy>
 void test_inputs(Policy const& policy)
 {
@@ -103,8 +157,11 @@ void test_inputs(Policy const& policy)
 
                 // a comparison whose size is known, and one of unknown size
                 test_operations(policy, a, b, std::less<T>());
-                test_operations(
-                    policy, a, b, [](T const& x, T const& y) { return x < y; });
+                auto const less = [](T const& x, T const& y) { return x < y; };
+                test_operations(policy, a, b, less);
+
+                test_includes(policy, a, b, std::less<T>());
+                test_includes(policy, a, b, less);
             }
         }
     }

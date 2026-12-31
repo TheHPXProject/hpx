@@ -9,6 +9,7 @@
 
 #include <hpx/algorithm.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <vector>
 
@@ -37,6 +38,13 @@ namespace single_loop {
                     bool const volatile heap =
                         hpx::is_heap(policy, d.ones.begin(), d.ones.end());
                     (void) heap;
+                }),
+            // (an iteration is one of the nodes that have children; copying
+            // the elements takes little time compared to making the heap)
+            make_loop("make_heap", {.elements_per_iteration = 2},
+                [](auto const& policy, data& d) {
+                    std::copy(d.a.begin(), d.a.end(), d.c.begin());
+                    hpx::make_heap(policy, d.c.begin(), d.c.end());
                 })};
     }
 }    // namespace single_loop
