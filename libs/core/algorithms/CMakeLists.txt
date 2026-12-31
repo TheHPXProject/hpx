@@ -61,6 +61,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
     hpx/parallel/algorithms/detail/shared_elements.hpp
+    hpx/parallel/algorithms/detail/shift.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
     hpx/parallel/algorithms/detail/swap_ranges.hpp
     hpx/parallel/algorithms/detail/tag_dispatch.hpp

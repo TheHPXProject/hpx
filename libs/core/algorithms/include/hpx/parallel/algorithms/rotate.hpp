@@ -198,6 +198,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/copy.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/rotate.hpp>
+#include <hpx/parallel/algorithms/detail/shift.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/algorithms/reverse.hpp>
@@ -354,28 +355,6 @@ namespace hpx::parallel {
             }
         }
 
-        // The number of cores the policy uses for moving count elements.
-        HPX_CXX_CORE_EXPORT template <typename RandIter, typename ExPolicy>
-        std::size_t rotate_cores(ExPolicy const& policy, std::size_t count)
-        {
-            auto const move_element =
-                hpx::threads::detail::with_task_size([](std::size_t) {},
-                    util::detail::element_access_size<1, RandIter, RandIter>());
-            auto const duration = util::detail::get_iteration_duration(
-                policy, move_element, count);
-            std::size_t const elements =
-                util::detail::get_iteration_elements<ExPolicy, RandIter>(
-                    move_element, duration);
-            std::size_t const groups = (count + elements - 1) / elements;
-            if (util::detail::runs_on_one_core(policy, duration, groups))
-            {
-                return 1;
-            }
-            return (std::max) (static_cast<std::size_t>(1),
-                hpx::execution::experimental::processing_units_count(
-                    policy.parameters(), policy.executor(), duration, groups));
-        }
-
         // Rotates [first, last) by moving the shorter part, of d elements, into
         // a buffer, shifting the longer part by d elements and copying the
         // buffer to the other end. The shift runs in chunks of at least d
@@ -424,11 +403,14 @@ namespace hpx::parallel {
             if (to_front)
             {
                 // chunk i takes the first d elements of the one after it
-                for_each_chunk([=](std::size_t const i) {
-                    RandIter const from =
-                        i + 1 == chunks ? first : chunk_first(i + 1);
-                    std::copy(from, from + d, saved(i));
-                });
+                save_chunks(for_each_chunk, chunks,
+                    static_cast<std::size_t>(d) * sizeof(value_type),
+                    longer / chunks * sizeof(value_type),
+                    [=](std::size_t const i) {
+                        RandIter const from =
+                            i + 1 == chunks ? first : chunk_first(i + 1);
+                        std::copy(from, from + d, saved(i));
+                    });
                 for_each_chunk([=](std::size_t const i) {
                     RandIter const begin = chunk_first(i);
                     RandIter const end = chunk_first(i + 1);
@@ -442,10 +424,13 @@ namespace hpx::parallel {
             else
             {
                 // chunk i takes the last d elements of the one before it
-                for_each_chunk([=](std::size_t const i) {
-                    RandIter const end = i == 0 ? last : chunk_first(i);
-                    std::copy(end - d, end, saved(i));
-                });
+                save_chunks(for_each_chunk, chunks,
+                    static_cast<std::size_t>(d) * sizeof(value_type),
+                    longer / chunks * sizeof(value_type),
+                    [=](std::size_t const i) {
+                        RandIter const end = i == 0 ? last : chunk_first(i);
+                        std::copy(end - d, end, saved(i));
+                    });
                 for_each_chunk([=](std::size_t const i) {
                     RandIter const begin = chunk_first(i);
                     RandIter const end = chunk_first(i + 1);
@@ -492,7 +477,7 @@ namespace hpx::parallel {
                 std::size_t const longer = (std::max) (left, right);
 
                 std::size_t const cores =
-                    rotate_cores<RandIter>(policy, left + right);
+                    cores_for_moves<RandIter>(policy, left + right);
                 std::size_t const cores_parts =
                     (std::min) (cores, shorter / min_elements);
                 std::size_t const cores_buffer =
@@ -502,7 +487,9 @@ namespace hpx::parallel {
 
                 if ((std::max) (cores_parts, cores_buffer) <= 1)
                 {
-                    sequential_rotate_helper(first, new_first, last);
+                    run_on_one_core(policy, [=] {
+                        sequential_rotate_helper(first, new_first, last);
+                    });
                     return;
                 }
 
