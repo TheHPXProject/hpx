@@ -99,14 +99,15 @@ namespace hpx::parallel::detail {
         }
     };
 
-    // Calls save for all chunks, each of which copies the given number of bytes:
-    // on the calling thread if that takes less time than starting a loop.
+    // Calls save for all chunks, each of which copies saved bytes and later
+    // moves chunk bytes: on the calling thread if the chunks are short, as
+    // starting another loop would take longer than what it saves.
     HPX_CXX_CORE_EXPORT template <typename ForEachChunk, typename F>
     void save_chunks(ForEachChunk const& for_each_chunk,
-        std::size_t const chunks, std::size_t const bytes, F const& save)
+        std::size_t const chunks, std::size_t const saved,
+        std::size_t const chunk, F const& save)
     {
-        constexpr std::size_t max_bytes = 32768;
-        if (chunks * bytes <= max_bytes)
+        if (chunks * saved <= 32768 && chunk <= 65536)
         {
             hpx::util::counting_iterator<std::size_t> const begin(0);
             std::for_each(
@@ -154,7 +155,7 @@ namespace hpx::parallel::detail {
         };
 
         save_chunks(for_each_chunk, chunks, n * sizeof(value_type),
-            [=](std::size_t const i) {
+            (size - n) / chunks * sizeof(value_type), [=](std::size_t const i) {
                 RandIter const from =
                     at(Left ? chunk_first(i + 1) : chunk_first(i) - n);
                 std::copy(

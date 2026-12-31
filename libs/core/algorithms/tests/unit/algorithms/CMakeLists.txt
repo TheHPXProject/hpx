@@ -137,6 +137,7 @@ set(tests
     set_union
     shared_elements
     shift_left
+    shift_parts
     shift_right
     sort
     sort_by_key

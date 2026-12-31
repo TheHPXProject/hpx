@@ -405,6 +405,7 @@ namespace hpx::parallel {
                 // chunk i takes the first d elements of the one after it
                 save_chunks(for_each_chunk, chunks,
                     static_cast<std::size_t>(d) * sizeof(value_type),
+                    longer / chunks * sizeof(value_type),
                     [=](std::size_t const i) {
                         RandIter const from =
                             i + 1 == chunks ? first : chunk_first(i + 1);
@@ -425,6 +426,7 @@ namespace hpx::parallel {
                 // chunk i takes the last d elements of the one before it
                 save_chunks(for_each_chunk, chunks,
                     static_cast<std::size_t>(d) * sizeof(value_type),
+                    longer / chunks * sizeof(value_type),
                     [=](std::size_t const i) {
                         RandIter const end = i == 0 ? last : chunk_first(i);
                         std::copy(end - d, end, saved(i));
