@@ -52,11 +52,25 @@ namespace hpx::parallel::detail {
     }
 
     // Runs f, which returns nothing, on one core: through the executor, as the
-    // partitioners run such loops.
+    // partitioners run such loops. An executor that only runs bulk operations
+    // is given one of a single element.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
     void run_on_one_core(ExPolicy const& policy, F&& f)
     {
-        execution::sync_execute(policy.executor(), HPX_FORWARD(F, f));
+        using executor_type = std::decay_t<decltype(policy.executor())>;
+        if constexpr (hpx::traits::is_one_way_executor_v<executor_type> ||
+            hpx::traits::is_two_way_executor_v<executor_type>)
+        {
+            execution::sync_execute(policy.executor(), HPX_FORWARD(F, f));
+        }
+        else
+        {
+            // (the bulk operations of an executor may not be const)
+            executor_type exec = policy.executor();
+            execution::bulk_sync_execute(
+                exec, [&f](std::size_t) { f(); },
+                hpx::util::counting_shape(std::size_t(1)));
+        }
     }
 
     // Shifts the elements of a range of size elements by n to the front

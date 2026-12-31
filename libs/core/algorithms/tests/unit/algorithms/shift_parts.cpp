@@ -11,6 +11,7 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/compute_local.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -196,6 +197,29 @@ void test_one_core()
         {7, 8, 9, 0, 1, 2, 3, 4, 5, 6});
 }
 
+// The same for an executor that only runs bulk operations.
+void test_bulk_only_executor()
+{
+    using hpx::execution::experimental::block_fork_join_executor;
+    static_assert(
+        !hpx::traits::is_one_way_executor_v<block_fork_join_executor>);
+    static_assert(
+        !hpx::traits::is_two_way_executor_v<block_fork_join_executor>);
+
+    auto const policy = hpx::execution::par.on(block_fork_join_executor());
+    test_shift_parts(policy);
+
+    for (std::size_t const size : {std::size_t(10), std::size_t(100003)})
+    {
+        std::vector<std::size_t> v(size);
+        std::iota(v.begin(), v.end(), std::size_t(0));
+        std::vector<std::size_t> expected = v;
+        std::rotate(expected.begin(), expected.begin() + 7, expected.end());
+        hpx::rotate(policy, v.begin(), v.begin() + 7, v.end());
+        HPX_TEST(v == expected);
+    }
+}
+
 int hpx_main()
 {
     using namespace hpx::execution;
@@ -211,6 +235,7 @@ int hpx_main()
         par.on(hpx::execution::experimental::fork_join_executor()));
 
     test_one_core();
+    test_bulk_only_executor();
 
     return hpx::local::finalize();
 }
