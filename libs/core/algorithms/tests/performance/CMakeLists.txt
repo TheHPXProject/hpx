@@ -47,7 +47,11 @@ if(HPX_WITH_DATAPAR)
     benchmark_lexicographical_compare
     benchmark_is_sorted
     benchmark_datapar_algorithms
+    set_difference_simd
     set_intersection_c1
+  )
+  set(set_difference_simd_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024
+                                     --iterations=1
   )
   set(set_intersection_c1_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024
                                      --iterations=1

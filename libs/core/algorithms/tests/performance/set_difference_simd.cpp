@@ -49,6 +49,8 @@ void measure(char const* label, int iterations, std::vector<T>& out,
             !std::equal(expected.begin(), expected.end(), out.begin()))
             std::abort();
     };
+    // All generated keys are nonnegative and below 4 * n.
+    std::fill(out.begin(), out.end(), T{-1});
     validate(call());
     std::vector<double> samples;
     for (int round = 0; round != 5; ++round)
