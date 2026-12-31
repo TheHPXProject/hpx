@@ -80,8 +80,7 @@ namespace hpx {
     template <typename RandomIt,
         typename Comp = hpx::parallel::detail::less,
         typename Proj = hpx::identity>
-    void sort(RandomIt first, RandomIt last, Comp&& comp, Proj&& proj = Proj())
-        HPX_PRE(first <= last);
+    void sort(RandomIt first, RandomIt last, Comp&& comp, Proj&& proj = Proj());
 
     ///////////////////////////////////////////////////////////////////////////
     /// Sorts the elements in the range [first, last) in ascending order. The
@@ -128,6 +127,8 @@ namespace hpx {
     ///                     will be invoked for each pair of elements as a
     ///                     projection operation before the actual predicate
     ///                     \a comp is invoked.
+    ///
+    /// \pre \a first must not follow \a last in the same range.
     ///
     /// \a comp has to induce a strict weak ordering on the values.
     ///
