@@ -125,6 +125,91 @@ namespace hpx::plugins::parcel {
         };
     }}    // namespace detail
 
+    ///////////////////////////////////////////////////////////////////////////
+    // The handlers that are notified about changes of the configuration. The
+    // configuration can't unregister a callback, so there is only one for each
+    // parameter, not one for each handler.
+    class detail::live_handlers
+    {
+    public:
+        static live_handlers& instance()
+        {
+            static live_handlers handlers;
+            return handlers;
+        }
+
+        void add(std::shared_ptr<callback_target> const& target)
+        {
+            register_callbacks();
+
+            std::scoped_lock<hpx::spinlock> l(mtx_);
+            targets_.push_back(target);
+        }
+
+        void remove(std::shared_ptr<callback_target> const& target)
+        {
+            std::scoped_lock<hpx::spinlock> l(mtx_);
+            std::erase(targets_, target);
+        }
+
+    private:
+        void register_callbacks()
+        {
+            // each runtime has its own configuration
+            std::size_t const runtime = hpx::get_runtime_instance_number();
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                if (std::exchange(registered_for_, runtime) == runtime)
+                {
+                    return;
+                }
+            }
+
+            set_config_entry_callback(
+                "hpx.plugins.coalescing_message_handler.num_messages",
+                [](std::string const&, std::string const&) {
+                    instance().notify(
+                        &coalescing_message_handler::update_num_messages);
+                });
+            set_config_entry_callback(
+                "hpx.plugins.coalescing_message_handler.interval",
+                [](std::string const&, std::string const&) {
+                    instance().notify(
+                        &coalescing_message_handler::update_interval);
+                });
+        }
+
+        void notify(void (coalescing_message_handler::*f)())
+        {
+            std::vector<std::shared_ptr<callback_target>> targets;
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                targets = targets_;
+            }
+            for (auto const& target : targets)
+            {
+                target->invoke(f);
+            }
+        }
+
+        hpx::spinlock mtx_;
+        std::vector<std::shared_ptr<callback_target>> targets_;
+        std::size_t registered_for_ = static_cast<std::size_t>(-1);
+    };
+
+    detail::callback_registration::callback_registration(
+        coalescing_message_handler* handler)
+      : target_(std::make_shared<callback_target>(handler))
+    {
+        live_handlers::instance().add(target_);
+    }
+
+    detail::callback_registration::~callback_registration()
+    {
+        live_handlers::instance().remove(target_);
+        target_->detach();
+    }
+
     void coalescing_message_handler::update_num_messages()
     {
         std::scoped_lock<mutex_type> l(mtx_);
@@ -164,30 +249,18 @@ namespace hpx::plugins::parcel {
       , histogram_min_boundary_(-1)
       , histogram_max_boundary_(-1)
       , histogram_num_buckets_(-1)
+      , callbacks_(this)
     {
         // register performance counter functions
         coalescing_counter_registry::instance().register_action(action_name,
-            hpx::bind_front(
-                &coalescing_message_handler::get_parcels_count, this),
-            hpx::bind_front(
-                &coalescing_message_handler::get_messages_count, this),
-            hpx::bind_front(
-                &coalescing_message_handler::get_parcels_per_message_count,
-                this),
-            hpx::bind_front(
-                &coalescing_message_handler::get_average_time_between_parcels,
-                this),
-            hpx::bind_front(&coalescing_message_handler::
-                                get_time_between_parcels_histogram_creator,
-                this));
-
-        // register parameter update callbacks
-        set_config_entry_callback(
-            "hpx.plugins.coalescing_message_handler.num_messages",
-            hpx::bind(&coalescing_message_handler::update_num_messages, this));
-        set_config_entry_callback(
-            "hpx.plugins.coalescing_message_handler.interval",
-            hpx::bind(&coalescing_message_handler::update_interval, this));
+            make_callback(&coalescing_message_handler::get_parcels_count),
+            make_callback(&coalescing_message_handler::get_messages_count),
+            make_callback(
+                &coalescing_message_handler::get_parcels_per_message_count),
+            make_callback(
+                &coalescing_message_handler::get_average_time_between_parcels),
+            make_callback(&coalescing_message_handler::
+                    get_time_between_parcels_histogram_creator));
     }
 
     void coalescing_message_handler::put_parcel(parcelset::locality const& dest,
@@ -499,27 +572,28 @@ namespace hpx::plugins::parcel {
         hpx::function<std::vector<std::int64_t>(bool)>& result)
     {
         std::scoped_lock<mutex_type> l(mtx_);
-        if (time_between_parcels_)
+        if (!time_between_parcels_)
         {
-            result = hpx::bind_front(
-                &coalescing_message_handler::get_time_between_parcels_histogram,
-                this);
-            return;
+            histogram_min_boundary_ = min_boundary;
+            histogram_max_boundary_ = max_boundary;
+            histogram_num_buckets_ = num_buckets;
+
+            time_between_parcels_ =
+                std::make_unique<detail::histogram_collector>(
+                    min_boundary, max_boundary, num_buckets);
+
+            last_parcel_time_ = static_cast<std::int64_t>(
+                hpx::chrono::high_resolution_clock::now());
         }
 
-        histogram_min_boundary_ = min_boundary;
-        histogram_max_boundary_ = max_boundary;
-        histogram_num_buckets_ = num_buckets;
-
-        time_between_parcels_ = std::make_unique<detail::histogram_collector>(
-            min_boundary, max_boundary, num_buckets);
-
-        last_parcel_time_ = static_cast<std::int64_t>(
-            hpx::chrono::high_resolution_clock::now());
-
-        result = hpx::bind_front(
-            &coalescing_message_handler::get_time_between_parcels_histogram,
-            this);
+        // the histogram is never empty, unless the handler is gone
+        result = [f = make_callback(&coalescing_message_handler::
+                          get_time_between_parcels_histogram)](bool reset) {
+            std::vector<std::int64_t> values = f(reset);
+            return !values.empty() ?
+                values :
+                coalescing_counter_registry::empty_histogram(reset);
+        };
     }
 
     ///////////////////////////////////////////////////////////////////////////
