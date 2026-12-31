@@ -71,6 +71,7 @@ set(tests
     partitioned_vector_replace
     partitioned_vector_replace_copy
     partitioned_vector_sort
+    partitioned_vector_unique_copy
 )
 
 set(partitioned_vector_inclusive_scan_PARAMETERS RUN_SERIAL)

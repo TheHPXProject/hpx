@@ -1288,6 +1288,9 @@ Task policies return a future for the result.
   preserves encounter order in both output ranges. The two destinations can
   have different partition layouts.
 
+* ``hpx::unique_copy`` retains the first element of each consecutive group of
+  equivalent values, including groups that cross partition boundaries.
+
 .. _partitioned_vector_views:
 
 Using views
