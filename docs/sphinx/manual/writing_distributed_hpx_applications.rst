@@ -1288,6 +1288,10 @@ Task policies return a future for the result.
   preserves encounter order in both output ranges. The two destinations can
   have different partition layouts.
 
+* ``hpx::stable_partition`` evaluates its predicate once per element on its
+  owner. The initiating locality buffers the false group until all input has
+  been read.
+
 .. _partitioned_vector_views:
 
 Using views
