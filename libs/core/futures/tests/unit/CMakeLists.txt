@@ -8,6 +8,7 @@
 set(tests
     direct_scoped_execution
     future
+    future_cancel
     future_concepts
     future_ref
     future_then
@@ -26,6 +27,7 @@ if(HPX_WITH_CXX20_COROUTINES)
 endif()
 
 set(future_PARAMETERS THREADS_PER_LOCALITY 4)
+set(future_cancel_PARAMETERS THREADS_PER_LOCALITY 4)
 set(future_then_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})

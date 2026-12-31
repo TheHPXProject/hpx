@@ -455,8 +455,8 @@ namespace hpx::lcos::detail {
         // Move the shared state from 'empty' to 'constructing'. While another
         // setter is constructing, wait for it: its constructor may throw and
         // leave the state 'empty' again, in which case this setter has to
-        // store its result. Throw only if the state is ready.
-        void claim_shared_state(char const* func)
+        // store its result. Return false if the state is already ready.
+        bool try_claim_shared_state(char const* func)
         {
             state expected = empty;
             while (!state_.compare_exchange_strong(expected, constructing,
@@ -464,8 +464,7 @@ namespace hpx::lcos::detail {
             {
                 if (expected != constructing)
                 {
-                    HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                        func, "data has already been set for this future");
+                    return false;
                 }
 
                 util::yield_while(
@@ -476,12 +475,20 @@ namespace hpx::lcos::detail {
                     func);
                 expected = empty;
             }
+            return true;
         }
 
-    public:
-        // Set the result of the requested action.
-        template <typename... Ts>
-        void set_value(Ts&&... ts)
+        void claim_shared_state(char const* func)
+        {
+            if (!try_claim_shared_state(func))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied, func,
+                    "data has already been set for this future");
+            }
+        }
+
+        template <bool ThrowIfSatisfied, typename... Ts>
+        bool set_value_impl(Ts&&... ts)
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
@@ -489,7 +496,14 @@ namespace hpx::lcos::detail {
             // second setter can't construct into storage_ as well.
             // 'constructing' does not have the 'ready' bit set, so readers
             // still treat the shared state as not ready.
-            claim_shared_state("future_data_base::set_value");
+            if constexpr (ThrowIfSatisfied)
+            {
+                claim_shared_state("future_data_base::set_value");
+            }
+            else if (!try_claim_shared_state("future_data_base::try_set_value"))
+            {
+                return false;
+            }
 
             // set the data, mtx_ is not held as the constructor runs user code
             auto* value_ptr = reinterpret_cast<result_type*>(&storage_);
@@ -569,14 +583,24 @@ namespace hpx::lcos::detail {
 #if defined(HPX_MSVC)
 #pragma warning(pop)
 #endif
+            return true;
         }
 
-        void set_exception(std::exception_ptr data) override
+        bool set_exception_impl(
+            std::exception_ptr data, bool throw_if_satisfied)
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
             // See set_value(), claim the shared state before constructing.
-            claim_shared_state("future_data_base::set_exception");
+            if (throw_if_satisfied)
+            {
+                claim_shared_state("future_data_base::set_exception");
+            }
+            else if (!try_claim_shared_state(
+                         "future_data_base::try_set_exception"))
+            {
+                return false;
+            }
 
             // set the data
             auto* exception_ptr =
@@ -647,6 +671,42 @@ namespace hpx::lcos::detail {
 #if defined(HPX_MSVC)
 #pragma warning(pop)
 #endif
+            return true;
+        }
+
+    public:
+        // Set the result of the requested action.
+        template <typename... Ts>
+        void set_value(Ts&&... ts)
+        {
+            set_value_impl<true>(HPX_FORWARD(Ts, ts)...);
+        }
+
+        template <typename... Ts>
+        bool try_set_value(Ts&&... ts)
+        {
+            return set_value_impl<false>(HPX_FORWARD(Ts, ts)...);
+        }
+
+        void set_exception(std::exception_ptr data) override
+        {
+            set_exception_impl(HPX_MOVE(data), true);
+        }
+
+        bool try_set_exception(std::exception_ptr data)
+        {
+            return set_exception_impl(HPX_MOVE(data), false);
+        }
+
+        bool try_set_error(error e, char const* f, char const* msg)
+        {
+            bool result = false;
+            hpx::detail::try_catch_exception_ptr(
+                [&]() { HPX_THROW_EXCEPTION(e, f, msg); },
+                [&](std::exception_ptr ep) {
+                    result = try_set_exception(HPX_MOVE(ep));
+                });
+            return result;
         }
 
         // helper functions for setting data (if successful) or the error (if
@@ -1114,6 +1174,17 @@ namespace hpx::lcos::detail {
         }
 
     public:
+        template <typename... Ts>
+        void set_value(Ts&&... ts)
+        {
+            this->try_set_value(HPX_FORWARD(Ts, ts)...);
+        }
+
+        void set_exception(std::exception_ptr e) override
+        {
+            this->try_set_exception(HPX_MOVE(e));
+        }
+
         // cancellation support
         bool cancelable() const noexcept override
         {
@@ -1125,43 +1196,38 @@ namespace hpx::lcos::detail {
             hpx::intrusive_ptr<cancelable_task_base> this_(
                 this);    // keep alive
 
-            hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    if (!this->started_test_and_set())
-                    {
-                        HPX_THROW_THREAD_INTERRUPTED_EXCEPTION();
-                    }
+            if (!this->started_test_and_set())
+            {
+                this->try_set_error(hpx::error::future_cancelled,
+                    "cancelable_task_base<Result>::cancel",
+                    "future has been canceled");
+                return;
+            }
 
-                    if (this->is_ready())
-                    {
-                        return;    // nothing we can do
-                    }
+            if (this->is_ready())
+            {
+                return;    // nothing we can do
+            }
 
-                    std::unique_lock<mutex_type> l(mtx_);
-                    if (id_ != threads::invalid_thread_id)
-                    {
-                        // interrupt the executing thread
-                        threads::interrupt_thread(id_);
+            std::unique_lock<mutex_type> l(mtx_);
+            if (id_ != threads::invalid_thread_id)
+            {
+                // interrupt the executing thread while holding mtx_ so
+                // ~reset_id() cannot let the thread exit before interrupt
+                threads::interrupt_thread(id_);
 
-                        l.unlock();
-                        this->set_error(hpx::error::future_cancelled,
-                            "task_base<Result>::cancel",
-                            "future has been canceled");
-                    }
-                    else
-                    {
-                        l.unlock();
-                        HPX_THROW_EXCEPTION(
-                            hpx::error::future_can_not_be_cancelled,
-                            "task_base<Result>::cancel",
-                            "future can't be canceled at this time");
-                    }
-                },
-                [&](std::exception_ptr ep) {
-                    HPX_ASSERT(this->started_test());
-                    this->set_exception(ep);
-                    std::rethrow_exception(HPX_MOVE(ep));
-                });
+                l.unlock();
+                this->try_set_error(hpx::error::future_cancelled,
+                    "cancelable_task_base<Result>::cancel",
+                    "future has been canceled");
+            }
+            else
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::future_can_not_be_cancelled,
+                    "cancelable_task_base<Result>::cancel",
+                    "future can't be canceled at this time");
+            }
         }
 
     protected:

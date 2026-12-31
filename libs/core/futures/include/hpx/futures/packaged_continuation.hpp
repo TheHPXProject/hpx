@@ -179,6 +179,7 @@ namespace hpx::lcos::detail {
         // NOLINTNEXTLINE(bugprone-forwarding-reference-overload)
         explicit continuation(Func&& f)
           : started_(false)
+          , canceled_(false)
           , id_(threads::invalid_thread_id)
           , f_(HPX_FORWARD(Func, f))
         {
@@ -188,27 +189,35 @@ namespace hpx::lcos::detail {
         continuation(init_no_addref no_addref, Func&& f)
           : base_type(no_addref)
           , started_(false)
+          , canceled_(false)
           , id_(threads::invalid_thread_id)
           , f_(HPX_FORWARD(Func, f))
         {
         }
 
     protected:
-        void ensure_started()
+        bool try_start()
         {
             std::lock_guard<mutex_type> l(mtx_);
+            if (canceled_)
+            {
+                return false;
+            }
             if (started_)
             {
                 HPX_THROW_EXCEPTION(hpx::error::task_already_started,
-                    "continuation::ensure_started",
+                    "continuation::try_start",
                     "this task has already been started");
             }
             started_ = true;
+            return true;
         }
 
         template <bool Unwrap>
         void run_impl(traits::detail::shared_state_ptr_for_t<Future>&& f)
         {
+            reset_id r(*this);
+
             hpx::tracing::continuation_run(f.get());
             auto on_exit =
                 hpx::experimental::scope_exit([id = f.get()]() noexcept {
@@ -230,7 +239,10 @@ namespace hpx::lcos::detail {
         template <bool Unwrap>
         void run(traits::detail::shared_state_ptr_for_t<Future>&& f)
         {
-            ensure_started();
+            if (!try_start())
+            {
+                return;
+            }
             run_impl<Unwrap>(HPX_MOVE(f));
         }
 
@@ -238,7 +250,10 @@ namespace hpx::lcos::detail {
         void async(traits::detail::shared_state_ptr_for_t<Future>&& f,
             Spawner&& spawner, Policy const& policy)
         {
-            ensure_started();
+            if (!try_start())
+            {
+                return;
+            }
 
             HPX_ASSERT(!this->runs_child_);
 
@@ -267,6 +282,17 @@ namespace hpx::lcos::detail {
         }
 
     public:
+        template <typename... Ts>
+        void set_value(Ts&&... ts)
+        {
+            this->try_set_value(HPX_FORWARD(Ts, ts)...);
+        }
+
+        void set_exception(std::exception_ptr e) override
+        {
+            this->try_set_exception(HPX_MOVE(e));
+        }
+
         // cancellation support
         bool cancelable() const noexcept override
         {
@@ -275,50 +301,44 @@ namespace hpx::lcos::detail {
 
         void cancel() override
         {
+            hpx::intrusive_ptr<continuation> this_(this);    // keep alive
+
             std::unique_lock<mutex_type> l(this->mtx_);
-            hpx::detail::try_catch_exception_ptr(
-                [&]() {
-                    if (!this->started_)
-                        HPX_THROW_THREAD_INTERRUPTED_EXCEPTION();
+            if (this->is_ready())
+            {
+                return;    // nothing we can do
+            }
 
-                    if (this->is_ready())
-                        return;    // nothing we can do
+            if (!this->started_)
+            {
+                this->started_ = true;
+                this->canceled_ = true;
 
-#if defined(HPX_MSVC)
-// 26110: Caller failing to hold lock 'l'
-#pragma warning(push)
-#pragma warning(disable : 26110)
-#endif
-                    if (id_ != threads::invalid_thread_id)
-                    {
-                        // interrupt the executing thread
-                        threads::interrupt_thread(id_);
+                l.unlock();
+                this->try_set_error(hpx::error::future_cancelled,
+                    "continuation<Future, ContResult>::cancel",
+                    "future has been canceled");
+                return;
+            }
 
-                        this->started_ = true;
+            if (id_ != threads::invalid_thread_id)
+            {
+                // interrupt the executing thread while holding mtx_ so
+                // ~reset_id() cannot let the thread exit before interrupt
+                threads::interrupt_thread(id_);
 
-                        l.unlock();
-                        this->set_error(hpx::error::future_cancelled,
-                            "continuation<Future, ContResult>::cancel",
-                            "future has been canceled");
-                    }
-                    else
-                    {
-                        l.unlock();
-                        HPX_THROW_EXCEPTION(
-                            hpx::error::future_can_not_be_cancelled,
-                            "continuation<Future, ContResult>::cancel",
-                            "future can't be canceled at this time");
-                    }
-
-#if defined(HPX_MSVC)
-#pragma warning(pop)
-#endif
-                },
-                [&](std::exception_ptr ep) {
-                    this->started_ = true;
-                    this->set_exception(ep);
-                    std::rethrow_exception(HPX_MOVE(ep));
-                });
+                l.unlock();
+                this->try_set_error(hpx::error::future_cancelled,
+                    "continuation<Future, ContResult>::cancel",
+                    "future has been canceled");
+            }
+            else
+            {
+                l.unlock();
+                HPX_THROW_EXCEPTION(hpx::error::future_can_not_be_cancelled,
+                    "continuation<Future, ContResult>::cancel",
+                    "future can't be canceled at this time");
+            }
         }
 
     public:
@@ -394,6 +414,7 @@ namespace hpx::lcos::detail {
 
     protected:
         bool started_;
+        bool canceled_;
         threads::thread_id_type id_;
         std::decay_t<F> f_;
     };
