@@ -966,8 +966,12 @@ namespace hpx::parcelset {
             }
         }
 
-        // release all message handlers
-        handlers_.clear();
+        // Release all message handlers after unlocking, see remove_handler.
+        message_handler_map handlers;
+        {
+            std::scoped_lock<mutex_type> l(handlers_mtx_);
+            handlers.swap(handlers_);
+        }
     }
 
     bool parcelhandler::get_raw_remote_localities(
@@ -1676,7 +1680,10 @@ namespace hpx::parcelset {
         // encapsulated action
         if (load_message_handlers_ && !hpx::is_stopped_or_shutting_down())
         {
-            if (policies::message_handler* mh =
+            // mh keeps the handler alive until it has taken the parcel: the
+            // destination may be disconnected in the meantime, which removes
+            // the handler
+            if (std::shared_ptr<policies::message_handler> const mh =
                     p.get_message_handler(destination->second))
             {
                 mh->put_parcel(destination->second, HPX_MOVE(p), HPX_MOVE(f));
@@ -1853,10 +1860,10 @@ namespace hpx::parcelset {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    policies::message_handler* parcelhandler::get_message_handler(
-        char const* action, char const* message_handler_type,
-        std::size_t const num_messages, std::size_t const interval,
-        locality const& loc, error_code& ec)
+    std::shared_ptr<policies::message_handler>
+    parcelhandler::get_message_handler(char const* action,
+        char const* message_handler_type, std::size_t const num_messages,
+        std::size_t const interval, locality const& loc, error_code& ec)
     {
         if (!is_networking_enabled_)
         {
@@ -1886,16 +1893,19 @@ namespace hpx::parcelset {
             if (it != handlers_.end())
             {
                 // if some other thread has created the entry in the meantime
+                // (the entry may be removed once the lock is released)
+                std::shared_ptr<policies::message_handler> existing =
+                    it->second;
                 l.unlock();
                 if (&ec != &throws)
                 {
-                    if (it->second)
+                    if (existing)
                         ec = make_success_code();
                     else
                         ec = make_error_code(
                             hpx::error::bad_parameter, throwmode::lightweight);
                 }
-                return it->second.get();
+                return existing;
             }
 
             if (ec || !p)
@@ -1928,9 +1938,14 @@ namespace hpx::parcelset {
                     "could not store newly created message handler");
                 return nullptr;
             }
-            it = r.first;
+
+            if (&ec != &throws)
+                ec = make_success_code();
+
+            return p;
         }
-        else if (!it->second)
+
+        if (!it->second)
         {
             l.unlock();
             if (&ec != &throws)
@@ -1947,10 +1962,14 @@ namespace hpx::parcelset {
             return nullptr;    // no message handler available
         }
 
+        // remove_handler and stop may drop the entry once the lock is released
+        std::shared_ptr<policies::message_handler> handler = it->second;
+        l.unlock();
+
         if (&ec != &throws)
             ec = make_success_code();
 
-        return it->second.get();
+        return handler;
     }
 
     ///////////////////////////////////////////////////////////////////////////

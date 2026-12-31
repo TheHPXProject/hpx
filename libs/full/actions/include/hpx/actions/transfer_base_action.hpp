@@ -267,8 +267,8 @@ namespace hpx::actions {
         }
 
         /// Return a pointer to the message handler to be used for this action.
-        parcelset::policies::message_handler* get_message_handler(
-            parcelset::locality const& loc) const override
+        std::shared_ptr<parcelset::policies::message_handler>
+        get_message_handler(parcelset::locality const& loc) const override
         {
             return traits::action_message_handler<derived_type>::call(loc);
         }
