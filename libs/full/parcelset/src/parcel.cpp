@@ -424,7 +424,7 @@ namespace hpx::parcelset::detail {
         return p->get_serialization_filter();
     }
 
-    policies::message_handler* parcel::get_message_handler(
+    std::shared_ptr<policies::message_handler> parcel::get_message_handler(
         locality const& loc) const
     {
         hpx::optional<parcelset::parcel> const p =

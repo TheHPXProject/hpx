@@ -164,7 +164,7 @@ namespace hpx::parcelset {
         return data_ ? data_->get_serialization_filter() : nullptr;
     }
 
-    policies::message_handler* parcel::get_message_handler(
+    std::shared_ptr<policies::message_handler> parcel::get_message_handler(
         locality const& loc) const
     {
         return data_ ? data_->get_message_handler(loc) : nullptr;

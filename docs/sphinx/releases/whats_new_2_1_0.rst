@@ -128,6 +128,12 @@ the memory back where workers are rarely idle.
 Breaking changes
 ================
 
+- ``hpx::parcelset::get_message_handler`` returns a
+  ``std::shared_ptr<hpx::parcelset::policies::message_handler>`` instead of a
+  plain pointer: a handler may be removed at any time, when its locality is
+  disconnected. Specializations of ``hpx::traits::action_message_handler`` have
+  to return the same type.
+
 - A ``hpx::components::component_storage`` client created from the id of a
   storage refers to that storage, like any other client. Before, it created a
   new storage, also where |hpx| creates clients from ids (``hpx::new_`` for

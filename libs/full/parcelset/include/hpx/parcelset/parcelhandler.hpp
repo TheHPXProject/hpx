@@ -396,9 +396,16 @@ namespace hpx::parcelset {
         util::io_service_pool* get_thread_pool(char const* name) const;
 
         ///////////////////////////////////////////////////////////////////////
-        policies::message_handler* get_message_handler(char const* action,
-            char const* message_handler_type, std::size_t num_messages,
-            std::size_t interval, locality const& loc, error_code& ec = throws);
+        /// \brief Return the message handler for the given action and
+        ///        destination, create it if there is none yet.
+        ///
+        /// \note \a remove_handler and \a stop may drop the handler at any
+        ///       time. The returned pointer keeps it alive while the caller
+        ///       is using it.
+        std::shared_ptr<policies::message_handler> get_message_handler(
+            char const* action, char const* message_handler_type,
+            std::size_t num_messages, std::size_t interval, locality const& loc,
+            error_code& ec = throws);
 
         /// \brief Remove all message handlers registered for a given
         ///        destination locality.
