@@ -284,8 +284,8 @@ void test_throw(ExPolicy const& policy)
     }
 }
 
-// Trivially copyable, but the elements can't be constructed as copies of a
-// value, and assigning a const one doesn't copy it.
+// Trivially copyable for most compilers, but the elements can't be constructed
+// as copies of a value, and assigning a const one doesn't copy it.
 struct special_copies
 {
     std::size_t value;
@@ -302,7 +302,6 @@ struct special_copies
         return *this;
     }
 };
-static_assert(std::is_trivially_copyable_v<special_copies>);
 
 // The same for elements that can be constructed as copies.
 struct special_assignment
@@ -324,7 +323,6 @@ struct special_assignment
         return *this;
     }
 };
-static_assert(std::is_trivially_copyable_v<special_assignment>);
 
 template <typename ExPolicy>
 void test_special_copies(ExPolicy const& policy)
