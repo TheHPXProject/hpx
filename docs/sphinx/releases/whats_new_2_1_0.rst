@@ -160,6 +160,14 @@ Breaking changes
   copyable search values in their asynchronous operation state. Noncopyable
   lvalues, including arrays, are borrowed and must remain valid until the
   returned future becomes ready, even if the future is discarded.
+- An exception thrown by a function that a parallel algorithm calls with vector
+  packs now terminates the program, as it does for
+  ``hpx::execution::unseq`` and ``hpx::execution::par_unseq``: it can't be told
+  which of the elements has caused it. This holds for the vectorizing policies
+  (``hpx::execution::simd``, ``hpx::execution::par_simd``) and, with any policy,
+  for a function marked with ``hpx::simd_safe`` if the algorithm calls it with
+  packs. Before, the algorithms reported an ``hpx::exception_list``. Nothing
+  changes for functions that are called with single elements.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved
