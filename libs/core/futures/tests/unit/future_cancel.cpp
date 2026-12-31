@@ -237,6 +237,52 @@ namespace {
         HPX_TEST(f2.has_value());
         HPX_TEST_EQ(f2.get(), 42);
     }
+
+    // 7. Canceling a running synchronous continuation must not publish or
+    //    interrupt the predecessor-completing caller thread.
+    void test_cancel_running_sync_continuation_does_not_interrupt_caller()
+    {
+        hpx::lcos::local::latch entered(1);
+        hpx::lcos::local::latch release(1);
+        hpx::promise<int> p;
+        hpx::future<int> f1 = p.get_future();
+
+        hpx::future<int> f2 =
+            f1.then(hpx::launch::sync, [&](hpx::future<int> f) {
+                entered.count_down(1);
+                release.wait();
+                return f.get() + 1;
+            });
+
+        hpx::future<void> caller = hpx::async([&]() {
+            p.set_value(41);
+            // Must not throw hpx::thread_interrupted on subsequent caller work.
+            hpx::this_thread::interruption_point();
+        });
+
+        entered.wait();
+
+        auto state = hpx::traits::detail::get_shared_state(f2);
+        bool threw_cannot_cancel = false;
+        try
+        {
+            state->cancel();
+        }
+        catch (hpx::exception const& e)
+        {
+            threw_cannot_cancel =
+                (e.get_error() == hpx::error::future_can_not_be_cancelled);
+        }
+        HPX_TEST(threw_cannot_cancel);
+        HPX_TEST(!f2.is_ready());
+
+        release.count_down(1);
+        caller.get();
+
+        HPX_TEST(f2.is_ready());
+        HPX_TEST(f2.has_value());
+        HPX_TEST_EQ(f2.get(), 42);
+    }
 }    // namespace
 
 int hpx_main()

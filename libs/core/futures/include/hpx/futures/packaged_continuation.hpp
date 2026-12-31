@@ -164,6 +164,7 @@ namespace hpx::lcos::detail {
 
             ~reset_id()
             {
+                scoped_disable_interruption di;
                 target_.set_id(threads::invalid_thread_id);
             }
 
@@ -216,8 +217,6 @@ namespace hpx::lcos::detail {
         template <bool Unwrap>
         void run_impl(traits::detail::shared_state_ptr_for_t<Future>&& f)
         {
-            reset_id r(*this);
-
             hpx::tracing::continuation_run(f.get());
             auto on_exit =
                 hpx::experimental::scope_exit([id = f.get()]() noexcept {
@@ -264,6 +263,7 @@ namespace hpx::lcos::detail {
             threads::thread_id_ref_type id;
             threads::thread_schedule_hint const hint = spawner(
                 [this_ = HPX_MOVE(this_), f = HPX_MOVE(f)]() mutable -> void {
+                    reset_id r(*this_);
                     this_->template run_impl<Unwrap>(HPX_MOVE(f));
                 },
                 desc, id, policy, size);
