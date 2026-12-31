@@ -243,6 +243,17 @@ void test_applies()
 {
     using iterator = typename std::vector<T>::iterator;
 
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_STD_EXPERIMENTAL_SIMD) ||                 \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_EVE) ||                                   \
+    defined(HPX_HAVE_DATAPAR_DEFAULT_SVE)
+    static_assert(applies<seq_kind, iterator, T>);
+    static_assert(applies<simd_kind, iterator, T>);
+#elif defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
+    // the emulation runs each pack operation as a loop over the lanes, slower
+    // than the loop over the elements
+    static_assert(!applies<seq_kind, iterator, T>);
+#endif
+
     static_assert(!applies<unseq_kind, iterator, T>);
     static_assert(!applies<seq_kind, typename std::list<T>::iterator, T>);
     static_assert(!applies<seq_kind, std::vector<int>::iterator, T>);
