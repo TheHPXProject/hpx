@@ -129,8 +129,11 @@ namespace hpx::threads::policies {
         {
             if (auto const period = part->period(); period.count() > 0)
             {
-                // a count of updates (milliseconds / milliseconds)
-                std::int64_t const every = (period + period_ / 2) / period_;
+                // a count of updates (milliseconds / milliseconds), rounded
+                // from the quotient and the remainder, which can't overflow
+                // as period + period_ / 2 would for the longest periods
+                std::int64_t const every = period / period_ +
+                    (period % period_ >= period_ - period_ / 2 ? 1 : 0);
                 due_.push_back({part.get(),
                     static_cast<std::uint64_t>(
                         (std::max) (every, std::int64_t(1))),
