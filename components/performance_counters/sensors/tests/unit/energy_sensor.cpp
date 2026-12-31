@@ -49,8 +49,8 @@ void describe_clock()
     write("events/energy-pkg.unit", "Joules");
 }
 
-// whether this process may count something on a core for all processes
-bool is_allowed()
+// whether this process may count something on this core for all processes
+bool is_allowed(int const core)
 {
     perf_event_attr attr;
     std::memset(&attr, 0, sizeof(attr));
@@ -58,8 +58,8 @@ bool is_allowed()
     attr.type = PERF_TYPE_SOFTWARE;
     attr.config = PERF_COUNT_SW_CPU_CLOCK;
 
-    long const fd =
-        ::syscall(SYS_perf_event_open, &attr, -1, 0, -1, PERF_FLAG_FD_CLOEXEC);
+    long const fd = ::syscall(
+        SYS_perf_event_open, &attr, -1, core, -1, PERF_FLAG_FD_CLOEXEC);
     if (fd < 0)
         return false;
     ::close(static_cast<int>(fd));
@@ -141,17 +141,20 @@ void test_value(std::string const& parameter)
     // the value returned with a reset is the one before it
     clock::time_point const reset = clock::now();
     HPX_TEST_LTE(last, query(c, true).value_);
-    HPX_TEST_LTE(query(c).value_, microseconds_since(reset) + 1000);
+    std::int64_t value = query(c).value_;    // before the time is taken
+    HPX_TEST_LTE(value, microseconds_since(reset) + 1000);
 
     clock::time_point const again = clock::now();
     c.reset(hpx::launch::sync);
-    HPX_TEST_LTE(query(c).value_, microseconds_since(again) + 1000);
+    value = query(c).value_;
+    HPX_TEST_LTE(value, microseconds_since(again) + 1000);
 }
 
 // all processors are added up
 void test_two_cores()
 {
-    if (::sysconf(_SC_NPROCESSORS_ONLN) < 2)
+    // the test describes these two cores, not all machines have both online
+    if (!is_allowed(0) || !is_allowed(1))
         return;
 
     for (char const* cores : {"0-1", "0,1"})
@@ -193,7 +196,7 @@ int hpx_main()
     test_wrong_description("events/energy-pkg.scale", "1e-9x");
     test_wrong_description("events/energy-pkg.unit", "Watts");
 
-    if (is_allowed())
+    if (is_allowed(0))
     {
         test_value("");
         test_value("@pkg");
