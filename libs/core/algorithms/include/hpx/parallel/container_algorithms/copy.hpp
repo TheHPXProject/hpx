@@ -508,6 +508,25 @@ namespace hpx { namespace ranges {
         Proj&& proj = Proj());
 
     // clang-format on
+    /// Copy up to the shorter of the input and output sequences.
+    /// \returns The input and output positions immediately after the transfer.
+    template <typename ExPolicy, std::random_access_iterator I,
+        std::sized_sentinel_for<I> S, std::random_access_iterator O,
+        std::sized_sentinel_for<O> OutS>
+    auto copy(ExPolicy&& policy, I first, S last, O dest, OutS dest_last);
+
+    /// Copy between sized random-access ranges. Each result position
+    /// uses the borrowed iterator type of its range. For asynchronous policies
+    /// the underlying storage must remain valid until the operation completes.
+    template <typename ExPolicy, typename R, typename Out>
+    auto copy(ExPolicy&& policy, R&& input, Out&& output);
+
+    /// Copy at most count elements, stopping at the output bound.
+    /// A nonpositive count leaves both positions unchanged.
+    template <typename ExPolicy, std::random_access_iterator I,
+        std::random_access_iterator O, std::sized_sentinel_for<O> OutS>
+    auto copy_n(ExPolicy&& policy, I first, std::iter_difference_t<I> count,
+        O dest, OutS dest_last);
 }}    // namespace hpx::ranges
 
 #else    // DOXYGEN
@@ -575,18 +594,17 @@ namespace hpx::ranges {
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::range<Rng> &&
-                hpx::traits::is_iterator_v<FwdIter>
+                hpx::traits::is_iterator_v<std::decay_t<FwdIter>> &&
+                !(parallel::detail::bounded_transfer_range<Rng> &&
+                    parallel::detail::bounded_transfer_range<FwdIter>)
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            ranges::copy_result<
-                typename hpx::traits::range_traits<Rng>::iterator_type,
-                FwdIter>>
-        invoke_default(ExPolicy&& policy, Rng&& rng, FwdIter dest)
+        static decltype(auto) invoke_default(
+            ExPolicy&& policy, Rng&& rng, FwdIter&& dest)
         {
             using copy_iter_t = hpx::parallel::detail::copy_iter<
                 typename hpx::traits::range_traits<Rng>::iterator_type,
-                FwdIter>;
+                std::decay_t<FwdIter>>;
 
             return hpx::parallel::detail::transfer<copy_iter_t>(
                 HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
@@ -629,6 +647,36 @@ namespace hpx::ranges {
             return hpx::parallel::detail::transfer<copy_iter_t>(
                 hpx::execution::seq, hpx::util::begin(rng), hpx::util::end(rng),
                 dest);
+        }
+
+        template <typename ExPolicy, std::random_access_iterator I,
+            std::sized_sentinel_for<I> S, std::random_access_iterator O,
+            std::sized_sentinel_for<O> OutS>
+            requires hpx::is_execution_policy_v<ExPolicy> &&
+            std::indirectly_copyable<I, O>
+        static decltype(auto) invoke_default(
+            ExPolicy&& policy, I first, S last, O dest, OutS dest_last)
+        {
+            return parallel::detail::bounded_transfer<
+                parallel::detail::copy_iter<I, O>>(
+                HPX_FORWARD(ExPolicy, policy), first, dest, last - first,
+                dest_last - dest);
+        }
+
+        template <typename ExPolicy, parallel::detail::bounded_transfer_range R,
+            parallel::detail::bounded_transfer_range Out>
+            requires hpx::is_execution_policy_v<ExPolicy> &&
+            std::indirectly_copyable<std::ranges::iterator_t<R>,
+                std::ranges::iterator_t<Out>>
+        static decltype(auto) invoke_default(
+            ExPolicy&& policy, R&& input, Out&& output)
+        {
+            using algorithm =
+                parallel::detail::copy_iter<std::ranges::iterator_t<R>,
+                    std::ranges::iterator_t<Out>>;
+            return parallel::detail::bounded_transfer_ranges<algorithm>(
+                HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(R, input),
+                HPX_FORWARD(Out, output));
         }
     } copy{};
 
@@ -700,6 +748,20 @@ namespace hpx::ranges {
                 ranges::copy_n_result<FwdIter1, FwdIter2>>()
                 .call(hpx::execution::seq, first,
                     static_cast<std::size_t>(count), dest);
+        }
+
+        template <typename ExPolicy, std::random_access_iterator I,
+            std::random_access_iterator O, std::sized_sentinel_for<O> OutS>
+            requires hpx::is_execution_policy_v<ExPolicy> &&
+            std::indirectly_copyable<I, O>
+        static decltype(auto) invoke_default(ExPolicy&& policy, I first,
+            std::iter_difference_t<I> count, O dest, OutS dest_last)
+        {
+            return parallel::detail::bounded_transfer<
+                parallel::detail::copy_iter<I, O>>(
+                HPX_FORWARD(ExPolicy, policy), first, dest,
+                (std::max) (count, std::iter_difference_t<I>{0}),
+                dest_last - dest);
         }
     } copy_n{};
 
