@@ -891,6 +891,15 @@ namespace hpx::threads::policies {
             tuner_->update(counters_, parameters_);
         }
 
+        /// Let the tuner see the counters once more at the end (see
+        /// scheduler_tuner::finish), called when the scheduler is destroyed,
+        /// after its workers have stopped.
+        void finish_tuner()
+        {
+            HPX_ASSERT(tuner_);
+            tuner_->finish(counters_, parameters_);
+        }
+
         /// The tuner (see set_tuner), for tools that look at what it was
         /// given.
         [[nodiscard]] scheduler_tuner const* tuner() const noexcept

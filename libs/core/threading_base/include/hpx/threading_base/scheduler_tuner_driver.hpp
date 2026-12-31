@@ -36,9 +36,10 @@ namespace hpx::threads::policies {
     /// scheduler (see scheduler_base::add_polling_function), registered while a
     /// tuner with an update period is set: every worker calls it in every round
     /// of its scheduling loop, each looks at the clock only every
-    /// tuner_check_interval calls, and the first to find the period passed runs
-    /// the update on its own OS thread. So the tuner has no thread or timer of
-    /// its own, and nothing wakes a sleeping worker for it. An idle pool still
+    /// tuner_check_interval calls (the workers' checks spread over the
+    /// interval), and the first to find the period passed runs the update on
+    /// its own OS thread. So the tuner has no thread or timer of its own, and
+    /// nothing wakes a sleeping worker for it. An idle pool still
     /// gets updates: a worker sleeps at most for its backoff period (see
     /// hpx.max_idle_backoff_time) and polls again when it wakes up, so updates
     /// may come late but don't stop. They stop only while the pool is
@@ -51,7 +52,9 @@ namespace hpx::threads::policies {
         scheduler_tuner_driver(scheduler_base& scheduler,
             tuned_scheduling_rules& rules, char const* name) noexcept;
 
-        // the workers have exited by now: no update runs anymore
+        // the workers have exited by now: no update runs anymore. Lets a tuner
+        // with an update period see the counters once more (see
+        // scheduler_tuner::finish).
         ~scheduler_tuner_driver();
 
         scheduler_tuner_driver(scheduler_tuner_driver const&) = delete;
@@ -85,6 +88,11 @@ namespace hpx::threads::policies {
 
         void update_if_due() noexcept;
 
+        // where the countdown of a worker's calls starts at its first call:
+        // spread over the interval, so that the workers don't all look at
+        // the clock in the same round (of tasks of about the same length)
+        [[nodiscard]] std::uint32_t first_countdown() noexcept;
+
         // The largest size of new threads that wake up at most one worker
         // (hpx.scheduler_policy.wake_one_max_size) is read where a thread is
         // created, also outside of the scheduler (see
@@ -108,9 +116,25 @@ namespace hpx::threads::policies {
         char const* name_;
 
         detail::polling_function const polling_{&poll, nullptr, this};
-        std::atomic<bool> updating_{false};
-        std::atomic<std::int64_t> next_update_{0};
         std::int64_t period_ticks_ = 0;
+
+        // the calls between the first checks of two workers that start one
+        // after the other (see first_countdown)
+        std::uint32_t countdown_step_ = 1;
+
+        // Every worker reads next_update when it looks at the clock, and it
+        // is written once per period, so it is on a cache line of its own,
+        // apart from the scheduler's data around the driver. The driver
+        // exists once per scheduler, so aligning it costs nothing.
+        struct update_state
+        {
+            std::atomic<bool> updating{false};
+            std::atomic<std::int64_t> next_update{0};
+
+            // the start of the next worker's countdown (see first_countdown)
+            std::atomic<std::uint32_t> next_countdown{0};
+        };
+        util::aligned_line_data<update_state> state_;
 
         // the index of hpx.scheduler_policy.wake_one_max_size, found once the
         // rules have registered their settings (at the first set_tuner)

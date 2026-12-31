@@ -77,6 +77,15 @@ namespace hpx::threads::policies {
         void record(scheduler_tuning_counters const& counters,
             scheduler_tuning_parameters const& parameters);
 
+        /// Record once more at the end, when the scheduler is destroyed (see
+        /// scheduler_tuner_part::finish), so that the counts since the last
+        /// record aren't lost. Nothing if nothing was counted since the last
+        /// record; the header and one row if nothing was recorded yet (a run
+        /// shorter than the update period). Records only once, later calls do
+        /// nothing. The time of the row is the time of this call.
+        void finish(scheduler_tuning_counters const& counters,
+            scheduler_tuning_parameters const& parameters);
+
     private:
         void write_header(scheduler_tuning_parameters const& parameters);
         void write_value(scheduler_tuning_parameters const& parameters,
@@ -107,6 +116,9 @@ namespace hpx::threads::policies {
         // since start_)
         std::ostringstream rows_;
         std::int64_t last_hand_off_ = 0;
+
+        // finish was called
+        bool finished_ = false;
     };
 
     /// A tuner part that changes no setting and writes what the scheduler
@@ -152,6 +164,13 @@ namespace hpx::threads::policies {
             scheduler_tuning_parameters const& parameters) override
         {
             recorder_.record(counters, parameters);
+        }
+
+        /// The counts since the last update (see tuner_recorder::finish).
+        void finish(scheduler_tuning_counters const& counters,
+            scheduler_tuning_parameters const& parameters) override
+        {
+            recorder_.finish(counters, parameters);
         }
 
     private:

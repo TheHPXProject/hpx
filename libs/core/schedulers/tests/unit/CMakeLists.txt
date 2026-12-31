@@ -28,6 +28,7 @@ set(tests
     steal_staged_early
     thread_queue_get_next_threads
     thread_queue_parameters
+    tuner_driver
     wake_by_task_size
 )
 
@@ -70,6 +71,8 @@ set(run_now_placement_PARAMETERS THREADS_PER_LOCALITY 2)
 set(steal_staged_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(steal_pending_early_PARAMETERS THREADS_PER_LOCALITY 4)
 set(wake_by_task_size_PARAMETERS THREADS_PER_LOCALITY 4)
+# 4 workers (the test also sets hpx.os_threads itself)
+set(tuner_driver_PARAMETERS THREADS_PER_LOCALITY 4)
 # the stop of a suspended pool needs a second pool, see the test
 set(scheduler_tuning_update_PARAMETERS THREADS_PER_LOCALITY 2)
 # the tests expect four workers

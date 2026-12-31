@@ -332,6 +332,16 @@ namespace hpx::threads::policies {
             scheduler_tuning_parameters const& /*parameters*/)
         {
         }
+
+        /// Called once when the scheduler is destroyed, after its workers
+        /// have stopped, if the tuner has an update period: the counters as
+        /// they are at the end, also those counted since the last update.
+        /// Not called while the pool is only suspended. Does nothing by
+        /// default.
+        virtual void finish(scheduler_tuning_counters const& /*counters*/,
+            scheduler_tuning_parameters const& /*parameters*/)
+        {
+        }
     };
 
     /// The tuner of a scheduler: its parts (see scheduler_tuner_part), in no
@@ -376,6 +386,12 @@ namespace hpx::threads::policies {
         /// that is due, then every part's after_update.
         void update(scheduler_tuning_counters const& counters,
             scheduler_tuning_parameters& parameters);
+
+        /// Called once when the scheduler is destroyed, after its workers
+        /// have stopped, if the tuner has an update period: calls every
+        /// part's finish.
+        void finish(scheduler_tuning_counters const& counters,
+            scheduler_tuning_parameters const& parameters);
 
         /// The parts of this tuner.
         [[nodiscard]] std::span<std::unique_ptr<scheduler_tuner_part> const>

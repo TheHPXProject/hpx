@@ -41,12 +41,27 @@ namespace hpx::threads::policies {
     scheduler_tuner_driver::~scheduler_tuner_driver()
     {
         scheduler_.remove_polling_function(&polling_);
+
+        // the counts since the last update, for a tuner that has updates
+        if (period_ticks_ != 0)
+        {
+            try
+            {
+                rules_.finish_tuner();
+            }
+            catch (...)
+            {
+                LTM_(error).format("{}: finishing the tuner failed: {}", name_,
+                    hpx::get_error_what(std::current_exception()));
+            }
+        }
     }
 
     void scheduler_tuner_driver::set_tuner(
         std::unique_ptr<scheduler_tuner> tuner)
     {
         scheduler_.remove_polling_function(&polling_);
+        period_ticks_ = 0;
         rules_.set_tuner(HPX_MOVE(tuner));
 
         // the tuner may have changed it in attach
@@ -79,9 +94,18 @@ namespace hpx::threads::policies {
 
             period_ticks_ =
                 std::chrono::duration_cast<duration>(period).count();
-            next_update_.store(deadline_after(std::chrono::steady_clock::now()
-                                       .time_since_epoch()
-                                       .count()),
+
+            // the workers' first checks are spread evenly over the interval
+            std::size_t const workers =
+                (std::max) (rules_.counters().num_workers(), std::size_t(1));
+            countdown_step_ = static_cast<std::uint32_t>(
+                (std::max) (std::size_t(tuner_check_interval) / workers,
+                    std::size_t(1)));
+
+            state_.data_.next_update.store(
+                deadline_after(std::chrono::steady_clock::now()
+                        .time_since_epoch()
+                        .count()),
                 std::memory_order_relaxed);
             scheduler_.add_polling_function(&polling_);
         }
@@ -89,16 +113,38 @@ namespace hpx::threads::policies {
 
     detail::polling_status scheduler_tuner_driver::poll(void* context) noexcept
     {
-        // counted per OS thread, nothing shared between the workers
-        static thread_local std::uint32_t calls = 0;
-        if (++calls >= tuner_check_interval)
+        // counted down per OS thread, nothing shared between the workers; 0
+        // until the first call of the worker starts it (see first_countdown)
+        static thread_local std::uint32_t countdown = 0;
+        if (countdown > 1)
         {
-            calls = 0;
-            static_cast<scheduler_tuner_driver*>(context)->update_if_due();
+            --countdown;
+        }
+        else
+        {
+            auto* const driver = static_cast<scheduler_tuner_driver*>(context);
+            if (countdown == 0)
+            {
+                countdown = driver->first_countdown();
+            }
+            else
+            {
+                countdown = tuner_check_interval;
+                driver->update_if_due();
+            }
         }
 
         // never keeps a worker from backing off
         return detail::polling_status::idle;
+    }
+
+    std::uint32_t scheduler_tuner_driver::first_countdown() noexcept
+    {
+        // each worker's first check comes countdown_step_ calls after the one
+        // of the worker that started before it
+        std::uint32_t const offset = state_.data_.next_countdown.fetch_add(
+            countdown_step_, std::memory_order_relaxed);
+        return offset % tuner_check_interval + 1;
     }
 
     // The next deadline: a clock reading plus the period, or the largest tick
@@ -115,14 +161,14 @@ namespace hpx::threads::policies {
     {
         std::int64_t const now =
             std::chrono::steady_clock::now().time_since_epoch().count();
-        if (now < next_update_.load(std::memory_order_relaxed))
+        if (now < state_.data_.next_update.load(std::memory_order_relaxed))
         {
             return;
         }
 
         // one worker runs the update, the others go on
         bool expected = false;
-        if (!updating_.compare_exchange_strong(
+        if (!state_.data_.updating.compare_exchange_strong(
                 expected, true, std::memory_order_acquire))
         {
             return;
@@ -130,13 +176,14 @@ namespace hpx::threads::policies {
 
         // another worker may have run this update between the check above and
         // the claim (or stopped the updates)
-        if (now < next_update_.load(std::memory_order_relaxed))
+        if (now < state_.data_.next_update.load(std::memory_order_relaxed))
         {
-            updating_.store(false, std::memory_order_release);
+            state_.data_.updating.store(false, std::memory_order_release);
             return;
         }
 
-        next_update_.store(deadline_after(now), std::memory_order_relaxed);
+        state_.data_.next_update.store(
+            deadline_after(now), std::memory_order_relaxed);
         try
         {
             rules_.update_tuner();
@@ -147,14 +194,15 @@ namespace hpx::threads::policies {
             LTM_(error).format("{}: the update of the tuner failed, no more "
                                "updates: {}",
                 name_, hpx::get_error_what(std::current_exception()));
-            next_update_.store((std::numeric_limits<std::int64_t>::max)(),
+            state_.data_.next_update.store(
+                (std::numeric_limits<std::int64_t>::max)(),
                 std::memory_order_relaxed);
         }
 
         // the tuner may have changed them (also before it failed)
         sync_wake_one_max_size();
         sync_polling_workers();
-        updating_.store(false, std::memory_order_release);
+        state_.data_.updating.store(false, std::memory_order_release);
     }
 
     void scheduler_tuner_driver::set_up_polling_workers(
