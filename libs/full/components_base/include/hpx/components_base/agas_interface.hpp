@@ -223,16 +223,16 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT naming::address resolve(
         launch::sync_policy, hpx::id_type const& id, error_code& ec = throws);
 
+    // These look into the cache first. The address may be outdated if the object
+    // can be migrated. That is fine for calling it: the parcel is forwarded then.
+    HPX_CXX_EXPORT HPX_EXPORT bool resolve_cached(
+        naming::gid_type const& gid, naming::address& addr);
+
     // Returns false if no address is available right now: the id is unknown, or
     // the object is being migrated. This doesn't wait for the migration to end
     // (unless networking is disabled), resolve does.
     HPX_CXX_EXPORT HPX_EXPORT bool resolve_local(naming::gid_type const& gid,
         naming::address& addr, error_code& ec = throws);
-
-    // The address may be outdated if the object can be migrated. That is fine
-    // for calling it: the parcel is forwarded then.
-    HPX_CXX_EXPORT HPX_EXPORT bool resolve_cached(
-        naming::gid_type const& gid, naming::address& addr);
 
     HPX_CXX_EXPORT HPX_EXPORT hpx::future<bool> bind(
         naming::gid_type const& gid, naming::address const& addr,

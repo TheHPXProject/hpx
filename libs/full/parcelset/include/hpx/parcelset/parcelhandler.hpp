@@ -730,7 +730,7 @@ namespace hpx::parcelset {
         std::map<std::uint32_t, object_parcels> object_parcels_;
 
         /// Count a parcel to be sent, returns false if that locality is about
-        /// to leave
+        /// to leave or was lost
         bool count_object_parcel(std::uint32_t locality_id);
 
         /// the thread-manager to use (optional)

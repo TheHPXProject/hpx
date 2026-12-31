@@ -784,6 +784,12 @@ namespace hpx::parcelset {
 
     bool parcelhandler::count_object_parcel(std::uint32_t const locality_id)
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        if (detail::was_locality_lost(locality_id))
+        {
+            return false;
+        }
+#endif
         std::lock_guard<mutex_type> l(object_parcels_mtx_);
         object_parcels& parcels = object_parcels_[locality_id];
         if (parcels.leaving)
@@ -1678,28 +1684,52 @@ namespace hpx::parcelset {
             });
     }
 
+    namespace {
+
+        // Tell the call that waits for the result where its parcel goes
+        void set_call_target([[maybe_unused]] parcel const& p,
+            [[maybe_unused]] std::uint32_t const locality_id)
+        {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // the call of a parcel that is forwarded waits on another locality
+            naming::gid_type const reply_id = p.continuation_id();
+            if (reply_id &&
+                naming::get_locality_id_from_gid(reply_id) ==
+                    agas::get_locality_id())
+            {
+                detail::call_was_sent(reply_id, p.destination(), locality_id);
+            }
+#endif
+        }
+    }    // namespace
+
     bool route_if_disconnected(parcel& p, write_handler_type& f)
     {
         // only parcels for objects that can be migrated are counted
-        std::uint32_t const id = p.destination_locality_id();
-        if (p.counted_by() == naming::invalid_locality_id ||
-            !locality_was_disconnected(id))
+        if (p.counted_by() == naming::invalid_locality_id)
         {
             return false;
         }
 
+        std::uint32_t const id = p.destination_locality_id();
+        bool gone = locality_was_disconnected(id);
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
-        // the caller gets an error already if that locality was lost
+        // if somebody waits for the result, they get an error already
         if (detail::was_locality_lost(id))
+        {
+            gone = !p.continuation_id();
+        }
+#endif
+        if (!gone)
         {
             return false;
         }
-#endif
 
         // the ids in the arguments are prepared again when it is routed
         serialization::detail::preprocess_gid_types::return_credits(
             p.move_split_gids());
 
+        set_call_target(p, naming::invalid_locality_id);
         p.addr() = naming::address();
         p.set_counted_by(naming::invalid_locality_id);
 
@@ -1721,15 +1751,20 @@ namespace hpx::parcelset {
             naming::detail::is_migratable(id) &&
             p.destination_locality_id() != here)
         {
-            // Don't use a cached address on a locality that is about to leave,
-            // the parcel is routed then. The locality managing the id knows
-            // the current address.
+            // Do this first: if the locality is lost right after the check
+            // below, the call is completed with an error.
+            set_call_target(p, p.destination_locality_id());
+
+            // Don't use a cached address on a locality that is about to leave
+            // or was lost, the parcel is routed then. The locality managing the
+            // id knows the current address.
             if (count_object_parcel(p.destination_locality_id()))
             {
                 p.set_counted_by(here);
             }
             else if (naming::get_locality_id_from_gid(id) != here)
             {
+                set_call_target(p, naming::invalid_locality_id);
                 addr = naming::address();
                 resolved_locally = false;
             }

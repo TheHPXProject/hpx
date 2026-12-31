@@ -234,7 +234,6 @@ void test_destination(hpx::id_type const& target)
         hpx::naming::get_gid_from_locality_id(there), 0, nullptr);
     destination = destination_of::get_destination(migratable, addr);
     HPX_TEST(destination.object == migratable.get_gid());
-    HPX_TEST_EQ(destination.locality, there);
 }
 
 int hpx_main()

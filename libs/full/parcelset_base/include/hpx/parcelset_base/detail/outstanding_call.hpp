@@ -53,9 +53,8 @@ namespace hpx::parcelset::detail {
         //
         // The parcel may be sent to a locality the object has left already.
         // The loss of that one affects the call as well, until the parcel was
-        // forwarded (see call_was_forwarded).
-        void track_object(naming::gid_type const& object,
-            std::uint32_t sent_to = naming::invalid_locality_id);
+        // forwarded (see call_was_sent).
+        void track_object(naming::gid_type const& object);
 
         // The id of the LCO that receives the reply, has to be set before the
         // call is tracked.
@@ -81,7 +80,7 @@ namespace hpx::parcelset::detail {
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
         friend HPX_EXPORT void abandon_all_outstanding_calls();
-        friend HPX_EXPORT void call_was_forwarded(
+        friend HPX_EXPORT void call_was_sent(
             naming::gid_type const&, naming::gid_type const&, std::uint32_t);
 
         // Completes the tracked calls pred selects, see
@@ -153,9 +152,9 @@ namespace hpx::parcelset::detail {
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
         std::uint32_t locality_id);
 
-    // The parcel of a call to an object that can be migrated was forwarded to
-    // the given locality.
-    HPX_CXX_EXPORT HPX_EXPORT void call_was_forwarded(
+    // The parcel of a call to an object that can be migrated is sent, or was
+    // forwarded, to the given locality.
+    HPX_CXX_EXPORT HPX_EXPORT void call_was_sent(
         naming::gid_type const& reply_id, naming::gid_type const& object,
         std::uint32_t locality_id);
 

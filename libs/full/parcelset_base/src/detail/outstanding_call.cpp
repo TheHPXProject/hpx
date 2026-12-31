@@ -182,14 +182,14 @@ namespace hpx::parcelset::detail {
         link();
     }
 
-    void outstanding_call::track_object(
-        naming::gid_type const& object, std::uint32_t const sent_to)
+    void outstanding_call::track_object(naming::gid_type const& object)
     {
         HPX_ASSERT(!tracked_);
 
-        // The credits of the id are not needed, its internal bits are (they
-        // tell AGAS that the object can be migrated).
-        locality_id_ = sent_to;
+        // The locality is set once the parcel is sent (see call_was_sent). The
+        // credits of the id are not needed, its internal bits are (they tell
+        // AGAS that the object can be migrated).
+        locality_id_ = naming::invalid_locality_id;
         object_ = object;
         naming::detail::strip_credits_from_gid(object_);
         link();
@@ -456,7 +456,7 @@ namespace hpx::parcelset::detail {
         }
     }
 
-    void call_was_forwarded(naming::gid_type const& reply_id,
+    void call_was_sent(naming::gid_type const& reply_id,
         naming::gid_type const& object, std::uint32_t const locality_id)
     {
         naming::gid_type const reply =

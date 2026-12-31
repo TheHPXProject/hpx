@@ -43,7 +43,7 @@ namespace hpx::detail {
         // the call may be waiting for a locality the object has left
         if (reply_id)
         {
-            hpx::parcelset::detail::call_was_forwarded(reply_id, gid,
+            hpx::parcelset::detail::call_was_sent(reply_id, gid,
                 hpx::naming::get_locality_id_from_gid(addr.locality_));
         }
 #endif

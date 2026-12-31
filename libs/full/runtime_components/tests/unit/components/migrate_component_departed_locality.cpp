@@ -579,6 +579,7 @@ std::atomic<bool> argument_ready(false);
 
 void start_waiting_calls(hpx::id_type const& id)
 {
+    argument_ready = false;
     hpx::shared_future<void> const argument =
         hpx::async([] { wait_until([] { return argument_ready.load(); }); });
 
@@ -620,6 +621,46 @@ void test_waiting_calls(hpx::id_type const& caller)
     HPX_TEST(wait_until([] { return num_notifications == 1; }));
 }
 
+// The locality is lost before the argument of the calls is ready. The caller
+// that waits for the result gets an error, the other call must arrive.
+void test_waiting_calls_lost(hpx::id_type const& caller, bool const disconnect)
+{
+    auto [lost, lost_locality] = launch_worker();
+    if (!lost_locality)
+    {
+        return;
+    }
+
+    hpx::id_type const id = hpx::new_<test_server>(hpx::find_here()).get();
+
+    hpx::components::migrate<test_server>(id, lost_locality).get();
+    HPX_TEST(call_until_cached_action()(caller, id));
+    start_waiting_calls_action()(caller, id);
+    hpx::components::migrate<test_server>(id, hpx::find_here()).get();
+    num_notifications = 0;
+
+    hpx::future<int> exited = lost.wait_for_exit();
+    lost.terminate(hpx::launch::sync);
+    HPX_TEST(exited.wait_for(step_timeout) == hpx::future_status::ready);
+    if (disconnect)
+    {
+        HPX_TEST_EQ(hpx::force_disconnect(lost_locality), 0);
+    }
+    else
+    {
+        report_lost_action()(
+            caller, hpx::naming::get_locality_id_from_id(lost_locality));
+    }
+
+    HPX_TEST_EQ(finish_waiting_calls_action()(caller), hpx::invalid_id);
+    HPX_TEST(wait_until([] { return num_notifications == 1; }));
+
+    if (!disconnect)
+    {
+        HPX_TEST_EQ(hpx::force_disconnect(lost_locality), 0);
+    }
+}
+
 // Two localities leave at the same time: the calls that have arrived from the
 // one that is gone first still count.
 void test_count_after_removal()
@@ -655,6 +696,8 @@ int test_main(int, char**)
         }
         test_delayed_calls(caller_locality);
         test_waiting_calls(caller_locality);
+        test_waiting_calls_lost(caller_locality, true);
+        test_waiting_calls_lost(caller_locality, false);
 #if !defined(HPX_WINDOWS)
         test_pending_call(caller_locality, true);
         test_pending_call(caller_locality, false);
