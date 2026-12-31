@@ -39,6 +39,7 @@ set(tests
     partitioned_vector_move
     partitioned_vector_partition_copy
     partitioned_vector_remove_copy_if
+    partitioned_vector_remove_if
     partitioned_vector_target
     partitioned_vector_transform1
     partitioned_vector_transform2

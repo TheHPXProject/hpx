@@ -1292,6 +1292,9 @@ Task policies return a future for the result.
   partitions and writes the retained elements in order to the segmented
   destination.
 
+* ``hpx::remove_if`` evaluates its predicate on each input owner and compacts
+  retained elements into the original range. The container size is unchanged.
+
 .. _partitioned_vector_views:
 
 Using views
