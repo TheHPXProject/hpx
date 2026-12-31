@@ -148,6 +148,7 @@ set(tests
     stable_sort_exceptions
     starts_with
     swapranges
+    task_executors
     transform
     transform_binary
     transform_binary2
