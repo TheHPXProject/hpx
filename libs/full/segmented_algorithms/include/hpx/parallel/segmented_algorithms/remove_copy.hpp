@@ -10,6 +10,11 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/parallel/segmented_algorithms/copy_if.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <utility>
+#endif
+
 namespace hpx::parallel::detail {
     template <typename T>
     struct keep_unless_equal
@@ -26,12 +31,28 @@ namespace hpx::parallel::detail {
             ar & value;
         }
     };
+    template <typename T>
+    auto keep_unequal_to(T const& value)
+    {
+        return keep_unless_equal<T>{value};
+    }
+
+    template <typename T, std::size_t N>
+    auto keep_unequal_to(T const (&value)[N])
+    {
+        // Preserve the array type and its extent when sending the comparison
+        // value to another locality.
+        return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+            return keep_unless_equal<T[N]>{{value[Is]...}};
+        }(std::make_index_sequence<N>{});
+    }
+
     template <typename Policy, typename I, typename O, typename T>
     auto run_remove_copy(
         Policy&& policy, I first, I last, O dest, T const& value)
     {
         return run_copy_if(HPX_FORWARD(Policy, policy), first, last, dest,
-            keep_unless_equal<T>{value});
+            keep_unequal_to(value));
     }
 }    // namespace hpx::parallel::detail
 

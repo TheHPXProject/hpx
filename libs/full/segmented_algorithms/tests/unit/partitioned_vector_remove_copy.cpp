@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace {
@@ -53,5 +54,21 @@ int main()
             std::ptrdiff_t length) {
             verify_range(run, values, offset, length);
         });
+    auto localities = hpx::find_all_localities();
+    hpx::partitioned_vector<std::string> words(
+        6, std::string("abc"), hpx::container_layout(3, localities));
+    words[3] = std::string("keep");
+    hpx::partitioned_vector<std::string> output(
+        6, std::string("untouched"), hpx::container_layout(2, localities));
+    auto end = hpx::remove_copy(hpx::execution::par(hpx::execution::task),
+        words.cbegin(), words.cend(), output.begin(), "abc")
+                   .get();
+    HPX_TEST(end == output.begin() + 1);
+    HPX_TEST_EQ(static_cast<std::string>(output[0]), std::string("keep"));
+    HPX_TEST_EQ(static_cast<std::string>(output[1]), std::string("untouched"));
+    end = hpx::remove_copy(
+        words.cbegin(), words.cend(), output.begin(), std::string("abc"));
+    HPX_TEST(end == output.begin() + 1);
+    HPX_TEST_EQ(static_cast<std::string>(output[0]), std::string("keep"));
     return hpx::util::report_errors();
 }
