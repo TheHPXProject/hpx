@@ -25,6 +25,25 @@
 
 namespace hpx::util::detail {
 
+    namespace {
+
+        // Moves the target in the small buffer src to the small buffer dst
+        // and destroys it in src.
+        void relocate(
+            function_base_vtable const* vptr, void* dst, void* src) noexcept
+        {
+            if (vptr->relocate != nullptr)
+            {
+                vptr->relocate(dst, src);
+            }
+            else
+            {
+                // the target is trivially relocatable
+                std::memcpy(dst, src, function_storage_size);
+            }
+        }
+    }    // namespace
+
     ///////////////////////////////////////////////////////////////////////////
     function_base::function_base(
         function_base const& other, vtable const* /* empty_vtable */)
@@ -47,7 +66,7 @@ namespace hpx::util::detail {
     {
         if (object == &other.storage)
         {
-            std::memcpy(storage, other.storage, function_storage_size);
+            detail::relocate(vptr, storage, other.storage);
             object = &storage;
         }
 
@@ -61,7 +80,7 @@ namespace hpx::util::detail {
     }
 
     void function_base::op_assign(
-        function_base const& other, vtable const* /* empty_vtable */)
+        function_base const& other, vtable const* empty_vtable)
     {
         if (vptr == other.vptr)
         {
@@ -76,16 +95,15 @@ namespace hpx::util::detail {
         }
         else
         {
-            destroy();
-            vptr = other.vptr;
+            // the function stays empty if the allocation or the copy
+            // constructor throws
+            reset(empty_vtable);
             if (other.object != nullptr)
             {
-                object = vptr->copy(storage, detail::function_storage_size,
-                    other.object, /*destroy*/ false);
-            }
-            else
-            {
-                object = nullptr;
+                object = other.vptr->copy(storage,
+                    detail::function_storage_size, other.object,
+                    /*destroy*/ false);
+                vptr = other.vptr;
             }
         }
     }
@@ -117,13 +135,37 @@ namespace hpx::util::detail {
 
     void function_base::swap(function_base& f) noexcept
     {
-        std::swap(vptr, f.vptr);
-        std::swap(object, f.object);
-        std::swap(storage, f.storage);
-        if (object == &f.storage)
-            object = &storage;
-        if (f.object == &storage)
+        if (this == &f)
+            return;
+
+        bool const is_local = object == &storage;
+        bool const f_is_local = f.object == &f.storage;
+        if (is_local && f_is_local)
+        {
+            // both targets are in the small buffers, exchange them through a
+            // temporary buffer
+            alignas(void*) unsigned char tmp[function_storage_size];
+            detail::relocate(vptr, tmp, storage);
+            detail::relocate(f.vptr, storage, f.storage);
+            detail::relocate(vptr, f.storage, tmp);
+        }
+        else if (is_local)
+        {
+            detail::relocate(vptr, f.storage, storage);
+            object = f.object;
             f.object = &f.storage;
+        }
+        else if (f_is_local)
+        {
+            detail::relocate(f.vptr, storage, f.storage);
+            f.object = object;
+            object = &storage;
+        }
+        else
+        {
+            std::swap(object, f.object);
+        }
+        std::swap(vptr, f.vptr);
     }
 
     std::size_t function_base::get_function_address() const
