@@ -134,8 +134,8 @@ namespace hpx::parallel::util {
                 HPX_FORCEINLINE static constexpr in_out_result<InIter, OutIter>
                 call(InIter first, Sent last, OutIter dest)
             {
-                while (first != last)
-                    *dest++ = *first++;
+                for (; first != last; (void) ++first, ++dest)
+                    *dest = *first;
                 return {first, dest};
             }
         };
