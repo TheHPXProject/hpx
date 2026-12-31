@@ -234,6 +234,11 @@ namespace hpx::parcelset::policies::openshmem {
                 return static_cast<unsigned char*>(shmem_ptr(heap_, pe++));
             });
 
+            // with all PEs mapped, nothing reaches this PE through the
+            // library: the pages and the counters are all stored by the CPU
+            all_mapped_ = std::ranges::none_of(peer_heaps_,
+                [](unsigned char const* p) { return p == nullptr; });
+
             // Publish the zeroed state to all PEs before any peer drives
             // progress against us.
             shmem_barrier_all();
@@ -333,15 +338,22 @@ namespace hpx::parcelset::policies::openshmem {
                 std::uint32_t const value) noexcept
             {
                 // order all pages of the batch before the produced counter:
-                // the stores into a mapped heap with a fence of the CPU, the
-                // puts with shmem_fence
+                // in a mapped heap the counter is a release store after the
+                // stores of the pages (the receiver loads it with acquire),
+                // otherwise the puts are ordered with shmem_fence. An atomic
+                // of the library would go through the network card on some
+                // systems, even inside a node.
                 if (peer_heap_ != nullptr)
                 {
-                    std::atomic_thread_fence(std::memory_order_seq_cst);
+                    transport_.store_counter(peer_heap_, counter, value);
                 }
-                shmem_fence();
-                shmem_uint32_atomic_set(counter, value, static_cast<int>(dst_));
-                shmem_fence();
+                else
+                {
+                    shmem_fence();
+                    shmem_uint32_atomic_set(
+                        counter, value, static_cast<int>(dst_));
+                    shmem_fence();
+                }
 
                 if (dst_ != transport_.my_pe_)
                 {
@@ -358,6 +370,11 @@ namespace hpx::parcelset::policies::openshmem {
         void put_credit(std::size_t const src, std::uint32_t* const counter,
             std::uint32_t const value) noexcept
         {
+            if (unsigned char* const peer_heap = peer_heaps_[src])
+            {
+                store_counter(peer_heap, counter, value);
+                return;
+            }
             shmem_uint32_atomic_set(counter, value, static_cast<int>(src));
             shmem_fence();
         }
@@ -368,6 +385,19 @@ namespace hpx::parcelset::policies::openshmem {
         }
 
     private:
+        // Stores a counter into the mapped heap of a peer: counter is its
+        // address in the symmetric heap.
+        void store_counter(unsigned char* const peer_heap,
+            std::uint32_t* const counter,
+            std::uint32_t const value) const noexcept
+        {
+            auto* const mapped = reinterpret_cast<std::uint32_t*>(peer_heap +
+                (reinterpret_cast<unsigned char*>(counter) -
+                    static_cast<unsigned char*>(heap_)));
+            std::atomic_ref<std::uint32_t>(*mapped).store(
+                value, std::memory_order_release);
+        }
+
         // Legacy delivery push: a remote atomic_fetch to the peer "pushes" the
         // peer's inbound stores into our local symmetric memory.  Each call is
         // two blocking network round trips, issued per probed peer on every
@@ -396,10 +426,11 @@ namespace hpx::parcelset::policies::openshmem {
         // Local progress, throttled: every progress_interval_-th call only
         // (1 = every call, 0 = never).  The call is a blocking transport entry
         // that cost ~5 us on a busy hub rank, and one io thread spins on it.
+        // Not needed if all PEs are mapped (see allocate).
         void maybe_local_progress() const noexcept
         {
             std::uint32_t const interval = progress_interval_;
-            if (interval == 0)
+            if (interval == 0 || all_mapped_)
             {
                 return;
             }
@@ -420,6 +451,7 @@ namespace hpx::parcelset::policies::openshmem {
 
         std::size_t symmetric_memory_size_ = 0;
         bool remote_delivery_ = false;
+        bool all_mapped_ = false;    // see allocate()
         std::uint32_t progress_interval_ = 1;
         mutable std::atomic<std::uint32_t> progress_calls_{0};
     };
