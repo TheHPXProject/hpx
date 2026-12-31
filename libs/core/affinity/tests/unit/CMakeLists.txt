@@ -15,6 +15,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
 endif()
 
 set(parse_affinity_options_PARAMETERS THREADS_PER_LOCALITY 2)
+set(numa_balanced_thread_counts_PARAMETERS TIMEOUT 30)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
@@ -44,5 +45,19 @@ if(TEST tests.unit.modules.affinity.numa_balanced_thread_counts)
   set_tests_properties(
     tests.unit.modules.affinity.numa_balanced_thread_counts
     PROPERTIES ENVIRONMENT "HWLOC_SYNTHETIC=node:4 core:2 pu:2"
+  )
+
+  # A synthetic topology can't have cores with different numbers of PUs.
+  add_hpx_unit_test(
+    "modules.affinity" numa_balanced_unequal_cores
+    EXECUTABLE numa_balanced_thread_counts
+    PSEUDO_DEPS_NAME numa_balanced_thread_counts
+    TIMEOUT 30
+  )
+  set_tests_properties(
+    tests.unit.modules.affinity.numa_balanced_unequal_cores
+    PROPERTIES
+      ENVIRONMENT
+      "HWLOC_XMLFILE=${CMAKE_CURRENT_SOURCE_DIR}/numa_balanced_unequal_cores.xml"
   )
 endif()

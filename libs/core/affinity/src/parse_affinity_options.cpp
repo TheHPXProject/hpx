@@ -991,6 +991,8 @@ namespace hpx::threads::detail {
         std::size_t const num_threads = affinities.size();
 
         check_num_threads(use_process_mask, t, num_threads, ec);
+        if (ec)
+            return;
 
         if (use_process_mask)
         {
@@ -1033,32 +1035,21 @@ namespace hpx::threads::detail {
             core_offset += num_cores_numa[n];
         }
 
-        // how many threads should go on each domain
+        // how many threads should go on each domain, this rounds the running
+        // total as rounding the share of each domain could lose threads
+        std::size_t pus_n = 0;
         std::size_t pus_t2 = 0;
         for (std::size_t n = 0; n < num_numas; ++n)
         {
-            auto temp = static_cast<std::size_t>(
-                std::round(static_cast<double>(num_threads * num_pus_numa[n]) /
+            pus_n += num_pus_numa[n];
+            auto const temp = static_cast<std::size_t>(
+                std::round(static_cast<double>(num_threads * pus_n) /
                     static_cast<double>(pus_t)));
 
-            // due to rounding up, we might have too many threads
-            if ((pus_t2 + temp) > num_threads)
-                temp = num_threads - pus_t2;
-            pus_t2 += temp;
-            num_threads_numa[n] = temp;
+            num_threads_numa[n] = temp - pus_t2;
+            pus_t2 = temp;
 
             // HPX_ASSERT(num_threads_numa[n] <= num_pus_numa[n]);
-        }
-
-        // due to rounding down, we might have threads left over, give them to
-        // domains that received less than their share
-        for (std::size_t n = 0; n < num_numas && pus_t2 < num_threads; ++n)
-        {
-            if (num_threads_numa[n] * pus_t < num_threads * num_pus_numa[n])
-            {
-                ++num_threads_numa[n];
-                ++pus_t2;
-            }
         }
 
         // HPX_ASSERT(num_threads <= pus_t2);
@@ -1081,7 +1072,7 @@ namespace hpx::threads::detail {
                     ++num_core)
                 {
                     std::size_t const num_core_pus =
-                        t.get_number_of_core_pus(num_core);
+                        t.get_number_of_core_pus(num_core + core_offset);
                     std::size_t pu_index = next_pu_index[num_core];
                     bool use_pu = false;
 
