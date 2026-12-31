@@ -22,6 +22,7 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #endif
 #include <cstddef>
 #include <cstdint>
@@ -142,6 +143,19 @@ namespace hpx::parcelset::policies::mailbox {
         void fail(error_code const& ec)
         {
             error_ = ec;
+
+            // The receiver can decode the archive before the zero-copy chunks
+            // have arrived. Once all of the archive was sent it may own the
+            // credits of the ids in there, they mustn't be returned here then
+            // (see parcel_buffer::note_written).
+            auto const& transferred =
+                this->buffer_.message_credits_transferred_;
+            if (transferred != nullptr && chunk_idx_ != 0 &&
+                static_cast<std::size_t>(chunk_idx_) * available_payload_ >=
+                    desc_.size() + this->buffer_.data_.size())
+            {
+                transferred->store(true, std::memory_order_release);
+            }
         }
 
         friend struct sender<Policy>;

@@ -994,6 +994,36 @@ void test_abort(std::size_t slots, int delay)
     HPX_TEST_EQ(f.num_sent, 0);
 }
 
+// A message that is given up after its archive was sent, but not all of its
+// chunks: the receiver may own the credits of the ids in the archive. They stay
+// with the sender if a part of the archive is missing.
+template <typename Policy>
+void test_abort_credits(std::size_t slots, int delay)
+{
+    auto const receiver_may_own = [&](buffer_type buffer) {
+        fixture<Policy> f(slots, mtu, delay);
+        auto const transferred = std::make_shared<std::atomic<bool>>(false);
+        buffer.message_credits_transferred_ = transferred;
+
+        f.send(HPX_MOVE(buffer));
+        for (int i = 0; i != 100; ++i)
+        {
+            f.sender.background_work();
+        }
+        HPX_TEST_EQ(f.sender.pending(), std::size_t(1));
+        HPX_TEST(!transferred->load());
+
+        f.sender.abort(hpx::error_code(
+            hpx::error::network_error, hpx::throwmode::lightweight));
+        HPX_TEST_EQ(f.num_failed, 1);
+        return transferred->load();
+    };
+
+    HPX_TEST(receiver_may_own(
+        make_message(1, std::vector<std::size_t>(slots + 1, 2 * payload))));
+    HPX_TEST(!receiver_may_own(make_message((slots + 2) * payload, {payload})));
+}
+
 // All localities send to all, themselves included, with the queues.
 template <typename Policy>
 void test_queues(std::size_t slots, int delay, bool send_now)
@@ -1696,6 +1726,7 @@ void test_all()
                 test_send_now<Policy>(slots, delay);
                 test_handler_without_reservation<Policy>(slots, delay);
                 test_abort<Policy>(slots, delay);
+                test_abort_credits<Policy>(slots, delay);
                 test_queues<Policy>(slots, delay, false);
                 test_queues<Policy>(slots, delay, true);
             }
