@@ -20,6 +20,9 @@ namespace hpx::parallel::detail {
 
     // Adds up init and the elements from first on, until at_end(first). The
     // result is normalized (see add_until).
+    //
+    // The accumulator rounds each element to a multiple of 2^-144 (float) or
+    // 2^-1055 (double) at best: smaller denormal numbers are lost.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename AtEnd, typename T>
     HPX_HOST_DEVICE
         HPX_FORCEINLINE constexpr rfa::reproducible_floating_accumulator<T>

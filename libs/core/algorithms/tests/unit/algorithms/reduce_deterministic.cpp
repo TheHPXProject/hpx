@@ -11,6 +11,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iostream>
@@ -173,6 +174,26 @@ void test_reduce_determinism(IteratorTag)
         r1_shuffled);    // Deterministically calculated, should always satisfy
 }
 
+// Whether the sum is close to one that is computed in another way.
+template <typename T>
+bool is_close(T const sum, std::vector<T> const& elements, T const init)
+{
+    double const reference = std::accumulate(
+        elements.begin(), elements.end(), static_cast<double>(init));
+    double const largest = std::accumulate(elements.begin(), elements.end(),
+        std::abs(static_cast<double>(init)), [](double max, T value) {
+            return (std::max) (max, std::abs(static_cast<double>(value)));
+        });
+
+    // The accumulator rounds each element to a multiple of 2^-144 (float) or
+    // 2^-1055 (double) at best, which matters for denormal numbers only.
+    double const resolution =
+        std::ldexp(1.0, std::is_same_v<T, float> ? -144 : -1055);
+    double const max_error = static_cast<double>(elements.size() + 1) *
+        (std::ldexp(largest, -20) + resolution);
+    return std::abs(static_cast<double>(sum) - reference) <= max_error;
+}
+
 // The sum has the same value for the elements in any order, with any policy, and
 // for any chunks.
 template <typename T>
@@ -194,6 +215,7 @@ void test_reduce_chunks(T const scale)
             };
 
             T const expected = sum(hpx::execution::seq);
+            HPX_TEST(is_close(expected, elements, init));
             HPX_TEST_EQ(sum(hpx::execution::par), expected);
             HPX_TEST_EQ(
                 sum(hpx::execution::par(hpx::execution::task)).get(), expected);
