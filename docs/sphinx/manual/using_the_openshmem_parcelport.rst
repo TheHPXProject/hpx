@@ -113,13 +113,13 @@ are not part of the build:
        --hpx:ini=hpx.parcel.lci.enable!=0 \
        --hpx:ini=hpx.parcel.lcw.enable!=0 \
        --hpx:ini=hpx.parcel.tcp.enable!=0 \
-       --hpx:ini=hpx.parcel.gasnet.enable!=0 \
-       --hpx:ini=hpx.max_idle_loop_count=0
+       --hpx:ini=hpx.parcel.gasnet.enable!=0
 
-Pass each setting in its own ``--hpx:ini`` option. Parcels arriving through
-OpenSHMEM do not wake idle worker threads; ``hpx.max_idle_loop_count=0`` keeps
-them polling, which avoids a delay of about 80 ms per message for applications
-with many round trips.
+Pass each setting in its own ``--hpx:ini`` option. Idle worker threads go on
+polling the parcelport while they back off, so the idle settings need no
+change. Don't set ``hpx.max_idle_loop_count=0``: every round without work then
+takes a step of the backoff, which made a message between two localities on
+one node take about 0.5 ms instead of 4 us.
 
 ``oshrun`` accepts the options of Open MPI's ``mpirun`` (host lists, mapping and
 binding, ``-x`` to forward environment variables). The size of the symmetric
