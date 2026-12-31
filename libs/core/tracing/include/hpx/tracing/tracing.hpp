@@ -58,6 +58,8 @@
 /// - \b mark_event: Low-level type marking an event.
 /// - \b HPX_TRACING_MARK_EVENT: Macro to safely emit distinct events in time.
 /// - \b rename_region: Dynamically renames the current active region.
+/// - \b device_timeline: Shows when something ran on a device, on a timeline of
+///   its own.
 ///
 /// \b Synchronization \b & \b Threading:
 /// - \b lock_context: Annotates the acquisition and release of locks.

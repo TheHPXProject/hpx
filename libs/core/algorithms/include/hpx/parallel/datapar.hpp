@@ -33,6 +33,8 @@
 #include <hpx/parallel/datapar/minmax.hpp>
 #include <hpx/parallel/datapar/mismatch.hpp>
 #include <hpx/parallel/datapar/partition_copy.hpp>
+#include <hpx/parallel/datapar/policy_kind.hpp>
+#include <hpx/parallel/datapar/projected.hpp>
 #include <hpx/parallel/datapar/reduce.hpp>
 #include <hpx/parallel/datapar/reduce_deterministic.hpp>
 #include <hpx/parallel/datapar/remove.hpp>

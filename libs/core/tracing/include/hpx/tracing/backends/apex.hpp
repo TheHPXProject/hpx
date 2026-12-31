@@ -17,6 +17,8 @@
 #include <string_view>
 #endif
 
+#include <hpx/tracing/backends/empty_device_timeline.hpp>
+
 namespace hpx::tracing {
 
     HPX_CXX_CORE_EXPORT using enable_parent_task_handler_type = bool (*)();

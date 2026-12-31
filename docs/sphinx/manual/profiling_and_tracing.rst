@@ -551,6 +551,10 @@ enabled, they do nothing.
 * ``HPX_TRACING_MARK_EVENT(name)`` opens a zone named ``name`` that ends at the
   end of the current scope (Tracy), or an ITT event that starts there and ends
   at the end of the scope (ITT).
+* ``hpx::tracing::device_timeline`` is a timeline of its own for a device, such
+  as an accelerator that notes by itself when its programs run. Its member
+  ``zone(name, begin, end)`` adds a zone afterwards, with times in nanoseconds
+  of ``std::chrono::steady_clock``. Only Tracy shows it.
 * ``HPX_TRACING_PAUSE()`` and ``HPX_TRACING_RESUME()`` pause and resume the
   data collection of an ITT tool. They do nothing with the other backends.
 

@@ -15,13 +15,14 @@
 #include <hpx/parcelset/parcelset_fwd.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace hpx::parcelset {
 
-    policies::message_handler* get_message_handler(char const* action,
-        char const* type, std::size_t num, std::size_t interval,
-        locality const& loc, error_code& ec)
+    std::shared_ptr<policies::message_handler> get_message_handler(
+        char const* action, char const* type, std::size_t num,
+        std::size_t interval, locality const& loc, error_code& ec)
     {
         return detail::get_message_handler(
             action, type, num, interval, loc, ec);

@@ -486,8 +486,7 @@ namespace hpx::parallel {
                         scoped_params.mark_end_of_scheduling();
 
                         // Perform sift down for the head node
-                        sift_down(first, comp = HPX_FORWARD(Comp, comp),
-                            HPX_FORWARD(Proj, proj), n, first);
+                        sift_down(first, comp, proj, n, first);
                     }
                 }
                 catch ([[maybe_unused]] std::bad_alloc const& e)
