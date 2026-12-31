@@ -253,7 +253,8 @@ namespace hpx::parallel {
             if constexpr (std::is_trivially_default_constructible_v<
                               value_type> &&
                 std::is_trivially_copyable_v<value_type> &&
-                std::is_copy_assignable_v<value_type>)
+                std::is_trivially_copy_constructible_v<value_type> &&
+                std::is_trivially_copy_assignable_v<value_type>)
             {
                 return parallel_fill_n(
                     HPX_FORWARD(ExPolicy, policy), first, count, value_type());

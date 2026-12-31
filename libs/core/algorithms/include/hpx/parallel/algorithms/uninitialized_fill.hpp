@@ -255,7 +255,8 @@ namespace hpx::parallel {
             // Constructing such elements is the same as assigning to them.
             if constexpr (std::is_same_v<value_type, T> &&
                 std::is_trivially_copyable_v<value_type> &&
-                std::is_copy_assignable_v<value_type>)
+                std::is_trivially_copy_constructible_v<value_type> &&
+                std::is_trivially_copy_assignable_v<value_type>)
             {
                 return parallel_fill_n(
                     HPX_FORWARD(ExPolicy, policy), first, count, value);

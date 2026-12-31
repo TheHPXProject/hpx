@@ -262,14 +262,42 @@ void test_throw(ExPolicy const& policy)
                 {
                     caught = e.size() != 0;
                 }
-                catch (std::runtime_error const&)
-                {
-                    caught = true;
-                }
                 until_throw = -1;
                 HPX_TEST(caught);
                 HPX_TEST_EQ(alive.load(), before);
             });
+    }
+}
+
+// Trivially copyable, but the elements can't be constructed as copies of a
+// value, and assigning a const one doesn't copy it.
+struct special_copies
+{
+    std::size_t value;
+
+    special_copies() = default;
+    special_copies(special_copies const&) = delete;
+    special_copies(special_copies&&) = default;
+    special_copies& operator=(special_copies&) = default;
+
+    template <typename U>
+    special_copies& operator=(U const&)
+    {
+        value = 42;
+        return *this;
+    }
+};
+static_assert(std::is_trivially_copyable_v<special_copies>);
+
+template <typename ExPolicy>
+void test_special_copies(ExPolicy const& policy)
+{
+    for (std::size_t const size : sizes)
+    {
+        storage<special_copies> dest(size);
+        hpx::uninitialized_value_construct(policy, dest.begin(), dest.end());
+        HPX_TEST(std::all_of(dest.begin(), dest.end(),
+            [](special_copies const& v) { return v.value == 0; }));
     }
 }
 
@@ -365,6 +393,7 @@ int hpx_main()
     test_all(par.on(parallel_executor()));
     test_all(par.on(
         hpx::execution::experimental::shared_suspending_fork_join_executor()));
+    test_special_copies(par);
     test_one_core();
 
     HPX_TEST_EQ(alive.load(), std::ptrdiff_t(0));
