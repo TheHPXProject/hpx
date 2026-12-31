@@ -115,10 +115,9 @@ namespace hpx::components::stubs {
                 // as in parcelset::make_send_error: the parcel dump
                 // goes into the auxinfo, not into the message that
                 // the future's owner receives as what()
-                std::exception_ptr const exception =
-                    hpx::detail::get_exception(hpx::exception(ec),
-                        "runtime_support::shutdown_async", __FILE__, __LINE__,
-                        parcelset::dump_parcel(p));
+                std::exception_ptr const exception = hpx::detail::get_exception(
+                    hpx::exception(ec), "runtime_support::shutdown_async",
+                    __FILE__, __LINE__, parcelset::dump_parcel(p));
                 try
                 {
                     shared_state->set_exception(exception);

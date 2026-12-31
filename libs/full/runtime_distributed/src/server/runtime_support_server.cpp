@@ -2510,9 +2510,9 @@ namespace hpx::components::server {
             if (!stop_outcome_known_)
             {
                 // The first call is still running. Remember this caller and
-                // answer it once the outcome is known; a locality that
-                // called stop() is waited for by this locality itself, so
-                // don't block here or the first call would never finish.
+                // answer it once the outcome is known. The first call waits
+                // for this locality's threads to finish, and a blocked
+                // thread would keep them busy, so don't block here.
                 pending_stop_replies_.push_back(respond_to);
                 return;
             }
@@ -2972,6 +2972,7 @@ namespace hpx::components::server {
         {
             stop_called_ = true;
             stop_done_ = true;
+            stop_outcome_known_ = true;
             wait_condition_.notify_all();
 
             // The main thread notifies stop_condition_, so don't wait if we're
