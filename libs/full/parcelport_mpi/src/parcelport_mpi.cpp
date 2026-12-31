@@ -267,6 +267,10 @@ namespace hpx::parcelset {
             {
                 while (do_background_work(0, parcelport_background_mode::all))
                 {
+                    // The peer may be waiting here as well, for the rest of a
+                    // message this locality has given up on.
+                    sender_.progress_abandoned();
+
                     if (threads::get_self_ptr())
                     {
                         hpx::this_thread::suspend(
