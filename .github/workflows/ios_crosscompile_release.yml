@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Arpit Khandelwal
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: iOS CROSSCOMPILE CI (Release)
+
+on: [pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup
+      shell: bash
+      run: |
+        brew install --overwrite ninja && \
+        brew upgrade cmake
+    - name: Configure
+      shell: bash
+      run: |
+        cmake \
+            . \
+            -Bbuild \
+            -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \
+            -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF \
+            -DHPX_WITH_TESTS=OFF \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_BOOST=ON \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_FETCH_HWLOC=ON
+    - name: Build
+      shell: bash
+      run: |
+        cmake --build build -j
