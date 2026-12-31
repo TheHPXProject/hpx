@@ -230,8 +230,10 @@ namespace hpx::parallel::util::detail {
 
     // The run time of one iteration of f for parameters that take it from the
     // task size of the loop body (extract_uses_task_size_v), without running
-    // f; null_duration for all others.
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+    // f. When a measuring chunk cannot run, EstimateIfNoTest uses the same
+    // task size estimate; otherwise the result is null_duration.
+    HPX_CXX_CORE_EXPORT template <bool EstimateIfNoTest = false,
+        typename ExPolicy, typename F>
     hpx::chrono::steady_duration get_iteration_duration(
         ExPolicy& policy, F const& f, std::size_t const count)
     {
@@ -248,6 +250,27 @@ namespace hpx::parallel::util::detail {
             return hpx::execution::experimental::measure_iteration(
                 policy.parameters(), policy.executor(),
                 hpx::threads::detail::with_task_size_of(no_test, f), count);
+        }
+        else if constexpr (EstimateIfNoTest)
+        {
+            // A reshaped chunk can't be run without the reshape. Use the
+            // loop body's task size to estimate an iteration instead.
+            constexpr auto no_test = [](std::size_t) -> std::size_t {
+                return 0;
+            };
+            auto const duration =
+                hpx::execution::experimental::task_size_chunk_size{}
+                    .measure_iteration(policy.executor(),
+                        hpx::threads::detail::with_task_size_of(no_test, f),
+                        count);
+
+            // The measuring parameters divide a nanosecond target by this
+            // duration in nanoseconds, so retain a positive divisor.
+            if (duration && duration.value() < std::chrono::nanoseconds(1))
+            {
+                return std::chrono::nanoseconds(1);
+            }
+            return duration;
         }
         else
         {
@@ -641,8 +664,9 @@ namespace hpx::parallel::util::detail {
         workitems.push_back(hpx::make_ready_future());
     }
 
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
-        typename FwdIter, typename Stride = std::size_t>
+    HPX_CXX_CORE_EXPORT template <bool EstimateIfNoTest = false,
+        typename ExPolicy, typename F, typename FwdIter,
+        typename Stride = std::size_t>
     hpx::util::iterator_range<
         parallel::util::detail::chunk_size_idx_iterator<FwdIter>>
     get_bulk_iteration_shape_idx(ExPolicy& policy, F const& f, FwdIter begin,
@@ -659,7 +683,7 @@ namespace hpx::parallel::util::detail {
         }
 
         auto const iteration_duration =
-            get_iteration_duration(policy, f, count);
+            get_iteration_duration<EstimateIfNoTest>(policy, f, count);
         std::size_t const elements =
             get_iteration_elements<ExPolicy, FwdIter>(f, iteration_duration);
         std::size_t const groups = (count + elements - 1) / elements;

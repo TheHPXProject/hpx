@@ -15,11 +15,88 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <functional>
+#include <numeric>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 using vec = std::vector<int>;
+
+struct chunk_observer
+{
+    template <typename Executor>
+    void collect_execution_parameters(Executor&&, std::size_t count,
+        std::size_t cores, std::size_t, std::size_t chunk_size) noexcept
+    {
+        count_ = count;
+        cores_ = cores;
+        chunk_size_ = chunk_size;
+    }
+
+    std::size_t count_ = 0;
+    std::size_t cores_ = 0;
+    std::size_t chunk_size_ = 0;
+};
+
+namespace hpx::execution::experimental {
+    template <>
+    struct is_executor_parameters<chunk_observer> : std::true_type
+    {
+    };
+}    // namespace hpx::execution::experimental
+
+void test_merge_chunk_count()
+{
+    namespace ex = hpx::execution;
+    namespace exp = hpx::execution::experimental;
+
+    vec a(50000);
+    vec b(50000);
+    vec result(a.size() + b.size());
+    std::iota(a.begin(), a.end(), 0);
+    std::iota(b.begin(), b.end(), 50000);
+
+    auto const chunk_count = [&](auto parameters, bool expect_multiple) {
+        chunk_observer observer;
+        auto params =
+            exp::join_executor_parameters(parameters, std::ref(observer));
+        hpx::merge(ex::par.with(params), a.begin(), a.end(), b.begin(), b.end(),
+            result.begin());
+
+        HPX_TEST_LT(std::size_t(0), observer.chunk_size_);
+        HPX_TEST(std::is_sorted(result.begin(), result.end()));
+        if (observer.chunk_size_ == 0)
+        {
+            return std::size_t(0);
+        }
+        auto const chunks =
+            (observer.count_ + observer.chunk_size_ - 1) / observer.chunk_size_;
+        if (expect_multiple)
+        {
+            HPX_TEST_LT(observer.cores_, chunks);
+        }
+        return chunks;
+    };
+
+    auto const short_auto =
+        chunk_count(exp::auto_chunk_size(std::chrono::microseconds(1)), true);
+    auto const long_auto =
+        chunk_count(exp::auto_chunk_size(std::chrono::seconds(1)), false);
+    auto const short_persistent = chunk_count(
+        exp::persistent_auto_chunk_size(
+            std::chrono::nanoseconds(10), std::chrono::microseconds(1)),
+        true);
+    auto const long_persistent =
+        chunk_count(exp::persistent_auto_chunk_size(
+                        std::chrono::nanoseconds(10), std::chrono::seconds(1)),
+            false);
+
+    HPX_TEST_LT(long_auto, short_auto);
+    HPX_TEST_LT(long_persistent, short_persistent);
+}
 
 template <typename Parameters>
 void test_merge(Parameters const& params, vec const& a, vec const& b)
@@ -55,6 +132,8 @@ void test_merge(Parameters const& params, vec const& a, vec const& b)
 int hpx_main()
 {
     namespace exp = hpx::execution::experimental;
+
+    test_merge_chunk_count();
 
     std::mt19937 gen(42);
     std::uniform_int_distribution<int> dist(0, 100);

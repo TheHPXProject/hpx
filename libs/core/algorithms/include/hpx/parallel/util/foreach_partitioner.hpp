@@ -96,8 +96,13 @@ namespace hpx::parallel::util::detail {
         }
         else if constexpr (!invokes_testing_function)
         {
-            auto&& shape = detail::get_bulk_iteration_shape_idx(
-                policy, f, first, count, cores);
+            // The measuring parameters cannot run an unreshaped test chunk.
+            // Estimate its duration from the loop body instead.
+            constexpr bool estimate_if_no_test = hpx::execution::experimental::
+                extract_invokes_testing_function_v<parameters_type>;
+            auto&& shape =
+                detail::get_bulk_iteration_shape_idx<estimate_if_no_test>(
+                    policy, f, first, count, cores);
             std::size_t const iterations =
                 detail::iterations_per_chunk(count, shape, elements);
 
