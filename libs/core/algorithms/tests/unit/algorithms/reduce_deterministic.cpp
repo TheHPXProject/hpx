@@ -4,12 +4,15 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/execution.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -170,6 +173,93 @@ void test_reduce_determinism(IteratorTag)
         r1_shuffled);    // Deterministically calculated, should always satisfy
 }
 
+// The sum has the same value for the elements in any order, with any policy, and
+// for any chunks.
+template <typename T>
+void test_reduce_chunks(T const scale)
+{
+    std::uniform_real_distribution<T> value(T(-1), T(1));
+    for (std::size_t const size : {1, 2, 100, 511, 512, 513, 3000, 20000})
+    {
+        std::vector<T> elements(size);
+        std::generate(elements.begin(), elements.end(),
+            [&] { return static_cast<T>(value(gen) * scale); });
+
+        for (T const init : {T(0), static_cast<T>(value(gen) * scale)})
+        {
+            auto const sum = [&](auto&& policy) {
+                return hpx::experimental::reduce_deterministic(
+                    HPX_FORWARD(decltype(policy), policy), elements.begin(),
+                    elements.end(), init, std::plus<>());
+            };
+
+            T const expected = sum(hpx::execution::seq);
+            HPX_TEST_EQ(sum(hpx::execution::par), expected);
+            HPX_TEST_EQ(
+                sum(hpx::execution::par(hpx::execution::task)).get(), expected);
+            for (std::size_t const chunk : {1, 7, 500, 512, 1000, 4096})
+            {
+                HPX_TEST_EQ(sum(hpx::execution::par.with(
+                                hpx::execution::experimental::static_chunk_size(
+                                    chunk))),
+                    expected);
+            }
+
+            std::shuffle(elements.begin(), elements.end(), gen);
+            HPX_TEST_EQ(sum(hpx::execution::seq), expected);
+            HPX_TEST_EQ(sum(hpx::execution::par), expected);
+        }
+    }
+}
+
+template <typename T>
+void test_reduce_chunks()
+{
+    test_reduce_chunks<T>(T(1));
+    test_reduce_chunks<T>((std::numeric_limits<T>::max)() / T(1000000));
+
+    // denormal numbers only
+    test_reduce_chunks<T>((std::numeric_limits<T>::min)() / T(4));
+}
+
+template <typename T>
+void test_reduce_zeros()
+{
+    std::vector<T> const zeros(1000, T(0));
+    HPX_TEST_EQ(hpx::experimental::reduce_deterministic(
+                    hpx::execution::seq, zeros.begin(), zeros.end(), T(0)),
+        T(0));
+    HPX_TEST_EQ(hpx::experimental::reduce_deterministic(
+                    hpx::execution::par, zeros.begin(), zeros.end(), T(0)),
+        T(0));
+    HPX_TEST_EQ(hpx::experimental::reduce_deterministic(
+                    hpx::execution::par, zeros.begin(), zeros.end(), T(1)),
+        T(1));
+}
+
+// Sums of float and of double don't influence each other.
+void test_reduce_concurrently()
+{
+    auto const run = [](auto const init) {
+        using value_type = std::decay_t<decltype(init)>;
+        std::vector<value_type> elements(1000);
+        std::iota(elements.begin(), elements.end(), value_type(0));
+        for (int i = 0; i != 200; ++i)
+        {
+            HPX_TEST_EQ(
+                hpx::experimental::reduce_deterministic(hpx::execution::seq,
+                    elements.begin(), elements.end(), init),
+                value_type(499500));
+        }
+    };
+
+    auto f1 = hpx::async([&] { run(0.0f); });
+    auto f2 = hpx::async([&] { run(0.0); });
+    hpx::wait_all(f1, f2);
+    f1.get();
+    f2.get();
+}
+
 /// This test function is never called because it is not guaranteed to pass
 /// It serves an important purpose to demonstrate that floating point summation
 /// is not always associative i.e. a+b+c != a+c+b
@@ -251,6 +341,12 @@ void reduce_test1()
     test_reduce2<std::random_access_iterator_tag>();
     test_reduce1<std::forward_iterator_tag>();
     test_reduce2<std::forward_iterator_tag>();
+
+    test_reduce_chunks<float>();
+    test_reduce_chunks<double>();
+    test_reduce_zeros<float>();
+    test_reduce_zeros<double>();
+    test_reduce_concurrently();
 }
 
 ///////////////////////////////////////////////////////////////////////////////

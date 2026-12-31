@@ -181,6 +181,13 @@ namespace hpx::experimental::iteration_factors {
         iteration_cost{.bytes_factor = detail::factor_or("reduce", {9, 2})} :
         memory_bound;
 
+    // reduce_deterministic adds each element to the three parts of an
+    // accumulator, a dozen dependent operations. That takes 0.9 to 3.3 ns on
+    // x86-64 and Arm machines, for float and double: two nano calls.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost reduce_deterministic{
+        .calls = {1, 1},
+        .float_time = {2, 1}};
+
     // 9/4: transform_reduce with two ranges takes the same steps as reduce, but
     // reads two elements in each.
     HPX_CXX_CORE_EXPORT template <typename T>

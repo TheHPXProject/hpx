@@ -18,10 +18,17 @@ namespace single_loop {
     std::vector<loop> reduce_loops()
     {
         return {make_loop("reduce_plus", {.by_default = true},
-            [](auto const& policy, data& d) {
-                double const volatile sum = hpx::reduce(
-                    policy, d.a.begin(), d.a.end(), 0.0, std::plus<>());
-                (void) sum;
-            })};
+                    [](auto const& policy, data& d) {
+                        double const volatile sum = hpx::reduce(
+                            policy, d.a.begin(), d.a.end(), 0.0, std::plus<>());
+                        (void) sum;
+                    }),
+            make_loop(
+                "reduce_deterministic", {}, [](auto const& policy, data& d) {
+                    double const volatile sum =
+                        hpx::experimental::reduce_deterministic(
+                            policy, d.a.begin(), d.a.end(), 0.0, std::plus<>());
+                    (void) sum;
+                })};
     }
 }    // namespace single_loop
